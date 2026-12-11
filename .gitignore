@@ -7,3 +7,19 @@ node_modules/
 *.xls
 *.pdf
 *.pkl
+*.ofx
+*.qif
+*.gpc
+*.abo
+*.pem
+*.key
+dist/
+.wrangler/
+coverage/
+playwright-report/
+test-results/
+# lokální seznam jmen pro check-sensitive (nikdy necommitovat)
+.sensitive-terms
+# soukromá data a seed mimo repo
+private/
+data/
