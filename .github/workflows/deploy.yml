@@ -1,0 +1,54 @@
+name: Deploy (produkce)
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pull-requests: read
+  issues: write
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+env:
+  WRANGLER_SEND_METRICS: 'false'
+  APP_URL: https://rodinne-finance.petr-c3c.workers.dev
+jobs:
+  guard:
+    uses: ./.github/workflows/main-guard.yml
+  deploy:
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - name: R2 bucket (vytvoří se jen poprvé)
+        working-directory: apps/web
+        run: |
+          if ! pnpm exec wrangler r2 bucket info rodinne-finance-files --jurisdiction eu >/dev/null 2>&1; then
+            pnpm exec wrangler r2 bucket create rodinne-finance-files --jurisdiction eu --location weur
+          fi
+      - name: D1 migrace
+        working-directory: apps/web
+        run: pnpm exec wrangler d1 migrations apply DB --remote
+      - name: Nasazení Workeru
+        working-directory: apps/web
+        run: pnpm exec wrangler deploy
+      - name: Smoke test
+        run: |
+          for i in 1 2 3 4 5; do
+            body=$(curl -fsS "$APP_URL/healthz") && echo "$body" | grep -q '"db":true' && { echo "$body"; exit 0; }
+            sleep 5
+          done
+          echo "Smoke test selhal"; exit 1

@@ -1,0 +1,27 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "rodinne-finance",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "rodinne-finance",
+      "database_id": "52e10239-52cf-403b-af57-3d8707c2e706",
+      "migrations_dir": "migrations",
+    },
+  ],
+  "r2_buckets": [
+    {
+      "binding": "FILES",
+      "bucket_name": "rodinne-finance-files",
+      "jurisdiction": "eu",
+    },
+  ],
+  "vars": {
+    "APP_ENV": "production",
+  },
+}
