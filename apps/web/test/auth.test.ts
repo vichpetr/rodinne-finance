@@ -65,9 +65,7 @@ describe('auth', () => {
     const url = new URL(res.headers.get('location')!);
     expect(url.origin).toBe('https://accounts.google.com');
     expect(url.searchParams.get('client_id')).toBe('test-client');
-    expect(url.searchParams.get('redirect_uri')).toBe(
-      'https://rodinne-finance.petr-c3c.workers.dev/auth/callback',
-    );
+    expect(url.searchParams.get('redirect_uri')).toBe(`${BASE}/auth/callback`);
     expect(url.searchParams.get('code_challenge_method')).toBe('S256');
     expect(url.searchParams.get('state')).toBeTruthy();
     expect(url.searchParams.get('nonce')).toBeTruthy();

@@ -35,7 +35,7 @@ export function authRoutes(provider: IdentityProvider) {
     return c.redirect(
       provider.authorizeUrl({
         clientId,
-        redirectUri: redirectUri(c.env.APP_URL),
+        redirectUri: redirectUri(c.req.url),
         state,
         codeChallenge: base64url(await sha256(verifier)),
         nonce,
@@ -65,7 +65,7 @@ export function authRoutes(provider: IdentityProvider) {
       identity = await provider.exchangeCode({
         clientId: c.env.GOOGLE_CLIENT_ID ?? '',
         clientSecret: c.env.GOOGLE_CLIENT_SECRET ?? '',
-        redirectUri: redirectUri(c.env.APP_URL),
+        redirectUri: redirectUri(c.req.url),
         code,
         codeVerifier: verifier,
       });
@@ -141,8 +141,8 @@ export const requireUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   await next();
 };
 
-function redirectUri(appUrl: string): string {
-  return new URL('/auth/callback', appUrl).toString();
+function redirectUri(requestUrl: string): string {
+  return new URL('/auth/callback', requestUrl).toString();
 }
 
 function loginAgain(message: string): string {
