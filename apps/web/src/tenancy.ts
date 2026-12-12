@@ -50,6 +50,10 @@ export class TenantScope {
     if (!this.can(module, access)) throw new TenantAccessError(`${access} ${module}`);
   }
 
+  batch(statements: D1PreparedStatement[]): Promise<D1Result[]> {
+    return this.db.batch(statements);
+  }
+
   prepare(sql: string, ...params: unknown[]): D1PreparedStatement {
     if (!TENANT_PARAM.test(sql)) {
       throw new TenantAccessError('query must filter by tenant_id = ?1');
