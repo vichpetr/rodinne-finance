@@ -57,6 +57,20 @@ describe('rule matching', () => {
     expect(classify([rule('r', 1, { accountId: 'a2' })], tx())).toBeNull();
   });
 
+  it('matches regex patterns, transaction kind and bank category', () => {
+    const t = tx({
+      kind: 'Platba kartou',
+      bank_category: 'Restaurants & cafés',
+      message: 'KAVÁRNA U ROHU',
+    });
+    expect(classify([rule('r', 1, { pattern: 'kav[aá]rn|bistro' })], t)?.id).toBe('r');
+    expect(classify([rule('r', 1, { pattern: '\\bpotraviny\\b' })], t)?.id).toBe('r');
+    expect(classify([rule('r', 1, { pattern: '^lidl' })], t)).toBeNull();
+    expect(classify([rule('r', 1, { kind: 'platba kartou' })], t)?.id).toBe('r');
+    expect(classify([rule('r', 1, { bankCategory: 'Restaurants & cafés' })], t)?.id).toBe('r');
+    expect(() => validateRule({ pattern: '(' }, { categoryId: 'c' })).toThrow(/invalid pattern/);
+  });
+
   it('takes the first rule by priority', () => {
     const rules = [
       rule('specific', 10, { vs: '12345' }),
