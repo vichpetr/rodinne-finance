@@ -6,6 +6,9 @@ export type Conditions = {
   counterpartyAccount?: string;
   vs?: string;
   keyword?: string;
+  pattern?: string;
+  kind?: string;
+  bankCategory?: string;
   amountMin?: number;
   amountMax?: number;
   accountId?: string;
@@ -29,6 +32,8 @@ export type TxForRules = {
   counterparty_account: string | null;
   vs: string | null;
   message: string | null;
+  kind?: string | null;
+  bank_category?: string | null;
 };
 
 const CONDITION_KEYS = new Set<keyof Conditions>([
@@ -36,6 +41,9 @@ const CONDITION_KEYS = new Set<keyof Conditions>([
   'counterpartyAccount',
   'vs',
   'keyword',
+  'pattern',
+  'kind',
+  'bankCategory',
   'amountMin',
   'amountMax',
   'accountId',
@@ -62,6 +70,13 @@ export function validateRule(
     const numeric = k === 'amountMin' || k === 'amountMax';
     if (numeric ? !Number.isInteger(v) : typeof v !== 'string' || v.trim() === '') {
       throw new RuleError(`invalid value of ${k}`);
+    }
+  }
+  if (typeof conditions.pattern === 'string') {
+    try {
+      new RegExp(conditions.pattern, 'iu');
+    } catch {
+      throw new RuleError('invalid pattern');
     }
   }
   if (
@@ -99,6 +114,16 @@ export function normAccount(value: string | null | undefined): string {
     .replace(/^(\d+)-0*/, '$1-');
 }
 
+const regexCache = new Map<string, RegExp>();
+function regex(pattern: string): RegExp {
+  let re = regexCache.get(pattern);
+  if (!re) {
+    re = new RegExp(pattern, 'iu');
+    regexCache.set(pattern, re);
+  }
+  return re;
+}
+
 export function matches(rule: Rule, tx: TxForRules): boolean {
   const c = rule.conditions;
   if (c.accountId !== undefined && tx.account_id !== c.accountId) return false;
@@ -116,6 +141,14 @@ export function matches(rule: Rule, tx: TxForRules): boolean {
   }
   if (c.counterparty !== undefined && !norm(tx.counterparty_name).includes(norm(c.counterparty)))
     return false;
+  if (c.kind !== undefined && norm(tx.kind) !== norm(c.kind)) return false;
+  if (c.bankCategory !== undefined && norm(tx.bank_category) !== norm(c.bankCategory)) return false;
+  if (
+    c.pattern !== undefined &&
+    !regex(c.pattern).test(`${tx.counterparty_name ?? ''} ${tx.message ?? ''} ${tx.kind ?? ''}`)
+  ) {
+    return false;
+  }
   if (c.keyword !== undefined) {
     const haystack = `${norm(tx.counterparty_name)} ${norm(tx.message)}`;
     if (!haystack.includes(norm(c.keyword))) return false;
@@ -155,7 +188,7 @@ export async function classifyUnclassified(
   const rules = await loadRules(scope);
   const txs = await scope
     .prepare(
-      `SELECT id, account_id, amount, counterparty_name, counterparty_account, vs, message FROM transactions
+      `SELECT id, account_id, amount, counterparty_name, counterparty_account, vs, message, kind, bank_category FROM transactions
        WHERE tenant_id = ?1 AND category_id IS NULL AND (classified_by IS NULL OR classified_by = 'rule')
        ORDER BY booked_at, id`,
     )
