@@ -33,12 +33,6 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
-      - name: R2 bucket (vytvoří se jen poprvé)
-        working-directory: apps/web
-        run: |
-          if ! pnpm exec wrangler r2 bucket info rodinne-finance-files --jurisdiction eu >/dev/null 2>&1; then
-            pnpm exec wrangler r2 bucket create rodinne-finance-files --jurisdiction eu --location weur
-          fi
       - name: D1 migrace
         working-directory: apps/web
         run: pnpm exec wrangler d1 migrations apply DB --remote
