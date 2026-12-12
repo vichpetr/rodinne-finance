@@ -92,7 +92,7 @@ function norm(value: string | null | undefined): string {
     .trim();
 }
 
-function normAccount(value: string | null | undefined): string {
+export function normAccount(value: string | null | undefined): string {
   return (value ?? '')
     .replace(/\s/g, '')
     .replace(/^0+-/, '')
