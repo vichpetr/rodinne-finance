@@ -23,5 +23,6 @@
   ],
   "vars": {
     "APP_ENV": "production",
+    "APP_URL": "https://rodinne-finance.petr-c3c.workers.dev",
   },
 }

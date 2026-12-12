@@ -9,7 +9,7 @@ describe('worker', () => {
   });
 
   it('sends security headers', async () => {
-    const res = await exports.default.fetch('https://app.test/');
+    const res = await exports.default.fetch('https://app.test/healthz');
     expect(res.headers.get('content-security-policy')).toContain("default-src 'self'");
     expect(res.headers.get('x-frame-options')).toBe('SAMEORIGIN');
   });
