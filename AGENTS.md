@@ -41,7 +41,7 @@ Jak s tím pracovat:
 - Hosting / deploy: Cloudflare (účet Petr@petrvich.eu's Account); produkce se nasazuje z `main` workflow `Deploy (produkce)` (D1 migrace, `wrangler deploy`, smoke) – potřebuje GitHub secrets `CLOUDFLARE_API_TOKEN` a `CLOUDFLARE_ACCOUNT_ID`; URL https://rodinne-finance.petr-c3c.workers.dev; stage zatím není
 - Delivery: direct — `main` = produkce, každý merge se nasadí
 - Merge: agent — agent merguje sám přes merge bránu (cross-review SAFE od druhého modelu, zelené CI, `--match-head-commit`); dokud není projekt ve fázi ostrého testování, smí agent mergovat i bez review druhým modelem, když ten není k dispozici (Petr 11. 12. 2026); pak přejít na kontrolovanější režim
-- Release: každý merge do `main` = nasazení do produkce; smoke `GET /healthz`; rollback předchozí verze Workeru (`wrangler rollback`) + D1 Time Travel
+- Release: každý merge do `main` = nasazení do produkce; smoke `GET /healthz`; rollback předchozí verze Workeru (`wrangler rollback`) + D1 Time Travel nebo noční export D1 v R2 (`backups/YYYY-MM-DD/`, 35 dní)
 - Consult before: default
 - AI provider(s): Anthropic (Claude přes MCP, volitelně API pro PDF výpisy)
 - Checks: `pnpm check` (citlivá data, lint, formát, typecheck, testy) / plná: `pnpm check` + E2E (od RFIN-4)
