@@ -1,0 +1,39 @@
+# Pojistka pro repa bez ochrany větve (GitHub Free, soukromé repo).
+# Uložit jako .github/workflows/main-guard.yml. Přímý push nezakáže, ale odhalí ho,
+# založí issue a zastaví deploy, který ho volá:
+#   jobs:
+#     guard:
+#       uses: ./.github/workflows/main-guard.yml
+#     deploy:
+#       needs: guard
+name: main-guard
+on:
+  push:
+    branches: [main]
+  workflow_call:
+permissions:
+  contents: read
+  pull-requests: read
+  issues: write
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Commit musí pocházet z mergnutého PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          for attempt in 1 2 3; do
+            merged=$(gh api "repos/$REPO/commits/$SHA/pulls" --jq '[.[] | select(.merged_at != null)] | length')
+            [ "$merged" -gt 0 ] && exit 0
+            sleep 10
+          done
+          title="Přímý push do main: ${SHA:0:7}"
+          if [ -z "$(gh issue list -R "$REPO" --state open --search "$title in:title" --json number --jq '.[0].number')" ]; then
+            gh issue create -R "$REPO" --title "$title" \
+              --body "Commit $SHA se do main dostal bez mergnutého PR. Ověř obsah a případně ho vrať přes PR."
+          fi
+          exit 1

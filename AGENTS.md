@@ -36,12 +36,12 @@ Jak s tím pracovat:
 ## Project profile
 
 - Tasks: Notion database "Implementační tasky – Rodinné finance" (stránka „Aplikace Rodinné finance – specifikace v1“), ID prefix `RFIN-`; stavy Připraveno → Rozpracováno → Ověřeno, blokace „Blokováno v realizaci“ + pole „Důvod blokace“, pole „Implementuje“ a „GitHub“
-- Stack: TypeScript, Cloudflare Workers (Hono), frontend v Workers (upřesní RFIN-2)
+- Stack: TypeScript, Cloudflare Workers (Hono, server-side HTML bez frontendového buildu), testy Vitest + `@cloudflare/vitest-plugin` (Miniflare); jeden Worker `apps/web`
 - Database: Cloudflare D1 (SQLite); migrace `wrangler d1 migrations` v CI před nasazením
-- Hosting / deploy: Cloudflare (účet Petr@petrvich.eu's Account); produkce se nasazuje z `main` v GitHub Actions po každém merge (připraví RFIN-2 a RFIN-3), stage zatím není
+- Hosting / deploy: Cloudflare (účet Petr@petrvich.eu's Account); produkce se nasazuje z `main` workflow `Deploy (produkce)` (D1 migrace, `wrangler deploy`, smoke) – potřebuje GitHub secrets `CLOUDFLARE_API_TOKEN` a `CLOUDFLARE_ACCOUNT_ID`; URL https://rodinne-finance.petr-c3c.workers.dev; stage zatím není
 - Delivery: direct — `main` = produkce, každý merge se nasadí
-- Merge: agent — agent merguje sám přes merge bránu (cross-review SAFE od druhého modelu, zelené CI, `--match-head-commit`); bez druhého modelu review neproběhlo a PR čeká na Petra
-- Release: každý merge do `main` = nasazení do produkce (doplní RFIN-3); smoke `GET /healthz`; rollback předchozí verze Workeru (`wrangler rollback`) + D1 Time Travel
+- Merge: agent — agent merguje sám přes merge bránu (cross-review SAFE od druhého modelu, zelené CI, `--match-head-commit`); dokud není projekt ve fázi ostrého testování, smí agent mergovat i bez review druhým modelem, když ten není k dispozici (Petr 11. 12. 2026); pak přejít na kontrolovanější režim
+- Release: každý merge do `main` = nasazení do produkce; smoke `GET /healthz`; rollback předchozí verze Workeru (`wrangler rollback`) + D1 Time Travel
 - Consult before: default
 - AI provider(s): Anthropic (Claude přes MCP, volitelně API pro PDF výpisy)
 - Checks: `pnpm check` (citlivá data, lint, formát, typecheck, testy) / plná: `pnpm check` + E2E (od RFIN-4)
