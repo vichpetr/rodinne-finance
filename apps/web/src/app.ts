@@ -1,5 +1,8 @@
 import { Hono } from 'hono';
+import { csrf } from 'hono/csrf';
+import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
+import { rateLimit } from './rate-limit';
 import { authRoutes, requireUser } from './auth';
 import { google, type IdentityProvider } from './google';
 import { escape, page } from './layout';
@@ -24,10 +27,13 @@ export function createApp(provider: IdentityProvider = google) {
         formAction: ["'self'"],
       },
       referrerPolicy: 'no-referrer',
+      strictTransportSecurity: 'max-age=63072000; includeSubDomains',
+      permissionsPolicy: { camera: [], microphone: [], geolocation: [] },
     }),
   );
 
   app.onError((err, c) => {
+    if (err instanceof HTTPException) return err.getResponse();
     if (err instanceof TenantAccessError) return c.text('Přístup odepřen', 403);
     console.error(err);
     return c.text('Interní chyba', 500);
@@ -37,6 +43,14 @@ export function createApp(provider: IdentityProvider = google) {
     const db = await c.env.DB.prepare('SELECT 1 AS ok').first<{ ok: number }>();
     return c.json({ status: 'ok', env: c.env.APP_ENV, db: db?.ok === 1 });
   });
+
+  app.use('*', async (c, next) => {
+    await next();
+    c.header('Cache-Control', 'no-store');
+  });
+  app.use('*', csrf());
+  app.use('/auth/*', rateLimit('AUTH_LIMITER'));
+  app.use('*', rateLimit('APP_LIMITER'));
 
   app.route('/auth', authRoutes(provider));
 

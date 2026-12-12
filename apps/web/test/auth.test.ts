@@ -131,7 +131,7 @@ describe('auth', () => {
 
     const out = await app.request(
       `${BASE}/auth/logout`,
-      { method: 'POST', headers: { cookie: `__Host-session=${token}` } },
+      { method: 'POST', headers: { cookie: `__Host-session=${token}`, origin: BASE } },
       env,
     );
     expect(out.status).toBe(303);
@@ -161,7 +161,10 @@ describe('auth', () => {
   });
 
   it('answers 401 for anonymous non-GET requests', async () => {
-    const res = await exports.default.fetch(`${BASE}/`, { method: 'POST' });
+    const res = await exports.default.fetch(`${BASE}/`, {
+      method: 'POST',
+      headers: { origin: BASE },
+    });
     expect(res.status).toBe(401);
   });
 });
