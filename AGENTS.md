@@ -30,7 +30,7 @@ Jak s tím pracovat:
 - TypeScript strict, pnpm workspace (`apps/*`, `packages/*`), Node 22.
 - Větev na úkol: `RFIN-<n>-<slug>`, PR do `main`, squash merge. Žádný přímý push do `main`.
 - Komentáře v kódu jen tam, kde nejsou zřejmé z kódu. Texty UI česky.
-- Tenant (`tenant_id`) se vynucuje v datové vrstvě – žádný dotaz na data bez něj.
+- Tenant (`tenant_id`) se vynucuje v datové vrstvě – žádný dotaz na data bez něj. Data rodiny čti a zapisuj jen přes `TenantScope.prepare` (`apps/web/src/tenancy.ts`), kde `?1` je vždy `tenant_id`.
 - Každá změna dat jde přes auditní log / change set (viz specifikace).
 
 ## Project profile
