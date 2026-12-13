@@ -4,6 +4,7 @@ import {
   airbank,
   amundi,
   conseq,
+  conseqFooter,
   creditas,
   creditasWithMovements,
   csas,
@@ -360,6 +361,59 @@ describe('Conseq', () => {
     const old = parseStatement(older);
     expect(old).toMatchObject({ periodFrom: '2026-07-01', periodTo: '2026-09-30' });
     expect(old.valuations?.[0]).toMatchObject({ value: 1510050, cash: 10050 });
+  });
+
+  it('reads the 2017 layout with currencies in separate cells and no price date', () => {
+    const old = parseStatement([
+      L(1, 610, [37, 'Číslo smlouvy / název účtu:'], [176, '1234567890 / Sporeni - test']),
+      L(
+        1,
+        527,
+        [39, 'Celková hodnota portfolia k datu 30.6.2017:'],
+        [493, '1 001,21'],
+        [549, 'CZK'],
+      ),
+      L(1, 485, [39, 'Stav investičního účtu k datu 30.6.2017']),
+      L(1, 471, [230, 'Počet'], [275, 'Cena / ks'], [519, 'Tržní hodnota']),
+      L(1, 461, [40, 'ISIN']),
+      L(1, 448, [40, 'Testovací fond A'], [424, 'CZK/CZK']),
+      L(
+        1,
+        442,
+        [201, '800,0000'],
+        [283, '1,2500'],
+        [343, '1 000,00'],
+        [387, 'CZK'],
+        [502, '1 000,00'],
+        [546, 'CZK'],
+      ),
+      L(1, 437, [40, 'CZ0000000001'], [130, 'Podílový list'], [434, '1,0000']),
+      L(1, 422, [312, 'Fondy fondů smíšené celkem:'], [497, '1 000,00'], [546, 'CZK']),
+      L(1, 384, [39, 'Peněžní zůstatky'], [372, 'Zůstatek']),
+      L(1, 362, [425, 'CZK/CZK']),
+      L(1, 355, [363, '1,21'], [384, 'CZK'], [520, '1,21'], [542, 'CZK']),
+      L(1, 331, [40, 'Celková hodnota portfolia :'], [491, '1 001,21'], [545, 'CZK']),
+      ...conseqFooter(1),
+    ]);
+    expect(old.valuations).toEqual([
+      {
+        asOf: '2017-06-30',
+        currency: 'CZK',
+        value: 100121,
+        cash: 121,
+        costs: null,
+        holdings: [
+          {
+            name: 'Testovací fond A',
+            isin: 'CZ0000000001',
+            units: '800,0000',
+            price: '1,2500',
+            priceDate: null,
+            value: 100000,
+          },
+        ],
+      },
+    ]);
   });
 
   it('rejects other Conseq documents', () => {
