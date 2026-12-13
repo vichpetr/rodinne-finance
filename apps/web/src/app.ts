@@ -1,4 +1,5 @@
 import { accountRoutes } from './accounts';
+import { householdRoutes } from './household';
 import { Hono } from 'hono';
 import { csrf } from 'hono/csrf';
 import { HTTPException } from 'hono/http-exception';
@@ -121,7 +122,7 @@ export function createApp(provider: IdentityProvider = google) {
           `<tr><th>Bez kategorie</th><td class="num">${n(stats?.unclassified)}</td></tr>` +
           `<tr><th>Poslední pohyb</th><td class="num">${escape(stats?.last_booked ? formatDate(stats.last_booked) : '–')}</td></tr>` +
           '</tbody></table></div>' +
-          `<h2>Moduly</h2><ul class="links"><li><a href="${base}/vypisy">Výpisy</a></li><li><a href="${base}/ucty">Účty</a></li></ul>`,
+          `<h2>Moduly</h2><ul class="links"><li><a href="${base}/vypisy">Výpisy</a></li><li><a href="${base}/ucty">Účty</a></li><li><a href="${base}/domacnost">Domácnost a přístupy</a></li></ul>`,
         userActions(c.get('user').email),
       ),
     );
@@ -129,6 +130,7 @@ export function createApp(provider: IdentityProvider = google) {
 
   app.route('/t/:tenantId/vypisy', statementRoutes());
   app.route('/t/:tenantId/ucty', accountRoutes());
+  app.route('/t/:tenantId/domacnost', householdRoutes());
 
   return app;
 }

@@ -132,6 +132,8 @@ form.stack label.check { flex-direction: row; align-items: center; gap: 8px; fon
 form.stack .row { display: flex; flex-wrap: wrap; gap: 12px; }
 form.stack .row label { flex: 1 1 160px; }
 form.stack input:not([type='checkbox']), form.stack select { font: inherit; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); }
+label.check { display: inline-flex; align-items: center; gap: 6px; }
+.modules { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; }
 tr.muted td { color: var(--muted); }
 .pager { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin: 12px 0; }
 `;
