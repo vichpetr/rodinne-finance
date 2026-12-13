@@ -6,6 +6,7 @@ export type Bindings = {
   FILES: R2Bucket;
   APP_ENV: string;
   EMAIL_DOMAIN?: string;
+  PDF_PASSWORD_KEY?: string;
   AUTH_LIMITER: RateLimit;
   APP_LIMITER: RateLimit;
   GOOGLE_CLIENT_ID?: string;

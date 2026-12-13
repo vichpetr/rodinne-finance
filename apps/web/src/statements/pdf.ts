@@ -27,14 +27,18 @@ interface RawItem {
 const ROW_TOLERANCE = 2.5;
 const GAP = 2;
 
-export async function extractLines(data: Uint8Array): Promise<Line[]> {
+/** Přečte text PDF; zamčené zkusí otevřít postupně zadanými hesly. */
+export async function extractLines(data: Uint8Array, passwords: string[] = []): Promise<Line[]> {
   let doc;
-  try {
-    doc = await getDocumentProxy(new Uint8Array(data));
-  } catch (err) {
-    if (err instanceof Error && err.name === 'PasswordException') throw new PdfPasswordError();
-    throw err;
+  for (const password of [undefined, ...passwords]) {
+    try {
+      doc = await getDocumentProxy(new Uint8Array(data), password ? { password } : {});
+      break;
+    } catch (err) {
+      if (!(err instanceof Error && err.name === 'PasswordException')) throw err;
+    }
   }
+  if (!doc) throw new PdfPasswordError();
   const lines: Line[] = [];
   for (let p = 1; p <= doc.numPages; p++) {
     const page = await doc.getPage(p);

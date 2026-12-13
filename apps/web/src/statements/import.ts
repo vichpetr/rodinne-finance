@@ -12,6 +12,7 @@ import {
 } from './index';
 import type { Line } from './pdf';
 import type { ParsedAlert } from './alerts';
+import { loadPasswords } from './passwords';
 import type { ParsedStatement, ParsedTransaction } from './types';
 
 export const MAX_STATEMENT_BYTES = 10 * 1024 * 1024;
@@ -46,8 +47,10 @@ export async function importStatement(
     filename: string | null;
     source: StatementSource;
     userId: string | null;
+    /** Secret PDF_PASSWORD_KEY; s ním se zamčené PDF zkusí otevřít uloženými hesly rodiny. */
+    passwordKey?: string | undefined;
   },
-  extract: (data: Uint8Array) => Promise<Line[]> = extractLines,
+  extract: (data: Uint8Array, passwords?: string[]) => Promise<Line[]> = extractLines,
 ): Promise<ImportResult> {
   scope.require('transactions', 'write');
   const { data } = input;
@@ -83,7 +86,16 @@ export async function importStatement(
 
   let parsed: ParsedStatement;
   try {
-    parsed = parseStatement(await extract(data));
+    let lines: Line[];
+    try {
+      lines = await extract(data);
+    } catch (err) {
+      if (!(err instanceof PdfPasswordError) || !input.passwordKey) throw err;
+      const passwords = await loadPasswords(scope, input.passwordKey);
+      if (passwords.length === 0) throw err;
+      lines = await extract(data, passwords);
+    }
+    parsed = parseStatement(lines);
   } catch (err) {
     const message =
       err instanceof PdfPasswordError || err instanceof StatementFormatError
@@ -258,6 +270,47 @@ export interface AlertResult {
   imported: number;
   skipped: number;
   message: string | null;
+}
+
+const LOCKED = new PdfPasswordError().message;
+
+/**
+ * Znovu zpracuje výpisy, které nešly otevřít kvůli heslu, třeba po přidání nového hesla.
+ * Vrací, kolik jich bylo a kolik se teď podařilo otevřít.
+ */
+export async function retryLockedStatements(
+  scope: TenantScope,
+  files: R2Bucket,
+  passwordKey: string,
+  userId: string | null,
+  extract?: (data: Uint8Array, passwords?: string[]) => Promise<Line[]>,
+): Promise<{ locked: number; opened: number }> {
+  const rows = await scope
+    .prepare(
+      `SELECT r2_key, filename, source FROM statements
+       WHERE tenant_id = ?1 AND status = 'failed' AND error = ?2 ORDER BY received_at LIMIT 100`,
+      LOCKED,
+    )
+    .all<{ r2_key: string; filename: string | null; source: StatementSource }>();
+  let opened = 0;
+  for (const row of rows.results) {
+    const object = await files.get(row.r2_key);
+    if (!object) continue;
+    const result = await importStatement(
+      scope,
+      files,
+      {
+        data: new Uint8Array(await object.arrayBuffer()),
+        filename: row.filename,
+        source: row.source,
+        userId,
+        passwordKey,
+      },
+      extract,
+    );
+    if (result.message !== LOCKED) opened++;
+  }
+  return { locked: rows.results.length, opened };
 }
 
 /**

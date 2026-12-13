@@ -20,6 +20,8 @@ Jak s tím pracovat:
 - **Reálný seed** (osoby, účty, pravidla z původních skriptů) se nahrává do D1 skriptem z adresáře
   `private/` nebo přes MCP. Adresář `private/` je v `.gitignore`.
 - **Secrets** jen přes `wrangler secret put` a GitHub Secrets.
+  Worker secret `PDF_PASSWORD_KEY` (32 bajtů v base64) šifruje hesla k zamčeným PDF výpisům v D1
+  (`pdf_passwords`, AES-GCM). Nový klíč uložená hesla zneplatní, rodina je pak musí zadat znovu.
 - `scripts/check-sensitive.mjs` běží v pre-commit hooku (`pnpm install` ho nastaví) a v CI.
   Lokálně si do `.sensitive-terms` (ignorovaný) dej seznam reálných jmen – hook je pak hlídá taky.
 - Když něco citlivého unikne do commitu, nestačí ho smazat dalším commitem: zastav se a řekni to

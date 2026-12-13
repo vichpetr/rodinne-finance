@@ -13,7 +13,7 @@ import {
   senderAllowed,
 } from '../../src/email';
 import { airbank, csasIncoming } from './fixtures';
-import { minimalPdf } from './helpers';
+import { LOCKED_PDF_PASSWORD, lockedPdf, minimalPdf } from './helpers';
 
 const BASE = 'https://finance.example';
 const DOMAIN = env.EMAIL_DOMAIN!;
@@ -22,6 +22,7 @@ const extract = async () => airbank;
 
 beforeEach(async () => {
   for (const t of [
+    'pdf_passwords',
     'inbound_emails',
     'email_senders',
     'email_inboxes',
@@ -353,6 +354,64 @@ describe('email settings page', () => {
       { entity: 'email_senders', action: 'insert' },
       { entity: 'email_senders', action: 'delete' },
     ]);
+  });
+
+  it('stores PDF passwords encrypted and reopens locked statements', async () => {
+    const scope = new TenantScope(env.DB, (await listMemberships(env.DB, 'owner'))[0]!);
+    const first = await importStatement(scope, env.FILES, {
+      data: lockedPdf(),
+      filename: 'zamceny.pdf',
+      source: 'email',
+      userId: null,
+      passwordKey: env.PDF_PASSWORD_KEY,
+    });
+    expect(first.message).toBe('PDF je chráněné heslem');
+
+    const owner = await cookie('owner');
+    const post = (path: string, body: Record<string, string>, who = owner) =>
+      app.request(
+        `${BASE}/t/t1/vypisy/email${path}`,
+        {
+          method: 'POST',
+          body: new URLSearchParams(body),
+          headers: {
+            cookie: who,
+            origin: BASE,
+            'content-type': 'application/x-www-form-urlencoded',
+          },
+        },
+        env,
+      );
+    expect((await post('/hesla', { label: 'Banka', password: '' })).status).toBe(400);
+    const member = await post('/hesla', { label: 'X', password: 'y' }, await cookie('member'));
+    expect(member.status).toBe(403);
+
+    const saved = await post('/hesla', { label: 'Banka výpisy', password: LOCKED_PDF_PASSWORD });
+    expect(saved.status).toBe(303);
+    expect(saved.headers.get('location')).toBe('/t/t1/vypisy/email?zamcenych=1&otevreno=1');
+    const row = await env.DB.prepare('SELECT id, ciphertext FROM pdf_passwords').first<{
+      id: string;
+      ciphertext: string;
+    }>();
+    expect(row!.ciphertext).not.toContain(LOCKED_PDF_PASSWORD);
+    const statement = await env.DB.prepare('SELECT status, error FROM statements').first();
+    expect(statement).toEqual({ status: 'failed', error: 'Nepodařilo se poznat banku výpisu' });
+
+    const page = await (
+      await app.request(`${BASE}/t/t1/vypisy/email`, { headers: { cookie: owner } }, env)
+    ).text();
+    expect(page).toContain('Banka výpisy');
+    expect(page).not.toContain(LOCKED_PDF_PASSWORD);
+
+    expect((await post('/hesla/smazat', { id: row!.id })).status).toBe(303);
+    expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM pdf_passwords').first()).toEqual({
+      n: 0,
+    });
+    const audit = await env.DB.prepare(
+      "SELECT action, before, after FROM audit_log WHERE entity = 'pdf_passwords' ORDER BY id",
+    ).all();
+    expect(audit.results.map((a) => a.action)).toEqual(['insert', 'delete']);
+    expect(JSON.stringify(audit.results)).not.toContain(LOCKED_PDF_PASSWORD);
   });
 
   it('creates the first address with the owner as an allowed sender', async () => {

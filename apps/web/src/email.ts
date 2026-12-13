@@ -112,7 +112,8 @@ export async function importAttachments(
   files: R2Bucket,
   attachments: { filename: string | null; data: Uint8Array }[],
   userId: string | null,
-  extract?: (data: Uint8Array) => Promise<Line[]>,
+  passwordKey?: string | undefined,
+  extract?: (data: Uint8Array, passwords?: string[]) => Promise<Line[]>,
 ): Promise<AttachmentResult[]> {
   const results: AttachmentResult[] = [];
   for (const { filename, data } of attachments) {
@@ -120,7 +121,7 @@ export async function importAttachments(
       const r = await importStatement(
         scope,
         files,
-        { data, filename: filename?.slice(0, 200) ?? null, source: 'email', userId },
+        { data, filename: filename?.slice(0, 200) ?? null, source: 'email', userId, passwordKey },
         extract,
       );
       results.push({
@@ -154,8 +155,8 @@ function isPdf(a: { mimeType: string; filename: string | null }): boolean {
  */
 export async function receiveEmail(
   message: Pick<ForwardableEmailMessage, 'from' | 'to' | 'raw' | 'rawSize' | 'setReject'>,
-  env: Pick<Bindings, 'DB' | 'FILES' | 'EMAIL_DOMAIN'>,
-  extract?: (data: Uint8Array) => Promise<Line[]>,
+  env: Pick<Bindings, 'DB' | 'FILES' | 'EMAIL_DOMAIN' | 'PDF_PASSWORD_KEY'>,
+  extract?: (data: Uint8Array, passwords?: string[]) => Promise<Line[]>,
 ): Promise<void> {
   const domain = env.EMAIL_DOMAIN?.toLowerCase();
   const to = message.to.toLowerCase();
@@ -259,6 +260,7 @@ export async function receiveEmail(
     env.FILES,
     pdfs.map((a) => ({ filename: a.filename, data: toBytes(a.content) })),
     null,
+    env.PDF_PASSWORD_KEY,
     extract,
   );
   await record('processed', { ...base, result: results });
