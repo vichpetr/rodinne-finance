@@ -40,7 +40,7 @@ a { color: var(--accent); }
   border-bottom: 1px solid var(--border);
 }
 .topbar-inner {
-  max-width: 1100px;
+  max-width: 1600px;
   margin: 0 auto;
   padding: 12px 24px;
   display: flex;
@@ -49,7 +49,7 @@ a { color: var(--accent); }
   gap: 16px;
 }
 .brand { font-weight: 650; color: var(--text); text-decoration: none; }
-main { max-width: 1100px; margin: 0 auto; padding: 24px; }
+main { max-width: 1600px; margin: 0 auto; padding: 24px; }
 h1 { font-size: 1.6rem; margin: 0 0 16px; letter-spacing: -0.01em; }
 h2 { font-size: 1.15rem; margin: 24px 0 8px; }
 .card {
@@ -111,6 +111,7 @@ button.secondary {
 input[type='file'] { font: inherit; }
 .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
 table { width: 100%; border-collapse: collapse; }
+td.wrap { overflow-wrap: anywhere; min-width: 10ch; }
 th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
 th { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
 tr:last-child td { border-bottom: 0; }

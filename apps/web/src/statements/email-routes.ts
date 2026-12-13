@@ -9,7 +9,7 @@ import {
   normalizePattern,
   quarantinePrefix,
 } from '../email';
-import { escape, page, userActions } from '../layout';
+import { escape, page, userActions, formatDate, formatDateTime } from '../layout';
 import { retryLockedStatements } from './import';
 import { encryptPassword, listPasswords } from './passwords';
 import type { TenantScope } from '../tenancy';
@@ -115,7 +115,7 @@ export function emailSettingsRoutes() {
       ? `<ul>${passwords
           .map(
             (p) =>
-              `<li>${escape(p.label)} <span class="muted">(${escape(p.created_at.slice(0, 10))})</span> <form class="inline" method="post" action="${base}/hesla/smazat">` +
+              `<li>${escape(p.label)} <span class="muted">(${escape(formatDate(p.created_at))})</span> <form class="inline" method="post" action="${base}/hesla/smazat">` +
               `<input type="hidden" name="id" value="${escape(p.id)}"><button class="secondary" type="submit">Odebrat</button></form></li>`,
           )
           .join('')}</ul>`
@@ -153,7 +153,7 @@ export function emailSettingsRoutes() {
       ? `<div class="table-wrap"><table><thead><tr><th>Přijato</th><th>Od</th><th>Předmět</th><th>Stav</th></tr></thead><tbody>${inbound.results
           .map(
             (r) =>
-              `<tr><td class="nowrap">${escape(r.received_at.slice(0, 16).replace('T', ' '))}</td>` +
+              `<tr><td class="nowrap">${escape(formatDateTime(r.received_at))}</td>` +
               `<td>${escape(r.header_from ?? r.envelope_from)}</td>` +
               `<td>${escape(r.subject ?? '')}${r.snippet ? `<details><summary>Text zprávy</summary><p class="muted message-text">${escape(r.snippet)}</p></details>` : ''}</td>` +
               `<td><span class="badge ${escape(r.status)}">${escape(STATUS[r.status] ?? r.status)}</span>${describeResult(r.result)}` +

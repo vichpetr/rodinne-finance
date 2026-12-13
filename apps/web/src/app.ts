@@ -8,7 +8,7 @@ import { CSS } from './styles';
 import { UPLOAD_JS } from './upload-script';
 import { authRoutes, requireUser } from './auth';
 import { google, type IdentityProvider } from './google';
-import { escape, page, userActions } from './layout';
+import { escape, formatDate, page, userActions } from './layout';
 import { listMemberships, requireTenant, TenantAccessError } from './tenancy';
 import type { AppEnv } from './types';
 
@@ -118,7 +118,7 @@ export function createApp(provider: IdentityProvider = google) {
           `<tr><th>Sledované účty</th><td class="num">${n(stats?.accounts)}</td></tr>` +
           `<tr><th>Pohyby</th><td class="num">${n(stats?.transactions)}</td></tr>` +
           `<tr><th>Bez kategorie</th><td class="num">${n(stats?.unclassified)}</td></tr>` +
-          `<tr><th>Poslední pohyb</th><td class="num">${escape(stats?.last_booked ?? '–')}</td></tr>` +
+          `<tr><th>Poslední pohyb</th><td class="num">${escape(stats?.last_booked ? formatDate(stats.last_booked) : '–')}</td></tr>` +
           '</tbody></table></div>' +
           `<h2>Moduly</h2><ul class="links"><li><a href="${base}/vypisy">Výpisy</a></li></ul>`,
         userActions(c.get('user').email),

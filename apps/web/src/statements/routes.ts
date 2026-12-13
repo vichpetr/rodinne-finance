@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { escape, page, userActions } from '../layout';
+import { escape, formatDate, formatDateTime, page, userActions } from '../layout';
 import type { AppEnv } from '../types';
 import { emailSettingsRoutes } from './email-routes';
 import {
@@ -145,9 +145,14 @@ export function statementRoutes() {
       ? `<div class="table-wrap"><table><thead><tr><th>Nahráno</th><th>Soubor</th><th>Banka</th><th>Účet</th><th>Období</th><th>Stav</th><th class="num">Nové / ve výpisu</th></tr></thead><tbody>${rows.results
           .map(
             (r) =>
-              `<tr><td class="nowrap">${escape(r.received_at.slice(0, 16).replace('T', ' '))}</td><td>${escape(r.filename ?? '')}</td>` +
+              `<tr><td class="nowrap">${escape(formatDateTime(r.received_at))}</td><td class="wrap">${escape(r.filename ?? '')}</td>` +
               `<td>${escape(BANKS[r.bank ?? ''] ?? r.bank ?? '')}</td><td>${escape(r.account_name ?? '')}</td>` +
-              `<td class="nowrap">${escape([r.period_from, r.period_to].filter(Boolean).join(' – '))}</td>` +
+              `<td class="nowrap">${escape(
+                [r.period_from, r.period_to]
+                  .filter(Boolean)
+                  .map((d) => formatDate(d))
+                  .join(' – '),
+              )}</td>` +
               `<td><span class="badge ${escape(r.status)}">${escape(STATUS[r.status] ?? r.status)}</span>` +
               `${r.error ? `<div class="error-text">${escape(r.error)}</div>` : ''}` +
               `${valuationText(r.valuations)}</td>` +
