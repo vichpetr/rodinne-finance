@@ -22,6 +22,9 @@ Jak s tím pracovat:
 - **Secrets** jen přes `wrangler secret put` a GitHub Secrets.
   Worker secret `PDF_PASSWORD_KEY` (32 bajtů v base64) šifruje hesla k zamčeným PDF výpisům v D1
   (`pdf_passwords`, AES-GCM). Nový klíč uložená hesla zneplatní, rodina je pak musí zadat znovu.
+- **Kratší e-mailová adresa rodiny** (`email_inboxes.short_local_part`, bez „+“ pro banky, které delší adresu
+  nepřijmou) potřebuje vlastní pravidlo Email Routingu na Worker; nastavuje se přes Cloudflare API/MCP, ne z aplikace.
+  Kód adresy patří jen do D1 a do pravidla v Cloudflare, ne do repa.
 - `scripts/check-sensitive.mjs` běží v pre-commit hooku (`pnpm install` ho nastaví) a v CI.
   Lokálně si do `.sensitive-terms` (ignorovaný) dej seznam reálných jmen – hook je pak hlídá taky.
 - Když něco citlivého unikne do commitu, nestačí ho smazat dalším commitem: zastav se a řekni to

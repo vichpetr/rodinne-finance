@@ -161,15 +161,17 @@ export async function receiveEmail(
   const domain = env.EMAIL_DOMAIN?.toLowerCase();
   const to = message.to.toLowerCase();
   const at = to.lastIndexOf('@');
-  const [mailbox, tag] = to.slice(0, at).split('+', 2);
-  if (!domain || to.slice(at + 1) !== domain || mailbox !== MAILBOX || !tag) {
+  const local = to.slice(0, at);
+  const [mailbox, tag] = local.split('+', 2);
+  if (!domain || to.slice(at + 1) !== domain || (tag ? mailbox !== MAILBOX : !mailbox)) {
     return message.setReject('Unknown address');
   }
+  // vypisy+<tajný kód>@… nebo kratší <kód>@… bez „+“
   const inbox = await env.DB.prepare(
     `SELECT e.tenant_id, t.name FROM email_inboxes e JOIN tenants t ON t.id = e.tenant_id
-     WHERE e.local_part = ?1`,
+     WHERE ${tag ? 'e.local_part' : 'e.short_local_part'} = ?1`,
   )
-    .bind(tag)
+    .bind(tag ?? local)
     .first<{ tenant_id: string; name: string }>();
   if (!inbox) return message.setReject('Unknown address');
   if (message.rawSize > MAX_EMAIL_BYTES) return message.setReject('Message too large');
