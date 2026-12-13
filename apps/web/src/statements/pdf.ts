@@ -54,7 +54,9 @@ export function decodeGlyphIds(text: string): string {
   let out = '';
   for (const ch of text) {
     const g = ch.codePointAt(0)!;
-    out += g >= 3 && g <= 97 ? String.fromCharCode(g + 29) : (ARIAL_GLYPHS[g] ?? '\uFFFD');
+    // Mezeru (0x20) vkládá pdf.js sám mezi vzdálené glyfy, není to číslo glyfu.
+    if (g === 0x20) out += ' ';
+    else out += g >= 3 && g <= 97 ? String.fromCharCode(g + 29) : (ARIAL_GLYPHS[g] ?? '\uFFFD');
   }
   return out;
 }
