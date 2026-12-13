@@ -4,9 +4,10 @@ import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
 import { rateLimit } from './rate-limit';
 import { statementRoutes } from './statements/routes';
+import { CSS } from './styles';
 import { authRoutes, requireUser } from './auth';
 import { google, type IdentityProvider } from './google';
-import { escape, page } from './layout';
+import { escape, page, userActions } from './layout';
 import { listMemberships, requireTenant, TenantAccessError } from './tenancy';
 import type { AppEnv } from './types';
 
@@ -45,6 +46,13 @@ export function createApp(provider: IdentityProvider = google) {
     return c.json({ status: 'ok', env: c.env.APP_ENV, db: db?.ok === 1 });
   });
 
+  app.get('/assets/app.css', (c) =>
+    c.body(CSS, 200, {
+      'Content-Type': 'text/css; charset=utf-8',
+      'Cache-Control': 'public, max-age=3600',
+    }),
+  );
+
   app.use('*', async (c, next) => {
     await next();
     c.header('Cache-Control', 'no-store');
@@ -61,7 +69,7 @@ export function createApp(provider: IdentityProvider = google) {
     const user = c.get('user');
     const memberships = await listMemberships(c.env.DB, user.id);
     const list = memberships.length
-      ? '<ul>' +
+      ? '<ul class="links">' +
         memberships
           .map(
             (m) =>
@@ -69,15 +77,8 @@ export function createApp(provider: IdentityProvider = google) {
           )
           .join('') +
         '</ul>'
-      : '<p>Zatím nemáte přístup do žádné rodiny.</p>';
-    return c.html(
-      page(
-        'Přehled',
-        `<h1>Rodinné finance</h1><p>Přihlášen(a): ${escape(user.email)}</p>` +
-          list +
-          '<form method="post" action="/auth/logout"><button type="submit">Odhlásit</button></form>',
-      ),
-    );
+      : '<p class="muted">Zatím nemáte přístup do žádné rodiny.</p>';
+    return c.html(page('Přehled', `<h1>Rodiny</h1>${list}`, userActions(user.email)));
   });
 
   app.use('/t/:tenantId/*', requireTenant);
@@ -85,15 +86,34 @@ export function createApp(provider: IdentityProvider = google) {
   app.get('/t/:tenantId/', async (c) => {
     const tenant = c.get('tenant');
     tenant.require('transactions', 'read');
-    const accounts = await tenant
-      .prepare('SELECT COUNT(*) AS n FROM accounts WHERE tenant_id = ?1')
-      .first<{ n: number }>();
+    const stats = await tenant
+      .prepare(
+        `SELECT
+           (SELECT COUNT(*) FROM accounts WHERE tenant_id = ?1 AND tracked = 1) AS accounts,
+           (SELECT COUNT(*) FROM transactions WHERE tenant_id = ?1) AS transactions,
+           (SELECT MAX(booked_at) FROM transactions WHERE tenant_id = ?1) AS last_booked,
+           (SELECT COUNT(*) FROM transactions WHERE tenant_id = ?1 AND category_id IS NULL) AS unclassified`,
+      )
+      .first<{
+        accounts: number;
+        transactions: number;
+        last_booked: string | null;
+        unclassified: number;
+      }>();
+    const base = `/t/${encodeURIComponent(tenant.tenantId)}`;
+    const n = (v: number | undefined) => (v ?? 0).toLocaleString('cs-CZ');
     return c.html(
       page(
         tenant.membership.tenantName,
-        `<h1>${escape(tenant.membership.tenantName)}</h1><p>Účty: ${accounts?.n ?? 0}</p>` +
-          `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/vypisy">Výpisy</a></p>` +
-          '<p><a href="/">Zpět</a></p>',
+        `<h1>${escape(tenant.membership.tenantName)}</h1>` +
+          '<div class="table-wrap"><table><tbody>' +
+          `<tr><th>Sledované účty</th><td class="num">${n(stats?.accounts)}</td></tr>` +
+          `<tr><th>Pohyby</th><td class="num">${n(stats?.transactions)}</td></tr>` +
+          `<tr><th>Bez kategorie</th><td class="num">${n(stats?.unclassified)}</td></tr>` +
+          `<tr><th>Poslední pohyb</th><td class="num">${escape(stats?.last_booked ?? '–')}</td></tr>` +
+          '</tbody></table></div>' +
+          `<h2>Moduly</h2><ul class="links"><li><a href="${base}/vypisy">Výpisy</a></li></ul>`,
+        userActions(c.get('user').email),
       ),
     );
   });

@@ -14,3 +14,11 @@ describe('worker', () => {
     expect(res.headers.get('x-frame-options')).toBe('SAMEORIGIN');
   });
 });
+
+it('serves the stylesheet without login', async () => {
+  const { app } = await import('../src/app');
+  const { env } = await import('cloudflare:workers');
+  const res = await app.request('https://finance.example/assets/app.css', {}, env);
+  expect(res.status).toBe(200);
+  expect(res.headers.get('content-type')).toContain('text/css');
+});
