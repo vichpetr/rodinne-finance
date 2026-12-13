@@ -2,11 +2,13 @@ import {
   clean,
   dateOrNull,
   emptyTx,
+  isDate,
   joinText,
   money,
   moneyAfterCell,
   parseAccount,
   parseDate,
+  parseMoney,
   recordsByStart,
   StatementFormatError,
   symbol,
@@ -102,9 +104,82 @@ function transaction(record: Line[], currency: string): ParsedTransaction {
   return tx;
 }
 
+function newTransactions(lines: Line[], currency: string): ParsedTransaction[] {
+  const table = tableLines(lines, {
+    // Výpisy z konce roku 2020 mají hlavičku tabulky částečně anglicky.
+    header: (l) => /^(Zaúčtování|Posting)$/.test(l.cells[0]?.text.trim() ?? ''),
+    skip: (l) => /^(Provedení|realizationed|Account Type Name)\b/.test(l.text),
+    stop: (l) => /^Informace k /.test(l.text),
+    footerY: 60,
+  });
+  const records = recordsByStart(table.lines, isRecordStart);
+  if (records.length === 0) throw new StatementFormatError('Ve výpisu Creditas chybí pohyby');
+  return records.map((r) => transaction(r, currency));
+}
+
+// Výpisy do října 2020: záznam má čtyři řádky (částka s protiúčtem, datum, číslo transakce
+// s názvem, typ s poznámkou), sloupce datum/protiúčet/symboly/původní částka/částka.
+const OLD_PARTY = 130;
+const OLD_SYMBOL = 330;
+const OLD_ORIGINAL = 390;
+const OLD_AMOUNT = 490;
+const OLD_HEADER = /^(Datum realizace|Datum zaúčtování|Číslo transakce|Typ transakce)$/;
+
+function oldTransactions(lines: Line[], currency: string): ParsedTransaction[] {
+  const table = tableLines(lines, {
+    header: (l) => l.cells[0]?.text.trim() === 'Datum realizace',
+    skip: (l) => OLD_HEADER.test(l.cells[0]?.text.trim() ?? ''),
+    stop: () => false,
+    footerY: 60,
+  });
+  const isStart = (l: Line) =>
+    l.cells.some((c) => c.x >= OLD_AMOUNT && parseMoney(c.text) !== null) &&
+    !l.cells.some((c) => c.x < OLD_PARTY);
+  const records = recordsByStart(table.lines, isStart);
+  if (records.length === 0) throw new StatementFormatError('Ve výpisu Creditas chybí pohyby');
+  return records.map(([first, ...rest]) => {
+    const tx = emptyTx();
+    tx.currency = currency;
+    tx.amount = money(first!.cells.find((c) => c.x >= OLD_AMOUNT)?.text, 'pohyb');
+    const at = (line: Line | undefined, from: number, to: number) =>
+      clean(
+        line?.cells
+          .filter((c) => c.x >= from && c.x < to)
+          .map((c) => c.text)
+          .join(' '),
+      );
+    const party = at(first, OLD_PARTY, OLD_SYMBOL);
+    tx.counterpartyAccount = parseAccount(party ?? undefined);
+    tx.vs = symbol(at(first, OLD_SYMBOL, OLD_ORIGINAL));
+    const dates: string[] = [];
+    for (const line of rest) {
+      const lead = at(line, 0, OLD_PARTY) ?? '';
+      const text = at(line, OLD_PARTY, OLD_SYMBOL);
+      const sym = symbol(at(line, OLD_SYMBOL, OLD_ORIGINAL));
+      if (isDate(lead)) dates.push(parseDate(lead));
+      else if (/^\d+$/.test(lead)) {
+        tx.bankTxId = lead;
+        tx.counterpartyName = text;
+        tx.ks = sym;
+      } else {
+        tx.kind = clean(lead);
+        tx.message = text;
+        tx.ss = sym;
+      }
+    }
+    if (dates.length === 0) throw new StatementFormatError('Pohyb Creditas bez data');
+    tx.bookedAt = dates[dates.length - 1]!;
+    tx.valueAt = dates.length > 1 ? dates[0]! : null;
+    if (!tx.counterpartyAccount && party) tx.counterpartyName ??= party;
+    return tx;
+  });
+}
+
 /** Banka CREDITAS: měsíční výpis běžného a spořicího účtu. */
 export function parseCreditas(lines: Line[]): ParsedStatement {
-  const accountNumber = parseAccount(cellAfter(lines, 'Číslo účtu:') ?? undefined);
+  const accountNumber = parseAccount(
+    cellAfter(lines, 'Číslo účtu:') ?? cellAfter(lines, 'Účet:') ?? undefined,
+  );
   if (!accountNumber) throw new StatementFormatError('Chybí číslo účtu');
   const period = /^(\d{1,2}\.\d{1,2}\.\d{4})\s*-\s*(\d{1,2}\.\d{1,2}\.\d{4})$/.exec(
     cellAfter(lines, 'Období výpisu:') ?? '',
@@ -113,17 +188,9 @@ export function parseCreditas(lines: Line[]): ParsedStatement {
   const empty = lines.some((l) => /nebyly zpracovány žádné transakce/.test(l.text));
   let transactions: ParsedTransaction[] = [];
   if (!empty) {
-    const table = tableLines(lines, {
-      header: (l) => l.cells[0]?.text.trim() === 'Zaúčtování',
-      skip: (l) => l.cells[0]?.text.trim() === 'Provedení',
-      stop: (l) => /^Informace k /.test(l.text),
-      footerY: 60,
-    });
-    const records = recordsByStart(table.lines, isRecordStart);
-    if (records.length === 0 || !isRecordStart(records[0]![0]!)) {
-      throw new StatementFormatError('Ve výpisu Creditas chybí pohyby');
-    }
-    transactions = records.map((r) => transaction(r, currency));
+    transactions = lines.some((l) => l.cells[0]?.text.trim() === 'Datum realizace')
+      ? oldTransactions(lines, currency)
+      : newTransactions(lines, currency);
   }
   return {
     bank: 'creditas',
