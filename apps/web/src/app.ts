@@ -3,6 +3,7 @@ import { csrf } from 'hono/csrf';
 import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
 import { rateLimit } from './rate-limit';
+import { statementRoutes } from './statements/routes';
 import { authRoutes, requireUser } from './auth';
 import { google, type IdentityProvider } from './google';
 import { escape, page } from './layout';
@@ -91,10 +92,13 @@ export function createApp(provider: IdentityProvider = google) {
       page(
         tenant.membership.tenantName,
         `<h1>${escape(tenant.membership.tenantName)}</h1><p>Účty: ${accounts?.n ?? 0}</p>` +
+          `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/vypisy">Výpisy</a></p>` +
           '<p><a href="/">Zpět</a></p>',
       ),
     );
   });
+
+  app.route('/t/:tenantId/vypisy', statementRoutes());
 
   return app;
 }
