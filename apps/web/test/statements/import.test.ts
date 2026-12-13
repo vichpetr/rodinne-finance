@@ -1,0 +1,236 @@
+import { env } from 'cloudflare:workers';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { app } from '../../src/app';
+import { sha256Hex } from '../../src/crypto';
+import { alreadyRecorded, importStatement, StatementInputError } from '../../src/statements/import';
+import type { Line } from '../../src/statements/pdf';
+import { listMemberships, TenantScope } from '../../src/tenancy';
+import { airbank } from './fixtures';
+import { L, minimalPdf } from './helpers';
+
+const BASE = 'https://finance.example';
+const PDF = minimalPdf([{ x: 10, y: 10, text: 'synthetic' }]);
+const fixture = (lines: Line[]) => async () => lines;
+
+beforeEach(async () => {
+  for (const t of [
+    'audit_log',
+    'transactions',
+    'statements',
+    'change_sets',
+    'rules',
+    'accounts',
+    'memberships',
+    'tenants',
+    'sessions',
+    'users',
+  ]) {
+    await env.DB.prepare(`DELETE FROM ${t}`).run();
+  }
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO users (id, email) VALUES ('owner', 'o@example.com'), ('member', 'm@example.com')",
+    ),
+    env.DB.prepare("INSERT INTO tenants (id, name) VALUES ('t1', 'A')"),
+    env.DB.prepare(
+      "INSERT INTO memberships (tenant_id, user_id, role) VALUES ('t1', 'owner', 'owner'), ('t1', 'member', 'member')",
+    ),
+    env.DB.prepare(
+      `INSERT INTO accounts (id, tenant_id, name, number, bank_code) VALUES
+        ('a1', 't1', 'Podnikatelský', '000000-1111111111', '9901'),
+        ('a3', 't1', 'Spořicí', '000000-3333333333', '9903')`,
+    ),
+  ]);
+});
+
+async function scopeFor(user: string) {
+  return new TenantScope(env.DB, (await listMemberships(env.DB, user))[0]!);
+}
+
+describe('importStatement', () => {
+  it('stores the PDF, inserts movements, classifies them and records the change set', async () => {
+    await env.DB.prepare(
+      `INSERT INTO rules (id, tenant_id, name, priority, conditions, actions) VALUES
+        ('r1', 't1', 'Zálohy', 10, '{"vs":"123"}', '{"type":"expense"}')`,
+    ).run();
+    const scope = await scopeFor('owner');
+    const result = await importStatement(
+      scope,
+      env.FILES,
+      { data: PDF, filename: 'vypis.pdf', source: 'upload', userId: 'owner' },
+      fixture(airbank),
+    );
+    expect(result).toMatchObject({ status: 'imported', imported: 3, skipped: 0 });
+
+    const st = await env.DB.prepare('SELECT * FROM statements').first<Record<string, unknown>>();
+    expect(st).toMatchObject({
+      status: 'imported',
+      account_id: 'a1',
+      bank: 'airbank',
+      transaction_count: 3,
+      imported_count: 3,
+      balance_difference: 0,
+    });
+    expect(await env.FILES.get(st!.r2_key as string)).not.toBeNull();
+
+    const txs = await env.DB.prepare(
+      'SELECT amount, statement_id, rule_id, type FROM transactions ORDER BY booked_at, amount',
+    ).all();
+    expect(txs.results).toHaveLength(3);
+    expect(txs.results.find((t) => t.amount === -130000)).toMatchObject({
+      rule_id: 'r1',
+      type: 'expense',
+    });
+    const audit = await env.DB.prepare(
+      "SELECT entity, source FROM audit_log WHERE entity = 'statements'",
+    ).all();
+    expect(audit.results).toEqual([{ entity: 'statements', source: 'import' }]);
+  });
+
+  it('skips movements the account already has from another source and the same file twice', async () => {
+    await env.DB.prepare(
+      `INSERT INTO transactions (id, tenant_id, account_id, dedup_key, booked_at, amount) VALUES
+        ('old', 't1', 'a1', 'xlsx:1', '2026-11-05', 50000)`,
+    ).run();
+    const scope = await scopeFor('owner');
+    const input = { data: PDF, filename: null, source: 'upload' as const, userId: 'owner' };
+    const first = await importStatement(scope, env.FILES, input, fixture(airbank));
+    expect(first).toMatchObject({ status: 'imported', imported: 2, skipped: 1 });
+    const again = await importStatement(scope, env.FILES, input, fixture(airbank));
+    expect(again.status).toBe('duplicate');
+    const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM transactions').first<{ n: number }>();
+    expect(n!.n).toBe(3);
+  });
+
+  it('keeps a statement whose balances do not add up for review without importing', async () => {
+    const broken = airbank.map((l) =>
+      l.text.startsWith('Konečný zůstatek')
+        ? L(1, l.y, [60, 'Konečný zůstatek:'], [206, '999,00'])
+        : l,
+    );
+    const result = await importStatement(
+      await scopeFor('owner'),
+      env.FILES,
+      { data: PDF, filename: null, source: 'upload', userId: 'owner' },
+      fixture(broken),
+    );
+    expect(result.status).toBe('needs_review');
+    expect(result.message).toContain('nesedí');
+    const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM transactions').first<{ n: number }>();
+    expect(n!.n).toBe(0);
+  });
+
+  it('marks a statement of an unknown account for review and an unreadable one as failed', async () => {
+    await env.DB.prepare("DELETE FROM accounts WHERE id = 'a1'").run();
+    const scope = await scopeFor('owner');
+    const unknown = await importStatement(
+      scope,
+      env.FILES,
+      { data: PDF, filename: null, source: 'upload', userId: 'owner' },
+      fixture(airbank),
+    );
+    expect(unknown).toMatchObject({ status: 'needs_review' });
+    expect(unknown.message).toContain('není v této rodině');
+
+    const failed = await importStatement(scope, env.FILES, {
+      data: minimalPdf([{ x: 1, y: 1, text: 'other' }]),
+      filename: null,
+      source: 'upload',
+      userId: 'owner',
+    });
+    expect(failed.status).toBe('failed');
+  });
+
+  it('rejects files that are not PDFs and members without write access', async () => {
+    await expect(
+      importStatement(await scopeFor('owner'), env.FILES, {
+        data: new TextEncoder().encode('hello'),
+        filename: null,
+        source: 'upload',
+        userId: 'owner',
+      }),
+    ).rejects.toThrow(StatementInputError);
+    await expect(
+      importStatement(await scopeFor('member'), env.FILES, {
+        data: PDF,
+        filename: null,
+        source: 'upload',
+        userId: 'member',
+      }),
+    ).rejects.toThrow();
+  });
+});
+
+describe('alreadyRecorded', () => {
+  const tx = (bookedAt: string, amount: number) =>
+    ({ bookedAt, amount }) as Parameters<typeof alreadyRecorded>[1][number];
+
+  it('matches the same amount on the same day first, then within three days', () => {
+    const a = tx('2026-11-30', 670);
+    const b = tx('2026-11-30', -1000);
+    const c = tx('2026-11-30', -1000);
+    const d = tx('2026-11-20', 5);
+    const matched = alreadyRecorded(
+      [
+        { booked_at: '2026-12-01', amount: 670 },
+        { booked_at: '2026-11-30', amount: -1000 },
+        { booked_at: '2026-11-25', amount: 5 },
+      ],
+      [a, b, c, d],
+    );
+    expect([...matched]).toEqual([b, a]);
+  });
+});
+
+describe('statement pages', () => {
+  async function cookie(userId: string) {
+    const token = crypto.randomUUID();
+    await env.DB.prepare(
+      "INSERT INTO sessions (id, user_id, expires_at) VALUES (?1, ?2, '2999-01-01T00:00:00.000Z')",
+    )
+      .bind(await sha256Hex(token), userId)
+      .run();
+    return `__Host-session=${token}`;
+  }
+
+  it('shows the list and the upload form to the owner only', async () => {
+    const owner = await app.request(
+      `${BASE}/t/t1/vypisy`,
+      { headers: { cookie: await cookie('owner') } },
+      env,
+    );
+    expect(owner.status).toBe(200);
+    expect(await owner.text()).toContain('type="file"');
+    const member = await app.request(
+      `${BASE}/t/t1/vypisy`,
+      { headers: { cookie: await cookie('member') } },
+      env,
+    );
+    expect(member.status).toBe(200);
+    expect(await member.text()).not.toContain('type="file"');
+  });
+
+  it('accepts an upload and redirects back with the result', async () => {
+    const form = new FormData();
+    form.append('file', new File([PDF], 'vypis.pdf', { type: 'application/pdf' }));
+    const res = await app.request(
+      `${BASE}/t/t1/vypisy`,
+      {
+        method: 'POST',
+        body: form,
+        headers: { cookie: await cookie('owner'), origin: BASE },
+        redirect: 'manual',
+      },
+      env,
+    );
+    expect(res.status).toBe(303);
+    expect(res.headers.get('location')).toContain('/t/t1/vypisy?vysledek=failed');
+
+    const member = await app.request(
+      `${BASE}/t/t1/vypisy`,
+      { method: 'POST', body: form, headers: { cookie: await cookie('member'), origin: BASE } },
+      env,
+    );
+    expect(member.status).toBe(403);
+  });
+});
