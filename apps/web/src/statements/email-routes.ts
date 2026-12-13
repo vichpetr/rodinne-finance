@@ -10,6 +10,16 @@ import {
   quarantinePrefix,
 } from '../email';
 import { escape, page, userActions, formatDate, formatDateTime } from '../layout';
+import {
+  filterForm,
+  likePattern,
+  PAGE_SIZE,
+  pageNumber,
+  pager,
+  selectField,
+  textField,
+  Where,
+} from '../listing';
 import { retryLockedStatements } from './import';
 import { encryptPassword, listPasswords } from './passwords';
 import type { TenantScope } from '../tenancy';
@@ -21,6 +31,11 @@ const STATUS: Record<string, string> = {
   no_pdf: 'bez PDF',
   error: 'chyba',
 };
+
+/** Hodnota filtru stavu: e-maily, u kterých se něco nenahrálo. */
+const UNFINISHED = 'nezpracovane';
+const UNFINISHED_SQL = `status <> 'processed' OR EXISTS (SELECT 1 FROM json_each(coalesce(result, '[]'))
+  WHERE json_extract(value, '$.status') IN ('needs_review', 'failed', 'error'))`;
 
 const RESULT: Record<string, string> = {
   imported: 'nahráno',
@@ -91,7 +106,30 @@ export function emailSettingsRoutes() {
     const tenant = c.get('tenant');
     const base = `/t/${encodeURIComponent(tenant.tenantId)}/vypisy/email`;
     const domain = c.env.EMAIL_DOMAIN;
-    const [inbox, senders, inbound, passwords] = await Promise.all([
+    const filter = {
+      stav: c.req.query('stav') ?? '',
+      od: (c.req.query('od') ?? '').trim(),
+      hledat: (c.req.query('hledat') ?? '').trim(),
+    };
+    const pageNo = pageNumber(c.req.query('strana'));
+    const where = new Where();
+    if (filter.stav === UNFINISHED) where.raw(UNFINISHED_SQL);
+    else if (filter.stav) where.add((p) => `status = ${p}`, filter.stav);
+    if (filter.od) {
+      where.add(
+        (p) =>
+          `coalesce(header_from, '') LIKE ${p} ESCAPE '\\' OR envelope_from LIKE ${p} ESCAPE '\\'`,
+        likePattern(filter.od),
+      );
+    }
+    if (filter.hledat) {
+      where.add(
+        (p) =>
+          `coalesce(subject, '') LIKE ${p} ESCAPE '\\' OR coalesce(snippet, '') LIKE ${p} ESCAPE '\\'`,
+        likePattern(filter.hledat),
+      );
+    }
+    const [inbox, senders, inbound, total, passwords] = await Promise.all([
       tenant
         .prepare('SELECT local_part, short_local_part FROM email_inboxes WHERE tenant_id = ?1')
         .first<{ local_part: string; short_local_part: string | null }>(),
@@ -101,9 +139,18 @@ export function emailSettingsRoutes() {
       tenant
         .prepare(
           `SELECT id, attachments, received_at, envelope_from, header_from, subject, status, result, snippet
-           FROM inbound_emails WHERE tenant_id = ?1 ORDER BY received_at DESC LIMIT 30`,
+           FROM inbound_emails WHERE tenant_id = ?1${where.sql()}
+           ORDER BY NOT (${UNFINISHED_SQL}), received_at DESC, id
+           LIMIT ${PAGE_SIZE} OFFSET ${(pageNo - 1) * PAGE_SIZE}`,
+          ...where.params,
         )
         .all<InboundRow>(),
+      tenant
+        .prepare(
+          `SELECT count(*) AS n FROM inbound_emails WHERE tenant_id = ?1${where.sql()}`,
+          ...where.params,
+        )
+        .first<{ n: number }>(),
       listPasswords(tenant),
     ]);
     const opened = c.req.query('otevreno');
@@ -164,7 +211,22 @@ export function emailSettingsRoutes() {
               '</td></tr>',
           )
           .join('')}</tbody></table></div>`
-      : '<p class="muted">Zatím nepřišel žádný e-mail.</p>';
+      : '<p class="muted">Žádné e-maily.</p>';
+    const filters = filterForm(
+      `${base}#prijate`,
+      [
+        selectField(
+          'stav',
+          'Stav',
+          [[UNFINISHED, 'nezpracované'], ...Object.entries(STATUS)],
+          filter.stav,
+        ),
+        textField('od', 'Od', filter.od),
+        textField('hledat', 'Předmět nebo text', filter.hledat),
+      ],
+      Object.values(filter).some((v) => v !== ''),
+    );
+    const pages = pager(base, filter, pageNo, total?.n ?? 0, '#prijate');
 
     return c.html(
       page(
@@ -179,7 +241,7 @@ export function emailSettingsRoutes() {
            <p class="muted">Adresu můžeš zadat přímo v internetovém bankovnictví. Když přijde výpis od odesílatele, který tu ještě není, najdeš ho níže v přijatých e-mailech a povolíš ho jedním klikem.</p></div>` +
           `<h2>Hesla k zamčeným PDF</h2><div class="card">${passwordNotice}${passwordList}${passwordForm}
            <p class="muted">Některé banky posílají výpisy zamčené heslem. Hesla se ukládají zašifrovaně a už se nezobrazí. Aplikace jimi zkusí otevřít každé zamčené PDF a po uložení hesla znovu zpracuje výpisy, které dřív otevřít nešly.</p></div>` +
-          `<h2>Přijaté e-maily</h2>${inboundTable}`,
+          `<h2 id="prijate">Přijaté e-maily</h2>${filters}${inboundTable}${pages}`,
         userActions(c.get('user').email),
       ),
     );

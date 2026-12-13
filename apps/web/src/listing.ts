@@ -1,0 +1,79 @@
+import { escape } from './layout';
+
+export const PAGE_SIZE = 50;
+
+/** Číslo strany z parametru `strana` (od 1). */
+export function pageNumber(raw: string | undefined): number {
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 1 ? n : 1;
+}
+
+/** Podmínky WHERE s číslovanými parametry; ?1 je vždy tenant_id. */
+export class Where {
+  readonly clauses: string[] = [];
+  readonly params: unknown[] = [];
+
+  add(clause: (param: string) => string, value: unknown): void {
+    this.params.push(value);
+    this.clauses.push(clause(`?${this.params.length + 1}`));
+  }
+
+  raw(clause: string): void {
+    this.clauses.push(clause);
+  }
+
+  sql(): string {
+    return this.clauses.map((c) => ` AND (${c})`).join('');
+  }
+}
+
+export function likePattern(text: string): string {
+  return `%${text.replace(/[\\%_]/g, '\\$&')}%`;
+}
+
+export function selectField(
+  name: string,
+  label: string,
+  options: [string, string][],
+  current: string,
+): string {
+  return `<label>${escape(label)} <select name="${name}"><option value="">vše</option>${options
+    .map(
+      ([v, l]) =>
+        `<option value="${escape(v)}"${v === current ? ' selected' : ''}>${escape(l)}</option>`,
+    )
+    .join('')}</select></label>`;
+}
+
+export function textField(name: string, label: string, current: string): string {
+  return `<label>${escape(label)} <input type="search" name="${name}" value="${escape(current)}" maxlength="100"></label>`;
+}
+
+export function filterForm(action: string, fields: string[], active: boolean): string {
+  return `<form class="inline filters" method="get" action="${escape(action)}">${fields.join('')}
+    <button type="submit">Filtrovat</button>${active ? `<a href="${escape(action)}">Zrušit filtry</a>` : ''}</form>`;
+}
+
+/** Odkazy na předchozí a další stranu, filtry v adrese zůstanou. */
+export function pager(
+  action: string,
+  query: Record<string, string>,
+  page: number,
+  total: number,
+  hash = '',
+): string {
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const href = (p: number) => {
+    const q = new URLSearchParams(Object.entries(query).filter(([, v]) => v !== ''));
+    if (p > 1) q.set('strana', String(p));
+    const s = q.toString();
+    return escape(`${s ? `${action}?${s}` : action}${hash}`);
+  };
+  const from = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const to = Math.min(total, page * PAGE_SIZE);
+  return `<nav class="pager"><span class="muted">${from}–${to} z ${total}</span>${
+    page > 1 ? `<a href="${href(page - 1)}">← Předchozí</a>` : ''
+  }${pages > 1 ? `<span>Strana ${page} z ${pages}</span>` : ''}${
+    page < pages ? `<a href="${href(page + 1)}">Další →</a>` : ''
+  }</nav>`;
+}
