@@ -129,7 +129,7 @@ export function emailSettingsRoutes() {
             (r) =>
               `<tr><td class="nowrap">${escape(r.received_at.slice(0, 16).replace('T', ' '))}</td>` +
               `<td>${escape(r.header_from ?? r.envelope_from)}</td>` +
-              `<td>${escape(r.subject ?? '')}${r.snippet ? `<details><summary>Text zprávy</summary><p class="muted">${escape(r.snippet)}</p></details>` : ''}</td>` +
+              `<td>${escape(r.subject ?? '')}${r.snippet ? `<details><summary>Text zprávy</summary><p class="muted message-text">${escape(r.snippet)}</p></details>` : ''}</td>` +
               `<td><span class="badge ${escape(r.status)}">${escape(STATUS[r.status] ?? r.status)}</span>${describeResult(r.result)}` +
               (r.status === 'sender_not_allowed' && r.attachments > 0
                 ? `<form method="post" action="${base}/prijate/${encodeURIComponent(r.id)}/povolit">` +

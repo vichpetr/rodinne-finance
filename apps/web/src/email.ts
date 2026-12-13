@@ -5,7 +5,8 @@ import { TenantScope } from './tenancy';
 import type { Bindings } from './types';
 
 export const MAX_EMAIL_BYTES = 25 * 1024 * 1024;
-const SNIPPET_CHARS = 1500;
+const TEXT_CHARS = 20_000;
+const RAW_KEEP_BYTES = 1024 * 1024;
 
 export interface AttachmentResult {
   filename: string | null;
@@ -53,6 +54,31 @@ export function senderAllowed(patterns: string[], addresses: (string | null)[]):
     const domain = normalized.slice(normalized.indexOf('@'));
     return patterns.some((p) => p === normalized || p === domain);
   });
+}
+
+export function rawKey(tenantId: string, emailId: string): string {
+  return `inbound-raw/${tenantId}/${emailId}.eml`;
+}
+
+export function bodyText(text: string | undefined, html: string | undefined): string {
+  const source =
+    text?.trim() ||
+    (html ?? '')
+      .replace(/<(script|style)[\s\S]*?<\/\1>/gi, '')
+      .replace(/<br\s*\/?>|<\/(p|div|tr|li|h\d)>/gi, '\n')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n)));
+  return source
+    .split('\n')
+    .map((line) => line.replace(/[ \t\u00a0]+/g, ' ').trim())
+    .filter((line, i, lines) => line || lines[i - 1])
+    .join('\n')
+    .trim();
 }
 
 export function quarantinePrefix(tenantId: string, emailId: string): string {
@@ -161,9 +187,11 @@ export async function receiveEmail(
       )
       .run();
 
+  let raw: ArrayBuffer;
   let email: Awaited<ReturnType<typeof PostalMime.parse>>;
   try {
-    email = await PostalMime.parse(await new Response(message.raw).arrayBuffer(), {
+    raw = await new Response(message.raw).arrayBuffer();
+    email = await PostalMime.parse(raw, {
       attachmentEncoding: 'arraybuffer',
     });
   } catch {
@@ -174,7 +202,14 @@ export async function receiveEmail(
   const headerFrom = email.from?.address ?? null;
   const pdfs = email.attachments.filter(isPdf);
   const base = { headerFrom, subject: email.subject ?? null, attachments: pdfs.length };
-  const snippet = (email.text ?? '').replace(/\s+/g, ' ').trim().slice(0, SNIPPET_CHARS) || null;
+  const snippet = bodyText(email.text, email.html).slice(0, TEXT_CHARS) || null;
+  // Zprávy bez importu (např. upozornění na pohyb) se uschovají celé, aby šly zpracovat později.
+  const keepRaw = () =>
+    raw.byteLength <= RAW_KEEP_BYTES
+      ? env.FILES.put(rawKey(inbox.tenant_id, id), raw, {
+          httpMetadata: { contentType: 'message/rfc822' },
+        })
+      : Promise.resolve();
 
   const senders = await scope
     .prepare('SELECT pattern FROM email_senders WHERE tenant_id = ?1')
@@ -189,10 +224,12 @@ export async function receiveEmail(
         }),
       ),
     );
+    await keepRaw();
     await record('sender_not_allowed', { ...base, snippet });
     return;
   }
   if (pdfs.length === 0) {
+    await keepRaw();
     await record('no_pdf', { ...base, snippet });
     return;
   }
