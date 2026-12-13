@@ -220,8 +220,39 @@ describe('Creditas', () => {
     expect(checkBalance(st).status).toBe('ok');
   });
 
-  it('refuses statements with movements until their layout is known', () => {
-    expect(() => parseStatement(creditasWithMovements)).toThrow(/s pohyby/);
+  it('reads movements: transfer, card payment over a page break, loan repayment', () => {
+    const st = parseStatement(creditasWithMovements);
+    expect(checkBalance(st).status).toBe('ok');
+    expect(st.transactions).toEqual([
+      expect.objectContaining({
+        bookedAt: '2026-11-03',
+        valueAt: null,
+        amount: 250000,
+        kind: 'Příchozí úhrada',
+        bankTxId: '1000000001',
+        counterpartyAccount: synthetic('2222222222', '0800'),
+        counterpartyName: 'Karel Testovací',
+        vs: '12345',
+        message: 'Okamžitá platba',
+      }),
+      expect.objectContaining({
+        bookedAt: '2026-11-05',
+        valueAt: '2026-11-04',
+        amount: -31750,
+        bankTxId: '1000000002',
+        counterpartyAccount: null,
+        counterpartyName: 'Testovací obchod',
+        message: 'Dublin IRL -12,70 EUR Kurz 25,0000 CZK/EUR',
+      }),
+      expect.objectContaining({
+        bookedAt: '2026-11-20',
+        amount: -300000,
+        kind: 'Splátka úroku',
+        bankTxId: '1000000003',
+        counterpartyName: 'Banka CREDITAS',
+        message: 'Úhrada úroků z úvěru 999',
+      }),
+    ]);
   });
 });
 
