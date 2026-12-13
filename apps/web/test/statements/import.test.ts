@@ -87,6 +87,17 @@ describe('importStatement', () => {
     expect(audit.results).toEqual([{ entity: 'statements', source: 'import' }]);
   });
 
+  it('reprocesses a file that previously failed', async () => {
+    const scope = await scopeFor('owner');
+    const input = { data: PDF, filename: null, source: 'upload' as const, userId: 'owner' };
+    const failed = await importStatement(scope, env.FILES, input, fixture([]));
+    expect(failed.status).toBe('failed');
+    const ok = await importStatement(scope, env.FILES, input, fixture(airbank));
+    expect(ok).toMatchObject({ status: 'imported', imported: 3 });
+    const rows = await env.DB.prepare('SELECT status FROM statements').all();
+    expect(rows.results).toEqual([{ status: 'imported' }]);
+  });
+
   it('skips movements the account already has from another source and the same file twice', async () => {
     await env.DB.prepare(
       `INSERT INTO transactions (id, tenant_id, account_id, dedup_key, booked_at, amount) VALUES

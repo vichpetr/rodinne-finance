@@ -1,5 +1,6 @@
 import { parseAirBank } from './airbank';
 import { StatementFormatError } from './common';
+import { parseCreditas } from './creditas';
 import { parseCsas } from './csas';
 import { parseFio } from './fio';
 import { parseKb } from './kb';
@@ -15,6 +16,7 @@ export type { BankId, ParsedStatement, ParsedTransaction } from './types';
 
 const PARSERS: Record<BankId, (lines: Line[]) => ParsedStatement> = {
   airbank: parseAirBank,
+  creditas: parseCreditas,
   csas: parseCsas,
   fio: parseFio,
   kb: parseKb,
@@ -25,6 +27,7 @@ const PARSERS: Record<BankId, (lines: Line[]) => ParsedStatement> = {
 
 const SIGNATURES: [BankId, RegExp][] = [
   ['airbank', /Air Bank a\.s\./],
+  ['creditas', /Banka CREDITAS a\.s\./],
   ['csas', /Česká spořitelna, a\.s\./],
   ['kb', /Komerční banka, a\. ?s\./],
   ['moneta', /MONETA Money Bank, a\. ?s\./],

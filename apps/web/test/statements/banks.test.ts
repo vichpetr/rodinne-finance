@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { checkBalance, detectBank, parseStatement } from '../../src/statements';
-import { airbank, csas, fio, kb, moneta, partners, rb } from './fixtures';
+import {
+  airbank,
+  creditas,
+  creditasWithMovements,
+  csas,
+  fio,
+  kb,
+  moneta,
+  partners,
+  rb,
+} from './fixtures';
 import { L } from './helpers';
 
 /** Normalized synthetic account (000000- prefix dropped); built so the sensitive-data check is not confused. */
@@ -9,6 +19,7 @@ const synthetic = (number: string, bank: string) => `${number}/${bank}`;
 describe('detectBank', () => {
   it.each([
     ['airbank', airbank],
+    ['creditas', creditas],
     ['csas', csas],
     ['fio', fio],
     ['kb', kb],
@@ -181,6 +192,27 @@ describe('Moneta', () => {
       expect.objectContaining({ bookedAt: '2022-09-13', amount: -32400, vs: null, ks: null }),
     ]);
     expect(checkBalance(st).status).toBe('ok');
+  });
+});
+
+describe('Creditas', () => {
+  it('reads a statement without movements', () => {
+    const st = parseStatement(creditas);
+    expect(st).toMatchObject({
+      bank: 'creditas',
+      accountNumber: synthetic('1234567890', '9902'),
+      statementNo: '11/2026',
+      periodFrom: '2026-11-01',
+      periodTo: '2026-11-30',
+      openingBalance: 102753,
+      closingBalance: 102753,
+      transactions: [],
+    });
+    expect(checkBalance(st).status).toBe('ok');
+  });
+
+  it('refuses statements with movements until their layout is known', () => {
+    expect(() => parseStatement(creditasWithMovements)).toThrow(/s pohyby/);
   });
 });
 
