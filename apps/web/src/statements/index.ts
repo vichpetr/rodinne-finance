@@ -1,5 +1,6 @@
 import { parseAirBank } from './airbank';
 import { StatementFormatError } from './common';
+import { parseConseq } from './conseq';
 import { parseCreditas } from './creditas';
 import { parseCsas } from './csas';
 import { parseFio } from './fio';
@@ -12,10 +13,11 @@ import type { BankId, ParsedStatement } from './types';
 
 export { StatementFormatError } from './common';
 export { extractLines, PdfPasswordError } from './pdf';
-export type { BankId, ParsedStatement, ParsedTransaction } from './types';
+export type { BankId, ParsedStatement, ParsedTransaction, ParsedValuation } from './types';
 
 const PARSERS: Record<BankId, (lines: Line[]) => ParsedStatement> = {
   airbank: parseAirBank,
+  conseq: parseConseq,
   creditas: parseCreditas,
   csas: parseCsas,
   fio: parseFio,
@@ -27,6 +29,7 @@ const PARSERS: Record<BankId, (lines: Line[]) => ParsedStatement> = {
 
 const SIGNATURES: [BankId, RegExp][] = [
   ['airbank', /Air Bank a\.s\./],
+  ['conseq', /Conseq Investment Management, a\. ?s\./],
   ['creditas', /Banka CREDITAS a\.s\./],
   ['csas', /Česká spořitelna, a\.s\./],
   ['kb', /Komerční banka, a\. ?s\./],

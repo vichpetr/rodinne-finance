@@ -15,6 +15,7 @@ const STATUS: Record<string, string> = {
 
 const BANKS: Record<string, string> = {
   airbank: 'Air Bank',
+  conseq: 'Conseq',
   creditas: 'Creditas',
   csas: 'Česká spořitelna',
   fio: 'Fio',
@@ -36,7 +37,12 @@ interface StatementRow {
   error: string | null;
   transaction_count: number | null;
   imported_count: number | null;
+  valuation: number | null;
+  valuation_currency: string | null;
 }
+
+const formatMoney = (cents: number, currency: string) =>
+  `${(cents / 100).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`;
 
 const RESULT_TEXT: Record<string, (imported: number, skipped: number) => string> = {
   imported: (i, s) => `Výpis nahrán: ${i} nových pohybů, ${s} už evidovaných.`,
@@ -54,8 +60,9 @@ export function statementRoutes() {
     const rows = await tenant
       .prepare(
         `SELECT s.id, s.received_at, s.filename, s.bank, a.name AS account_name, s.period_from, s.period_to,
-           s.status, s.error, s.transaction_count, s.imported_count
+           s.status, s.error, s.transaction_count, s.imported_count, v.value AS valuation, v.currency AS valuation_currency
          FROM statements s LEFT JOIN accounts a ON a.tenant_id = s.tenant_id AND a.id = s.account_id
+           LEFT JOIN valuations v ON v.tenant_id = s.tenant_id AND v.statement_id = s.id
          WHERE s.tenant_id = ?1 ORDER BY s.received_at DESC LIMIT 100`,
       )
       .all<StatementRow>();
@@ -79,7 +86,8 @@ export function statementRoutes() {
               `<td>${escape(BANKS[r.bank ?? ''] ?? r.bank ?? '')}</td><td>${escape(r.account_name ?? '')}</td>` +
               `<td class="nowrap">${escape([r.period_from, r.period_to].filter(Boolean).join(' – '))}</td>` +
               `<td><span class="badge ${escape(r.status)}">${escape(STATUS[r.status] ?? r.status)}</span>` +
-              `${r.error ? `<div class="error-text">${escape(r.error)}</div>` : ''}</td>` +
+              `${r.error ? `<div class="error-text">${escape(r.error)}</div>` : ''}` +
+              `${r.valuation !== null ? `<div class="muted">Hodnota ${escape(formatMoney(r.valuation, r.valuation_currency ?? 'CZK'))}</div>` : ''}</td>` +
               `<td class="num">${r.imported_count ?? '–'} / ${r.transaction_count ?? '–'}</td></tr>`,
           )
           .join('')}</tbody></table></div>`

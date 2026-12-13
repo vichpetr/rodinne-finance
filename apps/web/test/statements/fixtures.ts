@@ -488,3 +488,70 @@ Směr platby: příchozí
 Konstantní symbol: 0
 
 Zpráva pro příjemce: Test platby`;
+
+const conseqFooter = (page: number) => [
+  L(page, 41, [37, 'doc-ver: SYNTHETIC'], [546, `Strana ${page}`]),
+  L(page, 28, [42, 'Conseq Investment Management, a. s.,'], [170, 'Ulice 1, Praha 1, 110 00,']),
+];
+
+/** Čtvrtletní výpis z investičního účtu Conseq: dva fondy a hotovost, náklady na druhé straně. */
+export const conseq = [
+  L(1, 717, [37, 'Výpis z investičního účtu']),
+  L(1, 675, [37, 'Klient:'], [108, 'Jan Novák']),
+  L(1, 623, [420, 'Datum vystavení:'], [523, '30.09.2026']),
+  L(1, 609, [37, 'Číslo smlouvy / název účtu: 1234567890 / Sporeni - test']),
+  L(1, 595, [37, 'Investiční program:'], [170, 'Active Invest']),
+  L(1, 528, [37, 'Celková hodnota portfolia k datu 30.09.2026:'], [490, '15 100,50 CZK']),
+  L(1, 511, [37, 'Zhodnocení portfolia za období od 01.07.2026 do 30.09.2026'], [536, '-0,86%']),
+  L(1, 486, [37, 'Stav investičního účtu k datu 30.09.2026']),
+  L(1, 474, [37, 'Investiční nástroj']),
+  L(
+    1,
+    468,
+    [205, 'Datum ceny'],
+    [275, 'Cena / ks'],
+    [333, 'Tržní hodnota celkem'],
+    [427, 'Směnný'],
+    [518, 'Tržní hodnota'],
+  ),
+  L(
+    1,
+    460,
+    [37, 'ISIN'],
+    [228, 'Počet'],
+    [277, 'AÚV / ks'],
+    [341, 'v měně inv. nástroje'],
+    [441, 'kurz'],
+    [509, 'v základní měně'],
+  ),
+  L(1, 450, [37, 'Testovací fond A (CZK)'], [212, '30.09.2026'], [287, '1,5000'], [428, 'CZK/CZK']),
+  L(1, 442, [348, '10 000,00'], [395, 'CZK'], [505, '10 000,00 CZK']),
+  L(
+    1,
+    438,
+    [37, 'CZ0000000001'],
+    [99, 'Cenný papír kol. invest.'],
+    [223, '6 666,6667'],
+    [438, '1,0000'],
+  ),
+  L(1, 430, [37, 'Testovací fond B (EUR)'], [212, '29.09.2026'], [287, '2,0000'], [428, 'EUR/CZK']),
+  L(1, 422, [348, '200,00'], [395, 'EUR'], [505, '5 000,00 CZK']),
+  L(1, 418, [37, 'LU0000000002'], [99, 'Cenný papír kol. invest.'], [223, '100'], [438, '25,0000']),
+  L(1, 403, [346, 'Smíšená aktiva celkem:'], [497, '15 000,00 CZK']),
+  L(
+    1,
+    373,
+    [37, 'Peněžní zůstatky'],
+    [377, 'Zůstatek'],
+    [429, 'Směnný'],
+    [503, 'Hodnota zůstatku'],
+  ),
+  L(1, 343, [39, 'CZK'], [370, '100,50 CZK'], [528, '100,50 CZK']),
+  L(1, 324, [339, 'Peněžní zůstatky celkem:'], [522, '100,50 CZK']),
+  L(1, 294, [37, 'Celková hodnota portfolia :'], [492, '15 100,50 CZK']),
+  ...conseqFooter(1),
+  L(2, 745, [37, 'Přehled nákladů a pobídek celkem od 01.07.2026 do 30.09.2026']),
+  L(2, 694, [39, 'Náklady na investiční nástroje'], [297, '80,25 CZK'], [548, '0,55%']),
+  L(2, 665, [39, 'Celkem'], [291, '80,25 CZK'], [545, '0,55%']),
+  ...conseqFooter(2),
+];

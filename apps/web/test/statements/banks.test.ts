@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { checkBalance, detectBank, parseStatement } from '../../src/statements';
 import {
   airbank,
+  conseq,
   creditas,
   creditasWithMovements,
   csas,
@@ -19,6 +20,7 @@ const synthetic = (number: string, bank: string) => `${number}/${bank}`;
 describe('detectBank', () => {
   it.each([
     ['airbank', airbank],
+    ['conseq', conseq],
     ['creditas', creditas],
     ['csas', csas],
     ['fio', fio],
@@ -292,5 +294,51 @@ describe('Raiffeisenbank', () => {
       periodFrom: '2024-11-01',
       periodTo: '2024-11-30',
     });
+  });
+});
+
+describe('Conseq', () => {
+  const st = parseStatement(conseq);
+  it('reads the portfolio value, funds, cash and costs', () => {
+    expect(st).toMatchObject({
+      bank: 'conseq',
+      accountNumber: '1234567890/CONSEQ',
+      currency: 'CZK',
+      periodFrom: '2026-07-01',
+      periodTo: '2026-09-30',
+      openingBalance: null,
+      closingBalance: null,
+      transactions: [],
+    });
+    expect(st.valuation).toEqual({
+      asOf: '2026-09-30',
+      value: 1510050,
+      cash: 10050,
+      costs: 8025,
+      holdings: [
+        {
+          name: 'Testovací fond A (CZK)',
+          isin: 'CZ0000000001',
+          units: '6666,6667',
+          price: '1,5000',
+          priceDate: '2026-09-30',
+          value: 1000000,
+        },
+        {
+          name: 'Testovací fond B (EUR)',
+          isin: 'LU0000000002',
+          units: '100',
+          price: '2,0000',
+          priceDate: '2026-09-29',
+          value: 500000,
+        },
+      ],
+    });
+  });
+
+  it('rejects other Conseq documents', () => {
+    expect(() =>
+      parseStatement(conseq.filter((l) => !l.text.startsWith('Celková hodnota portfolia k datu'))),
+    ).toThrow(/bez hodnoty portfolia/);
   });
 });

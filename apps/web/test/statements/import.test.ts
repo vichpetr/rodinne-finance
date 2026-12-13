@@ -5,7 +5,7 @@ import { sha256Hex } from '../../src/crypto';
 import { alreadyRecorded, importStatement, StatementInputError } from '../../src/statements/import';
 import type { Line } from '../../src/statements/pdf';
 import { listMemberships, TenantScope } from '../../src/tenancy';
-import { airbank } from './fixtures';
+import { airbank, conseq } from './fixtures';
 import { L, minimalPdf } from './helpers';
 
 const BASE = 'https://finance.example';
@@ -14,6 +14,8 @@ const fixture = (lines: Line[]) => async () => lines;
 
 beforeEach(async () => {
   for (const t of [
+    'valuation_holdings',
+    'valuations',
     'audit_log',
     'transactions',
     'statements',
@@ -38,16 +40,100 @@ beforeEach(async () => {
     env.DB.prepare(
       `INSERT INTO accounts (id, tenant_id, name, number, bank_code) VALUES
         ('a1', 't1', 'Podnikatelský', '000000-1111111111', '9901'),
-        ('a3', 't1', 'Spořicí', '000000-3333333333', '9903')`,
+        ('a3', 't1', 'Spořicí', '000000-3333333333', '9903'),
+        ('inv', 't1', 'Conseq', '1234567890', 'CONSEQ')`,
     ),
   ]);
 });
+
+async function cookie(userId: string) {
+  const token = crypto.randomUUID();
+  await env.DB.prepare(
+    "INSERT INTO sessions (id, user_id, expires_at) VALUES (?1, ?2, '2999-01-01T00:00:00.000Z')",
+  )
+    .bind(await sha256Hex(token), userId)
+    .run();
+  return `__Host-session=${token}`;
+}
 
 async function scopeFor(user: string) {
   return new TenantScope(env.DB, (await listMemberships(env.DB, user))[0]!);
 }
 
 describe('importStatement', () => {
+  it('records the value of an investment account', async () => {
+    const scope = await scopeFor('owner');
+    const result = await importStatement(
+      scope,
+      env.FILES,
+      { data: PDF, filename: 'conseq.pdf', source: 'upload', userId: 'owner' },
+      fixture(conseq),
+    );
+    expect(result).toMatchObject({
+      status: 'imported',
+      imported: 0,
+      message: 'Hodnota portfolia k 2026-09-30: 15100.50 CZK',
+    });
+    const v = await env.DB.prepare('SELECT * FROM valuations').first<Record<string, unknown>>();
+    expect(v).toMatchObject({
+      account_id: 'inv',
+      as_of: '2026-09-30',
+      value: 1510050,
+      cash: 10050,
+      costs: 8025,
+      source: 'statement',
+      statement_id: result.statementId,
+    });
+    const holdings = await env.DB.prepare(
+      'SELECT isin, units, value FROM valuation_holdings ORDER BY position',
+    ).all();
+    expect(holdings.results).toEqual([
+      { isin: 'CZ0000000001', units: '6666,6667', value: 1000000 },
+      { isin: 'LU0000000002', units: '100', value: 500000 },
+    ]);
+    const audit = await env.DB.prepare(
+      "SELECT action FROM audit_log WHERE entity = 'valuations'",
+    ).all();
+    expect(audit.results).toEqual([{ action: 'insert' }]);
+
+    const page = await app.request(
+      `${BASE}/t/t1/vypisy`,
+      { headers: { cookie: await cookie('owner') } },
+      env,
+    );
+    expect(await page.text()).toContain('Hodnota 15');
+
+    const again = await importStatement(
+      scope,
+      env.FILES,
+      {
+        data: minimalPdf([{ x: 1, y: 1, text: 'other' }]),
+        filename: 'kopie.pdf',
+        source: 'upload',
+        userId: 'owner',
+      },
+      fixture(conseq),
+    );
+    expect(again.message).toContain('(už evidovaná)');
+    expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM valuations').first()).toEqual({ n: 1 });
+  });
+
+  it('sends a portfolio whose funds do not add up to review', async () => {
+    const broken = conseq.map((l) =>
+      l.text.startsWith('Peněžní zůstatky celkem')
+        ? L(1, 324, [339, 'Peněžní zůstatky celkem:'], [522, '99,00 CZK'])
+        : l,
+    );
+    const result = await importStatement(
+      await scopeFor('owner'),
+      env.FILES,
+      { data: PDF, filename: 'conseq.pdf', source: 'upload', userId: 'owner' },
+      fixture(broken),
+    );
+    expect(result).toMatchObject({ status: 'needs_review' });
+    expect(result.message).toMatch(/nesedí s hodnotou portfolia \(rozdíl 1\.50 CZK\)/);
+  });
+
   it('stores the PDF, inserts movements, classifies them and records the change set', async () => {
     await env.DB.prepare(
       `INSERT INTO rules (id, tenant_id, name, priority, conditions, actions) VALUES
@@ -214,16 +300,6 @@ describe('alreadyRecorded', () => {
 });
 
 describe('statement pages', () => {
-  async function cookie(userId: string) {
-    const token = crypto.randomUUID();
-    await env.DB.prepare(
-      "INSERT INTO sessions (id, user_id, expires_at) VALUES (?1, ?2, '2999-01-01T00:00:00.000Z')",
-    )
-      .bind(await sha256Hex(token), userId)
-      .run();
-    return `__Host-session=${token}`;
-  }
-
   it('shows the list and the upload form to the owner only', async () => {
     const owner = await app.request(
       `${BASE}/t/t1/vypisy`,

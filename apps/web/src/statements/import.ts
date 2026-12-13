@@ -122,6 +122,12 @@ export async function importStatement(
   if (!account) problem = `Účet ${parsed.accountNumber} není v této rodině evidovaný`;
   else if (balance.status === 'mismatch') {
     problem = `Pohyby nesedí se zůstatky (rozdíl ${(balance.difference! / 100).toFixed(2)} ${parsed.currency})`;
+  } else if (parsed.valuation) {
+    const v = parsed.valuation;
+    const diff = v.value - v.holdings.reduce((sum, h) => sum + h.value, v.cash ?? 0);
+    if (diff !== 0) {
+      problem = `Fondy a hotovost nesedí s hodnotou portfolia (rozdíl ${(diff / 100).toFixed(2)} ${parsed.currency})`;
+    }
   }
   if (problem || !account) {
     await insertStatement(
@@ -184,6 +190,57 @@ export async function importStatement(
       }),
     ),
   ];
+  const valuation = parsed.valuation;
+  const valuationNew =
+    valuation &&
+    !(await scope
+      .prepare(
+        `SELECT 1 FROM valuations WHERE tenant_id = ?1 AND account_id = ?2 AND as_of = ?3 AND source = 'statement'`,
+        account.id,
+        valuation.asOf,
+      )
+      .first());
+  if (valuation && valuationNew) {
+    const valuationId = crypto.randomUUID();
+    writes.push(
+      scope.prepare(
+        `INSERT INTO valuations (tenant_id, id, account_id, as_of, value, currency, cash, costs, source, statement_id, change_set_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'statement', ?9, ?10)`,
+        valuationId,
+        account.id,
+        valuation.asOf,
+        valuation.value,
+        parsed.currency,
+        valuation.cash,
+        valuation.costs,
+        statementId,
+        changeSetId,
+      ),
+      ...valuation.holdings.map((h, i) =>
+        scope.prepare(
+          `INSERT INTO valuation_holdings (tenant_id, valuation_id, position, name, isin, units, price, price_date, value)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
+          valuationId,
+          i,
+          h.name,
+          h.isin,
+          h.units,
+          h.price,
+          h.priceDate,
+          h.value,
+        ),
+      ),
+      scope.prepare(
+        `INSERT INTO audit_log (tenant_id, change_set_id, user_id, source, entity, entity_id, action, after)
+         VALUES (?1, ?2, ?3, ?4, 'valuations', ?5, 'insert', ?6)`,
+        changeSetId,
+        meta.userId,
+        meta.source,
+        valuationId,
+        JSON.stringify({ account_id: account.id, as_of: valuation.asOf, value: valuation.value }),
+      ),
+    );
+  }
   for (const { tx, key } of fresh) {
     writes.push(
       scope.prepare(
@@ -259,7 +316,10 @@ export async function importStatement(
     status: 'imported',
     imported: fresh.length,
     skipped: parsed.transactions.length - fresh.length,
-    message: null,
+    message: valuation
+      ? `Hodnota portfolia k ${valuation.asOf}: ${(valuation.value / 100).toFixed(2)} ${parsed.currency}` +
+        (valuationNew ? '' : ' (už evidovaná)')
+      : null,
   };
 }
 
@@ -411,7 +471,11 @@ async function findAccount(scope: TenantScope, accountNumber: string): Promise<A
     )
     .all<AccountRow>();
   return (
-    rows.results.find((a) => parseAccount(`${a.number}/${a.bank_code}`) === accountNumber) ?? null
+    rows.results.find(
+      (a) =>
+        parseAccount(`${a.number}/${a.bank_code}`) === accountNumber ||
+        `${a.number}/${a.bank_code}` === accountNumber,
+    ) ?? null
   );
 }
 
