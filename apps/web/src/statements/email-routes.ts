@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { type AttachmentResult, newLocalPart, normalizePattern } from '../email';
+import { type AttachmentResult, inboxAddress, newLocalPart, normalizePattern } from '../email';
 import { escape, page, userActions } from '../layout';
 import type { TenantScope } from '../tenancy';
 import type { AppEnv } from '../types';
@@ -95,7 +95,7 @@ export function emailSettingsRoutes() {
 
     const address =
       inbox && domain
-        ? `<p>Výpisy posílej nebo přeposílej na adresu:</p><p class="address"><code>${escape(`${inbox.local_part}@${domain}`)}</code></p>
+        ? `<p>Výpisy posílej nebo přeposílej na adresu:</p><p class="address"><code>${escape(inboxAddress(inbox.local_part, domain))}</code></p>
            <p class="muted">Adresu nikomu nedávej. Kdo ji zná a je mezi povolenými odesílateli, může nahrát výpis.</p>
            <form class="inline" method="post" action="${base}/adresa"><button class="secondary" type="submit">Vygenerovat novou adresu</button></form>
            <span class="muted">Stará adresa pak přestane fungovat.</span>`
