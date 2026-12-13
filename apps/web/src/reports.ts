@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { escape, page, userActions } from './layout';
 import { filterForm, selectField, Where } from './listing';
+import { PERSON_SQL } from './transactions';
 import type { TenantScope } from './tenancy';
 import type { AppEnv } from './types';
 
@@ -220,11 +221,7 @@ export function reportRoutes() {
       const w = new Where();
       if (filter.ucet) w.add((p) => `t.account_id = ${p}`, filter.ucet);
       if (filter.osoba) {
-        w.add(
-          (p) =>
-            `t.account_id IN (SELECT id FROM accounts WHERE tenant_id = ?1 AND owner_person_id = ${p})`,
-          filter.osoba,
-        );
+        w.add((p) => `${PERSON_SQL} = ${p}`, filter.osoba);
       }
       return w;
     };
@@ -246,7 +243,7 @@ export function reportRoutes() {
         )
         .all<CategoryRow>();
 
-    const [monthly, expenses, incomes, years, unclassified, lists] = await Promise.all([
+    const [monthly, expenses, incomes, years, unclassified, lists, people] = await Promise.all([
       tenant
         .prepare(
           `SELECT substr(t.booked_at, 1, 7) AS month,
@@ -281,6 +278,17 @@ export function reportRoutes() {
         )
         .first<{ n: number }>(),
       personsAndAccounts(tenant),
+      tenant
+        .prepare(
+          `SELECT ${PERSON_SQL} AS person_id,
+             coalesce(sum(CASE WHEN ${INCOME} THEN ${CZK} END), 0) AS income,
+             coalesce(sum(CASE WHEN ${EXPENSE} THEN ${CZK} END), 0) AS expense,
+             coalesce(sum(CASE WHEN ${INVESTMENT} THEN ${CZK} END), 0) AS investment
+           FROM transactions t WHERE t.tenant_id = ?1${inRange}
+           GROUP BY 1 ORDER BY abs(expense) DESC`,
+          ...params,
+        )
+        .all<{ person_id: string | null; income: number; expense: number; investment: number }>(),
     ]);
 
     const months = monthsBetween(from, to);
@@ -330,6 +338,23 @@ export function reportRoutes() {
       )
       .join('')}</tbody></table></div>`;
 
+    const personName = new Map(lists.persons.map((p) => [p.id, p.name]));
+    const personTable = `<div class="table-wrap"><table><thead><tr><th>Osoba</th><th class="num">Příjmy</th><th class="num">Výdaje</th><th class="num">Bilance</th><th class="num">Vloženo do investic</th></tr></thead><tbody>${people.results
+      .filter((r) => r.income || r.expense || r.investment)
+      .map((r) => {
+        const name = r.person_id ? (personName.get(r.person_id) ?? '?') : 'Bez osoby';
+        const link = r.person_id
+          ? `<a href="${escape(`${base}?${new URLSearchParams({ od: from, do: to, osoba: r.person_id })}`)}">${escape(name)}</a>`
+          : escape(name);
+        return (
+          `<tr><td>${link}</td><td class="num">${escape(czk(r.income))}</td><td class="num">${escape(czk(-r.expense))}</td>` +
+          `<td class="num ${r.income + r.expense < 0 ? 'neg' : ''}">${escape(czk(r.income + r.expense))}</td><td class="num">${escape(czk(-r.investment))}</td></tr>`
+        );
+      })
+      .join(
+        '',
+      )}</tbody></table></div><p class="muted">Osoba pohybu je vlastník účtu, pokud u pohybu není nastavená jiná.</p>`;
+
     const filters = filterForm(
       base,
       [
@@ -343,7 +368,7 @@ export function reportRoutes() {
         ),
         selectField(
           'osoba',
-          'Vlastník účtu',
+          'Osoba',
           lists.persons.map((p) => [p.id, p.name]),
           filter.osoba,
         ),
@@ -371,6 +396,7 @@ export function reportRoutes() {
           ) +
           `<h2>Výdaje podle kategorií</h2>${categoryTable(expenses.results, totalExpense, months.length, (id) => drill({ kategorie: id ?? 'bez' }), 's-expense')}` +
           `<h2>Příjmy podle kategorií</h2>${categoryTable(incomes.results, totalIncome, months.length, (id) => drill({ kategorie: id ?? 'bez' }), 's-income')}` +
+          `<h2>Podle osob</h2>${personTable}` +
           `<h2>Roky v číslech</h2>${yearTable}` +
           '<p class="muted">Příjmy, výdaje a investice podle typu pohybu; mimořádné pohyby a převody mezi vlastními účty se do nich nepočítají. Částky v CZK.</p>',
         userActions(c.get('user').email),

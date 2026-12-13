@@ -12,6 +12,7 @@ beforeEach(async () => {
     'transactions',
     'categories',
     'accounts',
+    'persons',
     'memberships',
     'tenants',
     'sessions',
@@ -28,7 +29,10 @@ beforeEach(async () => {
       "INSERT INTO memberships (tenant_id, user_id, role) VALUES ('t1', 'owner', 'owner'), ('t1', 'member', 'member')",
     ),
     env.DB.prepare(
-      "INSERT INTO accounts (id, tenant_id, name) VALUES ('a1', 't1', 'Běžný'), ('a2', 't1', 'Spořicí'), ('b1', 't2', 'Cizí')",
+      "INSERT INTO persons (id, tenant_id, name) VALUES ('p1', 't1', 'Jana Testová'), ('p2', 't1', 'Karel Testový'), ('q1', 't2', 'Cizí osoba')",
+    ),
+    env.DB.prepare(
+      "INSERT INTO accounts (id, tenant_id, name, owner_person_id) VALUES ('a1', 't1', 'Běžný', 'p1'), ('a2', 't1', 'Spořicí', NULL), ('b1', 't2', 'Cizí', NULL)",
     ),
     env.DB.prepare(
       `INSERT INTO categories (id, tenant_id, parent_id, name, kind) VALUES
@@ -95,6 +99,31 @@ describe('pohyby', () => {
     expect((await list('?od=2026-11-01&do=2026-11-05')).ids).toEqual(['x1']);
     expect((await list('?hledat=obchod')).ids).toEqual(['x1']);
     expect((await list('?hledat=100%25')).ids).toEqual(['x3']);
+  });
+
+  it('osoba pohybu je vlastník účtu, jde přenastavit a filtrovat', async () => {
+    expect((await list('?osoba=p1')).ids).toEqual(['x2', 'x1']);
+    expect((await list('?osoba=bez')).ids).toEqual(['x3']);
+    const post = async (person: string) =>
+      app.request(
+        `${BASE}/t/t1/pohyby/x1/kategorie`,
+        {
+          method: 'POST',
+          headers: { cookie: await cookie('owner'), origin: BASE },
+          body: new URLSearchParams({ category_id: '', person_id: person }),
+        },
+        env,
+      );
+    expect((await post('p2')).status).toBe(303);
+    expect((await list('?osoba=p2')).ids).toEqual(['x1']);
+    expect((await list('?osoba=p1')).ids).toEqual(['x2']);
+    const audit = await env.DB.prepare(
+      "SELECT after FROM audit_log WHERE entity = 'transactions'",
+    ).first<{ after: string }>();
+    expect(JSON.parse(audit!.after)).toEqual({ person_id: 'p2' });
+    expect((await post('q1')).status).toBe(400);
+    await post('');
+    expect((await list('?osoba=p1')).ids).toEqual(['x2', 'x1']);
   });
 
   it('vlastník změní kategorii přes sadu změn, ostatní údaje zůstanou', async () => {

@@ -99,6 +99,8 @@ ul.links a {
 }
 ul.links a:hover { border-color: var(--accent); }
 form.inline { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+form.tx-edit { gap: 6px; }
+form.tx-edit select { max-width: 220px; }
 button, .button {
   font: inherit;
   background: var(--accent);
