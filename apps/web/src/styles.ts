@@ -126,5 +126,12 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 .error-text { color: var(--error); font-size: 0.9rem; }
 form.filters { margin: 16px 0 12px; }
 select, input[type='search'] { font: inherit; padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); }
+form.stack { display: flex; flex-direction: column; gap: 12px; max-width: 720px; }
+form.stack label { display: flex; flex-direction: column; gap: 4px; font-weight: 550; }
+form.stack label.check { flex-direction: row; align-items: center; gap: 8px; font-weight: 400; }
+form.stack .row { display: flex; flex-wrap: wrap; gap: 12px; }
+form.stack .row label { flex: 1 1 160px; }
+form.stack input:not([type='checkbox']), form.stack select { font: inherit; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); }
+tr.muted td { color: var(--muted); }
 .pager { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin: 12px 0; }
 `;
