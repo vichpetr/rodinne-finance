@@ -191,6 +191,8 @@ describe('importStatement', () => {
       `INSERT INTO rules (id, tenant_id, name, priority, conditions, actions) VALUES
         ('r1', 't1', 'Zálohy', 10, '{"vs":"123"}', '{"type":"expense"}')`,
     ).run();
+    // Protiúčet pravidlové platby nesmí být vlastní účet, jinak z ní párování udělá vlastní převod.
+    await env.DB.prepare("DELETE FROM accounts WHERE id = 'a3'").run();
     const scope = await scopeFor('owner');
     const result = await importStatement(
       scope,

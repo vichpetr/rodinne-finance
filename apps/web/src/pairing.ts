@@ -10,7 +10,13 @@ type Tx = {
   booked_at: string;
   amount: number;
   counterparty_account: string | null;
+  type: string | null;
+  category_id: string | null;
+  category_kind: string | null;
 };
+
+/** Typy, které párování nepřepisuje: převod do jiné rodiny a mimořádné pohyby mají vlastní význam. */
+const KEEP_TYPES = new Set(['tenant_transfer', 'extraordinary']);
 
 type OwnAccount = { id: string; key: string; tracked: number };
 
@@ -20,9 +26,25 @@ function days(a: string, b: string): number {
   return Math.abs(Date.parse(a.slice(0, 10)) - Date.parse(b.slice(0, 10))) / 86_400_000;
 }
 
+/** Kategorie pro vlastní převody: „interní“ pro sledované účty, „nesledovaný“ pro ostatní. */
+async function transferCategories(scope: TenantScope) {
+  const rows = (
+    await scope
+      .prepare(
+        "SELECT id, name FROM categories WHERE tenant_id = ?1 AND kind = 'transfer' AND archived = 0 ORDER BY sort, name",
+      )
+      .all<{ id: string; name: string }>()
+  ).results;
+  const find = (re: RegExp) => rows.find((r) => re.test(r.name))?.id ?? null;
+  const tracked = find(/intern/i) ?? rows[0]?.id ?? null;
+  return { tracked, untracked: find(/nesledovan/i) ?? tracked };
+}
+
 /**
- * Spáruje převody mezi vlastními účty rodiny: protiúčet je vlastní účet, opačná částka,
- * rozdíl data nejvýš 3 dny. Převod na vlastní nesledovaný účet se označí jako interní bez páru.
+ * Označí převody mezi vlastními účty rodiny (účty všech osob v domácnosti) jako interní.
+ * Pár = protiúčet je vlastní sledovaný účet, opačná částka, rozdíl data nejvýš 3 dny.
+ * Převod na vlastní účet bez protějšku (nesledovaný účet, chybějící výpis) je interní bez páru.
+ * Interní převod s jinou než převodovou kategorií dostane převodovou kategorii.
  */
 export async function pairInternalTransfers(
   scope: TenantScope,
@@ -43,59 +65,101 @@ export async function pairInternalTransfers(
 
   const txs = await scope
     .prepare(
-      `SELECT id, account_id, booked_at, amount, counterparty_account FROM transactions
-       WHERE tenant_id = ?1 AND pair_id IS NULL AND counterparty_account IS NOT NULL
-         AND (classified_by IS NULL OR classified_by <> 'user')
-       ORDER BY booked_at, id`,
+      `SELECT t.id, t.account_id, t.booked_at, t.amount, t.counterparty_account, t.type,
+         t.category_id, c.kind AS category_kind
+       FROM transactions t LEFT JOIN categories c ON c.tenant_id = t.tenant_id AND c.id = t.category_id
+       WHERE t.tenant_id = ?1 AND t.counterparty_account IS NOT NULL
+         AND (t.classified_by IS NULL OR t.classified_by <> 'user')
+       ORDER BY t.booked_at, t.id`,
     )
     .all<Tx>();
 
+  const categories = await transferCategories(scope);
   const candidates = txs.results
     .map((tx) => ({ tx, target: own.get(normAccount(tx.counterparty_account)) }))
     .filter(
       (c): c is { tx: Tx; target: OwnAccount } =>
-        c.target !== undefined && c.target.id !== c.tx.account_id,
+        c.target !== undefined &&
+        c.target.id !== c.tx.account_id &&
+        !KEEP_TYPES.has(c.tx.type ?? ''),
     );
+  const paired = new Set(
+    (
+      await scope
+        .prepare('SELECT id FROM transactions WHERE tenant_id = ?1 AND pair_id IS NOT NULL')
+        .all<{ id: string }>()
+    ).results.map((r) => r.id),
+  );
+
+  /** Nespárované kandidáty podle účtu, aby hledání protějšku nebylo kvadratické přes celou historii. */
+  const open = new Map<string, typeof candidates>();
+  for (const c of candidates) {
+    if (paired.has(c.tx.id)) continue;
+    const list = open.get(c.tx.account_id) ?? [];
+    list.push(c);
+    open.set(c.tx.account_id, list);
+  }
 
   const ops: Operation[] = [];
-  const used = new Set<string>();
+  const used = new Set<string>(paired);
   let pairs = 0;
   let untracked = 0;
+  /** Hodnoty, které z pohybu dělají interní převod; prázdné, když už jím je. */
+  const transferValues = (tx: Tx, isTracked: boolean): Record<string, unknown> => {
+    const values: Record<string, unknown> = {};
+    if (tx.type !== 'internal_transfer') values.type = 'internal_transfer';
+    const category = isTracked ? categories.tracked : categories.untracked;
+    if (category && tx.category_kind !== 'transfer') {
+      values.category_id = category;
+      values.rule_id = null;
+    }
+    return values;
+  };
+  const markOnly = (tx: Tx, isTracked: boolean) => {
+    const values = transferValues(tx, isTracked);
+    if (Object.keys(values).length > 0) {
+      ops.push({ action: 'update', entity: 'transactions', id: tx.id, values });
+    }
+  };
+
   for (const { tx, target } of candidates) {
+    if (paired.has(tx.id)) {
+      markOnly(tx, true);
+      continue;
+    }
     if (used.has(tx.id)) continue;
     if (!target.tracked) {
       used.add(tx.id);
-      untracked++;
-      ops.push({
-        action: 'update',
-        entity: 'transactions',
-        id: tx.id,
-        values: { type: 'internal_transfer' },
-      });
+      // Nesledovaný „vlastní“ účet bývá i sběrný účet pojišťovny; věcná kategorie z pravidla má přednost.
+      if (tx.category_kind && tx.category_kind !== 'transfer') continue;
+      if (Object.keys(transferValues(tx, false)).length > 0) untracked++;
+      markOnly(tx, false);
       continue;
     }
-    const match = candidates
+    const match = (open.get(target.id) ?? [])
       .filter(
         (o) =>
           !used.has(o.tx.id) &&
           o.tx.id !== tx.id &&
-          o.tx.account_id === target.id &&
           own.get(normAccount(o.tx.counterparty_account))?.id === tx.account_id &&
           o.tx.amount === -tx.amount &&
           days(o.tx.booked_at, tx.booked_at) <= MAX_DAYS,
       )
       .sort((a, b) => days(a.tx.booked_at, tx.booked_at) - days(b.tx.booked_at, tx.booked_at))[0];
-    if (!match) continue;
+    if (!match) {
+      markOnly(tx, true);
+      continue;
+    }
     const pairId = crypto.randomUUID();
     used.add(tx.id);
     used.add(match.tx.id);
     pairs++;
-    for (const id of [tx.id, match.tx.id]) {
+    for (const t of [tx, match.tx]) {
       ops.push({
         action: 'update',
         entity: 'transactions',
-        id,
-        values: { type: 'internal_transfer', pair_id: pairId },
+        id: t.id,
+        values: { ...transferValues(t, true), type: 'internal_transfer', pair_id: pairId },
       });
     }
   }
@@ -105,7 +169,7 @@ export async function pairInternalTransfers(
     changeSetIds.push(
       await applyChanges(
         scope,
-        { source: 'system', userId, description: 'Párování interních převodů' },
+        { source: 'system', userId, description: 'Převody mezi vlastními účty' },
         ops.slice(i, i + MAX_OPERATIONS),
       ),
     );

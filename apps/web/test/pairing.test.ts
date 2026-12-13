@@ -8,6 +8,7 @@ beforeEach(async () => {
     'audit_log',
     'change_sets',
     'transactions',
+    'categories',
     'accounts',
     'memberships',
     'tenants',
@@ -57,15 +58,61 @@ describe('pairing', () => {
     expect(byId.out!.pair_id).toBeTruthy();
     expect(byId.out!.pair_id).toBe(byId.in!.pair_id);
     expect(byId.out!.type).toBe('internal_transfer');
-    expect(byId['late-out']!.pair_id).toBeNull();
+    expect(byId['late-out']).toMatchObject({ type: 'internal_transfer', pair_id: null });
     expect(byId.untracked).toMatchObject({ type: 'internal_transfer', pair_id: null });
     expect(byId.shop).toMatchObject({ type: null, pair_id: null });
+  });
+
+  it('dá vlastním převodům převodovou kategorii a ruční nastavení nechá', async () => {
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO categories (id, tenant_id, name, kind) VALUES
+          ('own', 't1', 'Interní převod', 'transfer'), ('ext', 't1', 'Převod na nesledovaný vlastní účet', 'transfer'),
+          ('loan', 't1', 'Úvěry', 'expense')`,
+      ),
+      env.DB.prepare(
+        "UPDATE transactions SET category_id = 'loan', type = 'expense', classified_by = 'rule' WHERE id IN ('out', 'late-out')",
+      ),
+      env.DB.prepare(
+        `INSERT INTO transactions (id, tenant_id, account_id, dedup_key, booked_at, amount, counterparty_account, type, category_id, classified_by) VALUES
+          ('manual', 't1', 'a1', 'k7', '2026-11-06', -1000, '000000-2222222222/0000', 'expense', 'loan', 'user'),
+          ('extra', 't1', 'a1', 'k8', '2026-11-07', -2000, '000000-2222222222/0000', 'extraordinary', 'loan', 'rule'),
+          ('insurer', 't1', 'a1', 'k9', '2026-11-08', -3000, '000000-3333333333/0000', 'expense', 'loan', 'rule')`,
+      ),
+    ]);
+    const scope = new TenantScope(env.DB, (await listMemberships(env.DB, 'owner'))[0]!);
+    await pairInternalTransfers(scope, 'owner');
+    const rows = await env.DB.prepare('SELECT id, type, category_id FROM transactions').all<{
+      id: string;
+      type: string | null;
+      category_id: string | null;
+    }>();
+    const byId = Object.fromEntries(rows.results.map((r) => [r.id, r]));
+    expect(byId.out).toMatchObject({ type: 'internal_transfer', category_id: 'own' });
+    expect(byId['late-out']).toMatchObject({ type: 'internal_transfer', category_id: 'own' });
+    expect(byId.untracked).toMatchObject({ type: 'internal_transfer', category_id: 'ext' });
+    expect(byId.manual).toMatchObject({ type: 'expense', category_id: 'loan' });
+    expect(byId.extra).toMatchObject({ type: 'extraordinary', category_id: 'loan' });
+    expect(byId.insurer).toMatchObject({ type: 'expense', category_id: 'loan' });
   });
 
   it('is idempotent', async () => {
     const scope = new TenantScope(env.DB, (await listMemberships(env.DB, 'owner'))[0]!);
     await pairInternalTransfers(scope, 'owner');
     const again = await pairInternalTransfers(scope, 'owner');
-    expect(again.pairs).toBe(0);
+    expect(again).toMatchObject({ pairs: 0, untrackedTransfers: 0, changeSetIds: [] });
+  });
+});
+
+describe('noční údržba', () => {
+  it('označí vlastní převody ve všech rodinách', async () => {
+    const { runMaintenance } = await import('../src/maintenance');
+    expect(await runMaintenance(env)).toEqual({ t1: 1 });
+    const out = await env.DB.prepare("SELECT type FROM transactions WHERE id = 'out'").first();
+    expect(out).toMatchObject({ type: 'internal_transfer' });
+    const audit = await env.DB.prepare(
+      "SELECT count(*) AS n FROM audit_log WHERE source = 'system'",
+    ).first<{ n: number }>();
+    expect(audit!.n).toBeGreaterThan(0);
   });
 });
