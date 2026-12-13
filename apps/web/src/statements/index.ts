@@ -1,0 +1,74 @@
+import { parseAirBank } from './airbank';
+import { StatementFormatError } from './common';
+import { parseCsas } from './csas';
+import { parseFio } from './fio';
+import { parseKb } from './kb';
+import { parseMoneta } from './moneta';
+import { parsePartners } from './partners';
+import type { Line } from './pdf';
+import { parseRb } from './rb';
+import type { BankId, ParsedStatement } from './types';
+
+export { StatementFormatError } from './common';
+export { extractLines, PdfPasswordError } from './pdf';
+export type { BankId, ParsedStatement, ParsedTransaction } from './types';
+
+const PARSERS: Record<BankId, (lines: Line[]) => ParsedStatement> = {
+  airbank: parseAirBank,
+  csas: parseCsas,
+  fio: parseFio,
+  kb: parseKb,
+  moneta: parseMoneta,
+  partners: parsePartners,
+  rb: parseRb,
+};
+
+const SIGNATURES: [BankId, RegExp][] = [
+  ['airbank', /Air Bank a\.s\./],
+  ['csas', /Česká spořitelna, a\.s\./],
+  ['kb', /Komerční banka, a\. ?s\./],
+  ['moneta', /MONETA Money Bank, a\. ?s\./],
+  ['partners', /Partners Banka, a\.s\./],
+  ['rb', /Raiffeisenbank a\.s\./],
+  ['fio', /Pohyby na účtu \d[\d-]*\/2010\b|Fio banka, a\.s\./],
+];
+
+/** The bank whose identification appears most often (footers repeat on every page). */
+export function detectBank(lines: Line[]): BankId | null {
+  let best: BankId | null = null;
+  let bestCount = 0;
+  for (const [bank, re] of SIGNATURES) {
+    const count = lines.filter((l) => re.test(l.text)).length;
+    if (count > bestCount) {
+      best = bank;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
+export function parseStatement(lines: Line[], bank = detectBank(lines)): ParsedStatement {
+  if (!bank) throw new StatementFormatError('Nepodařilo se poznat banku výpisu');
+  const statement = PARSERS[bank](lines);
+  if (
+    statement.transactions.length === 0 &&
+    statement.openingBalance !== statement.closingBalance
+  ) {
+    throw new StatementFormatError('Ve výpisu se nenašly žádné pohyby');
+  }
+  return statement;
+}
+
+export interface BalanceCheck {
+  status: 'ok' | 'mismatch' | 'unknown';
+  /** closing − (opening + sum of transactions), in haléře */
+  difference: number | null;
+}
+
+export function checkBalance(statement: ParsedStatement): BalanceCheck {
+  const { openingBalance: opening, closingBalance: closing } = statement;
+  if (opening === null || closing === null) return { status: 'unknown', difference: null };
+  const sum = statement.transactions.reduce((s, t) => s + t.amount, 0);
+  const difference = closing - (opening + sum);
+  return { status: difference === 0 ? 'ok' : 'mismatch', difference };
+}
