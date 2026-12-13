@@ -2,6 +2,8 @@ import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../../src/app';
 import { sha256Hex } from '../../src/crypto';
+import { importStatement } from '../../src/statements/import';
+import { listMemberships, TenantScope } from '../../src/tenancy';
 import {
   bodyText,
   normalizePattern,
@@ -10,7 +12,7 @@ import {
   receiveEmail,
   senderAllowed,
 } from '../../src/email';
-import { airbank } from './fixtures';
+import { airbank, csasIncoming } from './fixtures';
 import { minimalPdf } from './helpers';
 
 const BASE = 'https://finance.example';
@@ -222,6 +224,51 @@ describe('approving a sender afterwards', () => {
       env,
     );
     expect(again.status).toBe(404);
+  });
+});
+
+describe('payment alerts', () => {
+  it('records a movement from an alert and lets the monthly statement complete it', async () => {
+    const plain = (text: string) =>
+      `From: info@csas.example\r\nTo: x@${DOMAIN}\r\nSubject: Platba\r\nMIME-Version: 1.0\r\n` +
+      `Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n${text}\r\n`;
+    const alert = csasIncoming
+      .replace('13. 12. 2026', '5. 11. 2026')
+      .replace(/1 250,50/g, '500,00');
+    const send = () => {
+      const { msg } = message(`vypisy+vsecret@${DOMAIN}`, 'jan@example.com', plain(alert));
+      return receiveEmail(msg, env, extract);
+    };
+    await send();
+    await send();
+    const rows = await env.DB.prepare('SELECT status, result FROM inbound_emails').all<{
+      status: string;
+      result: string;
+    }>();
+    expect(rows.results.map((r) => [r.status, JSON.parse(r.result)[0].status])).toEqual([
+      ['processed', 'imported'],
+      ['processed', 'duplicate'],
+    ]);
+    const tx = await env.DB.prepare(
+      'SELECT booked_at, amount, message, statement_id FROM transactions',
+    ).all();
+    expect(tx.results).toEqual([
+      { booked_at: '2026-11-05', amount: 50000, message: 'Test platby', statement_id: null },
+    ]);
+
+    const scope = new TenantScope(env.DB, (await listMemberships(env.DB, 'owner'))[0]!);
+    const result = await importStatement(
+      scope,
+      env.FILES,
+      { data: PDF, filename: null, source: 'upload', userId: 'owner' },
+      extract,
+    );
+    expect(result).toMatchObject({ status: 'imported', imported: 2, skipped: 1 });
+    const completed = await env.DB.prepare(
+      'SELECT dedup_key, statement_id FROM transactions WHERE amount = 50000',
+    ).first<{ dedup_key: string; statement_id: string | null }>();
+    expect(completed!.dedup_key).toMatch(/^alert:/);
+    expect(completed!.statement_id).toBe(result.statementId);
   });
 });
 

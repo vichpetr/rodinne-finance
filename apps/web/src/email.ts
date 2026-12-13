@@ -1,5 +1,11 @@
 import PostalMime from 'postal-mime';
-import { importStatement, type ImportResult, StatementInputError } from './statements/import';
+import { parseAlert } from './statements/alerts';
+import {
+  importAlert,
+  importStatement,
+  type ImportResult,
+  StatementInputError,
+} from './statements/import';
 import type { Line } from './statements/pdf';
 import { TenantScope } from './tenancy';
 import type { Bindings } from './types';
@@ -54,6 +60,18 @@ export function senderAllowed(patterns: string[], addresses: (string | null)[]):
     const domain = normalized.slice(normalized.indexOf('@'));
     return patterns.some((p) => p === normalized || p === domain);
   });
+}
+
+/** Pohyb z textu upozornění banky, nebo null, když text žádné známé upozornění není. */
+export async function importAlertText(
+  scope: TenantScope,
+  text: string | null,
+  userId: string | null,
+): Promise<AttachmentResult | null> {
+  const alert = parseAlert(text);
+  if (!alert) return null;
+  const r = await importAlert(scope, alert, userId);
+  return { filename: null, ...r };
 }
 
 export function rawKey(tenantId: string, emailId: string): string {
@@ -230,7 +248,9 @@ export async function receiveEmail(
   }
   if (pdfs.length === 0) {
     await keepRaw();
-    await record('no_pdf', { ...base, snippet });
+    const alert = await importAlertText(scope, snippet, null);
+    if (alert) await record('processed', { ...base, snippet, result: [alert] });
+    else await record('no_pdf', { ...base, snippet });
     return;
   }
 
