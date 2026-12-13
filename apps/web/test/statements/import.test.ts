@@ -5,7 +5,7 @@ import { sha256Hex } from '../../src/crypto';
 import { alreadyRecorded, importStatement, StatementInputError } from '../../src/statements/import';
 import type { Line } from '../../src/statements/pdf';
 import { listMemberships, TenantScope } from '../../src/tenancy';
-import { airbank, conseq } from './fixtures';
+import { airbank, amundi, conseq } from './fixtures';
 import { L, minimalPdf } from './helpers';
 
 const BASE = 'https://finance.example';
@@ -41,7 +41,8 @@ beforeEach(async () => {
       `INSERT INTO accounts (id, tenant_id, name, number, bank_code) VALUES
         ('a1', 't1', 'Podnikatelský', '000000-1111111111', '9901'),
         ('a3', 't1', 'Spořicí', '000000-3333333333', '9903'),
-        ('inv', 't1', 'Conseq', '1234567890', 'CONSEQ')`,
+        ('inv', 't1', 'Conseq', '1234567890', 'CONSEQ'),
+        ('amu', 't1', 'Amundi', '1234567890', 'AMUNDI')`,
     ),
   ]);
 });
@@ -116,6 +117,27 @@ describe('importStatement', () => {
     );
     expect(again.message).toContain('(už evidovaná)');
     expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM valuations').first()).toEqual({ n: 1 });
+  });
+
+  it('records one snapshot per fund currency', async () => {
+    const result = await importStatement(
+      await scopeFor('owner'),
+      env.FILES,
+      { data: PDF, filename: 'amundi.pdf', source: 'upload', userId: 'owner' },
+      fixture(amundi),
+    );
+    expect(result.message).toBe('Hodnota portfolia k 2026-12-11: 13000.00 CZK, 100.00 USD');
+    const rows = await env.DB.prepare(
+      'SELECT account_id, currency, value, (SELECT COUNT(*) FROM valuation_holdings h WHERE h.valuation_id = v.id) AS funds FROM valuations v ORDER BY currency',
+    ).all();
+    expect(rows.results).toEqual([
+      { account_id: 'amu', currency: 'CZK', value: 1300000, funds: 2 },
+      { account_id: 'amu', currency: 'USD', value: 10000, funds: 1 },
+    ]);
+    const fk = await env.DB.prepare('PRAGMA foreign_key_list(valuation_holdings)').all<{
+      table: string;
+    }>();
+    expect(fk.results.map((r) => r.table)).toEqual(['valuations', 'valuations']);
   });
 
   it('sends a portfolio whose funds do not add up to review', async () => {

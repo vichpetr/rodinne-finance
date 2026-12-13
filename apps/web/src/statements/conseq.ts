@@ -73,12 +73,15 @@ export function parseConseq(lines: Line[]): ParsedStatement {
     openingBalance: null,
     closingBalance: null,
     transactions: [],
-    valuation: {
-      asOf,
-      value,
-      cash: cashLine ? money(lastCell(cashLine), 'peněžní zůstatek') : null,
-      costs: costsLine?.cells[1] ? money(costsLine.cells[1].text, 'náklady') : null,
-      holdings,
-    },
+    valuations: [
+      {
+        asOf,
+        currency,
+        value,
+        cash: cashLine ? money(lastCell(cashLine), 'peněžní zůstatek') : null,
+        costs: costsLine?.cells[1] ? money(costsLine.cells[1].text, 'náklady') : null,
+        holdings,
+      },
+    ],
   };
 }

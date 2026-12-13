@@ -1,5 +1,15 @@
 export type BankId =
-  'airbank' | 'conseq' | 'creditas' | 'csas' | 'fio' | 'kb' | 'moneta' | 'partners' | 'rb';
+  | 'airbank'
+  | 'amundi'
+  | 'conseq'
+  | 'creditas'
+  | 'csas'
+  | 'csob'
+  | 'fio'
+  | 'kb'
+  | 'moneta'
+  | 'partners'
+  | 'rb';
 
 export interface ParsedTransaction {
   bookedAt: string;
@@ -29,8 +39,8 @@ export interface ParsedStatement {
   openingBalance: number | null;
   closingBalance: number | null;
   transactions: ParsedTransaction[];
-  /** Hodnota investičního účtu (výpisy investičních společností). */
-  valuation?: ParsedValuation;
+  /** Hodnota investičního účtu (výpisy investičních společností), jedna za každou měnu fondů. */
+  valuations?: ParsedValuation[];
 }
 
 export interface ParsedHolding {
@@ -40,13 +50,14 @@ export interface ParsedHolding {
   units: string | null;
   price: string | null;
   priceDate: string | null;
-  /** Hodnota v měně účtu, v haléřích. */
+  /** Hodnota v měně snímku, v haléřích (centech). */
   value: number;
 }
 
 export interface ParsedValuation {
   asOf: string;
-  /** Celková hodnota v měně účtu, v haléřích. */
+  currency: string;
+  /** Celková hodnota v měně `currency`, v haléřích (centech). */
   value: number;
   cash: number | null;
   /** Náklady za období výpisu, v haléřích. */

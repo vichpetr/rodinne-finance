@@ -15,9 +15,11 @@ const STATUS: Record<string, string> = {
 
 const BANKS: Record<string, string> = {
   airbank: 'Air Bank',
+  amundi: 'Amundi',
   conseq: 'Conseq',
   creditas: 'Creditas',
   csas: 'Česká spořitelna',
+  csob: 'ČSOB',
   fio: 'Fio',
   kb: 'Komerční banka',
   moneta: 'Moneta',
@@ -37,8 +39,15 @@ interface StatementRow {
   error: string | null;
   transaction_count: number | null;
   imported_count: number | null;
-  valuation: number | null;
-  valuation_currency: string | null;
+  /** JSON pole {value, currency} snímků hodnoty z výpisu. */
+  valuations: string;
+}
+
+function valuationText(json: string): string {
+  const items = JSON.parse(json) as { value: number; currency: string }[];
+  return items.length
+    ? `<div class="muted">Hodnota ${escape(items.map((v) => formatMoney(v.value, v.currency)).join(' + '))}</div>`
+    : '';
 }
 
 const formatMoney = (cents: number, currency: string) =>
@@ -60,9 +69,10 @@ export function statementRoutes() {
     const rows = await tenant
       .prepare(
         `SELECT s.id, s.received_at, s.filename, s.bank, a.name AS account_name, s.period_from, s.period_to,
-           s.status, s.error, s.transaction_count, s.imported_count, v.value AS valuation, v.currency AS valuation_currency
+           s.status, s.error, s.transaction_count, s.imported_count,
+           (SELECT json_group_array(json_object('value', v.value, 'currency', v.currency)) FROM valuations v
+             WHERE v.tenant_id = s.tenant_id AND v.statement_id = s.id) AS valuations
          FROM statements s LEFT JOIN accounts a ON a.tenant_id = s.tenant_id AND a.id = s.account_id
-           LEFT JOIN valuations v ON v.tenant_id = s.tenant_id AND v.statement_id = s.id
          WHERE s.tenant_id = ?1 ORDER BY s.received_at DESC LIMIT 100`,
       )
       .all<StatementRow>();
@@ -87,7 +97,7 @@ export function statementRoutes() {
               `<td class="nowrap">${escape([r.period_from, r.period_to].filter(Boolean).join(' – '))}</td>` +
               `<td><span class="badge ${escape(r.status)}">${escape(STATUS[r.status] ?? r.status)}</span>` +
               `${r.error ? `<div class="error-text">${escape(r.error)}</div>` : ''}` +
-              `${r.valuation !== null ? `<div class="muted">Hodnota ${escape(formatMoney(r.valuation, r.valuation_currency ?? 'CZK'))}</div>` : ''}</td>` +
+              `${valuationText(r.valuations)}</td>` +
               `<td class="num">${r.imported_count ?? '–'} / ${r.transaction_count ?? '–'}</td></tr>`,
           )
           .join('')}</tbody></table></div>`

@@ -1,8 +1,10 @@
 import { parseAirBank } from './airbank';
+import { parseAmundi } from './amundi';
 import { StatementFormatError } from './common';
 import { parseConseq } from './conseq';
 import { parseCreditas } from './creditas';
 import { parseCsas } from './csas';
+import { parseCsob } from './csob';
 import { parseFio } from './fio';
 import { parseKb } from './kb';
 import { parseMoneta } from './moneta';
@@ -17,9 +19,11 @@ export type { BankId, ParsedStatement, ParsedTransaction, ParsedValuation } from
 
 const PARSERS: Record<BankId, (lines: Line[]) => ParsedStatement> = {
   airbank: parseAirBank,
+  amundi: parseAmundi,
   conseq: parseConseq,
   creditas: parseCreditas,
   csas: parseCsas,
+  csob: parseCsob,
   fio: parseFio,
   kb: parseKb,
   moneta: parseMoneta,
@@ -29,8 +33,10 @@ const PARSERS: Record<BankId, (lines: Line[]) => ParsedStatement> = {
 
 const SIGNATURES: [BankId, RegExp][] = [
   ['airbank', /Air Bank a\.s\./],
+  ['amundi', /Amundi Czech Republic Asset Management, a\.s\./],
   ['conseq', /Conseq Investment Management, a\. ?s\./],
   ['creditas', /Banka CREDITAS a\.s\./],
+  ['csob', /Československá obchodní banka, a\. ?s\./],
   ['csas', /Česká spořitelna, a\.s\./],
   ['kb', /Komerční banka, a\. ?s\./],
   ['moneta', /MONETA Money Bank, a\. ?s\./],
