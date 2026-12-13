@@ -106,6 +106,7 @@ export function statementRoutes() {
         filename: file.name.slice(0, 200),
         source: 'upload',
         userId: c.get('user').id,
+        passwordKey: c.env.PDF_PASSWORD_KEY,
       });
       const q = new URLSearchParams({
         vysledek: result.status,

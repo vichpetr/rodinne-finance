@@ -10,6 +10,8 @@ import {
   quarantinePrefix,
 } from '../email';
 import { escape, page, userActions } from '../layout';
+import { retryLockedStatements } from './import';
+import { encryptPassword, listPasswords } from './passwords';
 import type { TenantScope } from '../tenancy';
 import type { AppEnv } from '../types';
 
@@ -89,7 +91,7 @@ export function emailSettingsRoutes() {
     const tenant = c.get('tenant');
     const base = `/t/${encodeURIComponent(tenant.tenantId)}/vypisy/email`;
     const domain = c.env.EMAIL_DOMAIN;
-    const [inbox, senders, inbound] = await Promise.all([
+    const [inbox, senders, inbound, passwords] = await Promise.all([
       tenant
         .prepare('SELECT local_part FROM email_inboxes WHERE tenant_id = ?1')
         .first<{ local_part: string }>(),
@@ -102,7 +104,29 @@ export function emailSettingsRoutes() {
            FROM inbound_emails WHERE tenant_id = ?1 ORDER BY received_at DESC LIMIT 30`,
         )
         .all<InboundRow>(),
+      listPasswords(tenant),
     ]);
+    const opened = c.req.query('otevreno');
+    const passwordNotice =
+      opened !== undefined
+        ? `<p class="notice">Heslo uloženo. Zamčených výpisů: ${escape(c.req.query('zamcenych') ?? '0')}, z toho otevřeno: ${escape(opened)}.</p>`
+        : '';
+    const passwordList = passwords.length
+      ? `<ul>${passwords
+          .map(
+            (p) =>
+              `<li>${escape(p.label)} <span class="muted">(${escape(p.created_at.slice(0, 10))})</span> <form class="inline" method="post" action="${base}/hesla/smazat">` +
+              `<input type="hidden" name="id" value="${escape(p.id)}"><button class="secondary" type="submit">Odebrat</button></form></li>`,
+          )
+          .join('')}</ul>`
+      : '<p class="muted">Zatím žádná.</p>';
+    const passwordForm = c.env.PDF_PASSWORD_KEY
+      ? `<form class="inline" method="post" action="${base}/hesla" autocomplete="off">
+           <label>Popis <input name="label" placeholder="ČSOB výpisy" required maxlength="100"></label>
+           <label>Heslo <input name="password" type="password" required maxlength="200" autocomplete="new-password"></label>
+           <button type="submit">Uložit heslo</button>
+         </form>`
+      : '<p class="error-text">Ukládání hesel není zapnuté (chybí klíč PDF_PASSWORD_KEY).</p>';
 
     const address =
       inbox && domain
@@ -152,6 +176,8 @@ export function emailSettingsRoutes() {
              <button type="submit">Přidat</button>
            </form>
            <p class="muted">Adresu můžeš zadat přímo v internetovém bankovnictví. Když přijde výpis od odesílatele, který tu ještě není, najdeš ho níže v přijatých e-mailech a povolíš ho jedním klikem.</p></div>` +
+          `<h2>Hesla k zamčeným PDF</h2><div class="card">${passwordNotice}${passwordList}${passwordForm}
+           <p class="muted">Některé banky posílají výpisy zamčené heslem. Hesla se ukládají zašifrovaně a už se nezobrazí. Aplikace jimi zkusí otevřít každé zamčené PDF a po uložení hesla znovu zpracuje výpisy, které dřív otevřít nešly.</p></div>` +
           `<h2>Přijaté e-maily</h2>${inboundTable}`,
         userActions(c.get('user').email),
       ),
@@ -192,7 +218,13 @@ export function emailSettingsRoutes() {
         data: new Uint8Array(await body.arrayBuffer()),
       });
     }
-    const results = await importAttachments(tenant, c.env.FILES, attachments, user.id);
+    const results = await importAttachments(
+      tenant,
+      c.env.FILES,
+      attachments,
+      user.id,
+      c.env.PDF_PASSWORD_KEY,
+    );
     if (attachments.length === 0) {
       const alert = await importAlertText(tenant, row.snippet, user.id);
       if (alert) results.push(alert);
@@ -281,6 +313,53 @@ export function emailSettingsRoutes() {
         pattern,
         'delete',
         { pattern },
+        null,
+      ).run();
+    }
+    return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy/email`, 303);
+  });
+
+  app.post('/hesla', async (c) => {
+    const tenant = c.get('tenant');
+    const user = c.get('user');
+    const key = c.env.PDF_PASSWORD_KEY;
+    if (!key) return c.text('Ukládání hesel není zapnuté', 503);
+    const body = await c.req.parseBody();
+    const label = typeof body.label === 'string' ? body.label.trim().slice(0, 100) : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (!label || !password || password.length > 200) return c.text('Vyplň popis a heslo', 400);
+    const id = crypto.randomUUID();
+    const sealed = await encryptPassword(key, tenant.tenantId, password);
+    await tenant.batch([
+      tenant.prepare(
+        'INSERT INTO pdf_passwords (id, tenant_id, label, iv, ciphertext) VALUES (?2, ?1, ?3, ?4, ?5)',
+        id,
+        label,
+        sealed.iv,
+        sealed.ciphertext,
+      ),
+      audit(tenant, user.id, 'pdf_passwords', id, 'insert', null, { label }),
+    ]);
+    const { locked, opened } = await retryLockedStatements(tenant, c.env.FILES, key, user.id);
+    const q = new URLSearchParams({ zamcenych: String(locked), otevreno: String(opened) });
+    return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy/email?${q}`, 303);
+  });
+
+  app.post('/hesla/smazat', async (c) => {
+    const tenant = c.get('tenant');
+    const body = await c.req.parseBody();
+    const id = typeof body.id === 'string' ? body.id : '';
+    const deleted = await tenant
+      .prepare('DELETE FROM pdf_passwords WHERE tenant_id = ?1 AND id = ?2 RETURNING label', id)
+      .first<{ label: string }>();
+    if (deleted) {
+      await audit(
+        tenant,
+        c.get('user').id,
+        'pdf_passwords',
+        id,
+        'delete',
+        { label: deleted.label },
         null,
       ).run();
     }

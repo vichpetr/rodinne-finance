@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { extractLines, groupRows } from '../../src/statements/pdf';
-import { minimalPdf } from './helpers';
+import { extractLines, groupRows, PdfPasswordError } from '../../src/statements/pdf';
+import { LOCKED_PDF_PASSWORD, lockedPdf, minimalPdf } from './helpers';
 
 describe('extractLines', () => {
   it('reads positioned text from a PDF and groups it into lines', async () => {
@@ -32,5 +32,17 @@ describe('groupRows', () => {
       { x: 10, y: 80, w: 30, str: 'next' },
     ]);
     expect(lines.map((l) => l.cells.map((c) => c.text))).toEqual([['1 250,00', 'CZK'], ['next']]);
+  });
+});
+
+describe('extractLines with a password', () => {
+  it('opens a locked PDF with one of the given passwords', async () => {
+    const lines = await extractLines(lockedPdf(), ['wrong', LOCKED_PDF_PASSWORD]);
+    expect(lines.map((l) => l.text)).toEqual(['locked synthetic']);
+  });
+
+  it('reports a locked PDF it cannot open', async () => {
+    await expect(extractLines(lockedPdf())).rejects.toBeInstanceOf(PdfPasswordError);
+    await expect(extractLines(lockedPdf(), ['wrong'])).rejects.toBeInstanceOf(PdfPasswordError);
   });
 });
