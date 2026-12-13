@@ -94,7 +94,7 @@ export function statementRoutes() {
     const form = tenant.can('transactions', 'write')
       ? `<div class="card"><form method="post" enctype="multipart/form-data" data-upload>
            <label class="dropzone">
-             <span>Přetáhni sem výpisy v PDF nebo je vyber</span>
+             <span>Přetáhni výpisy v PDF kamkoli na stránku nebo je vyber</span>
              <input type="file" name="file" accept="application/pdf" multiple required>
              <span class="muted" data-files></span>
            </label>
