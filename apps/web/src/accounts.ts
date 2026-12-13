@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { applyChanges, type Operation } from './changes';
 import { escape, formatDate, page, userActions } from './layout';
+import { pairInternalTransfers } from './pairing';
 import type { TenantScope } from './tenancy';
 import type { AppEnv } from './types';
 
@@ -248,6 +249,8 @@ export function accountRoutes() {
       { source: 'ui', userId: c.get('user').id, description: `Nový účet ${values.name}` },
       [{ action: 'insert', entity: 'accounts', values: { ...values } }],
     );
+    // Nový vlastní účet může z dřívějších plateb udělat vlastní převody.
+    if (values.number) await pairInternalTransfers(tenant, c.get('user').id);
     return c.redirect(`${base}?ulozeno`, 303);
   });
 
@@ -319,6 +322,9 @@ export function accountRoutes() {
         { source: 'ui', userId: c.get('user').id, description: `Úprava účtu ${values.name}` },
         [op],
       );
+      if ('number' in changed || 'bank_code' in changed || 'tracked' in changed) {
+        await pairInternalTransfers(tenant, c.get('user').id);
+      }
     }
     return c.redirect(`${base}?ulozeno`, 303);
   });
