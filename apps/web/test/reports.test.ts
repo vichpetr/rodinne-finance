@@ -79,10 +79,11 @@ describe('přehledy', () => {
   it('sečte příjmy, výdaje a investice za období bez převodů a cizí měny', async () => {
     const html = await report('?od=2026-10&do=2026-11');
     expect(tile(html, 'Příjmy')).toBe('60 000 Kč');
-    expect(tile(html, 'Výdaje')).toBe('20 000 Kč');
-    expect(tile(html, 'Bilance')).toBe('40 000 Kč');
+    expect(tile(html, 'Výdaje')).toBe('15 000 Kč');
+    expect(tile(html, 'Bilance')).toBe('45 000 Kč');
+    expect(tile(html, 'Mimořádné pohyby')).toBe('-5 000 Kč');
     expect(tile(html, 'Vloženo do investic')).toBe('10 000 Kč');
-    expect(html).toContain('míra úspor 66,7 %');
+    expect(html).toContain('míra úspor 75 %');
     expect(html).toContain('Pohyby bez určeného typu za období: 1.');
     expect(html).not.toContain('999 000');
     expect(html).toContain('Příjmy a výdaje po měsících');
@@ -93,7 +94,8 @@ describe('přehledy', () => {
   it('filtruje podle účtu a vlastníka účtu', async () => {
     const byAccount = await report('?od=2026-10&do=2026-11&ucet=a2');
     expect(tile(byAccount, 'Příjmy')).toBe('0 Kč');
-    expect(tile(byAccount, 'Výdaje')).toBe('5 000 Kč');
+    expect(tile(byAccount, 'Výdaje')).toBe('0 Kč');
+    expect(tile(byAccount, 'Mimořádné pohyby')).toBe('-5 000 Kč');
     const byPerson = await report('?od=2026-10&do=2026-11&osoba=p1');
     expect(tile(byPerson, 'Výdaje')).toBe('15 000 Kč');
   });

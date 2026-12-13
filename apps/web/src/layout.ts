@@ -1,4 +1,5 @@
 import { html, raw } from 'hono/html';
+import { CSS_URL } from './styles';
 
 export function escape(value: string): string {
   return value.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
@@ -36,7 +37,7 @@ export function page(title: string, body: string, actions = '', head = ''): stri
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>${title} – Rodinné finance</title>
-        <link rel="stylesheet" href="/assets/app.css" />
+        <link rel="stylesheet" href="${CSS_URL}" />
         ${raw(head)}
       </head>
       <body>

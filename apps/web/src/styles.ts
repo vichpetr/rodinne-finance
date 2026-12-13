@@ -151,7 +151,7 @@ figure.chart figcaption { font-weight: 600; margin-bottom: 4px; }
 figure.chart svg { width: 100%; height: auto; display: block; }
 figure.chart .grid { stroke: var(--grid); stroke-width: 1; }
 figure.chart .grid.zero { stroke: var(--muted); }
-figure.chart .tick { fill: var(--muted); font-size: 11px; }
+figure.chart .tick { fill: var(--muted); font-size: 10px; }
 .s-income { fill: var(--series-1); background: var(--series-1); }
 .s-expense { fill: var(--series-2); background: var(--series-2); }
 figure.chart path:hover { opacity: 0.8; }
@@ -163,3 +163,12 @@ table.bars .bar-col { width: 30%; min-width: 80px; }
 @media (max-width: 640px) { table.bars .bar-col { display: none; } }
 .pager { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin: 12px 0; }
 `;
+
+/** Krátký otisk obsahu do adresy souboru, aby prohlížeč po nasazení nebral starou verzi z mezipaměti. */
+export function assetVersion(text: string): string {
+  let h = 5381;
+  for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+
+export const CSS_URL = `/assets/app.css?v=${assetVersion(CSS)}`;

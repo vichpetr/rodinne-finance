@@ -54,14 +54,14 @@ export function createApp(provider: IdentityProvider = google) {
   app.get('/assets/app.css', (c) =>
     c.body(CSS, 200, {
       'Content-Type': 'text/css; charset=utf-8',
-      'Cache-Control': 'public, max-age=3600',
+      'Cache-Control': 'public, max-age=31536000, immutable',
     }),
   );
 
   app.get('/assets/upload.js', (c) =>
     c.body(UPLOAD_JS, 200, {
       'Content-Type': 'text/javascript; charset=utf-8',
-      'Cache-Control': 'public, max-age=3600',
+      'Cache-Control': 'public, max-age=31536000, immutable',
     }),
   );
 
