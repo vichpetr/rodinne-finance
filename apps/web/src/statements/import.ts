@@ -290,7 +290,7 @@ export async function importAlert(
   ].join(':');
   const rows = await scope
     .prepare(
-      `SELECT id, booked_at, amount, dedup_key FROM transactions
+      `SELECT id, booked_at, amount, dedup_key, statement_id FROM transactions
        WHERE tenant_id = ?1 AND account_id = ?2 AND booked_at BETWEEN ?3 AND ?4
          AND (dedup_key NOT LIKE 'alert:%' OR dedup_key = ?5)`,
       account.id,
@@ -366,15 +366,17 @@ async function findAccount(scope: TenantScope, accountNumber: string): Promise<A
 const DATE_TOLERANCE_DAYS = 3;
 
 /**
- * Pohyby, které v účtu ještě nejsou. Pohyb je už evidovaný, když účet v období výpisu obsahuje
- * stejnou částku ve stejný den, případně do 3 dnů (jiný zdroj může brát datum provedení místo
- * zaúčtování). Každý evidovaný pohyb se spáruje nejvýš s jedním z výpisu.
+ * Pohyby, které v účtu ještě nejsou. Pohyb je už evidovaný, když účet obsahuje stejnou částku
+ * se stejným kódem transakce banky, ve stejný den, případně do 3 dnů od zaúčtování nebo valuty
+ * (jiný zdroj může brát datum provedení místo zaúčtování). Kolem hranic období se hledají jen
+ * pohyby, které nepatří jinému výpisu. Každý evidovaný pohyb se spáruje nejvýš s jedním z výpisu.
  */
 interface ExistingRow {
   id: string;
   booked_at: string;
   amount: number;
   dedup_key: string;
+  statement_id: string | null;
 }
 
 async function newTransactions(
@@ -386,16 +388,24 @@ async function newTransactions(
   fromAlerts: { tx: ParsedTransaction; row: ExistingRow }[];
 }> {
   if (parsed.transactions.length === 0) return { fresh: [], fromAlerts: [] };
-  const dates = parsed.transactions.map((t) => t.bookedAt).sort();
-  const from = parsed.periodFrom ?? addDays(dates[0]!, -DATE_TOLERANCE_DAYS);
-  const to = parsed.periodTo ?? addDays(dates[dates.length - 1]!, DATE_TOLERANCE_DAYS);
+  const dates = parsed.transactions
+    .flatMap((t) => (t.valueAt ? [t.bookedAt, t.valueAt] : [t.bookedAt]))
+    .sort();
+  const first = parsed.periodFrom && parsed.periodFrom < dates[0]! ? parsed.periodFrom : dates[0]!;
+  const last =
+    parsed.periodTo && parsed.periodTo > dates[dates.length - 1]!
+      ? parsed.periodTo
+      : dates[dates.length - 1]!;
   const rows = await scope
     .prepare(
-      `SELECT id, booked_at, amount, dedup_key FROM transactions
-       WHERE tenant_id = ?1 AND account_id = ?2 AND booked_at BETWEEN ?3 AND ?4`,
+      `SELECT id, booked_at, amount, dedup_key, statement_id FROM transactions
+       WHERE tenant_id = ?1 AND account_id = ?2 AND booked_at BETWEEN ?3 AND ?4
+         AND (statement_id IS NULL OR booked_at BETWEEN ?5 AND ?6)`,
       accountId,
-      from < dates[0]! ? from : dates[0],
-      to > dates[dates.length - 1]! ? to : dates[dates.length - 1],
+      addDays(first, -DATE_TOLERANCE_DAYS),
+      addDays(last, DATE_TOLERANCE_DAYS),
+      first,
+      last,
     )
     .all<ExistingRow>();
   const matched = alreadyRecorded(rows.results, parsed.transactions);
@@ -417,33 +427,31 @@ async function newTransactions(
   return { fresh: out, fromAlerts };
 }
 
-/** Pohyby výpisu, ke kterým účet už má evidovaný protějšek (stejná částka, nejbližší datum). */
-export function alreadyRecorded<R extends { booked_at: string; amount: number }>(
-  existing: R[],
-  transactions: ParsedTransaction[],
-): Map<ParsedTransaction, R> {
-  const pool = existing.map((row) => ({
-    row,
-    booked_at: row.booked_at,
-    amount: row.amount,
-    used: false,
-  }));
+/**
+ * Pohyby výpisu, ke kterým účet už má evidovaný protějšek: nejdřív podle kódu transakce banky,
+ * pak stejná částka ve stejný den, nakonec nejbližší datum do 3 dnů od zaúčtování nebo valuty.
+ */
+export function alreadyRecorded<
+  R extends { booked_at: string; amount: number; dedup_key?: string },
+>(existing: R[], transactions: ParsedTransaction[]): Map<ParsedTransaction, R> {
+  const pool = existing.map((row) => ({ row, used: false }));
+  const distance = (row: R, tx: ParsedTransaction) =>
+    Math.min(
+      daysBetween(row.booked_at, tx.bookedAt),
+      tx.valueAt ? daysBetween(row.booked_at, tx.valueAt) : Infinity,
+    );
+  const passes: ((row: R, tx: ParsedTransaction) => boolean)[] = [
+    (row, tx) => !!tx.bankTxId && !!row.dedup_key?.endsWith(`:${tx.bankTxId}`),
+    (row, tx) => row.booked_at === tx.bookedAt,
+    (row, tx) => distance(row, tx) <= DATE_TOLERANCE_DAYS,
+  ];
   const matched = new Map<ParsedTransaction, R>();
-  for (const exact of [true, false]) {
+  for (const pass of passes) {
     for (const tx of transactions) {
       if (matched.has(tx)) continue;
       const best = pool
-        .filter(
-          (e) =>
-            !e.used &&
-            e.amount === tx.amount &&
-            (exact
-              ? e.booked_at === tx.bookedAt
-              : daysBetween(e.booked_at, tx.bookedAt) <= DATE_TOLERANCE_DAYS),
-        )
-        .sort(
-          (a, b) => daysBetween(a.booked_at, tx.bookedAt) - daysBetween(b.booked_at, tx.bookedAt),
-        )[0];
+        .filter((e) => !e.used && e.row.amount === tx.amount && pass(e.row, tx))
+        .sort((a, b) => distance(a.row, tx) - distance(b.row, tx))[0];
       if (best) {
         best.used = true;
         matched.set(tx, best.row);

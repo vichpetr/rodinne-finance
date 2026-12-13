@@ -191,6 +191,26 @@ describe('alreadyRecorded', () => {
     );
     expect([...matched.keys()]).toEqual([b, a]);
   });
+
+  it('matches by the bank transaction id and by the value date', () => {
+    const card = {
+      ...tx('2021-08-05', -1750),
+      valueAt: '2021-08-01',
+      bankTxId: '111',
+    } as Parameters<typeof alreadyRecorded>[1][number];
+    const atm = { ...tx('2022-06-05', -200), valueAt: '2022-05-30' } as Parameters<
+      typeof alreadyRecorded
+    >[1][number];
+    const matched = alreadyRecorded(
+      [
+        { booked_at: '2021-07-30', amount: -1750, dedup_key: 'xlsx:acc:111' },
+        { booked_at: '2022-05-30', amount: -200, dedup_key: 'xlsx:acc:222' },
+      ],
+      [card, atm],
+    );
+    expect(matched.get(card)?.dedup_key).toBe('xlsx:acc:111');
+    expect(matched.get(atm)?.dedup_key).toBe('xlsx:acc:222');
+  });
 });
 
 describe('statement pages', () => {
