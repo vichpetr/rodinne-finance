@@ -465,3 +465,26 @@ export const creditasWithMovements = [
   L(1, 395, [45, 'Datum'], [120, 'Popis'], [400, 'Částka']),
   ...creditasFooter,
 ];
+
+export const csasIncoming = `Dobrý den, pane Nováku,
+
+na účet Osobní účet - Jan 000000-1111111111/9901 právě dorazila platba ve výši 1 250,50 Kč.
+
+Na účtu je nově k dispozici 10 000,00 Kč.
+
+Vaše Česká spořitelna
+
+Informace o transakci
+
+Datum a čas platby: 13. 12. 2026 19:23
+Směr platby: příchozí
+Číslo účtu: 000000-1111111111 <tel:1111111111>/9901
+
+Číslo účtu protistrany: 000000-2222222222/9902
+
+Částka v měně transakce: 1 250,50 Kč
+Částka v měně účtu: 1 250,50 Kč
+
+Konstantní symbol: 0
+
+Zpráva pro příjemce: Test platby`;

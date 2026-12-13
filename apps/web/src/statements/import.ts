@@ -11,6 +11,7 @@ import {
   StatementFormatError,
 } from './index';
 import type { Line } from './pdf';
+import type { ParsedAlert } from './alerts';
 import type { ParsedStatement, ParsedTransaction } from './types';
 
 export const MAX_STATEMENT_BYTES = 10 * 1024 * 1024;
@@ -126,7 +127,7 @@ export async function importStatement(
     return { statementId, status: 'needs_review', imported: 0, skipped: 0, message: problem };
   }
 
-  const fresh = await newTransactions(scope, account.id, parsed);
+  const { fresh, fromAlerts } = await newTransactions(scope, account.id, parsed);
   const changeSetId = crypto.randomUUID();
   const meta: ChangeMeta = {
     source: 'import',
@@ -199,6 +200,42 @@ export async function importStatement(
       ),
     );
   }
+  // Pohyb už zapsaný z e-mailového upozornění převezme údaje z výpisu, který je úplnější.
+  for (const { tx, row } of fromAlerts) {
+    writes.push(
+      scope.prepare(
+        `UPDATE transactions SET statement_id = ?3, bank_tx_id = ?4, booked_at = ?5, value_at = ?6,
+           counterparty_name = COALESCE(?7, counterparty_name), counterparty_account = COALESCE(?8, counterparty_account),
+           vs = COALESCE(?9, vs), ks = COALESCE(?10, ks), ss = COALESCE(?11, ss), message = COALESCE(?12, message),
+           kind = ?13, bank_category = ?14, raw = ?15
+         WHERE tenant_id = ?1 AND id = ?2`,
+        row.id,
+        statementId,
+        tx.bankTxId,
+        tx.bookedAt,
+        tx.valueAt,
+        tx.counterpartyName,
+        tx.counterpartyAccount,
+        tx.vs,
+        tx.ks,
+        tx.ss,
+        tx.message,
+        tx.kind,
+        tx.bankCategory,
+        JSON.stringify(tx),
+      ),
+      scope.prepare(
+        `INSERT INTO audit_log (tenant_id, change_set_id, user_id, source, entity, entity_id, action, before, after, reason)
+         VALUES (?1, ?2, ?3, ?4, 'transactions', ?5, 'update', ?6, ?7, 'doplněno z výpisu')`,
+        changeSetId,
+        meta.userId,
+        meta.source,
+        row.id,
+        JSON.stringify({ booked_at: row.booked_at }),
+        JSON.stringify({ statement_id: statementId, booked_at: tx.bookedAt }),
+      ),
+    );
+  }
   await scope.batch(writes);
 
   if (fresh.length > 0) {
@@ -212,6 +249,106 @@ export async function importStatement(
     skipped: parsed.transactions.length - fresh.length,
     message: null,
   };
+}
+
+export const ALERT_PREFIX = 'alert:';
+
+export interface AlertResult {
+  status: 'imported' | 'duplicate' | 'needs_review';
+  imported: number;
+  skipped: number;
+  message: string | null;
+}
+
+/**
+ * Zapíše pohyb z e-mailového upozornění banky. Pohyb, který účet už má z výpisu nebo jiného zdroje,
+ * přeskočí; měsíční výpis pak pohyby z upozornění doplní a zkontroluje zůstatky.
+ */
+export async function importAlert(
+  scope: TenantScope,
+  alert: ParsedAlert,
+  userId: string | null,
+): Promise<AlertResult> {
+  scope.require('transactions', 'write');
+  const account = await findAccount(scope, alert.accountNumber);
+  if (!account) {
+    return {
+      status: 'needs_review',
+      imported: 0,
+      skipped: 0,
+      message: `Účet ${alert.accountNumber} není v této rodině evidovaný`,
+    };
+  }
+  const tx = alert.transaction;
+  const key = [
+    `${ALERT_PREFIX}${account.id}`,
+    tx.bookedAt,
+    tx.amount,
+    tx.counterpartyAccount ?? '',
+    tx.vs ?? '',
+    tx.message ?? '',
+  ].join(':');
+  const rows = await scope
+    .prepare(
+      `SELECT id, booked_at, amount, dedup_key FROM transactions
+       WHERE tenant_id = ?1 AND account_id = ?2 AND booked_at BETWEEN ?3 AND ?4
+         AND (dedup_key NOT LIKE 'alert:%' OR dedup_key = ?5)`,
+      account.id,
+      addDays(tx.bookedAt, -DATE_TOLERANCE_DAYS),
+      addDays(tx.bookedAt, DATE_TOLERANCE_DAYS),
+      key,
+    )
+    .all<ExistingRow>();
+  if (alreadyRecorded(rows.results, [tx]).size > 0) {
+    return { status: 'duplicate', imported: 0, skipped: 1, message: 'Pohyb už je evidovaný' };
+  }
+
+  const changeSetId = crypto.randomUUID();
+  const txId = crypto.randomUUID();
+  await scope.batch([
+    scope.prepare(
+      `INSERT INTO change_sets (id, tenant_id, author_user_id, source, description, status, applied_at)
+       VALUES (?2, ?1, ?3, 'import', ?4, 'applied', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+      changeSetId,
+      userId,
+      `Upozornění ${alert.bank} ${alert.accountNumber} ${tx.bookedAt}`,
+    ),
+    scope.prepare(
+      `INSERT INTO transactions (tenant_id, id, account_id, dedup_key, booked_at, amount, currency,
+         counterparty_name, counterparty_account, vs, ks, ss, message, raw)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+       ON CONFLICT (tenant_id, dedup_key) DO NOTHING`,
+      txId,
+      account.id,
+      key,
+      tx.bookedAt,
+      tx.amount,
+      tx.currency,
+      tx.counterpartyName,
+      tx.counterpartyAccount,
+      tx.vs,
+      tx.ks,
+      tx.ss,
+      tx.message,
+      JSON.stringify(tx),
+    ),
+    scope.prepare(
+      `INSERT INTO audit_log (tenant_id, change_set_id, user_id, source, entity, entity_id, action, after)
+       VALUES (?1, ?2, ?3, 'import', 'transactions', ?4, 'insert', ?5)`,
+      changeSetId,
+      userId,
+      txId,
+      JSON.stringify({
+        account_id: account.id,
+        booked_at: tx.bookedAt,
+        amount: tx.amount,
+        source: 'alert',
+      }),
+    ),
+  ]);
+  await classifyUnclassified(scope, userId);
+  await pairInternalTransfers(scope, userId);
+  return { status: 'imported', imported: 1, skipped: 0, message: null };
 }
 
 async function findAccount(scope: TenantScope, accountNumber: string): Promise<AccountRow | null> {
@@ -233,45 +370,65 @@ const DATE_TOLERANCE_DAYS = 3;
  * stejnou částku ve stejný den, případně do 3 dnů (jiný zdroj může brát datum provedení místo
  * zaúčtování). Každý evidovaný pohyb se spáruje nejvýš s jedním z výpisu.
  */
+interface ExistingRow {
+  id: string;
+  booked_at: string;
+  amount: number;
+  dedup_key: string;
+}
+
 async function newTransactions(
   scope: TenantScope,
   accountId: string,
   parsed: ParsedStatement,
-): Promise<{ tx: ParsedTransaction; key: string }[]> {
-  if (parsed.transactions.length === 0) return [];
+): Promise<{
+  fresh: { tx: ParsedTransaction; key: string }[];
+  fromAlerts: { tx: ParsedTransaction; row: ExistingRow }[];
+}> {
+  if (parsed.transactions.length === 0) return { fresh: [], fromAlerts: [] };
   const dates = parsed.transactions.map((t) => t.bookedAt).sort();
   const from = parsed.periodFrom ?? addDays(dates[0]!, -DATE_TOLERANCE_DAYS);
   const to = parsed.periodTo ?? addDays(dates[dates.length - 1]!, DATE_TOLERANCE_DAYS);
   const rows = await scope
     .prepare(
-      `SELECT booked_at, amount FROM transactions
+      `SELECT id, booked_at, amount, dedup_key FROM transactions
        WHERE tenant_id = ?1 AND account_id = ?2 AND booked_at BETWEEN ?3 AND ?4`,
       accountId,
       from < dates[0]! ? from : dates[0],
       to > dates[dates.length - 1]! ? to : dates[dates.length - 1],
     )
-    .all<{ booked_at: string; amount: number }>();
+    .all<ExistingRow>();
   const matched = alreadyRecorded(rows.results, parsed.transactions);
+  const fromAlerts: { tx: ParsedTransaction; row: ExistingRow }[] = [];
   const seen = new Map<string, number>();
   const out: { tx: ParsedTransaction; key: string }[] = [];
   for (const tx of parsed.transactions) {
     const slot = `${tx.bookedAt}:${tx.amount}`;
     const n = (seen.get(slot) ?? 0) + 1;
     seen.set(slot, n);
-    if (matched.has(tx)) continue;
+    const row = matched.get(tx);
+    if (row) {
+      if (row.dedup_key.startsWith(ALERT_PREFIX)) fromAlerts.push({ tx, row });
+      continue;
+    }
     const id = tx.bankTxId ?? [tx.counterpartyAccount ?? '', tx.vs ?? '', n].join(':');
     out.push({ tx, key: `pdf:${accountId}:${slot}:${id}` });
   }
-  return out;
+  return { fresh: out, fromAlerts };
 }
 
 /** Pohyby výpisu, ke kterým účet už má evidovaný protějšek (stejná částka, nejbližší datum). */
-export function alreadyRecorded(
-  existing: { booked_at: string; amount: number }[],
+export function alreadyRecorded<R extends { booked_at: string; amount: number }>(
+  existing: R[],
   transactions: ParsedTransaction[],
-): Set<ParsedTransaction> {
-  const pool = existing.map((r) => ({ ...r, used: false }));
-  const matched = new Set<ParsedTransaction>();
+): Map<ParsedTransaction, R> {
+  const pool = existing.map((row) => ({
+    row,
+    booked_at: row.booked_at,
+    amount: row.amount,
+    used: false,
+  }));
+  const matched = new Map<ParsedTransaction, R>();
   for (const exact of [true, false]) {
     for (const tx of transactions) {
       if (matched.has(tx)) continue;
@@ -289,7 +446,7 @@ export function alreadyRecorded(
         )[0];
       if (best) {
         best.used = true;
-        matched.add(tx);
+        matched.set(tx, best.row);
       }
     }
   }

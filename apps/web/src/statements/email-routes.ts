@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import {
   type AttachmentResult,
+  importAlertText,
   importAttachments,
   inboxAddress,
   newLocalPart,
@@ -66,7 +67,7 @@ function describeResult(json: string | null): string {
   return items
     .map(
       (r) =>
-        `<div>${escape(r.filename ?? 'příloha')}: ${escape(RESULT[r.status] ?? r.status)}` +
+        `<div>${escape(r.filename ?? 'upozornění na pohyb')}: ${escape(RESULT[r.status] ?? r.status)}` +
         (r.status === 'imported' ? ` (${r.imported} nových, ${r.skipped} už evidovaných)` : '') +
         (r.message && r.status !== 'imported'
           ? ` <span class="error-text">${escape(r.message)}</span>`
@@ -131,7 +132,7 @@ export function emailSettingsRoutes() {
               `<td>${escape(r.header_from ?? r.envelope_from)}</td>` +
               `<td>${escape(r.subject ?? '')}${r.snippet ? `<details><summary>Text zprávy</summary><p class="muted message-text">${escape(r.snippet)}</p></details>` : ''}</td>` +
               `<td><span class="badge ${escape(r.status)}">${escape(STATUS[r.status] ?? r.status)}</span>${describeResult(r.result)}` +
-              (r.status === 'sender_not_allowed' && r.attachments > 0
+              (r.status === 'sender_not_allowed'
                 ? `<form method="post" action="${base}/prijate/${encodeURIComponent(r.id)}/povolit">` +
                   `<button type="submit">Povolit ${escape(normalizeAddress(r.header_from ?? r.envelope_from) ?? '')} a nahrát</button></form>`
                 : '') +
@@ -163,11 +164,11 @@ export function emailSettingsRoutes() {
     const emailId = c.req.param('emailId');
     const row = await tenant
       .prepare(
-        `SELECT envelope_from, header_from FROM inbound_emails
+        `SELECT envelope_from, header_from, snippet FROM inbound_emails
          WHERE tenant_id = ?1 AND id = ?2 AND status = 'sender_not_allowed'`,
         emailId,
       )
-      .first<{ envelope_from: string; header_from: string | null }>();
+      .first<{ envelope_from: string; header_from: string | null; snippet: string | null }>();
     if (!row) return c.notFound();
     const pattern = normalizeAddress(row.header_from ?? row.envelope_from);
     if (!pattern) return c.text('Odesílatel nemá platnou adresu', 400);
@@ -192,6 +193,10 @@ export function emailSettingsRoutes() {
       });
     }
     const results = await importAttachments(tenant, c.env.FILES, attachments, user.id);
+    if (attachments.length === 0) {
+      const alert = await importAlertText(tenant, row.snippet, user.id);
+      if (alert) results.push(alert);
+    }
     await tenant
       .prepare(
         `UPDATE inbound_emails SET status = 'processed', result = ?3 WHERE tenant_id = ?1 AND id = ?2`,

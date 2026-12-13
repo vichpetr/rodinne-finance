@@ -189,7 +189,7 @@ describe('alreadyRecorded', () => {
       ],
       [a, b, c, d],
     );
-    expect([...matched]).toEqual([b, a]);
+    expect([...matched.keys()]).toEqual([b, a]);
   });
 });
 
