@@ -17,6 +17,13 @@ export interface AttachmentResult {
 
 type Status = 'processed' | 'sender_not_allowed' | 'no_pdf' | 'error';
 
+/** Email Routing má jedno pravidlo na tuto schránku; rodinu určuje tajná část za +. */
+export const MAILBOX = 'vypisy';
+
+export function inboxAddress(localPart: string, domain: string): string {
+  return `${MAILBOX}+${localPart}@${domain}`;
+}
+
 export function newLocalPart(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(10));
   return 'v' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
@@ -64,12 +71,15 @@ export async function receiveEmail(
   const domain = env.EMAIL_DOMAIN?.toLowerCase();
   const to = message.to.toLowerCase();
   const at = to.lastIndexOf('@');
-  if (!domain || to.slice(at + 1) !== domain) return message.setReject('Unknown address');
+  const [mailbox, tag] = to.slice(0, at).split('+', 2);
+  if (!domain || to.slice(at + 1) !== domain || mailbox !== MAILBOX || !tag) {
+    return message.setReject('Unknown address');
+  }
   const inbox = await env.DB.prepare(
     `SELECT e.tenant_id, t.name FROM email_inboxes e JOIN tenants t ON t.id = e.tenant_id
      WHERE e.local_part = ?1`,
   )
-    .bind(to.slice(0, at))
+    .bind(tag)
     .first<{ tenant_id: string; name: string }>();
   if (!inbox) return message.setReject('Unknown address');
   if (message.rawSize > MAX_EMAIL_BYTES) return message.setReject('Message too large');

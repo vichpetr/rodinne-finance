@@ -82,7 +82,7 @@ function message(to: string, from: string, raw: string) {
 describe('receiveEmail', () => {
   it('imports a PDF statement forwarded by an allowed sender', async () => {
     const { msg, rejected } = message(
-      `vsecret@${DOMAIN}`,
+      `vypisy+vsecret@${DOMAIN}`,
       'jan+caf_=vsecret=x@example.com',
       mime({ from: 'Banka <vypisy@banka.example>', subject: 'Výpis', pdf: PDF }),
     );
@@ -106,7 +106,7 @@ describe('receiveEmail', () => {
 
   it('records but does not import mail from a sender that is not allowed', async () => {
     const { msg } = message(
-      `VSECRET@${DOMAIN.toUpperCase()}`,
+      `VYPISY+VSECRET@${DOMAIN.toUpperCase()}`,
       'forwarding-noreply@google.example',
       mime({
         from: 'forwarding-noreply@google.example',
@@ -123,14 +123,19 @@ describe('receiveEmail', () => {
   });
 
   it('rejects unknown addresses and other domains', async () => {
-    for (const to of [`nope@${DOMAIN}`, 'vsecret@other.example']) {
+    for (const to of [
+      `vypisy+nope@${DOMAIN}`,
+      `vsecret@${DOMAIN}`,
+      `vypisy@${DOMAIN}`,
+      'vypisy+vsecret@other.example',
+    ]) {
       const { msg, rejected } = message(
         to,
         'jan@example.com',
         mime({ from: 'jan@example.com', subject: 'x' }),
       );
       await receiveEmail(msg, env, extract);
-      expect(rejected).toHaveLength(1);
+      expect(rejected, to).toHaveLength(1);
     }
     const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM inbound_emails').first<{
       n: number;
@@ -140,7 +145,7 @@ describe('receiveEmail', () => {
 
   it('notes mail without a PDF', async () => {
     const { msg } = message(
-      `vsecret@${DOMAIN}`,
+      `vypisy+vsecret@${DOMAIN}`,
       'jan@example.com',
       mime({ from: 'jan@example.com', subject: 'x' }),
     );
@@ -179,7 +184,7 @@ describe('email settings page', () => {
       { headers: { cookie: owner } },
       env,
     );
-    expect(await page.text()).toContain(`vsecret@${DOMAIN}`);
+    expect(await page.text()).toContain(`vypisy+vsecret@${DOMAIN}`);
     const member = await app.request(
       `${BASE}/t/t1/vypisy/email`,
       { headers: { cookie: await cookie('member') } },
