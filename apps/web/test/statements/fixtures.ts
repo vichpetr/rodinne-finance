@@ -517,6 +517,43 @@ export const creditasWithMovements = [
   L(2, 49, [45, 'Banka CREDITAS a.s., Sokolovská 1, 186 00 Praha 8']),
 ];
 
+/** Konec roku 2020: stejná tabulka, hlavička částečně anglicky a s řádkem navíc. */
+export const creditasEnglishHeader = creditasWithMovements.flatMap((l) =>
+  l.text.startsWith('Zaúčtování')
+    ? [
+        L(l.page, l.y, [48, 'Posting'], [116, 'Typ transakce'], [196, 'Account number / Payment']),
+        L(l.page, l.y - 9, [48, 'realizationed'], [116, 'Číslo transakce'], [196, 'Card Number']),
+        L(l.page, l.y - 19, [196, 'Account Type Name']),
+      ]
+    : l.text.startsWith('Provedení')
+      ? []
+      : [l],
+);
+
+/** Výpis do října 2020: jiná hlavička a čtyřřádkové záznamy. */
+export const creditasOld = [
+  L(1, 793, [321, 'VÝPIS ZE SPOŘICÍHO ÚČTU']),
+  L(1, 670, [45, 'Účet:'], [164, '000000-1234567890/9902']),
+  L(1, 659, [45, 'Měna:'], [164, 'CZK']),
+  L(1, 619, [45, 'Číslo výpisu:'], [164, '10 / 2020']),
+  L(1, 597, [45, 'Období výpisu:'], [164, '1.10.2020 - 31.10.2020']),
+  L(1, 580, [45, 'Počáteční zůstatek:'], [164, '100,00']),
+  L(1, 546, [45, 'Konečný zůstatek:'], [164, '1 100,50']),
+  L(1, 463, [48, 'Datum realizace'], [139, 'Číslo účtu'], [343, 'VS'], [525, 'Částka']),
+  L(1, 454, [48, 'Datum zaúčtování'], [400, 'částka/Měna']),
+  L(1, 444, [48, 'Číslo transakce'], [139, 'Název účtu'], [343, 'KS'], [530, 'Měna']),
+  L(1, 435, [48, 'Typ transakce'], [139, 'Poznámka'], [343, 'SS'], [505, 'Měnový kurz']),
+  L(1, 417, [139, '000000-2222222222/0800'], [343, '77'], [519, '1 000,00']),
+  L(1, 404, [48, '2.10.2020']),
+  L(1, 392, [48, '1000000004'], [139, 'Karel Testovací'], [534, 'CZK']),
+  L(1, 380, [48, 'Příchozí úhrada'], [139, 'Splátka']),
+  L(1, 251, [530, '0,50']),
+  L(1, 239, [48, '31.10.2020']),
+  L(1, 227, [48, '1000000005'], [139, 'Banka CREDITAS'], [534, 'CZK']),
+  L(1, 214, [48, 'Úrok'], [139, 'Úrok z kladného zůstatku']),
+  ...creditasFooter,
+];
+
 export const csasIncoming = `Dobrý den, pane Nováku,
 
 na účet Osobní účet - Jan 000000-1111111111/9901 právě dorazila platba ve výši 1 250,50 Kč.

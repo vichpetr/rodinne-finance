@@ -6,6 +6,8 @@ import {
   conseq,
   conseqFooter,
   creditas,
+  creditasEnglishHeader,
+  creditasOld,
   creditasWithMovements,
   csas,
   csob,
@@ -251,6 +253,44 @@ describe('Creditas', () => {
         bankTxId: '1000000003',
         counterpartyName: 'Banka CREDITAS',
         message: 'Úhrada úroků z úvěru 999',
+      }),
+    ]);
+  });
+});
+
+describe('Creditas – starší výpisy', () => {
+  it('reads the half-English table header of late 2020 like the current one', () => {
+    expect(parseStatement(creditasEnglishHeader).transactions).toEqual(
+      parseStatement(creditasWithMovements).transactions,
+    );
+  });
+
+  it('reads the layout used until October 2020', () => {
+    const st = parseStatement(creditasOld);
+    expect(st).toMatchObject({
+      accountNumber: synthetic('1234567890', '9902'),
+      statementNo: '10/2020',
+      periodFrom: '2020-10-01',
+    });
+    expect(checkBalance(st).status).toBe('ok');
+    expect(st.transactions).toEqual([
+      expect.objectContaining({
+        bookedAt: '2020-10-02',
+        amount: 100000,
+        kind: 'Příchozí úhrada',
+        bankTxId: '1000000004',
+        counterpartyAccount: synthetic('2222222222', '0800'),
+        counterpartyName: 'Karel Testovací',
+        vs: '77',
+        message: 'Splátka',
+      }),
+      expect.objectContaining({
+        bookedAt: '2020-10-31',
+        amount: 50,
+        kind: 'Úrok',
+        bankTxId: '1000000005',
+        counterpartyName: 'Banka CREDITAS',
+        message: 'Úrok z kladného zůstatku',
       }),
     ]);
   });
