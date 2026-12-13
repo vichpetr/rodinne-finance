@@ -28,5 +28,6 @@
   ],
   "vars": {
     "APP_ENV": "production",
+    "EMAIL_DOMAIN": "rodinne-finance.petrvich.work",
   },
 }

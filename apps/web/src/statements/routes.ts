@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { escape, page, userActions } from '../layout';
 import type { AppEnv } from '../types';
+import { emailSettingsRoutes } from './email-routes';
 import { importStatement, StatementInputError } from './import';
 
 const STATUS: Record<string, string> = {
@@ -66,7 +67,8 @@ export function statementRoutes() {
       ? `<div class="card"><form class="inline" method="post" enctype="multipart/form-data">
            <label>Výpis v PDF <input type="file" name="file" accept="application/pdf" required></label>
            <button type="submit">Nahrát</button>
-         </form><p class="muted">Podporované banky: ${Object.values(BANKS).join(', ')}.</p></div>`
+         </form><p class="muted">Podporované banky: ${Object.values(BANKS).join(', ')}.</p>
+         <p><a href="/t/${encodeURIComponent(tenant.tenantId)}/vypisy/email">Příjem výpisů e-mailem</a></p></div>`
       : '';
     const table = rows.results.length
       ? `<div class="table-wrap"><table><thead><tr><th>Nahráno</th><th>Soubor</th><th>Banka</th><th>Účet</th><th>Období</th><th>Stav</th><th class="num">Nové / ve výpisu</th></tr></thead><tbody>${rows.results
@@ -115,6 +117,8 @@ export function statementRoutes() {
       throw err;
     }
   });
+
+  app.route('/email', emailSettingsRoutes());
 
   return app;
 }
