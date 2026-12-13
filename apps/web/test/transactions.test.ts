@@ -105,6 +105,7 @@ describe('pohyby', () => {
     expect(tx).toMatchObject({
       category_id: 'shop',
       classified_by: 'user',
+      type: 'expense',
       amount: -25050,
       counterparty_name: 'Obchod Test',
     });

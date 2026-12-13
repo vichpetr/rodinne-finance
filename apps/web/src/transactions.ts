@@ -63,6 +63,22 @@ const CLASSIFIED: Record<string, string> = {
   import: 'z importu',
 };
 
+/** Typ pohybu podle druhu kategorie, aby ruční změna kategorie seděla i v přehledech. */
+export function typeForCategory(kind: string, current: string | null): string | null {
+  switch (kind) {
+    case 'income':
+      return 'income';
+    case 'expense':
+      return current === 'extraordinary' ? current : 'expense';
+    case 'investment':
+      return 'investment';
+    case 'transfer':
+      return current === 'tenant_transfer' ? current : 'internal_transfer';
+    default:
+      return current;
+  }
+}
+
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export function transactionRoutes() {
@@ -219,17 +235,23 @@ export function transactionRoutes() {
     const base = `/t/${encodeURIComponent(tenant.tenantId)}/pohyby`;
     const tx = await tenant
       .prepare(
-        'SELECT id, category_id FROM transactions WHERE tenant_id = ?1 AND id = ?2',
+        'SELECT id, category_id, type FROM transactions WHERE tenant_id = ?1 AND id = ?2',
         c.req.param('id'),
       )
-      .first<{ id: string; category_id: string | null }>();
+      .first<{ id: string; category_id: string | null; type: string | null }>();
     if (!tx) return c.notFound();
     const body = await c.req.parseBody();
     const categoryId =
       typeof body.category_id === 'string' && body.category_id ? body.category_id : null;
-    if (categoryId && !(await categoryOptions(tenant)).some((k) => k.id === categoryId)) {
-      return c.text('Neznámá kategorie', 400);
-    }
+    const category = categoryId
+      ? await tenant
+          .prepare(
+            'SELECT kind FROM categories WHERE tenant_id = ?1 AND id = ?2 AND archived = 0',
+            categoryId,
+          )
+          .first<{ kind: string }>()
+      : null;
+    if (categoryId && !category) return c.text('Neznámá kategorie', 400);
     if (categoryId !== tx.category_id) {
       await applyChanges(
         tenant,
@@ -243,6 +265,7 @@ export function transactionRoutes() {
               category_id: categoryId,
               classified_by: categoryId ? 'user' : null,
               rule_id: null,
+              ...(category ? { type: typeForCategory(category.kind, tx.type) } : {}),
             },
           },
         ],
