@@ -1,7 +1,15 @@
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-const GLOBAL_TABLES = new Set(['users', 'sessions', 'tenants', 'app_meta', 'd1_migrations']);
+const GLOBAL_TABLES = new Set([
+  'users',
+  'sessions',
+  'tenants',
+  'app_meta',
+  'd1_migrations',
+  'fx_rates',
+  'fx_years',
+]);
 
 async function tables(): Promise<string[]> {
   const res = await env.DB.prepare(

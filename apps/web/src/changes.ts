@@ -17,7 +17,13 @@ const ALL: readonly Action[] = ['insert', 'update', 'delete'];
 
 const ENTITIES: Record<
   string,
-  { module: Module; columns: readonly string[]; actions?: readonly Action[] }
+  {
+    module: Module;
+    columns: readonly string[];
+    actions?: readonly Action[];
+    /** Odvozené sloupce, které smí měnit jen systém (např. přepočet na Kč). */
+    systemColumns?: readonly string[];
+  }
 > = {
   persons: { module: 'transactions', columns: ['name', 'user_id', 'active'] },
   accounts: {
@@ -55,6 +61,7 @@ const ENTITIES: Record<
       'rule_id',
       'classified_by',
     ],
+    systemColumns: ['amount_czk'],
   },
   cash_entries: {
     module: 'transactions',
@@ -121,7 +128,13 @@ async function plan(
         .first<Row>();
       if (!current) throw new ChangeError(`${op.entity} ${id} not found`);
       if (op.action === 'update') {
-        checkColumns(op.values, spec.columns, false);
+        checkColumns(
+          op.values,
+          meta.source === 'system'
+            ? [...spec.columns, ...(spec.systemColumns ?? [])]
+            : spec.columns,
+          false,
+        );
         const cols = Object.keys(op.values);
         before = Object.fromEntries(cols.map((c) => [c, current[c] ?? null]));
         after = { ...op.values };

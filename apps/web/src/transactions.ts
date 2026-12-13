@@ -22,6 +22,7 @@ interface TxRow {
   booked_at: string;
   amount: number;
   currency: string;
+  amount_czk: number | null;
   counterparty_name: string | null;
   counterparty_account: string | null;
   message: string | null;
@@ -118,7 +119,7 @@ export function transactionRoutes() {
     const [rows, totals, accounts, categories] = await Promise.all([
       tenant
         .prepare(
-          `SELECT t.id, t.booked_at, t.amount, t.currency, t.counterparty_name, t.counterparty_account,
+          `SELECT t.id, t.booked_at, t.amount, t.currency, t.amount_czk, t.counterparty_name, t.counterparty_account,
              t.message, t.vs, t.kind, t.category_id, t.classified_by, a.name AS account_name
            FROM transactions t JOIN accounts a ON a.tenant_id = t.tenant_id AND a.id = t.account_id
            WHERE t.tenant_id = ?1${where.sql()}
@@ -130,8 +131,8 @@ export function transactionRoutes() {
       tenant
         .prepare(
           `SELECT count(*) AS n,
-             coalesce(sum(CASE WHEN t.amount > 0 THEN coalesce(t.amount_czk, t.amount) END), 0) AS income,
-             coalesce(sum(CASE WHEN t.amount < 0 THEN coalesce(t.amount_czk, t.amount) END), 0) AS expense
+             coalesce(sum(CASE WHEN t.amount > 0 THEN coalesce(t.amount_czk, CASE WHEN t.currency = 'CZK' THEN t.amount END) END), 0) AS income,
+             coalesce(sum(CASE WHEN t.amount < 0 THEN coalesce(t.amount_czk, CASE WHEN t.currency = 'CZK' THEN t.amount END) END), 0) AS expense
            FROM transactions t WHERE t.tenant_id = ?1${where.sql()}`,
           ...where.params,
         )
@@ -173,7 +174,7 @@ export function transactionRoutes() {
               `<tr id="${escape(t.id)}"><td class="nowrap">${escape(formatDate(t.booked_at))}</td><td>${escape(t.account_name)}</td>` +
               `<td class="wrap">${escape(t.counterparty_name ?? '')}${t.counterparty_account ? `<div class="muted">${escape(t.counterparty_account)}</div>` : ''}</td>` +
               `<td class="wrap">${escape(t.message ?? '')}${t.vs ? `<div class="muted">VS ${escape(t.vs)}</div>` : ''}${t.kind ? `<div class="muted">${escape(t.kind)}</div>` : ''}</td>` +
-              `<td class="num ${t.amount < 0 ? 'neg' : 'pos'}">${escape(formatAmount(t.amount, t.currency))}</td>` +
+              `<td class="num ${t.amount < 0 ? 'neg' : 'pos'}">${escape(formatAmount(t.amount, t.currency))}${t.currency !== 'CZK' && t.amount_czk !== null ? `<div class="muted">≈ ${escape(formatAmount(t.amount_czk))}</div>` : ''}</td>` +
               `<td>${categoryCell(t)}</td></tr>`,
           )
           .join('')}</tbody></table></div>`
