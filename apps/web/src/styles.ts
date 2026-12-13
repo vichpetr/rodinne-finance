@@ -104,9 +104,10 @@ tr:last-child td { border-bottom: 0; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .nowrap { white-space: nowrap; }
 .badge { display: inline-block; font-size: 0.8rem; font-weight: 600; padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; }
-.badge.imported { color: var(--ok); }
-.badge.needs_review, .badge.quarantined { color: var(--warn); }
-.badge.failed { color: var(--error); }
+.badge.imported, .badge.processed { color: var(--ok); }
+.badge.needs_review, .badge.quarantined, .badge.sender_not_allowed, .badge.no_pdf { color: var(--warn); }
+.badge.failed, .badge.error { color: var(--error); }
+.address code { font-size: 1.1rem; user-select: all; }
 .badge.received, .badge.parsed { color: var(--muted); }
 .error-text { color: var(--error); font-size: 0.9rem; }
 `;

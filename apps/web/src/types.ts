@@ -5,6 +5,7 @@ export type Bindings = {
   DB: D1Database;
   FILES: R2Bucket;
   APP_ENV: string;
+  EMAIL_DOMAIN?: string;
   AUTH_LIMITER: RateLimit;
   APP_LIMITER: RateLimit;
   GOOGLE_CLIENT_ID?: string;

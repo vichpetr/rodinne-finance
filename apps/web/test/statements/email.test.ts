@@ -1,0 +1,237 @@
+import { env } from 'cloudflare:workers';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { app } from '../../src/app';
+import { sha256Hex } from '../../src/crypto';
+import { normalizePattern, receiveEmail, senderAllowed } from '../../src/email';
+import { airbank } from './fixtures';
+import { minimalPdf } from './helpers';
+
+const BASE = 'https://finance.example';
+const DOMAIN = env.EMAIL_DOMAIN!;
+const PDF = minimalPdf([{ x: 10, y: 10, text: 'synthetic' }]);
+const extract = async () => airbank;
+
+beforeEach(async () => {
+  for (const t of [
+    'inbound_emails',
+    'email_senders',
+    'email_inboxes',
+    'audit_log',
+    'transactions',
+    'statements',
+    'change_sets',
+    'accounts',
+    'memberships',
+    'tenants',
+    'sessions',
+    'users',
+  ]) {
+    await env.DB.prepare(`DELETE FROM ${t}`).run();
+  }
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO users (id, email) VALUES ('owner', 'Jan.Novak@example.com'), ('member', 'm@example.com')",
+    ),
+    env.DB.prepare("INSERT INTO tenants (id, name) VALUES ('t1', 'A'), ('t2', 'B')"),
+    env.DB.prepare(
+      "INSERT INTO memberships (tenant_id, user_id, role) VALUES ('t1', 'owner', 'owner'), ('t1', 'member', 'member')",
+    ),
+    env.DB.prepare(
+      "INSERT INTO accounts (id, tenant_id, name, number, bank_code) VALUES ('a1', 't1', 'Běžný', '000000-1111111111', '9901')",
+    ),
+    env.DB.prepare("INSERT INTO email_inboxes (tenant_id, local_part) VALUES ('t1', 'vsecret')"),
+    env.DB.prepare(
+      "INSERT INTO email_senders (tenant_id, pattern) VALUES ('t1', 'jan@example.com')",
+    ),
+  ]);
+});
+
+function mime(opts: { from: string; subject: string; pdf?: Uint8Array; text?: string }): string {
+  const boundary = 'b1';
+  const parts = [
+    `--${boundary}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${opts.text ?? 'Výpis v příloze'}\r\n`,
+  ];
+  if (opts.pdf) {
+    const b64 = btoa(String.fromCharCode(...opts.pdf));
+    parts.push(
+      `--${boundary}\r\nContent-Type: application/octet-stream; name="vypis.pdf"\r\n` +
+        `Content-Disposition: attachment; filename="vypis.pdf"\r\nContent-Transfer-Encoding: base64\r\n\r\n${b64}\r\n`,
+    );
+  }
+  return (
+    `From: ${opts.from}\r\nTo: x@${DOMAIN}\r\nSubject: ${opts.subject}\r\nMIME-Version: 1.0\r\n` +
+    `Content-Type: multipart/mixed; boundary="${boundary}"\r\n\r\n${parts.join('')}--${boundary}--\r\n`
+  );
+}
+
+function message(to: string, from: string, raw: string) {
+  const bytes = new TextEncoder().encode(raw);
+  const rejected: string[] = [];
+  return {
+    rejected,
+    msg: {
+      from,
+      to,
+      raw: new Response(bytes).body!,
+      rawSize: bytes.byteLength,
+      setReject: (reason: string) => void rejected.push(reason),
+    },
+  };
+}
+
+describe('receiveEmail', () => {
+  it('imports a PDF statement forwarded by an allowed sender', async () => {
+    const { msg, rejected } = message(
+      `vsecret@${DOMAIN}`,
+      'jan+caf_=vsecret=x@example.com',
+      mime({ from: 'Banka <vypisy@banka.example>', subject: 'Výpis', pdf: PDF }),
+    );
+    await receiveEmail(msg, env, extract);
+    expect(rejected).toEqual([]);
+    const row = await env.DB.prepare('SELECT * FROM inbound_emails').first<
+      Record<string, string>
+    >();
+    expect(row).toMatchObject({
+      tenant_id: 't1',
+      status: 'processed',
+      attachments: 1,
+      snippet: null,
+    });
+    expect(JSON.parse(row!.result!)).toEqual([
+      expect.objectContaining({ filename: 'vypis.pdf', status: 'imported', imported: 3 }),
+    ]);
+    const st = await env.DB.prepare('SELECT source, tenant_id FROM statements').first();
+    expect(st).toEqual({ source: 'email', tenant_id: 't1' });
+  });
+
+  it('records but does not import mail from a sender that is not allowed', async () => {
+    const { msg } = message(
+      `VSECRET@${DOMAIN.toUpperCase()}`,
+      'forwarding-noreply@google.example',
+      mime({
+        from: 'forwarding-noreply@google.example',
+        subject: 'Potvrzení',
+        text: 'Kód 123456',
+        pdf: PDF,
+      }),
+    );
+    await receiveEmail(msg, env, extract);
+    const row = await env.DB.prepare('SELECT status, snippet FROM inbound_emails').first();
+    expect(row).toEqual({ status: 'sender_not_allowed', snippet: 'Kód 123456' });
+    const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM statements').first<{ n: number }>();
+    expect(n!.n).toBe(0);
+  });
+
+  it('rejects unknown addresses and other domains', async () => {
+    for (const to of [`nope@${DOMAIN}`, 'vsecret@other.example']) {
+      const { msg, rejected } = message(
+        to,
+        'jan@example.com',
+        mime({ from: 'jan@example.com', subject: 'x' }),
+      );
+      await receiveEmail(msg, env, extract);
+      expect(rejected).toHaveLength(1);
+    }
+    const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM inbound_emails').first<{
+      n: number;
+    }>();
+    expect(n!.n).toBe(0);
+  });
+
+  it('notes mail without a PDF', async () => {
+    const { msg } = message(
+      `vsecret@${DOMAIN}`,
+      'jan@example.com',
+      mime({ from: 'jan@example.com', subject: 'x' }),
+    );
+    await receiveEmail(msg, env, extract);
+    const row = await env.DB.prepare('SELECT status FROM inbound_emails').first();
+    expect(row).toEqual({ status: 'no_pdf' });
+  });
+});
+
+describe('sender patterns', () => {
+  it('normalizes and matches addresses and domains', () => {
+    expect(normalizePattern(' Jan+x@Example.com ')).toBe('jan@example.com');
+    expect(normalizePattern('@Banka.cz')).toBe('@banka.cz');
+    expect(normalizePattern('banka')).toBeNull();
+    expect(senderAllowed(['@banka.cz'], ['info@banka.cz'])).toBe(true);
+    expect(senderAllowed(['jan@example.com'], [null, 'jan+caf_=a=b@example.com'])).toBe(true);
+    expect(senderAllowed(['jan@example.com'], ['eva@example.com'])).toBe(false);
+  });
+});
+
+describe('email settings page', () => {
+  async function cookie(userId: string) {
+    const token = crypto.randomUUID();
+    await env.DB.prepare(
+      "INSERT INTO sessions (id, user_id, expires_at) VALUES (?1, ?2, '2999-01-01T00:00:00.000Z')",
+    )
+      .bind(await sha256Hex(token), userId)
+      .run();
+    return `__Host-session=${token}`;
+  }
+
+  it('shows the address to owners only and lets them regenerate it and manage senders', async () => {
+    const owner = await cookie('owner');
+    const page = await app.request(
+      `${BASE}/t/t1/vypisy/email`,
+      { headers: { cookie: owner } },
+      env,
+    );
+    expect(await page.text()).toContain(`vsecret@${DOMAIN}`);
+    const member = await app.request(
+      `${BASE}/t/t1/vypisy/email`,
+      { headers: { cookie: await cookie('member') } },
+      env,
+    );
+    expect(member.status).toBe(403);
+
+    const post = (path: string, body?: Record<string, string>) =>
+      app.request(
+        `${BASE}/t/t1/vypisy/email${path}`,
+        {
+          method: 'POST',
+          body: new URLSearchParams(body ?? {}),
+          headers: {
+            cookie: owner,
+            origin: BASE,
+            'content-type': 'application/x-www-form-urlencoded',
+          },
+        },
+        env,
+      );
+    expect((await post('/adresa')).status).toBe(303);
+    const inbox = await env.DB.prepare(
+      "SELECT local_part FROM email_inboxes WHERE tenant_id = 't1'",
+    ).first<{
+      local_part: string;
+    }>();
+    expect(inbox!.local_part).toMatch(/^v[0-9a-f]{20}$/);
+
+    expect((await post('/odesilatele', { pattern: '@Banka.cz' })).status).toBe(303);
+    expect((await post('/odesilatele', { pattern: 'nonsense' })).status).toBe(400);
+    expect((await post('/odesilatele/smazat', { pattern: 'jan@example.com' })).status).toBe(303);
+    const senders = await env.DB.prepare('SELECT pattern FROM email_senders').all();
+    expect(senders.results).toEqual([{ pattern: '@banka.cz' }]);
+    const audit = await env.DB.prepare('SELECT entity, action FROM audit_log ORDER BY id').all();
+    expect(audit.results).toEqual([
+      { entity: 'email_inboxes', action: 'update' },
+      { entity: 'email_senders', action: 'insert' },
+      { entity: 'email_senders', action: 'delete' },
+    ]);
+  });
+
+  it('creates the first address with the owner as an allowed sender', async () => {
+    await env.DB.prepare('DELETE FROM email_inboxes').run();
+    await env.DB.prepare('DELETE FROM email_senders').run();
+    const owner = await cookie('owner');
+    await app.request(
+      `${BASE}/t/t1/vypisy/email/adresa`,
+      { method: 'POST', headers: { cookie: owner, origin: BASE } },
+      env,
+    );
+    const senders = await env.DB.prepare('SELECT pattern FROM email_senders').all();
+    expect(senders.results).toEqual([{ pattern: 'jan.novak@example.com' }]);
+  });
+});
