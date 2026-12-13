@@ -124,4 +124,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 .address code { font-size: 1.1rem; user-select: all; }
 .badge.received, .badge.parsed { color: var(--muted); }
 .error-text { color: var(--error); font-size: 0.9rem; }
+form.filters { margin: 16px 0 12px; }
+select, input[type='search'] { font: inherit; padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); }
+.pager { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin: 12px 0; }
 `;

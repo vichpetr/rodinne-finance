@@ -1,5 +1,15 @@
 import { Hono } from 'hono';
 import { escape, formatDate, formatDateTime, page, userActions } from '../layout';
+import {
+  filterForm,
+  likePattern,
+  PAGE_SIZE,
+  pageNumber,
+  pager,
+  selectField,
+  textField,
+  Where,
+} from '../listing';
 import type { AppEnv } from '../types';
 import { emailSettingsRoutes } from './email-routes';
 import {
@@ -17,6 +27,9 @@ const STATUS: Record<string, string> = {
   failed: 'chyba',
   quarantined: 'v karanténě',
 };
+
+/** Hodnota filtru stavu: všechno, co ještě není nahrané. */
+const UNFINISHED = 'nezpracovane';
 
 const BANKS: Record<string, string> = {
   airbank: 'Air Bank',
@@ -109,16 +122,77 @@ export function statementRoutes() {
   app.get('/', async (c) => {
     const tenant = c.get('tenant');
     tenant.require('transactions', 'read');
-    const rows = await tenant
-      .prepare(
-        `SELECT s.id, s.received_at, s.filename, s.bank, a.name AS account_name, s.period_from, s.period_to,
-           s.status, s.error, s.transaction_count, s.imported_count,
-           (SELECT json_group_array(json_object('value', v.value, 'currency', v.currency)) FROM valuations v
-             WHERE v.tenant_id = s.tenant_id AND v.statement_id = s.id) AS valuations
-         FROM statements s LEFT JOIN accounts a ON a.tenant_id = s.tenant_id AND a.id = s.account_id
-         WHERE s.tenant_id = ?1 ORDER BY s.received_at DESC LIMIT 100`,
-      )
-      .all<StatementRow>();
+    const base = `/t/${encodeURIComponent(tenant.tenantId)}/vypisy`;
+    const filter = {
+      stav: c.req.query('stav') ?? '',
+      banka: c.req.query('banka') ?? '',
+      ucet: c.req.query('ucet') ?? '',
+      hledat: (c.req.query('hledat') ?? '').trim(),
+    };
+    const pageNo = pageNumber(c.req.query('strana'));
+    const where = new Where();
+    if (filter.stav === UNFINISHED) where.raw("s.status <> 'imported'");
+    else if (filter.stav) where.add((p) => `s.status = ${p}`, filter.stav);
+    if (filter.banka) where.add((p) => `s.bank = ${p}`, filter.banka);
+    if (filter.ucet) where.add((p) => `s.account_id = ${p}`, filter.ucet);
+    if (filter.hledat) {
+      where.add((p) => `s.filename LIKE ${p} ESCAPE '\\'`, likePattern(filter.hledat));
+    }
+    const [rows, total, accounts, unfinishedCount] = await Promise.all([
+      tenant
+        .prepare(
+          `SELECT s.id, s.received_at, s.filename, s.bank, a.name AS account_name, s.period_from, s.period_to,
+             s.status, s.error, s.transaction_count, s.imported_count,
+             (SELECT json_group_array(json_object('value', v.value, 'currency', v.currency)) FROM valuations v
+               WHERE v.tenant_id = s.tenant_id AND v.statement_id = s.id) AS valuations
+           FROM statements s LEFT JOIN accounts a ON a.tenant_id = s.tenant_id AND a.id = s.account_id
+           WHERE s.tenant_id = ?1${where.sql()}
+           ORDER BY s.status = 'imported', s.received_at DESC, s.id
+           LIMIT ${PAGE_SIZE} OFFSET ${(pageNo - 1) * PAGE_SIZE}`,
+          ...where.params,
+        )
+        .all<StatementRow>(),
+      tenant
+        .prepare(
+          `SELECT count(*) AS n FROM statements s WHERE s.tenant_id = ?1${where.sql()}`,
+          ...where.params,
+        )
+        .first<{ n: number }>(),
+      tenant
+        .prepare(
+          `SELECT DISTINCT a.id, a.name FROM statements s
+           JOIN accounts a ON a.tenant_id = s.tenant_id AND a.id = s.account_id
+           WHERE s.tenant_id = ?1 ORDER BY a.name`,
+        )
+        .all<{ id: string; name: string }>(),
+      tenant
+        .prepare(
+          `SELECT count(*) AS n FROM statements
+           WHERE tenant_id = ?1 AND status IN ('failed', 'needs_review')`,
+        )
+        .first<{ n: number }>(),
+    ]);
+    const filters = filterForm(
+      base,
+      [
+        selectField(
+          'stav',
+          'Stav',
+          [[UNFINISHED, 'nezpracované'], ...Object.entries(STATUS)],
+          filter.stav,
+        ),
+        selectField('banka', 'Banka', Object.entries(BANKS), filter.banka),
+        selectField(
+          'ucet',
+          'Účet',
+          accounts.results.map((a) => [a.id, a.name]),
+          filter.ucet,
+        ),
+        textField('hledat', 'Soubor', filter.hledat),
+      ],
+      Object.values(filter).some((v) => v !== ''),
+    );
+    const pages = pager(base, filter, pageNo, total?.n ?? 0);
     const notice = uploadNotice((name) => c.req.query(name));
     const form = tenant.can('transactions', 'write')
       ? `<div class="card"><form method="post" enctype="multipart/form-data" data-upload>
@@ -132,9 +206,7 @@ export function statementRoutes() {
          <p class="muted">Najednou nejvýš ${MAX_UPLOAD_FILES} souborů.</p><p class="muted">Podporované banky: ${Object.values(BANKS).join(', ')}.</p>
          <p><a href="/t/${encodeURIComponent(tenant.tenantId)}/vypisy/email">Příjem výpisů e-mailem</a></p></div>`
       : '';
-    const unfinished = rows.results.filter(
-      (r) => r.status === 'failed' || r.status === 'needs_review',
-    ).length;
+    const unfinished = unfinishedCount?.n ?? 0;
     const retry =
       unfinished && tenant.can('transactions', 'write')
         ? `<form method="post" action="/t/${encodeURIComponent(tenant.tenantId)}/vypisy/znovu" class="inline">
@@ -159,12 +231,12 @@ export function statementRoutes() {
               `<td class="num">${r.imported_count ?? '–'} / ${r.transaction_count ?? '–'}</td></tr>`,
           )
           .join('')}</tbody></table></div>`
-      : '<p class="muted">Zatím žádné výpisy.</p>';
+      : '<p class="muted">Žádné výpisy.</p>';
     return c.html(
       page(
         'Výpisy',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
-          `<h1>Výpisy</h1>${notice}${form}${retry}${table}`,
+          `<h1>Výpisy</h1>${notice}${form}${retry}${filters}${table}${pages}`,
         userActions(c.get('user').email),
         '<script src="/assets/upload.js" defer></script>',
       ),
