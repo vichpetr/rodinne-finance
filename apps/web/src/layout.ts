@@ -4,8 +4,8 @@ export function escape(value: string): string {
   return value.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 }
 
-/** `actions` is trusted HTML shown on the right side of the top bar. */
-export function page(title: string, body: string, actions = ''): string {
+/** `actions` is trusted HTML shown on the right side of the top bar; `head` trusted HTML in <head>. */
+export function page(title: string, body: string, actions = '', head = ''): string {
   return html`<!doctype html>
     <html lang="cs">
       <head>
@@ -13,6 +13,7 @@ export function page(title: string, body: string, actions = ''): string {
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>${title} – Rodinné finance</title>
         <link rel="stylesheet" href="/assets/app.css" />
+        ${raw(head)}
       </head>
       <body>
         <header class="topbar">
