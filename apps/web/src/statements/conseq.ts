@@ -6,7 +6,25 @@ const ISIN = /^[A-Z]{2}[A-Z0-9]{9}\d$/;
 const DATE = String.raw`(\d{1,2}\.\d{1,2}\.\d{4})`;
 const CASH_ROW = /^-?\d[\d ]*,\d{2} [A-Z]{3}$/;
 
-const lastCell = (line: Line) => line.cells[line.cells.length - 1]?.text.trim() ?? '';
+const PAIR = /^[A-Z]{3}\/[A-Z]{3}$/;
+
+/** Částka na konci řádku; starší výpisy mají měnu v samostatné buňce. */
+function lastCell(line: Line): string {
+  const cells = line.cells.map((c) => c.text.trim());
+  const last = cells[cells.length - 1] ?? '';
+  return /^[A-Z]{3}$/.test(last) && cells.length > 1 ? `${cells[cells.length - 2]} ${last}` : last;
+}
+
+/** Buňka ve sloupci podle vodorovné polohy (počet kusů, cena); rozložení se mezi verzemi liší. */
+function column(lines: (Line | undefined)[], from: number, to: number): string | null {
+  for (const line of lines) {
+    const cell = line?.cells.find(
+      (c) => c.x >= from && c.x < to && /^\d[\d ]*(,\d+)?$/.test(c.text),
+    );
+    if (cell) return cell.text.replace(/\s/g, '');
+  }
+  return null;
+}
 
 /**
  * Conseq Investment Management: čtvrtletní výpis z investičního účtu. Pohyby neobsahuje,
@@ -47,7 +65,11 @@ export function parseConseq(lines: Line[]): ParsedStatement {
     if (!ISIN.test(isin)) continue;
     const block = lines.slice(from, i);
     let nameIdx = block.length - 1;
-    while (nameIdx >= 0 && !block[nameIdx]!.cells.some((c) => isDate(c.text))) nameIdx--;
+    while (
+      nameIdx >= 0 &&
+      !block[nameIdx]!.cells.some((c) => isDate(c.text) || PAIR.test(c.text.trim()))
+    )
+      nameIdx--;
     const nameLine = block[nameIdx];
     const valueLine = block.slice(nameIdx + 1).find((l) => currencyOf(lastCell(l)) !== null);
     if (!nameLine || !valueLine) throw new StatementFormatError(`Nečitelný fond ${isin}`);
@@ -55,9 +77,9 @@ export function parseConseq(lines: Line[]): ParsedStatement {
     holdings.push({
       name: nameLine.cells[0]!.text.trim(),
       isin,
-      units: line.cells[2]?.text.replace(/\s/g, '') ?? null,
-      price: nameLine.cells[dateAt + 1]?.text.replace(/\s/g, '') ?? null,
-      priceDate: dateOrNull(nameLine.cells[dateAt]?.text),
+      units: column([line, valueLine], 190, 265),
+      price: column([nameLine, valueLine], 265, 320),
+      priceDate: dateAt >= 0 ? dateOrNull(nameLine.cells[dateAt]?.text) : null,
       value: money(lastCell(valueLine), `hodnota ${isin}`),
     });
     from = i + 1;

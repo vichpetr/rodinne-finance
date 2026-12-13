@@ -489,7 +489,7 @@ Konstantní symbol: 0
 
 Zpráva pro příjemce: Test platby`;
 
-const conseqFooter = (page: number) => [
+export const conseqFooter = (page: number) => [
   L(page, 41, [37, 'doc-ver: SYNTHETIC'], [546, `Strana ${page}`]),
   L(page, 28, [42, 'Conseq Investment Management, a. s.,'], [170, 'Ulice 1, Praha 1, 110 00,']),
 ];
