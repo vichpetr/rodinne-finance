@@ -90,7 +90,7 @@ describe('tenant routes', () => {
   it('shows own family data', async () => {
     const res = await get('/t/t1/', await sessionFor('owner'));
     expect(res.status).toBe(200);
-    expect(await res.text()).toContain('Účty: 2');
+    expect(await res.text()).toMatch(/Sledované účty<\/th><td class="num">2</);
   });
 
   it('hides foreign and unknown families as 404', async () => {

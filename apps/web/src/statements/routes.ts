@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { escape, page } from '../layout';
+import { escape, page, userActions } from '../layout';
 import type { AppEnv } from '../types';
 import { importStatement, StatementInputError } from './import';
 
@@ -60,31 +60,33 @@ export function statementRoutes() {
     const result = c.req.query('vysledek');
     const notice =
       result && RESULT_TEXT[result]
-        ? `<p role="status">${escape(RESULT_TEXT[result](Number(c.req.query('nove') ?? 0), Number(c.req.query('preskoceno') ?? 0)))}</p>`
+        ? `<p class="notice" role="status">${escape(RESULT_TEXT[result](Number(c.req.query('nove') ?? 0), Number(c.req.query('preskoceno') ?? 0)))}</p>`
         : '';
     const form = tenant.can('transactions', 'write')
-      ? `<form method="post" enctype="multipart/form-data">
+      ? `<div class="card"><form class="inline" method="post" enctype="multipart/form-data">
            <label>Výpis v PDF <input type="file" name="file" accept="application/pdf" required></label>
            <button type="submit">Nahrát</button>
-         </form>`
+         </form><p class="muted">Podporované banky: ${Object.values(BANKS).join(', ')}.</p></div>`
       : '';
     const table = rows.results.length
-      ? `<table><thead><tr><th>Nahráno</th><th>Soubor</th><th>Banka</th><th>Účet</th><th>Období</th><th>Stav</th><th>Pohyby</th></tr></thead><tbody>${rows.results
+      ? `<div class="table-wrap"><table><thead><tr><th>Nahráno</th><th>Soubor</th><th>Banka</th><th>Účet</th><th>Období</th><th>Stav</th><th class="num">Nové / ve výpisu</th></tr></thead><tbody>${rows.results
           .map(
             (r) =>
-              `<tr><td>${escape(r.received_at.slice(0, 16).replace('T', ' '))}</td><td>${escape(r.filename ?? '')}</td>` +
+              `<tr><td class="nowrap">${escape(r.received_at.slice(0, 16).replace('T', ' '))}</td><td>${escape(r.filename ?? '')}</td>` +
               `<td>${escape(BANKS[r.bank ?? ''] ?? r.bank ?? '')}</td><td>${escape(r.account_name ?? '')}</td>` +
-              `<td>${escape([r.period_from, r.period_to].filter(Boolean).join(' – '))}</td>` +
-              `<td>${escape(STATUS[r.status] ?? r.status)}${r.error ? `: ${escape(r.error)}` : ''}</td>` +
-              `<td>${r.imported_count ?? '–'} / ${r.transaction_count ?? '–'}</td></tr>`,
+              `<td class="nowrap">${escape([r.period_from, r.period_to].filter(Boolean).join(' – '))}</td>` +
+              `<td><span class="badge ${escape(r.status)}">${escape(STATUS[r.status] ?? r.status)}</span>` +
+              `${r.error ? `<div class="error-text">${escape(r.error)}</div>` : ''}</td>` +
+              `<td class="num">${r.imported_count ?? '–'} / ${r.transaction_count ?? '–'}</td></tr>`,
           )
-          .join('')}</tbody></table>`
-      : '<p>Zatím žádné výpisy.</p>';
+          .join('')}</tbody></table></div>`
+      : '<p class="muted">Zatím žádné výpisy.</p>';
     return c.html(
       page(
         'Výpisy',
-        `<h1>Výpisy – ${escape(tenant.membership.tenantName)}</h1>${notice}${form}${table}` +
-          `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">Zpět</a></p>`,
+        `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
+          `<h1>Výpisy</h1>${notice}${form}${table}`,
+        userActions(c.get('user').email),
       ),
     );
   });
