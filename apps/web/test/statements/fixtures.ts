@@ -435,3 +435,33 @@ export const rb = [
   L(1, 222, [38, 'Běžný účet'], [204, '0.00']),
   L(1, 20, [35, 'Raiffeisenbank a.s., Hvězdova 1716/2b, 140 78 Praha 4']),
 ];
+
+const creditasHeader = [
+  L(1, 784, [346, 'VÝPIS Z BĚŽNÉHO ÚČTU']),
+  L(1, 692, [343, 'Jan Novák']),
+  L(
+    1,
+    587,
+    [45, 'Číslo účtu:'],
+    [125, '000000-1234567890/9902'],
+    [295, 'Název produktu:'],
+    [394, 'Běžný účet FO'],
+  ),
+  L(1, 565, [45, 'Období výpisu:'], [125, '1.11.2026 - 30.11.2026'], [295, 'Měna:'], [394, 'CZK']),
+  L(1, 541, [45, 'Číslo výpisu:'], [125, '11 / 2026'], [295, 'Frekvence:'], [394, 'Měsíčně']),
+  L(1, 473, [45, 'Počáteční zůstatek:'], [125, '1 027,53'], [295, 'Připsáno:'], [394, '0,00']),
+  L(1, 451, [45, 'Konečný zůstatek:'], [125, '1 027,53'], [295, 'Odepsáno:'], [394, '0,00']),
+];
+const creditasFooter = [L(1, 49, [45, 'Banka CREDITAS a.s., Sokolovská 1, 186 00 Praha 8'])];
+
+export const creditas = [
+  ...creditasHeader,
+  L(1, 395, [45, 'Během období výpisu nebyly zpracovány žádné transakce.']),
+  ...creditasFooter,
+];
+
+export const creditasWithMovements = [
+  ...creditasHeader,
+  L(1, 395, [45, 'Datum'], [120, 'Popis'], [400, 'Částka']),
+  ...creditasFooter,
+];

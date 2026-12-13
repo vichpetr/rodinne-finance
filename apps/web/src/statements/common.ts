@@ -142,6 +142,10 @@ export function moneyAfter(lines: Line[], label: RegExp): number | null {
   return m ? parseMoney(m[0]) : null;
 }
 
+export function moneyAfterCell(value: string | null): number | null {
+  return value === null ? null : parseMoney(value);
+}
+
 export interface TableOptions {
   /** Line that starts the table on a page (column header). */
   header: (line: Line) => boolean;

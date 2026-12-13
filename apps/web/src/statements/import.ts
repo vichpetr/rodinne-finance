@@ -59,9 +59,14 @@ export async function importStatement(
 
   const sha = await sha256Bytes(data);
   const existing = await scope
-    .prepare('SELECT id FROM statements WHERE tenant_id = ?1 AND sha256 = ?2', sha)
-    .first<{ id: string }>();
-  if (existing) {
+    .prepare('SELECT id, status FROM statements WHERE tenant_id = ?1 AND sha256 = ?2', sha)
+    .first<{ id: string; status: string }>();
+  // Nepřečtený nebo nezařazený výpis jde nahrát znovu, třeba po doplnění čtečky nebo účtu.
+  if (existing && (existing.status === 'failed' || existing.status === 'needs_review')) {
+    await scope
+      .prepare('DELETE FROM statements WHERE tenant_id = ?1 AND id = ?2', existing.id)
+      .run();
+  } else if (existing) {
     return {
       statementId: existing.id,
       status: 'duplicate',

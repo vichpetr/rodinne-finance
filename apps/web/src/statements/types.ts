@@ -1,4 +1,4 @@
-export type BankId = 'airbank' | 'csas' | 'fio' | 'kb' | 'moneta' | 'partners' | 'rb';
+export type BankId = 'airbank' | 'creditas' | 'csas' | 'fio' | 'kb' | 'moneta' | 'partners' | 'rb';
 
 export interface ParsedTransaction {
   bookedAt: string;

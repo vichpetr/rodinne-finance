@@ -15,6 +15,7 @@ const STATUS: Record<string, string> = {
 
 const BANKS: Record<string, string> = {
   airbank: 'Air Bank',
+  creditas: 'Creditas',
   csas: 'Česká spořitelna',
   fio: 'Fio',
   kb: 'Komerční banka',
