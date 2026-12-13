@@ -14,6 +14,18 @@ import {
 import type { TenantScope } from './tenancy';
 import type { AppEnv } from './types';
 
+/** Osoba pohybu: ručně nastavená, jinak vlastník účtu. Používá alias `t` a ?1 = tenant. */
+export const PERSON_SQL =
+  'coalesce(t.person_id, (SELECT owner_person_id FROM accounts WHERE tenant_id = ?1 AND id = t.account_id))';
+
+export async function personOptions(tenant: TenantScope) {
+  return (
+    await tenant
+      .prepare('SELECT id, name FROM persons WHERE tenant_id = ?1 AND active = 1 ORDER BY name')
+      .all<{ id: string; name: string }>()
+  ).results;
+}
+
 /** Hodnota filtru kategorie: pohyby bez kategorie. */
 const NONE = 'bez';
 
@@ -30,6 +42,8 @@ interface TxRow {
   kind: string | null;
   category_id: string | null;
   classified_by: string | null;
+  person_id: string | null;
+  owner_person_id: string | null;
   account_name: string;
 }
 
@@ -93,6 +107,7 @@ export function transactionRoutes() {
     const filter = {
       ucet: q('ucet'),
       kategorie: q('kategorie'),
+      osoba: q('osoba'),
       smer: q('smer'),
       od: DATE.test(q('od')) ? q('od') : '',
       do: DATE.test(q('do')) ? q('do') : '',
@@ -103,6 +118,8 @@ export function transactionRoutes() {
     if (filter.ucet) where.add((p) => `t.account_id = ${p}`, filter.ucet);
     if (filter.kategorie === NONE) where.raw('t.category_id IS NULL');
     else if (filter.kategorie) where.add((p) => `t.category_id = ${p}`, filter.kategorie);
+    if (filter.osoba === NONE) where.raw(`${PERSON_SQL} IS NULL`);
+    else if (filter.osoba) where.add((p) => `${PERSON_SQL} = ${p}`, filter.osoba);
     if (filter.smer === 'prijem') where.raw('t.amount > 0');
     if (filter.smer === 'vydaj') where.raw('t.amount < 0');
     if (filter.od) where.add((p) => `t.booked_at >= ${p}`, filter.od);
@@ -116,11 +133,12 @@ export function transactionRoutes() {
         likePattern(filter.hledat),
       );
     }
-    const [rows, totals, accounts, categories] = await Promise.all([
+    const [rows, totals, accounts, categories, persons] = await Promise.all([
       tenant
         .prepare(
           `SELECT t.id, t.booked_at, t.amount, t.currency, t.amount_czk, t.counterparty_name, t.counterparty_account,
-             t.message, t.vs, t.kind, t.category_id, t.classified_by, a.name AS account_name
+             t.message, t.vs, t.kind, t.category_id, t.classified_by, t.person_id,
+             a.owner_person_id, a.name AS account_name
            FROM transactions t JOIN accounts a ON a.tenant_id = t.tenant_id AND a.id = t.account_id
            WHERE t.tenant_id = ?1${where.sql()}
            ORDER BY t.booked_at DESC, t.id
@@ -141,7 +159,9 @@ export function transactionRoutes() {
         .prepare('SELECT id, name FROM accounts WHERE tenant_id = ?1 ORDER BY name')
         .all<{ id: string; name: string }>(),
       categoryOptions(tenant),
+      personOptions(tenant),
     ]);
+    const personName = new Map(persons.map((p) => [p.id, p.name]));
     const canEdit = tenant.can('transactions', 'write');
     const label = new Map(categories.map((k) => [k.id, k.label]));
     const back = new URLSearchParams(
@@ -150,8 +170,11 @@ export function transactionRoutes() {
 
     const categoryCell = (t: TxRow) => {
       const by = t.classified_by ? CLASSIFIED[t.classified_by] : null;
+      const byNote = by ? `<div class="muted">${escape(by)}</div>` : '';
+      const owner = t.owner_person_id ? personName.get(t.owner_person_id) : undefined;
+      const person = t.person_id ?? t.owner_person_id;
       if (!canEdit) {
-        return `${escape(t.category_id ? (label.get(t.category_id) ?? '?') : '–')}${by ? `<div class="muted">${escape(by)}</div>` : ''}`;
+        return `${escape(t.category_id ? (label.get(t.category_id) ?? '?') : '–')}${byNote}<div class="muted">${escape(person ? (personName.get(person) ?? '?') : 'bez osoby')}</div>`;
       }
       const options =
         `<option value="">– bez kategorie –</option>` +
@@ -161,14 +184,23 @@ export function transactionRoutes() {
               `<option value="${escape(k.id)}"${k.id === t.category_id ? ' selected' : ''}>${escape(k.label)}</option>`,
           )
           .join('');
-      return `<form class="inline" method="post" action="${base}/${encodeURIComponent(t.id)}/kategorie">
+      const personOpts =
+        `<option value="">${escape(owner ? `vlastník účtu (${owner})` : '– bez osoby –')}</option>` +
+        persons
+          .map(
+            (p) =>
+              `<option value="${escape(p.id)}"${p.id === t.person_id ? ' selected' : ''}>${escape(p.name)}</option>`,
+          )
+          .join('');
+      return `<form class="inline tx-edit" method="post" action="${base}/${encodeURIComponent(t.id)}/kategorie">
           <input type="hidden" name="zpet" value="${escape(back)}">
           <select name="category_id" aria-label="Kategorie">${options}</select>
-          <button class="secondary" type="submit">Uložit</button></form>${by ? `<div class="muted">${escape(by)}</div>` : ''}`;
+          <select name="person_id" aria-label="Osoba">${personOpts}</select>
+          <button class="secondary" type="submit">Uložit</button></form>${byNote}`;
     };
 
     const table = rows.results.length
-      ? `<div class="table-wrap"><table><thead><tr><th>Datum</th><th>Účet</th><th>Protistrana</th><th>Zpráva</th><th class="num">Částka</th><th>Kategorie</th></tr></thead><tbody>${rows.results
+      ? `<div class="table-wrap"><table><thead><tr><th>Datum</th><th>Účet</th><th>Protistrana</th><th>Zpráva</th><th class="num">Částka</th><th>Kategorie a osoba</th></tr></thead><tbody>${rows.results
           .map(
             (t) =>
               `<tr id="${escape(t.id)}"><td class="nowrap">${escape(formatDate(t.booked_at))}</td><td>${escape(t.account_name)}</td>` +
@@ -199,6 +231,12 @@ export function transactionRoutes() {
           filter.kategorie,
         ),
         selectField(
+          'osoba',
+          'Osoba',
+          [[NONE, '– bez osoby –'], ...persons.map((p): [string, string] => [p.id, p.name])],
+          filter.osoba,
+        ),
+        selectField(
           'smer',
           'Směr',
           [
@@ -224,7 +262,7 @@ export function transactionRoutes() {
         'Pohyby',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
           `<h1>Pohyby</h1>${saved}${filters}${summary}${table}${pager(base, filter, pageNo, totals?.n ?? 0)}` +
-          '<p class="muted">Údaje pohybů pocházejí z výpisů a nejdou měnit. Upravit jde jen kategorie.</p>',
+          '<p class="muted">Údaje pohybů pocházejí z výpisů a nejdou měnit. Upravit jde jen kategorie a osoba (bez nastavení platí vlastník účtu).</p>',
         userActions(c.get('user').email),
       ),
     );
@@ -236,10 +274,15 @@ export function transactionRoutes() {
     const base = `/t/${encodeURIComponent(tenant.tenantId)}/pohyby`;
     const tx = await tenant
       .prepare(
-        'SELECT id, category_id, type FROM transactions WHERE tenant_id = ?1 AND id = ?2',
+        'SELECT id, category_id, type, person_id FROM transactions WHERE tenant_id = ?1 AND id = ?2',
         c.req.param('id'),
       )
-      .first<{ id: string; category_id: string | null; type: string | null }>();
+      .first<{
+        id: string;
+        category_id: string | null;
+        type: string | null;
+        person_id: string | null;
+      }>();
     if (!tx) return c.notFound();
     const body = await c.req.parseBody();
     const categoryId =
@@ -253,23 +296,31 @@ export function transactionRoutes() {
           .first<{ kind: string }>()
       : null;
     if (categoryId && !category) return c.text('Neznámá kategorie', 400);
+    const values: Record<string, unknown> = {};
     if (categoryId !== tx.category_id) {
+      Object.assign(values, {
+        category_id: categoryId,
+        classified_by: categoryId ? 'user' : null,
+        rule_id: null,
+        ...(category ? { type: typeForCategory(category.kind, tx.type) } : {}),
+      });
+    }
+    if (typeof body.person_id === 'string') {
+      const personId = body.person_id || null;
+      if (personId && !(await personOptions(tenant)).some((p) => p.id === personId)) {
+        return c.text('Neznámá osoba', 400);
+      }
+      if (personId !== tx.person_id) values.person_id = personId;
+    }
+    if (Object.keys(values).length > 0) {
       await applyChanges(
         tenant,
-        { source: 'ui', userId: c.get('user').id, description: 'Ruční změna kategorie pohybu' },
-        [
-          {
-            action: 'update',
-            entity: 'transactions',
-            id: tx.id,
-            values: {
-              category_id: categoryId,
-              classified_by: categoryId ? 'user' : null,
-              rule_id: null,
-              ...(category ? { type: typeForCategory(category.kind, tx.type) } : {}),
-            },
-          },
-        ],
+        {
+          source: 'ui',
+          userId: c.get('user').id,
+          description: 'Ruční změna kategorie nebo osoby pohybu',
+        },
+        [{ action: 'update', entity: 'transactions', id: tx.id, values }],
       );
     }
     const back = new URLSearchParams(typeof body.zpet === 'string' ? body.zpet : '');

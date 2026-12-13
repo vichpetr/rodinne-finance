@@ -100,6 +100,19 @@ describe('přehledy', () => {
     expect(tile(byPerson, 'Výdaje')).toBe('15 000 Kč');
   });
 
+  it('rozdělí příjmy a výdaje podle osoby pohybu', async () => {
+    await env.DB.prepare("UPDATE transactions SET person_id = 'p2' WHERE id = 'e1'").run();
+    const html = await report('?od=2026-10&do=2026-11');
+    expect(html).toMatch(
+      /Jana Testová<\/a><\/td><td class="num">60 000 Kč<\/td><td class="num">0 Kč/,
+    );
+    expect(html).toMatch(
+      /Karel Testový<\/a><\/td><td class="num">0 Kč<\/td><td class="num">15 000 Kč/,
+    );
+    const karel = await report('?od=2026-10&do=2026-11&osoba=p2');
+    expect(tile(karel, 'Výdaje')).toBe('15 000 Kč');
+  });
+
   it('roky v číslech pokryjí celou historii', async () => {
     const html = await report('?od=2026-11&do=2026-11');
     expect(tile(html, 'Příjmy')).toBe('0 Kč');
