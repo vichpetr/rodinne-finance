@@ -4,6 +4,7 @@ import type { ParsedHolding, ParsedStatement } from './types';
 
 const ISIN = /^[A-Z]{2}[A-Z0-9]{9}\d$/;
 const DATE = String.raw`(\d{1,2}\.\d{1,2}\.\d{4})`;
+const CASH_ROW = /^-?\d[\d ]*,\d{2} [A-Z]{3}$/;
 
 const lastCell = (line: Line) => line.cells[line.cells.length - 1]?.text.trim() ?? '';
 
@@ -26,8 +27,13 @@ export function parseConseq(lines: Line[]): ParsedStatement {
   const value = money(lastCell(totalLine), 'hodnota portfolia');
   const currency = currencyOf(lastCell(totalLine)) ?? 'CZK';
 
-  const period = new RegExp(`za období od ${DATE} do ${DATE}`).exec(
-    lines.find((l) => l.text.startsWith('Zhodnocení portfolia za období'))?.text ?? '',
+  const periodRe = new RegExp(`za období od ${DATE} do ${DATE}`);
+  const period = periodRe.exec(
+    lines.find(
+      (l) =>
+        l.text.startsWith('Zhodnocení portfolia za období') ||
+        l.text.startsWith('Přehled pohybů na peněžním účtu za období'),
+    )?.text ?? '',
   );
 
   const start = lines.findIndex((l) => l.text.startsWith('Stav investičního účtu k datu'));
@@ -57,7 +63,17 @@ export function parseConseq(lines: Line[]): ParsedStatement {
     from = i + 1;
   }
 
+  // Starší výpisy nemají řádek „celkem“, jen zůstatek v každé měně.
   const cashLine = lines.find((l) => l.text.startsWith('Peněžní zůstatky celkem:'));
+  let cash = cashLine ? money(lastCell(cashLine), 'peněžní zůstatek') : null;
+  if (!cashLine) {
+    const totalAt = lines.findIndex((l, i) => i > end && l.text.startsWith('Celková hodnota'));
+    const rows = lines
+      .slice(end + 1, totalAt < 0 ? undefined : totalAt)
+      .filter((l) => CASH_ROW.test(lastCell(l)) && currencyOf(lastCell(l)) === currency);
+    if (rows.length)
+      cash = rows.reduce((sum, l) => sum + money(lastCell(l), 'peněžní zůstatek'), 0);
+  }
   const costsAt = lines.findIndex((l) => l.text.startsWith('Přehled nákladů a pobídek celkem'));
   const costsLine =
     costsAt >= 0 ? lines.slice(costsAt).find((l) => l.cells[0]?.text.trim() === 'Celkem') : null;
@@ -78,7 +94,7 @@ export function parseConseq(lines: Line[]): ParsedStatement {
         asOf,
         currency,
         value,
-        cash: cashLine ? money(lastCell(cashLine), 'peněžní zůstatek') : null,
+        cash,
         costs: costsLine?.cells[1] ? money(costsLine.cells[1].text, 'náklady') : null,
         holdings,
       },

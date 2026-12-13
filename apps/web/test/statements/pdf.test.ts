@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { extractLines, groupRows, PdfPasswordError } from '../../src/statements/pdf';
+import {
+  decodeGlyphIds,
+  extractLines,
+  groupRows,
+  PdfPasswordError,
+} from '../../src/statements/pdf';
 import { LOCKED_PDF_PASSWORD, lockedPdf, minimalPdf } from './helpers';
 
 describe('extractLines', () => {
@@ -44,5 +49,15 @@ describe('extractLines with a password', () => {
   it('reports a locked PDF it cannot open', async () => {
     await expect(extractLines(lockedPdf())).rejects.toBeInstanceOf(PdfPasswordError);
     await expect(extractLines(lockedPdf(), ['wrong'])).rejects.toBeInstanceOf(PdfPasswordError);
+  });
+});
+
+describe('decodeGlyphIds', () => {
+  it('turns Arial glyph numbers back into text', () => {
+    const glyphs = (ids: number[]) => String.fromCharCode(...ids);
+    // „Číslo účtu: 12“ jako čísla glyfů písma Arial
+    expect(decodeGlyphIds(glyphs([253, 116, 86, 79, 82, 3, 126, 254, 87, 88, 29, 3, 20, 21]))).toBe(
+      'Číslo účtu: 12',
+    );
   });
 });
