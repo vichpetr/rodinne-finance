@@ -277,4 +277,20 @@ describe('Raiffeisenbank', () => {
     expect(st.transactions[2]).toMatchObject({ amount: -500, kind: 'Poplatek' });
     expect(checkBalance(st).status).toBe('ok');
   });
+  it('reads the period from the layout used before 2025', () => {
+    const older = rb.map((line) =>
+      line.text.startsWith('Pořadové')
+        ? {
+            ...line,
+            text: 'poř. č. 11 za období 1.11.2024 - 30.11.2024',
+            cells: [{ x: 371, text: 'poř. č. 11 za období 1.11.2024 - 30.11.2024' }],
+          }
+        : line,
+    );
+    expect(parseStatement(older)).toMatchObject({
+      statementNo: '11',
+      periodFrom: '2024-11-01',
+      periodTo: '2024-11-30',
+    });
+  });
 });
