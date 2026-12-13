@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { checkBalance, detectBank, parseStatement } from '../../src/statements';
 import {
   airbank,
+  amundi,
   conseq,
   creditas,
   creditasWithMovements,
   csas,
+  csob,
   fio,
   kb,
   moneta,
@@ -20,9 +22,11 @@ const synthetic = (number: string, bank: string) => `${number}/${bank}`;
 describe('detectBank', () => {
   it.each([
     ['airbank', airbank],
+    ['amundi', amundi],
     ['conseq', conseq],
     ['creditas', creditas],
     ['csas', csas],
+    ['csob', csob],
     ['fio', fio],
     ['kb', kb],
     ['moneta', moneta],
@@ -310,35 +314,149 @@ describe('Conseq', () => {
       closingBalance: null,
       transactions: [],
     });
-    expect(st.valuation).toEqual({
-      asOf: '2026-09-30',
-      value: 1510050,
-      cash: 10050,
-      costs: 8025,
-      holdings: [
-        {
-          name: 'Testovací fond A (CZK)',
-          isin: 'CZ0000000001',
-          units: '6666,6667',
-          price: '1,5000',
-          priceDate: '2026-09-30',
-          value: 1000000,
-        },
-        {
-          name: 'Testovací fond B (EUR)',
-          isin: 'LU0000000002',
-          units: '100',
-          price: '2,0000',
-          priceDate: '2026-09-29',
-          value: 500000,
-        },
-      ],
-    });
+    expect(st.valuations).toEqual([
+      {
+        asOf: '2026-09-30',
+        currency: 'CZK',
+        value: 1510050,
+        cash: 10050,
+        costs: 8025,
+        holdings: [
+          {
+            name: 'Testovací fond A (CZK)',
+            isin: 'CZ0000000001',
+            units: '6666,6667',
+            price: '1,5000',
+            priceDate: '2026-09-30',
+            value: 1000000,
+          },
+          {
+            name: 'Testovací fond B (EUR)',
+            isin: 'LU0000000002',
+            units: '100',
+            price: '2,0000',
+            priceDate: '2026-09-29',
+            value: 500000,
+          },
+        ],
+      },
+    ]);
   });
 
   it('rejects other Conseq documents', () => {
     expect(() =>
       parseStatement(conseq.filter((l) => !l.text.startsWith('Celková hodnota portfolia k datu'))),
     ).toThrow(/bez hodnoty portfolia/);
+  });
+});
+
+describe('ČSOB', () => {
+  const st = parseStatement(csob);
+  it('reads the header and balances', () => {
+    expect(st).toMatchObject({
+      bank: 'csob',
+      accountNumber: synthetic('1111111111', '9901'),
+      statementNo: '2026/11',
+      periodFrom: '2026-11-01',
+      periodTo: '2026-11-30',
+      openingBalance: 100000,
+      closingBalance: 144900,
+    });
+    expect(checkBalance(st)).toEqual({ status: 'ok', difference: 0 });
+  });
+
+  it('reads movements with symbols, card details and value dates', () => {
+    expect(st.transactions).toEqual([
+      expect.objectContaining({
+        bookedAt: '2026-11-03',
+        amount: 50000,
+        counterpartyName: 'JAN NOVÁK',
+        counterpartyAccount: synthetic('2222222222', '9902'),
+        ks: '968',
+        kind: 'Bezhotovostní převod EB',
+        bankTxId: '101',
+      }),
+      expect.objectContaining({
+        bookedAt: '2026-11-05',
+        amount: -80100,
+        counterpartyAccount: null,
+        vs: '405000309',
+        ks: '1178',
+        ss: '2503106429',
+        message: 'Místo: Kavarna Test Praha 8 | Částka: 801 CZK 03.11.2026',
+      }),
+      expect.objectContaining({
+        bookedAt: '2026-11-16',
+        valueAt: '2026-11-17',
+        amount: -25000,
+        counterpartyAccount: synthetic('3333333333', '9903'),
+        vs: '1066120953',
+        ks: '308',
+        message: 'OBJEDNAVKA TEST',
+      }),
+      expect.objectContaining({
+        bookedAt: '2026-11-30',
+        amount: 100000,
+        counterpartyName: 'Firma s.r.o.',
+        vs: '2026',
+        ss: '7',
+      }),
+    ]);
+  });
+});
+
+describe('Amundi', () => {
+  const st = parseStatement(amundi);
+  it('reads the funds by currency with ISINs from the list', () => {
+    expect(st).toMatchObject({
+      bank: 'amundi',
+      accountNumber: '1234567890/AMUNDI',
+      periodTo: '2026-12-11',
+      transactions: [],
+    });
+    expect(st.valuations).toEqual([
+      {
+        asOf: '2026-12-11',
+        currency: 'CZK',
+        value: 1300000,
+        cash: null,
+        costs: null,
+        holdings: [
+          {
+            name: 'Testovací fond Akcie CZK Capitalisation',
+            isin: 'LU0000000003',
+            units: '10,0000',
+            price: '1000,0000',
+            priceDate: '2026-12-10',
+            value: 1000000,
+          },
+          {
+            name: 'Druhý fond',
+            isin: 'CZ0000000001',
+            units: '2000,0000',
+            price: '1,5000',
+            priceDate: '2026-11-30',
+            value: 300000,
+          },
+        ],
+      },
+      {
+        asOf: '2026-12-11',
+        currency: 'USD',
+        value: 10000,
+        cash: null,
+        costs: null,
+        holdings: [
+          {
+            name: 'Dolarový fond A acc - USD',
+            isin: 'LU0000000002',
+            units: '5,0000',
+            price: '20,0000',
+            priceDate: '2026-12-10',
+            value: 10000,
+          },
+        ],
+      },
+    ]);
   });
 });

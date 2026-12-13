@@ -122,11 +122,12 @@ export async function importStatement(
   if (!account) problem = `Účet ${parsed.accountNumber} není v této rodině evidovaný`;
   else if (balance.status === 'mismatch') {
     problem = `Pohyby nesedí se zůstatky (rozdíl ${(balance.difference! / 100).toFixed(2)} ${parsed.currency})`;
-  } else if (parsed.valuation) {
-    const v = parsed.valuation;
-    const diff = v.value - v.holdings.reduce((sum, h) => sum + h.value, v.cash ?? 0);
-    if (diff !== 0) {
-      problem = `Fondy a hotovost nesedí s hodnotou portfolia (rozdíl ${(diff / 100).toFixed(2)} ${parsed.currency})`;
+  } else {
+    for (const v of parsed.valuations ?? []) {
+      const diff = v.value - v.holdings.reduce((sum, h) => sum + h.value, v.cash ?? 0);
+      if (diff !== 0) {
+        problem = `Fondy a hotovost nesedí s hodnotou portfolia (rozdíl ${(diff / 100).toFixed(2)} ${v.currency})`;
+      }
     }
   }
   if (problem || !account) {
@@ -190,17 +191,20 @@ export async function importStatement(
       }),
     ),
   ];
-  const valuation = parsed.valuation;
-  const valuationNew =
-    valuation &&
-    !(await scope
+  const valuationNotes: string[] = [];
+  for (const valuation of parsed.valuations ?? []) {
+    const known = await scope
       .prepare(
-        `SELECT 1 FROM valuations WHERE tenant_id = ?1 AND account_id = ?2 AND as_of = ?3 AND source = 'statement'`,
+        `SELECT 1 FROM valuations WHERE tenant_id = ?1 AND account_id = ?2 AND as_of = ?3 AND source = 'statement' AND currency = ?4`,
         account.id,
         valuation.asOf,
+        valuation.currency,
       )
-      .first());
-  if (valuation && valuationNew) {
+      .first();
+    valuationNotes.push(
+      `${(valuation.value / 100).toFixed(2)} ${valuation.currency}${known ? ' (už evidovaná)' : ''}`,
+    );
+    if (known) continue;
     const valuationId = crypto.randomUUID();
     writes.push(
       scope.prepare(
@@ -210,7 +214,7 @@ export async function importStatement(
         account.id,
         valuation.asOf,
         valuation.value,
-        parsed.currency,
+        valuation.currency,
         valuation.cash,
         valuation.costs,
         statementId,
@@ -237,7 +241,12 @@ export async function importStatement(
         meta.userId,
         meta.source,
         valuationId,
-        JSON.stringify({ account_id: account.id, as_of: valuation.asOf, value: valuation.value }),
+        JSON.stringify({
+          account_id: account.id,
+          as_of: valuation.asOf,
+          value: valuation.value,
+          currency: valuation.currency,
+        }),
       ),
     );
   }
@@ -316,9 +325,8 @@ export async function importStatement(
     status: 'imported',
     imported: fresh.length,
     skipped: parsed.transactions.length - fresh.length,
-    message: valuation
-      ? `Hodnota portfolia k ${valuation.asOf}: ${(valuation.value / 100).toFixed(2)} ${parsed.currency}` +
-        (valuationNew ? '' : ' (už evidovaná)')
+    message: valuationNotes.length
+      ? `Hodnota portfolia k ${parsed.valuations![0]!.asOf}: ${valuationNotes.join(', ')}`
       : null,
   };
 }
