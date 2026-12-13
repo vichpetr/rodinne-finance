@@ -153,6 +153,21 @@ describe('receiveEmail', () => {
     expect(n!.n).toBe(0);
   });
 
+  it('accepts the shorter address without a plus sign', async () => {
+    await env.DB.prepare(
+      "UPDATE email_inboxes SET short_local_part = 'rfkratky' WHERE tenant_id = 't1'",
+    ).run();
+    const { msg, rejected } = message(
+      `RFkratky@${DOMAIN}`,
+      'jan@example.com',
+      mime({ from: 'Banka <vypisy@banka.example>', subject: 'Výpis', pdf: PDF }),
+    );
+    await receiveEmail(msg, env, extract);
+    expect(rejected).toEqual([]);
+    const row = await env.DB.prepare('SELECT tenant_id, status FROM inbound_emails').first();
+    expect(row).toEqual({ tenant_id: 't1', status: 'processed' });
+  });
+
   it('notes mail without a PDF', async () => {
     const { msg } = message(
       `vypisy+vsecret@${DOMAIN}`,
@@ -314,6 +329,15 @@ describe('email settings page', () => {
       env,
     );
     expect(await page.text()).toContain(`vypisy+vsecret@${DOMAIN}`);
+    await env.DB.prepare(
+      "UPDATE email_inboxes SET short_local_part = 'rfkratky' WHERE tenant_id = 't1'",
+    ).run();
+    const withShort = await app.request(
+      `${BASE}/t/t1/vypisy/email`,
+      { headers: { cookie: owner } },
+      env,
+    );
+    expect(await withShort.text()).toContain(`rfkratky@${DOMAIN}`);
     const member = await app.request(
       `${BASE}/t/t1/vypisy/email`,
       { headers: { cookie: await cookie('member') } },
@@ -337,11 +361,13 @@ describe('email settings page', () => {
       );
     expect((await post('/adresa')).status).toBe(303);
     const inbox = await env.DB.prepare(
-      "SELECT local_part FROM email_inboxes WHERE tenant_id = 't1'",
+      "SELECT local_part, short_local_part FROM email_inboxes WHERE tenant_id = 't1'",
     ).first<{
       local_part: string;
+      short_local_part: string | null;
     }>();
     expect(inbox!.local_part).toMatch(/^v[0-9a-f]{20}$/);
+    expect(inbox!.short_local_part).toBeNull();
 
     expect((await post('/odesilatele', { pattern: '@Banka.cz' })).status).toBe(303);
     expect((await post('/odesilatele', { pattern: 'nonsense' })).status).toBe(400);

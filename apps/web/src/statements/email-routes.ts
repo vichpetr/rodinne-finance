@@ -93,8 +93,8 @@ export function emailSettingsRoutes() {
     const domain = c.env.EMAIL_DOMAIN;
     const [inbox, senders, inbound, passwords] = await Promise.all([
       tenant
-        .prepare('SELECT local_part FROM email_inboxes WHERE tenant_id = ?1')
-        .first<{ local_part: string }>(),
+        .prepare('SELECT local_part, short_local_part FROM email_inboxes WHERE tenant_id = ?1')
+        .first<{ local_part: string; short_local_part: string | null }>(),
       tenant
         .prepare('SELECT pattern FROM email_senders WHERE tenant_id = ?1 ORDER BY pattern')
         .all<{ pattern: string }>(),
@@ -131,9 +131,10 @@ export function emailSettingsRoutes() {
     const address =
       inbox && domain
         ? `<p>Výpisy posílej nebo přeposílej na adresu:</p><p class="address"><code>${escape(inboxAddress(inbox.local_part, domain))}</code></p>
+           ${inbox.short_local_part ? `<p>Kratší adresa bez „+“ pro banky, které tu delší nepřijmou:</p><p class="address"><code>${escape(`${inbox.short_local_part}@${domain}`)}</code></p>` : ''}
            <p class="muted">Adresu nikomu nedávej. Kdo ji zná a je mezi povolenými odesílateli, může nahrát výpis.</p>
            <form class="inline" method="post" action="${base}/adresa"><button class="secondary" type="submit">Vygenerovat novou adresu</button></form>
-           <span class="muted">Stará adresa pak přestane fungovat.</span>`
+           <span class="muted">Stará adresa (i ta kratší) pak přestane fungovat.</span>`
         : inbox
           ? '<p class="muted">Adresa je připravená, ale příjem e-mailů ještě není zapnutý.</p>'
           : `<form method="post" action="${base}/adresa"><button type="submit">Vytvořit adresu pro výpisy</button></form>`;
@@ -244,14 +245,14 @@ export function emailSettingsRoutes() {
     const tenant = c.get('tenant');
     const user = c.get('user');
     const before = await tenant
-      .prepare('SELECT local_part FROM email_inboxes WHERE tenant_id = ?1')
-      .first<{ local_part: string }>();
+      .prepare('SELECT local_part, short_local_part FROM email_inboxes WHERE tenant_id = ?1')
+      .first<{ local_part: string; short_local_part: string | null }>();
     const localPart = newLocalPart();
     const statements = [
       tenant.prepare(
         `INSERT INTO email_inboxes (tenant_id, local_part) VALUES (?1, ?2)
          ON CONFLICT (tenant_id) DO UPDATE SET local_part = excluded.local_part,
-           created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
+           short_local_part = NULL, created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
         localPart,
       ),
       audit(
@@ -261,7 +262,7 @@ export function emailSettingsRoutes() {
         tenant.tenantId,
         before ? 'update' : 'insert',
         before,
-        { local_part: localPart },
+        { local_part: localPart, short_local_part: null },
       ),
     ];
     if (!before) {
