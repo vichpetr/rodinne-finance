@@ -55,6 +55,51 @@ export function senderAllowed(patterns: string[], addresses: (string | null)[]):
   });
 }
 
+export function quarantinePrefix(tenantId: string, emailId: string): string {
+  return `inbound/${tenantId}/${emailId}/`;
+}
+
+function toBytes(content: ArrayBuffer | Uint8Array | string): Uint8Array {
+  return typeof content === 'string' ? new TextEncoder().encode(content) : new Uint8Array(content);
+}
+
+export async function importAttachments(
+  scope: TenantScope,
+  files: R2Bucket,
+  attachments: { filename: string | null; data: Uint8Array }[],
+  userId: string | null,
+  extract?: (data: Uint8Array) => Promise<Line[]>,
+): Promise<AttachmentResult[]> {
+  const results: AttachmentResult[] = [];
+  for (const { filename, data } of attachments) {
+    try {
+      const r = await importStatement(
+        scope,
+        files,
+        { data, filename: filename?.slice(0, 200) ?? null, source: 'email', userId },
+        extract,
+      );
+      results.push({
+        filename,
+        status: r.status,
+        imported: r.imported,
+        skipped: r.skipped,
+        message: r.message,
+      });
+    } catch (err) {
+      if (!(err instanceof StatementInputError)) console.error('email import failed', err);
+      results.push({
+        filename,
+        status: 'error',
+        imported: 0,
+        skipped: 0,
+        message: err instanceof StatementInputError ? err.message : 'Import selhal',
+      });
+    }
+  }
+  return results;
+}
+
 function isPdf(a: { mimeType: string; filename: string | null }): boolean {
   return a.mimeType.toLowerCase() === 'application/pdf' || /\.pdf$/i.test(a.filename ?? '');
 }
@@ -136,6 +181,14 @@ export async function receiveEmail(
     .all<{ pattern: string }>();
   const patterns = senders.results.map((r) => r.pattern);
   if (!senderAllowed(patterns, [message.from, headerFrom])) {
+    // PDF se uschová, aby šel výpis nahrát dodatečně po povolení odesílatele.
+    await Promise.all(
+      pdfs.map((a, i) =>
+        env.FILES.put(`${quarantinePrefix(inbox.tenant_id, id)}${i}.pdf`, toBytes(a.content), {
+          customMetadata: { filename: encodeURIComponent(a.filename ?? '') },
+        }),
+      ),
+    );
     await record('sender_not_allowed', { ...base, snippet });
     return;
   }
@@ -144,40 +197,12 @@ export async function receiveEmail(
     return;
   }
 
-  const results: AttachmentResult[] = [];
-  for (const attachment of pdfs) {
-    const content = attachment.content;
-    const data =
-      typeof content === 'string' ? new TextEncoder().encode(content) : new Uint8Array(content);
-    try {
-      const r = await importStatement(
-        scope,
-        env.FILES,
-        {
-          data,
-          filename: attachment.filename?.slice(0, 200) ?? null,
-          source: 'email',
-          userId: null,
-        },
-        extract,
-      );
-      results.push({
-        filename: attachment.filename,
-        status: r.status,
-        imported: r.imported,
-        skipped: r.skipped,
-        message: r.message,
-      });
-    } catch (err) {
-      if (!(err instanceof StatementInputError)) console.error('email import failed', err);
-      results.push({
-        filename: attachment.filename,
-        status: 'error',
-        imported: 0,
-        skipped: 0,
-        message: err instanceof StatementInputError ? err.message : 'Import selhal',
-      });
-    }
-  }
+  const results = await importAttachments(
+    scope,
+    env.FILES,
+    pdfs.map((a) => ({ filename: a.filename, data: toBytes(a.content) })),
+    null,
+    extract,
+  );
   await record('processed', { ...base, result: results });
 }
