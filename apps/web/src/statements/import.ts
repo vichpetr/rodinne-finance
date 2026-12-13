@@ -353,32 +353,66 @@ export async function retryLockedStatements(
   userId: string | null,
   extract?: (data: Uint8Array, passwords?: string[]) => Promise<Line[]>,
 ): Promise<{ locked: number; opened: number }> {
-  const rows = await scope
-    .prepare(
-      `SELECT r2_key, filename, source FROM statements
-       WHERE tenant_id = ?1 AND status = 'failed' AND error = ?2 ORDER BY received_at LIMIT 100`,
-      LOCKED,
-    )
-    .all<{ r2_key: string; filename: string | null; source: StatementSource }>();
-  let opened = 0;
+  const results = await reprocessStatements(scope, files, passwordKey, userId, 'locked', extract);
+  return {
+    locked: results.length,
+    opened: results.filter((r) => r.message !== LOCKED).length,
+  };
+}
+
+/** Nejvýš tolik výpisů zpracuje jedno „Zpracovat znovu“ (limit CPU jednoho požadavku). */
+export const REPROCESS_LIMIT = 50;
+
+/**
+ * Znovu zpracuje uložené výpisy, které skončily chybou nebo ke kontrole, třeba po opravě čtečky
+ * nebo doplnění účtu. `locked` vezme jen ty, které nešly otevřít kvůli heslu.
+ */
+export async function reprocessStatements(
+  scope: TenantScope,
+  files: R2Bucket,
+  passwordKey: string | undefined,
+  userId: string | null,
+  which: 'locked' | 'unfinished',
+  extract?: (data: Uint8Array, passwords?: string[]) => Promise<Line[]>,
+): Promise<ImportResult[]> {
+  const query =
+    which === 'locked'
+      ? scope.prepare(
+          `SELECT r2_key, filename, source FROM statements
+           WHERE tenant_id = ?1 AND status = 'failed' AND error = ?2 ORDER BY received_at LIMIT ?3`,
+          LOCKED,
+          REPROCESS_LIMIT,
+        )
+      : scope.prepare(
+          `SELECT r2_key, filename, source FROM statements
+           WHERE tenant_id = ?1 AND status IN ('failed', 'needs_review') ORDER BY received_at LIMIT ?2`,
+          REPROCESS_LIMIT,
+        );
+  const rows = await query.all<{
+    r2_key: string;
+    filename: string | null;
+    source: StatementSource;
+  }>();
+  const results: ImportResult[] = [];
   for (const row of rows.results) {
     const object = await files.get(row.r2_key);
     if (!object) continue;
-    const result = await importStatement(
-      scope,
-      files,
-      {
-        data: new Uint8Array(await object.arrayBuffer()),
-        filename: row.filename,
-        source: row.source,
-        userId,
-        passwordKey,
-      },
-      extract,
+    results.push(
+      await importStatement(
+        scope,
+        files,
+        {
+          data: new Uint8Array(await object.arrayBuffer()),
+          filename: row.filename,
+          source: row.source,
+          userId,
+          passwordKey,
+        },
+        extract,
+      ),
     );
-    if (result.message !== LOCKED) opened++;
   }
-  return { locked: rows.results.length, opened };
+  return results;
 }
 
 /**

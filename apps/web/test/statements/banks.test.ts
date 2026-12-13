@@ -345,6 +345,23 @@ describe('Conseq', () => {
     ]);
   });
 
+  it('reads older statements without the cash total and portfolio return', () => {
+    const older = conseq
+      .filter(
+        (l) =>
+          !l.text.startsWith('Peněžní zůstatky celkem:') &&
+          !l.text.startsWith('Zhodnocení portfolia'),
+      )
+      .concat(
+        L(1, 281, [37, 'Přehled pohybů na peněžním účtu za období od 1.7.2026 do 30.9.2026']),
+        L(1, 256, [37, 'Účet CZK'], [347, 'Počáteční zůstatek:'], [491, '25,07'], [515, 'CZK']),
+      )
+      .sort((a, b) => a.page - b.page || b.y - a.y);
+    const old = parseStatement(older);
+    expect(old).toMatchObject({ periodFrom: '2026-07-01', periodTo: '2026-09-30' });
+    expect(old.valuations?.[0]).toMatchObject({ value: 1510050, cash: 10050 });
+  });
+
   it('rejects other Conseq documents', () => {
     expect(() =>
       parseStatement(conseq.filter((l) => !l.text.startsWith('Celková hodnota portfolia k datu'))),

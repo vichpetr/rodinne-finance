@@ -2,7 +2,12 @@ import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../../src/app';
 import { sha256Hex } from '../../src/crypto';
-import { alreadyRecorded, importStatement, StatementInputError } from '../../src/statements/import';
+import {
+  alreadyRecorded,
+  importStatement,
+  reprocessStatements,
+  StatementInputError,
+} from '../../src/statements/import';
 import type { Line } from '../../src/statements/pdf';
 import { listMemberships, TenantScope } from '../../src/tenancy';
 import { airbank, amundi, conseq } from './fixtures';
@@ -154,6 +159,31 @@ describe('importStatement', () => {
     );
     expect(result).toMatchObject({ status: 'needs_review' });
     expect(result.message).toMatch(/nesedí s hodnotou portfolia \(rozdíl 1\.50 CZK\)/);
+  });
+
+  it('reprocesses stored statements that failed or need review', async () => {
+    const scope = await scopeFor('owner');
+    const failed = await importStatement(
+      scope,
+      env.FILES,
+      { data: PDF, filename: 'conseq.pdf', source: 'upload', userId: 'owner' },
+      fixture([L(1, 10, [10, 'neznámý dokument'])]),
+    );
+    expect(failed.status).toBe('failed');
+    const results = await reprocessStatements(
+      scope,
+      env.FILES,
+      undefined,
+      'owner',
+      'unfinished',
+      fixture(conseq),
+    );
+    expect(results.map((r) => r.status)).toEqual(['imported']);
+    const rows = await env.DB.prepare('SELECT filename, status FROM statements').all();
+    expect(rows.results).toEqual([{ filename: 'conseq.pdf', status: 'imported' }]);
+    expect(await reprocessStatements(scope, env.FILES, undefined, 'owner', 'unfinished')).toEqual(
+      [],
+    );
   });
 
   it('stores the PDF, inserts movements, classifies them and records the change set', async () => {

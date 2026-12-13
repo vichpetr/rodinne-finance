@@ -2,7 +2,12 @@ import { Hono } from 'hono';
 import { escape, page, userActions } from '../layout';
 import type { AppEnv } from '../types';
 import { emailSettingsRoutes } from './email-routes';
-import { importStatement, StatementInputError } from './import';
+import {
+  type ImportResult,
+  importStatement,
+  reprocessStatements,
+  StatementInputError,
+} from './import';
 
 const STATUS: Record<string, string> = {
   received: 'přijato',
@@ -74,6 +79,30 @@ function uploadNotice(q: (name: string) => string | undefined): string {
   return `<p class="notice" role="status">${escape(parts.join(' '))}</p>`;
 }
 
+function tally(counts: Record<string, number>, result: ImportResult) {
+  if (result.status === 'imported') counts.nahrano!++;
+  else if (result.status === 'duplicate') counts.duplicit!++;
+  else if (result.status === 'needs_review') counts.kontrola!++;
+  else counts.chyba!++;
+  counts.nove! += result.imported;
+  counts.preskoceno! += result.skipped;
+}
+
+const emptyCounts = () => ({
+  nahrano: 0,
+  duplicit: 0,
+  kontrola: 0,
+  chyba: 0,
+  nove: 0,
+  preskoceno: 0,
+});
+
+function summaryQuery(files: number, counts: Record<string, number>): URLSearchParams {
+  const q = new URLSearchParams({ souboru: String(files) });
+  for (const [k, v] of Object.entries(counts)) if (v) q.set(k, String(v));
+  return q;
+}
+
 export function statementRoutes() {
   const app = new Hono<AppEnv>();
 
@@ -103,6 +132,15 @@ export function statementRoutes() {
          <p class="muted">Najednou nejvýš ${MAX_UPLOAD_FILES} souborů.</p><p class="muted">Podporované banky: ${Object.values(BANKS).join(', ')}.</p>
          <p><a href="/t/${encodeURIComponent(tenant.tenantId)}/vypisy/email">Příjem výpisů e-mailem</a></p></div>`
       : '';
+    const unfinished = rows.results.filter(
+      (r) => r.status === 'failed' || r.status === 'needs_review',
+    ).length;
+    const retry =
+      unfinished && tenant.can('transactions', 'write')
+        ? `<form method="post" action="/t/${encodeURIComponent(tenant.tenantId)}/vypisy/znovu" class="inline">
+             <button type="submit">Zpracovat znovu výpisy s chybou nebo ke kontrole</button>
+             <span class="muted">Hodí se po opravě čtečky nebo doplnění účtu.</span></form>`
+        : '';
     const table = rows.results.length
       ? `<div class="table-wrap"><table><thead><tr><th>Nahráno</th><th>Soubor</th><th>Banka</th><th>Účet</th><th>Období</th><th>Stav</th><th class="num">Nové / ve výpisu</th></tr></thead><tbody>${rows.results
           .map(
@@ -121,7 +159,7 @@ export function statementRoutes() {
       page(
         'Výpisy',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
-          `<h1>Výpisy</h1>${notice}${form}${table}`,
+          `<h1>Výpisy</h1>${notice}${form}${retry}${table}`,
         userActions(c.get('user').email),
         '<script src="/assets/upload.js" defer></script>',
       ),
@@ -137,7 +175,7 @@ export function statementRoutes() {
     if (files.length > MAX_UPLOAD_FILES) {
       return c.text(`Najednou jde nahrát nejvýš ${MAX_UPLOAD_FILES} souborů`, 400);
     }
-    const counts = { nahrano: 0, duplicit: 0, kontrola: 0, chyba: 0, nove: 0, preskoceno: 0 };
+    const counts = emptyCounts();
     const rejected: string[] = [];
     for (const file of files) {
       try {
@@ -148,21 +186,33 @@ export function statementRoutes() {
           userId: c.get('user').id,
           passwordKey: c.env.PDF_PASSWORD_KEY,
         });
-        if (result.status === 'imported') counts.nahrano++;
-        else if (result.status === 'duplicate') counts.duplicit++;
-        else if (result.status === 'needs_review') counts.kontrola++;
-        else counts.chyba++;
-        counts.nove += result.imported;
-        counts.preskoceno += result.skipped;
+        tally(counts, result);
       } catch (err) {
         if (!(err instanceof StatementInputError)) throw err;
         rejected.push(file.name.slice(0, 60));
       }
     }
-    const q = new URLSearchParams({ souboru: String(files.length) });
-    for (const [k, v] of Object.entries(counts)) if (v) q.set(k, String(v));
+    const q = summaryQuery(files.length, counts);
     if (rejected.length) q.set('odmitnuto', rejected.slice(0, 5).join(', '));
     return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy?${q}`, 303);
+  });
+
+  app.post('/znovu', async (c) => {
+    const tenant = c.get('tenant');
+    tenant.require('transactions', 'write');
+    const counts = emptyCounts();
+    const results = await reprocessStatements(
+      tenant,
+      c.env.FILES,
+      c.env.PDF_PASSWORD_KEY,
+      c.get('user').id,
+      'unfinished',
+    );
+    for (const result of results) tally(counts, result);
+    return c.redirect(
+      `/t/${encodeURIComponent(tenant.tenantId)}/vypisy?${summaryQuery(results.length, counts)}`,
+      303,
+    );
   });
 
   app.route('/email', emailSettingsRoutes());
