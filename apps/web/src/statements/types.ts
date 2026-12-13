@@ -7,6 +7,7 @@ export type BankId =
   | 'csob'
   | 'fio'
   | 'kb'
+  | 'mintos'
   | 'moneta'
   | 'partners'
   | 'rb';

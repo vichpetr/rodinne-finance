@@ -10,6 +10,7 @@ import {
   csob,
   fio,
   kb,
+  mintos,
   moneta,
   partners,
   rb,
@@ -29,6 +30,7 @@ describe('detectBank', () => {
     ['csob', csob],
     ['fio', fio],
     ['kb', kb],
+    ['mintos', mintos],
     ['moneta', moneta],
     ['partners', partners],
     ['rb', rb],
@@ -458,5 +460,46 @@ describe('Amundi', () => {
         ],
       },
     ]);
+  });
+});
+
+describe('Mintos', () => {
+  it('reads portfolios and cash as one snapshot', () => {
+    const st = parseStatement(mintos);
+    expect(st).toMatchObject({
+      bank: 'mintos',
+      accountNumber: '12345678/MINTOS',
+      currency: 'EUR',
+      periodFrom: '2026-04-01',
+      periodTo: '2026-06-30',
+    });
+    expect(st.valuations).toEqual([
+      {
+        asOf: '2026-06-30',
+        currency: 'EUR',
+        value: 122050,
+        cash: 2000,
+        costs: 46,
+        holdings: [
+          {
+            name: 'MINTOS CORE PORTFOLIO – High-Yield',
+            isin: null,
+            units: null,
+            price: null,
+            priceDate: '2026-06-30',
+            value: 120050,
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('rejects a statement whose portfolios do not match the account total', () => {
+    const broken = mintos.map((l) =>
+      l.text.startsWith('Total EUR')
+        ? L(6, 838, [30, 'Total'], [210, 'EUR'], [302, '292'], [392, '1,000.00'], [463, '1,190.00'])
+        : l,
+    );
+    expect(() => parseStatement(broken)).toThrow(/nesedí s jistinou/);
   });
 });

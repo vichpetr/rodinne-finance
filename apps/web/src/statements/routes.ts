@@ -22,6 +22,7 @@ const BANKS: Record<string, string> = {
   csob: 'ČSOB',
   fio: 'Fio',
   kb: 'Komerční banka',
+  mintos: 'Mintos',
   moneta: 'Moneta',
   partners: 'Partners',
   rb: 'Raiffeisenbank',

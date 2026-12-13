@@ -740,3 +740,46 @@ export const amundi = [
   L(2, 515, [47, 'Dodatečné informace spojené s podílovými listy či akciemi']),
   ...amundiFooter(2),
 ];
+
+/** Čtvrtletní výpis Mintos: jedno portfolio, peněžní účet, poplatky, součet jistin v přehledu účtu. */
+export const mintos = [
+  L(1, 1099, [123, 'Periodic statement of Financial instruments']),
+  L(1, 1063, [31, 'Statement period:'], [114, '01.04.2026 - 30.06.2026']),
+  L(1, 1019, [31, 'Client:'], [62, 'Jan Novák']),
+  L(1, 1002, [31, 'Investor ID:'], [84, '12345678']),
+  L(1, 950, [31, 'Statement currency: EUR'], [145, '(unless stated otherwise)']),
+  L(1, 837, [31, 'MINTOS CORE PORTFOLIO']),
+  L(1, 819, [31, 'Portfolio'], [126, 'High-Yield']),
+  L(1, 802, [126, 'Currency: EUR']),
+  L(
+    1,
+    697,
+    [31, 'Opening balance'],
+    [126, 'Investments'],
+    [221, 'Repayments'],
+    [316, 'Sale'],
+    [412, 'Closing balance'],
+  ),
+  L(1, 679, [91, '1,000.00'], [186, '300.50'], [278, '-100.00'], [388, '0.00'], [472, '1,200.50']),
+  L(1, 442, [31, 'Total Management fees'], [487, '0.46']),
+  L(1, 427, [31, 'TOTAL'], [487, '0.46']),
+  L(6, 1100, [
+    31,
+    'The report provides details of all financial instruments and client funds held by Mintos at the end of June',
+  ]),
+  L(6, 1065, [31, 'Cash account']),
+  L(6, 1046, [31, 'Currency'], [126, 'Opening balance'], [221, 'Closing balance']),
+  L(6, 1016, [31, 'EUR'], [126, '84.36'], [221, '20.00']),
+  L(6, 976, [30, 'Portfolio Management (MINTOS CORE PORTFOLIO)']),
+  L(
+    6,
+    889,
+    [30, 'Set of Notes (Notes'],
+    [126, 'LVX0000000001'],
+    [210, 'EUR'],
+    [322, '292'],
+    [403, '1,200.50'],
+    [474, '1,190.00'],
+  ),
+  L(6, 838, [30, 'Total'], [210, 'EUR'], [302, '292'], [392, '1,200.50'], [463, '1,190.00']),
+];
