@@ -460,10 +460,61 @@ export const creditas = [
   ...creditasFooter,
 ];
 
+const creditasTable = (page: number, y: number) => [
+  L(
+    page,
+    y,
+    [48, 'Zaúčtování'],
+    [102, 'Typ transakce'],
+    [181, 'Číslo účtu / karty'],
+    [295, 'Detaily'],
+    [498, 'Částka v CZK'],
+  ),
+  L(page, y - 9, [48, 'Provedení'], [102, 'Číslo transakce'], [181, 'Název']),
+];
+
+/** Převod z jiného účtu, platba kartou v cizí měně (přes dvě strany) a splátka úvěru bance. */
 export const creditasWithMovements = [
-  ...creditasHeader,
-  L(1, 395, [45, 'Datum'], [120, 'Popis'], [400, 'Částka']),
+  ...creditasHeader.map((l) =>
+    l.text.startsWith('Konečný') ? L(1, 451, [45, 'Konečný zůstatek:'], [125, '210,03']) : l,
+  ),
+  ...creditasTable(1, 400),
+  L(
+    1,
+    373,
+    [45, '3.11.2026'],
+    [102, 'Příchozí úhrada'],
+    [181, '000000-2222222222/0800'],
+    [295, 'VS:0012345'],
+    [514, '2 500,00'],
+  ),
+  L(1, 363, [102, '1000000001'], [181, 'Karel Testovací'], [295, 'Okamžitá platba']),
+  L(
+    1,
+    348,
+    [45, '5.11.2026'],
+    [102, 'Odchozí úhrada'],
+    [181, '123456******7890'],
+    [295, 'Testovací obchod'],
+    [523, '-317,50'],
+  ),
+  L(1, 339, [45, '4.11.2026'], [102, '1000000002'], [295, 'Dublin IRL']),
+  L(1, 329, [295, '-12,70 EUR']),
   ...creditasFooter,
+  ...creditasTable(2, 716),
+  L(2, 688, [295, 'Kurz 25,0000 CZK/EUR']),
+  L(
+    2,
+    660,
+    [45, '20.11.2026'],
+    [102, 'Splátka úroku'],
+    [181, 'Banka CREDITAS'],
+    [295, 'Úhrada úroků z úvěru 999'],
+    [512, '-3 000,00'],
+  ),
+  L(2, 651, [102, '1000000003']),
+  L(2, 640, [45, 'Informace k pojištění pohledávek z vkladů: Vklad podléhá ochraně.']),
+  L(2, 49, [45, 'Banka CREDITAS a.s., Sokolovská 1, 186 00 Praha 8']),
 ];
 
 export const csasIncoming = `Dobrý den, pane Nováku,
