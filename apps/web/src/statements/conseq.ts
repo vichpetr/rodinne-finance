@@ -61,7 +61,8 @@ export function parseConseq(lines: Line[]): ParsedStatement {
   let from = start + 1;
   for (let i = from; i < end; i++) {
     const line = lines[i]!;
-    const isin = line.cells[0]?.text.trim() ?? '';
+    // ISIN bývá slepený s typem nástroje do jedné buňky
+    const isin = line.cells[0]?.text.trim().split(' ')[0] ?? '';
     if (!ISIN.test(isin)) continue;
     const block = lines.slice(from, i);
     let nameIdx = block.length - 1;

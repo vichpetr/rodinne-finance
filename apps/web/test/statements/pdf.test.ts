@@ -59,5 +59,6 @@ describe('decodeGlyphIds', () => {
     expect(decodeGlyphIds(glyphs([253, 116, 86, 79, 82, 3, 126, 254, 87, 88, 29, 3, 20, 21]))).toBe(
       'Číslo účtu: 12',
     );
+    expect(decodeGlyphIds(glyphs([46, 79, 76, 72, 81, 87, 29]) + ' ')).toBe('Klient: ');
   });
 });
