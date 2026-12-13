@@ -7,6 +7,7 @@ import { parseCsas } from './csas';
 import { parseCsob } from './csob';
 import { parseFio } from './fio';
 import { parseKb } from './kb';
+import { parseMintos } from './mintos';
 import { parseMoneta } from './moneta';
 import { parsePartners } from './partners';
 import type { Line } from './pdf';
@@ -26,6 +27,7 @@ const PARSERS: Record<BankId, (lines: Line[]) => ParsedStatement> = {
   csob: parseCsob,
   fio: parseFio,
   kb: parseKb,
+  mintos: parseMintos,
   moneta: parseMoneta,
   partners: parsePartners,
   rb: parseRb,
@@ -39,6 +41,7 @@ const SIGNATURES: [BankId, RegExp][] = [
   ['csob', /Československá obchodní banka, a\. ?s\./],
   ['csas', /Česká spořitelna, a\.s\./],
   ['kb', /Komerční banka, a\. ?s\./],
+  ['mintos', /^Periodic statement of Financial instruments$|held by Mintos at the end/],
   ['moneta', /MONETA Money Bank, a\. ?s\./],
   ['partners', /Partners Banka, a\.s\./],
   ['rb', /Raiffeisenbank a\.s\./],
