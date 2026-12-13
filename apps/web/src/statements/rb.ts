@@ -26,7 +26,7 @@ export function parseRb(lines: Line[]): ParsedStatement {
   const accountNumber = parseAccount(account?.[1]);
   if (!accountNumber) throw new StatementFormatError('Chybí číslo účtu');
   const currency = account?.[2] ?? 'CZK';
-  const period = firstMatch(lines, new RegExp(`za období:\\s*${DATE}\\s*-\\s*${DATE}`));
+  const period = firstMatch(lines, new RegExp(`za období:?\\s*${DATE}\\s*-\\s*${DATE}`));
 
   const table = tableLines(lines, {
     header: (l) => l.text.startsWith('Datum') && l.text.includes('Částka'),
@@ -86,7 +86,7 @@ export function parseRb(lines: Line[]): ParsedStatement {
     official: true,
     accountNumber,
     currency,
-    statementNo: clean(firstMatch(lines, /Pořadové č\. výpisu:\s*(\d+)/)?.[1]),
+    statementNo: clean(firstMatch(lines, /(?:Pořadové č\. výpisu:|poř\. č\.)\s*(\d+)/)?.[1]),
     periodFrom: period ? parseDate(period[1]!) : null,
     periodTo: period ? parseDate(period[2]!) : null,
     openingBalance: moneyAfter(lines, /^Počáteční zůstatek:/),
