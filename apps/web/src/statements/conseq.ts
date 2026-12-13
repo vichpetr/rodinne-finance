@@ -1,0 +1,84 @@
+import { currencyOf, dateOrNull, isDate, money, parseDate, StatementFormatError } from './common';
+import type { Line } from './pdf';
+import type { ParsedHolding, ParsedStatement } from './types';
+
+const ISIN = /^[A-Z]{2}[A-Z0-9]{9}\d$/;
+const DATE = String.raw`(\d{1,2}\.\d{1,2}\.\d{4})`;
+
+const lastCell = (line: Line) => line.cells[line.cells.length - 1]?.text.trim() ?? '';
+
+/**
+ * Conseq Investment Management: čtvrtletní výpis z investičního účtu. Pohyby neobsahuje,
+ * jen hodnotu portfolia k datu, jednotlivé fondy, peněžní zůstatek a náklady za období.
+ */
+export function parseConseq(lines: Line[]): ParsedStatement {
+  const contract = /Číslo smlouvy\s*\/\s*název účtu:\s*(\d+)/.exec(
+    lines.find((l) => l.text.includes('Číslo smlouvy'))?.text ?? '',
+  );
+  if (!contract) throw new StatementFormatError('Chybí číslo smlouvy');
+
+  const totalLine = lines.find((l) =>
+    new RegExp(`^Celková hodnota portfolia k datu ${DATE}:`).test(l.text),
+  );
+  if (!totalLine)
+    throw new StatementFormatError('Výpis Conseq bez hodnoty portfolia neumím přečíst');
+  const asOf = parseDate(new RegExp(DATE).exec(totalLine.text)![1]!);
+  const value = money(lastCell(totalLine), 'hodnota portfolia');
+  const currency = currencyOf(lastCell(totalLine)) ?? 'CZK';
+
+  const period = new RegExp(`za období od ${DATE} do ${DATE}`).exec(
+    lines.find((l) => l.text.startsWith('Zhodnocení portfolia za období'))?.text ?? '',
+  );
+
+  const start = lines.findIndex((l) => l.text.startsWith('Stav investičního účtu k datu'));
+  const end = lines.findIndex((l) => l.text.startsWith('Peněžní zůstatky'));
+  if (start < 0 || end < start) throw new StatementFormatError('Chybí přehled fondů');
+  const holdings: ParsedHolding[] = [];
+  let from = start + 1;
+  for (let i = from; i < end; i++) {
+    const line = lines[i]!;
+    const isin = line.cells[0]?.text.trim() ?? '';
+    if (!ISIN.test(isin)) continue;
+    const block = lines.slice(from, i);
+    let nameIdx = block.length - 1;
+    while (nameIdx >= 0 && !block[nameIdx]!.cells.some((c) => isDate(c.text))) nameIdx--;
+    const nameLine = block[nameIdx];
+    const valueLine = block.slice(nameIdx + 1).find((l) => currencyOf(lastCell(l)) !== null);
+    if (!nameLine || !valueLine) throw new StatementFormatError(`Nečitelný fond ${isin}`);
+    const dateAt = nameLine.cells.findIndex((c) => isDate(c.text));
+    holdings.push({
+      name: nameLine.cells[0]!.text.trim(),
+      isin,
+      units: line.cells[2]?.text.replace(/\s/g, '') ?? null,
+      price: nameLine.cells[dateAt + 1]?.text.replace(/\s/g, '') ?? null,
+      priceDate: dateOrNull(nameLine.cells[dateAt]?.text),
+      value: money(lastCell(valueLine), `hodnota ${isin}`),
+    });
+    from = i + 1;
+  }
+
+  const cashLine = lines.find((l) => l.text.startsWith('Peněžní zůstatky celkem:'));
+  const costsAt = lines.findIndex((l) => l.text.startsWith('Přehled nákladů a pobídek celkem'));
+  const costsLine =
+    costsAt >= 0 ? lines.slice(costsAt).find((l) => l.cells[0]?.text.trim() === 'Celkem') : null;
+
+  return {
+    bank: 'conseq',
+    official: true,
+    accountNumber: `${contract[1]}/CONSEQ`,
+    currency,
+    statementNo: null,
+    periodFrom: period ? parseDate(period[1]!) : null,
+    periodTo: period ? parseDate(period[2]!) : asOf,
+    openingBalance: null,
+    closingBalance: null,
+    transactions: [],
+    valuation: {
+      asOf,
+      value,
+      cash: cashLine ? money(lastCell(cashLine), 'peněžní zůstatek') : null,
+      costs: costsLine?.cells[1] ? money(costsLine.cells[1].text, 'náklady') : null,
+      holdings,
+    },
+  };
+}
