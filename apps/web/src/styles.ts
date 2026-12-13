@@ -60,6 +60,7 @@ h2 { font-size: 1.15rem; margin: 24px 0 8px; }
   margin-bottom: 16px;
 }
 .muted { color: var(--muted); }
+.message-text { white-space: pre-wrap; max-height: 24rem; overflow: auto; }
 .notice {
   border-left: 4px solid var(--accent);
   background: var(--surface);

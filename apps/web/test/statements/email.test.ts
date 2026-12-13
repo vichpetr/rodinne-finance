@@ -2,7 +2,14 @@ import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../../src/app';
 import { sha256Hex } from '../../src/crypto';
-import { normalizePattern, quarantinePrefix, receiveEmail, senderAllowed } from '../../src/email';
+import {
+  bodyText,
+  normalizePattern,
+  quarantinePrefix,
+  rawKey,
+  receiveEmail,
+  senderAllowed,
+} from '../../src/email';
 import { airbank } from './fixtures';
 import { minimalPdf } from './helpers';
 
@@ -150,8 +157,13 @@ describe('receiveEmail', () => {
       mime({ from: 'jan@example.com', subject: 'x' }),
     );
     await receiveEmail(msg, env, extract);
-    const row = await env.DB.prepare('SELECT status FROM inbound_emails').first();
-    expect(row).toEqual({ status: 'no_pdf' });
+    const row = await env.DB.prepare('SELECT id, status FROM inbound_emails').first<{
+      id: string;
+      status: string;
+    }>();
+    expect(row!.status).toBe('no_pdf');
+    const raw = await env.FILES.get(rawKey('t1', row!.id));
+    expect(await raw!.text()).toContain('Subject: x');
   });
 });
 
@@ -210,6 +222,17 @@ describe('approving a sender afterwards', () => {
       env,
     );
     expect(again.status).toBe(404);
+  });
+});
+
+describe('bodyText', () => {
+  it('keeps line breaks and falls back to HTML', () => {
+    expect(bodyText('  Pohyb:  +100 Kč \n\n\n Účet 1 ', undefined)).toBe(
+      'Pohyb: +100 Kč\n\nÚčet 1',
+    );
+    expect(
+      bodyText(undefined, '<style>p{}</style><p>Částka:&nbsp;<b>-50,00</b></p><p>VS 12</p>'),
+    ).toBe('Částka: -50,00\nVS 12');
   });
 });
 
