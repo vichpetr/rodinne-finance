@@ -11,6 +11,7 @@ import {
   Where,
 } from '../listing';
 import type { AppEnv } from '../types';
+import { UPLOAD_JS_URL } from '../upload-script';
 import { emailSettingsRoutes } from './email-routes';
 import {
   type ImportResult,
@@ -238,7 +239,7 @@ export function statementRoutes() {
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
           `<h1>Výpisy</h1>${notice}${form}${retry}${filters}${table}${pages}`,
         userActions(c.get('user').email),
-        '<script src="/assets/upload.js" defer></script>',
+        `<script src="${UPLOAD_JS_URL}" defer></script>`,
       ),
     );
   });

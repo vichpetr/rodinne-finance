@@ -1,3 +1,4 @@
+import { assetVersion } from './styles';
 /**
  * Nahrávání výpisů přetažením: soubory puštěné kamkoli na stránku s formulářem `data-upload`
  * se vloží do jeho pole a formulář se odešle. Bez JavaScriptu funguje běžný výběr více souborů.
@@ -59,3 +60,5 @@ export const UPLOAD_JS = `(() => {
   });
 })();
 `;
+
+export const UPLOAD_JS_URL = `/assets/upload.js?v=${assetVersion(UPLOAD_JS)}`;

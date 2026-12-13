@@ -7,7 +7,9 @@ import type { AppEnv } from './types';
 /** Částka v CZK; pohyby v cizí měně bez přepočtu se do součtů nepočítají. */
 const CZK = "coalesce(t.amount_czk, CASE WHEN t.currency = 'CZK' THEN t.amount END)";
 const INCOME = "t.type = 'income'";
-const EXPENSE = "t.type IN ('expense', 'extraordinary')";
+const EXPENSE = "t.type = 'expense'";
+/** Mimořádné pohyby (refinancování, půjčky, kauce) stojí mimo běžné příjmy a výdaje. */
+const EXTRAORDINARY = "t.type = 'extraordinary'";
 const INVESTMENT = "t.type = 'investment'";
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -48,6 +50,14 @@ export const czk = (cents: number) =>
 
 const percent = (part: number, whole: number) =>
   whole ? `${((part / whole) * 100).toLocaleString('cs-CZ', { maximumFractionDigits: 1 })} %` : '–';
+
+function axisLabel(cents: number): string {
+  const czk = cents / 100;
+  if (Math.abs(czk) >= 1_000_000) {
+    return `${(czk / 1_000_000).toLocaleString('cs-CZ', { maximumFractionDigits: 1 })} mil.`;
+  }
+  return czk === 0 ? '0' : `${Math.round(czk / 1000).toLocaleString('cs-CZ')} tis.`;
+}
 
 /** Zaokrouhlí nahoru na „hezké“ číslo pro osu. */
 function niceMax(value: number): number {
@@ -110,7 +120,7 @@ export function monthChart(months: string[], series: Series[], title: string): s
   const grid = ticks
     .map((v) => {
       const y = r1(y0 - v * scale);
-      return `<line x1="${left}" x2="${W - right}" y1="${y}" y2="${y}" class="grid${v === 0 ? ' zero' : ''}"/><text x="${left - 6}" y="${y + 4}" text-anchor="end" class="tick">${escape(Math.round(v / 100 / 1000).toLocaleString('cs-CZ'))} tis.</text>`;
+      return `<line x1="${left}" x2="${W - right}" y1="${y}" y2="${y}" class="grid${v === 0 ? ' zero' : ''}"/><text x="${left - 6}" y="${y + 4}" text-anchor="end" class="tick">${escape(axisLabel(v))}</text>`;
     })
     .join('');
   const every = Math.ceil(months.length / 12);
@@ -147,6 +157,7 @@ interface MonthRow {
   income: number;
   expense: number;
   investment: number;
+  extraordinary: number;
 }
 
 interface CategoryRow {
@@ -241,7 +252,8 @@ export function reportRoutes() {
           `SELECT substr(t.booked_at, 1, 7) AS month,
              coalesce(sum(CASE WHEN ${INCOME} THEN ${CZK} END), 0) AS income,
              coalesce(sum(CASE WHEN ${EXPENSE} THEN ${CZK} END), 0) AS expense,
-             coalesce(sum(CASE WHEN ${INVESTMENT} THEN ${CZK} END), 0) AS investment
+             coalesce(sum(CASE WHEN ${INVESTMENT} THEN ${CZK} END), 0) AS investment,
+             coalesce(sum(CASE WHEN ${EXTRAORDINARY} THEN ${CZK} END), 0) AS extraordinary
            FROM transactions t WHERE t.tenant_id = ?1${inRange}
            GROUP BY month ORDER BY month`,
           ...params,
@@ -254,7 +266,8 @@ export function reportRoutes() {
           `SELECT substr(t.booked_at, 1, 4) AS month,
              coalesce(sum(CASE WHEN ${INCOME} THEN ${CZK} END), 0) AS income,
              coalesce(sum(CASE WHEN ${EXPENSE} THEN ${CZK} END), 0) AS expense,
-             coalesce(sum(CASE WHEN ${INVESTMENT} THEN ${CZK} END), 0) AS investment
+             coalesce(sum(CASE WHEN ${INVESTMENT} THEN ${CZK} END), 0) AS investment,
+             coalesce(sum(CASE WHEN ${EXTRAORDINARY} THEN ${CZK} END), 0) AS extraordinary
            FROM transactions t WHERE t.tenant_id = ?1${scope.sql()}
            GROUP BY month ORDER BY month DESC`,
           ...scope.params,
@@ -279,6 +292,7 @@ export function reportRoutes() {
     const totalIncome = sum(income);
     const totalExpense = sum(expense);
     const totalInvest = sum(months.map((m) => byMonth.get(m)?.investment ?? 0));
+    const totalExtra = sum(months.map((m) => byMonth.get(m)?.extraordinary ?? 0));
     const totalBalance = totalIncome + totalExpense;
 
     const tile = (label: string, value: string, note = '') =>
@@ -289,6 +303,7 @@ export function reportRoutes() {
       tile('Výdaje', czk(-totalExpense), `průměr ${czk(-totalExpense / months.length)} měsíčně`) +
       tile('Bilance', czk(totalBalance), `míra úspor ${percent(totalBalance, totalIncome)}`) +
       tile('Vloženo do investic', czk(-totalInvest)) +
+      tile('Mimořádné pohyby', czk(totalExtra), 'mimo příjmy a výdaje') +
       '</div>';
 
     const drill = (extra: Record<string, string>) => {
@@ -357,7 +372,7 @@ export function reportRoutes() {
           `<h2>Výdaje podle kategorií</h2>${categoryTable(expenses.results, totalExpense, months.length, (id) => drill({ kategorie: id ?? 'bez' }), 's-expense')}` +
           `<h2>Příjmy podle kategorií</h2>${categoryTable(incomes.results, totalIncome, months.length, (id) => drill({ kategorie: id ?? 'bez' }), 's-income')}` +
           `<h2>Roky v číslech</h2>${yearTable}` +
-          '<p class="muted">Příjmy, výdaje a investice podle typu pohybu; převody mezi vlastními účty se nepočítají. Částky v CZK.</p>',
+          '<p class="muted">Příjmy, výdaje a investice podle typu pohybu; mimořádné pohyby a převody mezi vlastními účty se do nich nepočítají. Částky v CZK.</p>',
         userActions(c.get('user').email),
       ),
     );
