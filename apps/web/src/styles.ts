@@ -60,6 +60,18 @@ h2 { font-size: 1.15rem; margin: 24px 0 8px; }
   margin-bottom: 16px;
 }
 .muted { color: var(--muted); }
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+  border: 2px dashed var(--border);
+  border-radius: var(--radius);
+  padding: 20px;
+  margin-bottom: 12px;
+  cursor: pointer;
+}
+.dropzone.dragging { border-color: var(--accent); background: var(--bg, transparent); }
 .message-text { white-space: pre-wrap; max-height: 24rem; overflow: auto; }
 .notice {
   border-left: 4px solid var(--accent);

@@ -5,6 +5,7 @@ import { secureHeaders } from 'hono/secure-headers';
 import { rateLimit } from './rate-limit';
 import { statementRoutes } from './statements/routes';
 import { CSS } from './styles';
+import { UPLOAD_JS } from './upload-script';
 import { authRoutes, requireUser } from './auth';
 import { google, type IdentityProvider } from './google';
 import { escape, page, userActions } from './layout';
@@ -49,6 +50,13 @@ export function createApp(provider: IdentityProvider = google) {
   app.get('/assets/app.css', (c) =>
     c.body(CSS, 200, {
       'Content-Type': 'text/css; charset=utf-8',
+      'Cache-Control': 'public, max-age=3600',
+    }),
+  );
+
+  app.get('/assets/upload.js', (c) =>
+    c.body(UPLOAD_JS, 200, {
+      'Content-Type': 'text/javascript; charset=utf-8',
       'Cache-Control': 'public, max-age=3600',
     }),
   );

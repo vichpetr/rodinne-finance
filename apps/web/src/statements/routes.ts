@@ -53,12 +53,25 @@ function valuationText(json: string): string {
 const formatMoney = (cents: number, currency: string) =>
   `${(cents / 100).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`;
 
-const RESULT_TEXT: Record<string, (imported: number, skipped: number) => string> = {
-  imported: (i, s) => `Výpis nahrán: ${i} nových pohybů, ${s} už evidovaných.`,
-  duplicate: () => 'Tento soubor už byl nahrán.',
-  needs_review: () => 'Výpis je uložený, ale potřebuje kontrolu (viz seznam).',
-  failed: () => 'Výpis se nepodařilo přečíst (viz seznam).',
-};
+export const MAX_UPLOAD_FILES = 50;
+
+/** Souhrn nahrávání více souborů z parametrů adresy po přesměrování. */
+function uploadNotice(q: (name: string) => string | undefined): string {
+  const n = (name: string) => Number(q(name) ?? 0);
+  if (q('souboru') === undefined) return '';
+  const parts = [`Zpracováno souborů: ${n('souboru')}.`];
+  if (n('nahrano')) {
+    parts.push(
+      `Nahráno ${n('nahrano')} (${n('nove')} nových pohybů, ${n('preskoceno')} už evidovaných).`,
+    );
+  }
+  if (n('duplicit')) parts.push(`Už nahrané dřív: ${n('duplicit')}.`);
+  if (n('kontrola')) parts.push(`Ke kontrole: ${n('kontrola')}.`);
+  if (n('chyba')) parts.push(`Nepřečtené: ${n('chyba')} (viz seznam).`);
+  const rejected = q('odmitnuto');
+  if (rejected) parts.push(`Odmítnuté (nejsou PDF nebo jsou moc velké): ${rejected}.`);
+  return `<p class="notice" role="status">${escape(parts.join(' '))}</p>`;
+}
 
 export function statementRoutes() {
   const app = new Hono<AppEnv>();
@@ -76,16 +89,17 @@ export function statementRoutes() {
          WHERE s.tenant_id = ?1 ORDER BY s.received_at DESC LIMIT 100`,
       )
       .all<StatementRow>();
-    const result = c.req.query('vysledek');
-    const notice =
-      result && RESULT_TEXT[result]
-        ? `<p class="notice" role="status">${escape(RESULT_TEXT[result](Number(c.req.query('nove') ?? 0), Number(c.req.query('preskoceno') ?? 0)))}</p>`
-        : '';
+    const notice = uploadNotice((name) => c.req.query(name));
     const form = tenant.can('transactions', 'write')
-      ? `<div class="card"><form class="inline" method="post" enctype="multipart/form-data">
-           <label>Výpis v PDF <input type="file" name="file" accept="application/pdf" required></label>
+      ? `<div class="card"><form method="post" enctype="multipart/form-data" data-upload>
+           <label class="dropzone">
+             <span>Přetáhni sem výpisy v PDF nebo je vyber</span>
+             <input type="file" name="file" accept="application/pdf" multiple required>
+             <span class="muted" data-files></span>
+           </label>
            <button type="submit">Nahrát</button>
-         </form><p class="muted">Podporované banky: ${Object.values(BANKS).join(', ')}.</p>
+         </form>
+         <p class="muted">Najednou nejvýš ${MAX_UPLOAD_FILES} souborů.</p><p class="muted">Podporované banky: ${Object.values(BANKS).join(', ')}.</p>
          <p><a href="/t/${encodeURIComponent(tenant.tenantId)}/vypisy/email">Příjem výpisů e-mailem</a></p></div>`
       : '';
     const table = rows.results.length
@@ -108,6 +122,7 @@ export function statementRoutes() {
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
           `<h1>Výpisy</h1>${notice}${form}${table}`,
         userActions(c.get('user').email),
+        '<script src="/assets/upload.js" defer></script>',
       ),
     );
   });
@@ -115,27 +130,38 @@ export function statementRoutes() {
   app.post('/', async (c) => {
     const tenant = c.get('tenant');
     tenant.require('transactions', 'write');
-    const body = await c.req.parseBody();
-    const file = body.file;
-    if (!(file instanceof File)) return c.text('Chybí soubor', 400);
-    try {
-      const result = await importStatement(tenant, c.env.FILES, {
-        data: new Uint8Array(await file.arrayBuffer()),
-        filename: file.name.slice(0, 200),
-        source: 'upload',
-        userId: c.get('user').id,
-        passwordKey: c.env.PDF_PASSWORD_KEY,
-      });
-      const q = new URLSearchParams({
-        vysledek: result.status,
-        nove: String(result.imported),
-        preskoceno: String(result.skipped),
-      });
-      return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy?${q}`, 303);
-    } catch (err) {
-      if (err instanceof StatementInputError) return c.text(err.message, 400);
-      throw err;
+    const body = await c.req.parseBody({ all: true });
+    const files = [body.file].flat().filter((f): f is File => f instanceof File && f.size > 0);
+    if (files.length === 0) return c.text('Chybí soubor', 400);
+    if (files.length > MAX_UPLOAD_FILES) {
+      return c.text(`Najednou jde nahrát nejvýš ${MAX_UPLOAD_FILES} souborů`, 400);
     }
+    const counts = { nahrano: 0, duplicit: 0, kontrola: 0, chyba: 0, nove: 0, preskoceno: 0 };
+    const rejected: string[] = [];
+    for (const file of files) {
+      try {
+        const result = await importStatement(tenant, c.env.FILES, {
+          data: new Uint8Array(await file.arrayBuffer()),
+          filename: file.name.slice(0, 200),
+          source: 'upload',
+          userId: c.get('user').id,
+          passwordKey: c.env.PDF_PASSWORD_KEY,
+        });
+        if (result.status === 'imported') counts.nahrano++;
+        else if (result.status === 'duplicate') counts.duplicit++;
+        else if (result.status === 'needs_review') counts.kontrola++;
+        else counts.chyba++;
+        counts.nove += result.imported;
+        counts.preskoceno += result.skipped;
+      } catch (err) {
+        if (!(err instanceof StatementInputError)) throw err;
+        rejected.push(file.name.slice(0, 60));
+      }
+    }
+    const q = new URLSearchParams({ souboru: String(files.length) });
+    for (const [k, v] of Object.entries(counts)) if (v) q.set(k, String(v));
+    if (rejected.length) q.set('odmitnuto', rejected.slice(0, 5).join(', '));
+    return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy?${q}`, 303);
   });
 
   app.route('/email', emailSettingsRoutes());

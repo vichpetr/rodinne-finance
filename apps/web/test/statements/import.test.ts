@@ -353,7 +353,7 @@ describe('statement pages', () => {
       env,
     );
     expect(res.status).toBe(303);
-    expect(res.headers.get('location')).toContain('/t/t1/vypisy?vysledek=failed');
+    expect(res.headers.get('location')).toBe('/t/t1/vypisy?souboru=1&chyba=1');
 
     const member = await app.request(
       `${BASE}/t/t1/vypisy`,
@@ -361,5 +361,30 @@ describe('statement pages', () => {
       env,
     );
     expect(member.status).toBe(403);
+  });
+
+  it('accepts several files at once and summarizes them', async () => {
+    const form = new FormData();
+    form.append('file', new File([PDF], 'a.pdf', { type: 'application/pdf' }));
+    form.append('file', new File([PDF], 'a-kopie.pdf', { type: 'application/pdf' }));
+    form.append('file', new File(['ne'], 'poznamka.txt', { type: 'text/plain' }));
+    const owner = await cookie('owner');
+    const res = await app.request(
+      `${BASE}/t/t1/vypisy`,
+      { method: 'POST', body: form, headers: { cookie: owner, origin: BASE }, redirect: 'manual' },
+      env,
+    );
+    expect(res.status).toBe(303);
+    const location = res.headers.get('location')!;
+    expect(location).toBe('/t/t1/vypisy?souboru=3&chyba=2&odmitnuto=poznamka.txt');
+    const page = await (
+      await app.request(`${BASE}${location}`, { headers: { cookie: owner } }, env)
+    ).text();
+    expect(page).toContain('Zpracováno souborů: 3. Nepřečtené: 2 (viz seznam).');
+    expect(page).toContain('multiple');
+    expect(page).toContain('/assets/upload.js');
+
+    const script = await app.request(`${BASE}/assets/upload.js`, {}, env);
+    expect(script.headers.get('content-type')).toContain('javascript');
   });
 });
