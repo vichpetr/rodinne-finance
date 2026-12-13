@@ -1,5 +1,13 @@
 import { Hono } from 'hono';
-import { type AttachmentResult, inboxAddress, newLocalPart, normalizePattern } from '../email';
+import {
+  type AttachmentResult,
+  importAttachments,
+  inboxAddress,
+  newLocalPart,
+  normalizeAddress,
+  normalizePattern,
+  quarantinePrefix,
+} from '../email';
 import { escape, page, userActions } from '../layout';
 import type { TenantScope } from '../tenancy';
 import type { AppEnv } from '../types';
@@ -20,6 +28,8 @@ const RESULT: Record<string, string> = {
 };
 
 interface InboundRow {
+  id: string;
+  attachments: number;
   received_at: string;
   envelope_from: string;
   header_from: string | null;
@@ -87,7 +97,7 @@ export function emailSettingsRoutes() {
         .all<{ pattern: string }>(),
       tenant
         .prepare(
-          `SELECT received_at, envelope_from, header_from, subject, status, result, snippet
+          `SELECT id, attachments, received_at, envelope_from, header_from, subject, status, result, snippet
            FROM inbound_emails WHERE tenant_id = ?1 ORDER BY received_at DESC LIMIT 30`,
         )
         .all<InboundRow>(),
@@ -120,7 +130,12 @@ export function emailSettingsRoutes() {
               `<tr><td class="nowrap">${escape(r.received_at.slice(0, 16).replace('T', ' '))}</td>` +
               `<td>${escape(r.header_from ?? r.envelope_from)}</td>` +
               `<td>${escape(r.subject ?? '')}${r.snippet ? `<details><summary>Text zprávy</summary><p class="muted">${escape(r.snippet)}</p></details>` : ''}</td>` +
-              `<td><span class="badge ${escape(r.status)}">${escape(STATUS[r.status] ?? r.status)}</span>${describeResult(r.result)}</td></tr>`,
+              `<td><span class="badge ${escape(r.status)}">${escape(STATUS[r.status] ?? r.status)}</span>${describeResult(r.result)}` +
+              (r.status === 'sender_not_allowed' && r.attachments > 0
+                ? `<form method="post" action="${base}/prijate/${encodeURIComponent(r.id)}/povolit">` +
+                  `<button type="submit">Povolit ${escape(normalizeAddress(r.header_from ?? r.envelope_from) ?? '')} a nahrát</button></form>`
+                : '') +
+              '</td></tr>',
           )
           .join('')}</tbody></table></div>`
       : '<p class="muted">Zatím nepřišel žádný e-mail.</p>';
@@ -135,11 +150,57 @@ export function emailSettingsRoutes() {
              <label>Adresa nebo doména <input name="pattern" placeholder="jan@example.com nebo @banka.cz" required></label>
              <button type="submit">Přidat</button>
            </form>
-           <p class="muted">Při přeposílání z Gmailu stačí povolit svou Gmail adresu. Ověřovací e-mail od Gmailu najdeš níže v přijatých zprávách.</p></div>` +
+           <p class="muted">Adresu můžeš zadat přímo v internetovém bankovnictví. Když přijde výpis od odesílatele, který tu ještě není, najdeš ho níže v přijatých e-mailech a povolíš ho jedním klikem.</p></div>` +
           `<h2>Přijaté e-maily</h2>${inboundTable}`,
         userActions(c.get('user').email),
       ),
     );
+  });
+
+  app.post('/prijate/:emailId/povolit', async (c) => {
+    const tenant = c.get('tenant');
+    const user = c.get('user');
+    const emailId = c.req.param('emailId');
+    const row = await tenant
+      .prepare(
+        `SELECT envelope_from, header_from FROM inbound_emails
+         WHERE tenant_id = ?1 AND id = ?2 AND status = 'sender_not_allowed'`,
+        emailId,
+      )
+      .first<{ envelope_from: string; header_from: string | null }>();
+    if (!row) return c.notFound();
+    const pattern = normalizeAddress(row.header_from ?? row.envelope_from);
+    if (!pattern) return c.text('Odesílatel nemá platnou adresu', 400);
+    await tenant.batch([
+      tenant.prepare(
+        'INSERT INTO email_senders (tenant_id, pattern) VALUES (?1, ?2) ON CONFLICT DO NOTHING',
+        pattern,
+      ),
+      audit(tenant, user.id, 'email_senders', pattern, 'insert', null, { pattern }),
+    ]);
+
+    const prefix = quarantinePrefix(tenant.tenantId, emailId);
+    const listed = await c.env.FILES.list({ prefix, include: ['customMetadata'] });
+    const attachments = [];
+    for (const object of listed.objects.sort((a, b) => a.key.localeCompare(b.key))) {
+      const body = await c.env.FILES.get(object.key);
+      if (!body) continue;
+      const name = object.customMetadata?.filename;
+      attachments.push({
+        filename: name ? decodeURIComponent(name) : null,
+        data: new Uint8Array(await body.arrayBuffer()),
+      });
+    }
+    const results = await importAttachments(tenant, c.env.FILES, attachments, user.id);
+    await tenant
+      .prepare(
+        `UPDATE inbound_emails SET status = 'processed', result = ?3 WHERE tenant_id = ?1 AND id = ?2`,
+        emailId,
+        JSON.stringify(results),
+      )
+      .run();
+    if (listed.objects.length) await c.env.FILES.delete(listed.objects.map((o) => o.key));
+    return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy/email`, 303);
   });
 
   app.post('/adresa', async (c) => {

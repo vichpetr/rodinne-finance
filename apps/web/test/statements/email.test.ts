@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../../src/app';
 import { sha256Hex } from '../../src/crypto';
-import { normalizePattern, receiveEmail, senderAllowed } from '../../src/email';
+import { normalizePattern, quarantinePrefix, receiveEmail, senderAllowed } from '../../src/email';
 import { airbank } from './fixtures';
 import { minimalPdf } from './helpers';
 
@@ -152,6 +152,64 @@ describe('receiveEmail', () => {
     await receiveEmail(msg, env, extract);
     const row = await env.DB.prepare('SELECT status FROM inbound_emails').first();
     expect(row).toEqual({ status: 'no_pdf' });
+  });
+});
+
+describe('approving a sender afterwards', () => {
+  it('keeps the PDF and imports it once the sender is allowed', async () => {
+    const { msg } = message(
+      `vypisy+vsecret@${DOMAIN}`,
+      'bounce-1@mail.banka.example',
+      mime({ from: 'Banka <Vypisy@Banka.example>', subject: 'Výpis', pdf: PDF }),
+    );
+    await receiveEmail(msg, env, extract);
+    const row = await env.DB.prepare('SELECT id, status FROM inbound_emails').first<{
+      id: string;
+      status: string;
+    }>();
+    expect(row!.status).toBe('sender_not_allowed');
+    const prefix = quarantinePrefix('t1', row!.id);
+    expect((await env.FILES.list({ prefix })).objects).toHaveLength(1);
+
+    const token = crypto.randomUUID();
+    await env.DB.prepare(
+      "INSERT INTO sessions (id, user_id, expires_at) VALUES (?1, 'owner', '2999-01-01T00:00:00.000Z')",
+    )
+      .bind(await sha256Hex(token))
+      .run();
+    const cookie = `__Host-session=${token}`;
+    const page = await app.request(`${BASE}/t/t1/vypisy/email`, { headers: { cookie } }, env);
+    expect(await page.text()).toContain('Povolit vypisy@banka.example a nahrát');
+
+    const res = await app.request(
+      `${BASE}/t/t1/vypisy/email/prijate/${row!.id}/povolit`,
+      { method: 'POST', headers: { cookie, origin: BASE } },
+      env,
+    );
+    expect(res.status).toBe(303);
+    const after = await env.DB.prepare('SELECT status, result FROM inbound_emails').first<{
+      status: string;
+      result: string;
+    }>();
+    expect(after!.status).toBe('processed');
+    expect(JSON.parse(after!.result)).toEqual([expect.objectContaining({ filename: 'vypis.pdf' })]);
+    const senders = await env.DB.prepare(
+      'SELECT pattern FROM email_senders ORDER BY pattern',
+    ).all();
+    expect(senders.results).toEqual([
+      { pattern: 'jan@example.com' },
+      { pattern: 'vypisy@banka.example' },
+    ]);
+    const st = await env.DB.prepare('SELECT source FROM statements').first();
+    expect(st).toEqual({ source: 'email' });
+    expect((await env.FILES.list({ prefix })).objects).toHaveLength(0);
+
+    const again = await app.request(
+      `${BASE}/t/t1/vypisy/email/prijate/${row!.id}/povolit`,
+      { method: 'POST', headers: { cookie, origin: BASE } },
+      env,
+    );
+    expect(again.status).toBe(404);
   });
 });
 
