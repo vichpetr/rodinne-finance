@@ -164,7 +164,11 @@ describe('category catalog safe normalization', () => {
       .prepare('SELECT * FROM transactions WHERE tenant_id=?1 AND id=?2', id('historic'))
       .first();
     const catalogHtml = await (
-      await app.request(`https://app.test/t/${tenant}/kategorie`, { headers: { cookie } }, bindings)
+      await app.request(
+        `https://app.test/t/${tenant}/kategorie/hromadne`,
+        { headers: { cookie } },
+        bindings,
+      )
     ).text();
     expect(catalogHtml).toContain('Historické archivované kategorie');
     expect(catalogHtml).not.toContain('Směr použitelnosti');
@@ -435,7 +439,7 @@ describe('category catalog safe normalization', () => {
     const headers = { cookie: '__Host-session=' + token, origin: 'https://app.test' },
       bindings = { ...env, APP_LIMITER: { limit: async () => ({ success: true }) } };
     const form = await (
-      await app.request(`https://app.test/t/${tenant}/kategorie`, { headers }, bindings)
+      await app.request(`https://app.test/t/${tenant}/kategorie/hromadne`, { headers }, bindings)
     ).text();
     expect(form).toContain('name="parent_0"');
     const ids = [id('a'), id('b'), id('c')];
