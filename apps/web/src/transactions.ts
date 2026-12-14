@@ -1,4 +1,7 @@
 import { Hono } from 'hono';
+import { TRANSACTION_JS_URL } from './transaction-script';
+import { boundedBody } from './documents/files';
+import { parseSave, saveTransaction, SaveError, SAVE_FIELDS } from './transaction-save';
 import { applyChanges } from './changes';
 import {
   COVERING_STATEMENT_SQL,
@@ -47,6 +50,11 @@ interface TxRow {
   kind: string | null;
   category_id: string | null;
   classified_by: string | null;
+  type: string | null;
+  rule_id: string | null;
+  recurrence: string | null;
+  current_category_name: string | null;
+  current_person_name: string | null;
   person_id: string | null;
   owner_person_id: string | null;
   account_name: string;
@@ -164,7 +172,9 @@ export function transactionRoutes() {
       tenant
         .prepare(
           `SELECT t.id, t.booked_at, t.amount, t.currency, t.amount_czk, t.counterparty_name, t.counterparty_account,
-             t.message, t.vs, t.kind, t.category_id, t.classified_by, t.person_id,
+             t.message, t.vs, t.kind, t.category_id, t.classified_by, t.person_id, t.type, t.rule_id, t.recurrence,
+             (SELECT name FROM categories WHERE tenant_id=?1 AND id=t.category_id) AS current_category_name,
+             (SELECT name FROM persons WHERE tenant_id=?1 AND id=t.person_id) AS current_person_name,
              a.owner_person_id, a.name AS account_name, t.account_id, t.statement_id,
              ${COVERING_STATEMENT_SQL} AS covering_statement_id, (${RECONCILIATION_SQL}) AS reconciliation_state
            FROM transactions t JOIN accounts a ON a.tenant_id = t.tenant_id AND a.id = t.account_id
@@ -204,9 +214,21 @@ export function transactionRoutes() {
       if (!canEdit) {
         return `${escape(t.category_id ? (label.get(t.category_id) ?? '?') : '–')}${byNote}<div class="muted">${escape(person ? (personName.get(person) ?? '?') : 'bez osoby')}</div>`;
       }
+      const rowCategories = [...categories];
+      if (t.category_id && !rowCategories.some((k) => k.id === t.category_id))
+        rowCategories.push({
+          id: t.category_id,
+          label: `${t.current_category_name ?? 'Historická kategorie'} (archivovaná)`,
+        });
+      const rowPersons = [...persons];
+      if (t.person_id && !rowPersons.some((p) => p.id === t.person_id))
+        rowPersons.push({
+          id: t.person_id,
+          name: `${t.current_person_name ?? 'Historická osoba'} (neaktivní)`,
+        });
       const options =
         `<option value="">– bez kategorie –</option>` +
-        categories
+        rowCategories
           .map(
             (k) =>
               `<option value="${escape(k.id)}"${k.id === t.category_id ? ' selected' : ''}>${escape(k.label)}</option>`,
@@ -214,17 +236,20 @@ export function transactionRoutes() {
           .join('');
       const personOpts =
         `<option value="">${escape(owner ? `vlastník účtu (${owner})` : '– bez osoby –')}</option>` +
-        persons
+        rowPersons
           .map(
             (p) =>
               `<option value="${escape(p.id)}"${p.id === t.person_id ? ' selected' : ''}>${escape(p.name)}</option>`,
           )
           .join('');
-      return `<form class="inline tx-edit" method="post" action="${base}/${encodeURIComponent(t.id)}/kategorie">
-          <input type="hidden" name="zpet" value="${escape(back)}">
-          <select name="category_id" aria-label="Kategorie">${options}</select>
-          <select name="person_id" aria-label="Osoba">${personOpts}</select>
-          <button class="secondary" type="submit">Uložit</button></form>${byNote}`;
+      const snapshot = Object.fromEntries(SAVE_FIELDS.map((k) => [k, t[k]]));
+      return `<form class="tx-edit" data-save-row data-snapshot="${escape(JSON.stringify(snapshot))}" autocomplete="off" method="post" action="${base}/${encodeURIComponent(t.id)}/ulozit">
+          <select disabled name="category_id" aria-label="Kategorie">${options}</select>
+          <select disabled name="person_id" aria-label="Osoba">${personOpts}</select>
+          <span data-save-status class="muted">Uloženo</span>
+          <button hidden data-save-retry class="secondary" type="button">Zkusit znovu</button>
+          <a hidden data-save-refresh href="${escape(`${base}?${back}#${encodeURIComponent(t.id)}`)}">Obnovit a porovnat</a>
+          <noscript>Pro automatické ukládání zapněte JavaScript.</noscript></form><div class="muted" data-classified-note>${escape(by ?? '')}</div>`;
     };
 
     const reconciliation = (t: TxRow) => {
@@ -320,11 +345,35 @@ export function transactionRoutes() {
       page(
         'Pohyby',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
-          `<h1>Pohyby</h1><p><a href="/t/${encodeURIComponent(tenant.tenantId)}/pravidla/navrhy">Návrhy pravidel z oprav</a></p>${saved}${filters}${summary}${table}${pager(base, filter, pageNo, totals?.n ?? 0)}` +
-          '<p class="muted">Pohyby čekající na výpis jsou předběžné a jsou zahrnuté do součtů. Nespárované pohyby už pokrývá výpis se zkontrolovanými zůstatky, včetně třídenní tolerance data. Upravit jde jen kategorie a osoba (bez nastavení platí vlastník účtu).</p>',
+          `<section data-autosave data-user="${escape(c.get('user').id)}" data-server-time="${Date.now()}"><h1>Pohyby</h1><p><a href="/t/${encodeURIComponent(tenant.tenantId)}/pravidla/navrhy">Návrhy pravidel z oprav</a></p>${saved}${filters}${summary}${table}${pager(base, filter, pageNo, totals?.n ?? 0)}` +
+          '<p class="muted">Pohyby čekající na výpis jsou předběžné a jsou zahrnuté do součtů. Nespárované pohyby už pokrývá výpis se zkontrolovanými zůstatky, včetně třídenní tolerance data. Upravit jde jen kategorie a osoba (bez nastavení platí vlastník účtu). Výběr se ukládá automaticky; upravený řádek zůstane do obnovení i při změně filtru.</p></section><aside class="save-toasts" aria-label="Oznámení"><div data-toast-status role="status" aria-live="polite"></div><div data-toast-errors role="alert" aria-live="assertive"></div></aside>',
         userActions(c.get('user').email),
+        canEdit ? `<script defer src="${TRANSACTION_JS_URL}"></script>` : '',
       ),
     );
+  });
+
+  app.post('/:id/ulozit', async (c) => {
+    const tenant = c.get('tenant');
+    tenant.require('transactions', 'write');
+    if (c.req.header('origin') !== new URL(c.req.url).origin)
+      return c.json({ error: 'Neplatný původ požadavku.' }, 403);
+    if (!c.req.header('content-type')?.startsWith('application/json'))
+      return c.json({ error: 'Očekáván JSON požadavek.' }, 400);
+    try {
+      const bytes = await boundedBody(c.req.raw, 8192);
+      const input = parseSave(JSON.parse(new TextDecoder().decode(bytes)));
+      const result = await saveTransaction(tenant, c.get('user').id, c.req.param('id'), input);
+      return c.json({ ok: true, requestId: input.requestId, ...result });
+    } catch (error) {
+      if (error instanceof SaveError)
+        return c.json(
+          { error: error.message, ...(error.current ? { current: error.current } : {}) },
+          error.status,
+        );
+      if (error instanceof SyntaxError) return c.json({ error: 'Neplatný JSON.' }, 400);
+      return c.json({ error: 'Uložení se nepodařilo potvrdit. Zkuste znovu.' }, 500);
+    }
   });
 
   app.post('/:id/kategorie', async (c) => {

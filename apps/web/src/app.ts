@@ -14,6 +14,7 @@ import { statementRoutes } from './statements/routes';
 import { connectionRoutes } from './mcp/connection-routes';
 import { consentRoutes } from './mcp/consent';
 import { CSS } from './styles';
+import { TRANSACTION_JS } from './transaction-script';
 import { UPLOAD_JS } from './upload-script';
 import { authRoutes, requireUser } from './auth';
 import { google, type IdentityProvider } from './google';
@@ -80,6 +81,13 @@ export function createApp(provider: IdentityProvider = google) {
   app.get('/assets/app.css', (c) =>
     c.body(CSS, 200, {
       'Content-Type': 'text/css; charset=utf-8',
+      'Cache-Control': 'public, max-age=31536000, immutable',
+    }),
+  );
+
+  app.get('/assets/transactions.js', (c) =>
+    c.body(TRANSACTION_JS, 200, {
+      'Content-Type': 'text/javascript; charset=utf-8',
       'Cache-Control': 'public, max-age=31536000, immutable',
     }),
   );

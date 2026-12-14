@@ -208,6 +208,17 @@ table.bars .bar-col { width: 30%; min-width: 80px; }
 .reports .report-name { display: block; width: 14rem; max-height: 8rem; overflow: auto; overflow-wrap: anywhere; white-space: normal; }
 .reports .report-status { display: grid; gap: .25rem; min-width: 14rem; max-width: 20rem; }
 
+.tx-edit { display: flex; flex-direction: column; gap: .4rem; min-width: 13rem; }
+.tx-edit select { max-width: 22rem; width: 100%; }
+.tx-edit [data-save-status] { max-width: 22rem; overflow-wrap: anywhere; }
+.save-toasts { position: fixed; top: .75rem; right: .75rem; width: min(24rem, calc(100vw - 1.5rem)); max-height: 45vh; overflow-y: auto; z-index: 20; pointer-events: none; }
+.save-toast { display: flex; align-items: start; gap: .75rem; padding: .8rem; margin-bottom: .5rem; border: 1px solid #659a70; background: #f0fff2; color: #173c22; box-shadow: 0 2px 8px #0002; border-radius: .5rem; overflow-wrap: anywhere; pointer-events: auto; }
+.save-toast span { min-width: 0; flex: 1; }
+.save-toast button { flex-shrink: 0; color: inherit; border-color: currentColor; }
+.save-toast button:hover { color: inherit; background: #0000000d; }
+.save-toast-error { background: #fff3f3; color: #7c2020; border-color: #b55050; }
+@media (max-width: 640px) { .save-toasts { position: sticky; bottom: 0; top: auto; margin: .75rem 0 0 auto; max-height: 30vh; } }
+
 
 `;
 
