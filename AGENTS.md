@@ -105,3 +105,8 @@ Jak s tím pracovat:
 - MCP zůstává 1 MiB; bounded upload 10 MiB/40 částí po 256 KiB používá staging objekty, nikoli R2 multipart. UI limituje stream před parse. Podporované formáty a lifecycle/selhání jsou v docs/documents.md.
 - Download je pouze attachment/nosniff/sandbox/no-store; krátký náhodný hashovaný odkaz vyžaduje přihlášení stejného uživatele i aktuální modul/vazbu/connection. Unlink zruší vydané granty i pro pozdější undo; originál se nemaže. Žádné veřejné R2 URL/klíče ani obecný URL fetch.
 - Documents-only host nevidí bankovní ledger/context ani unapproved staging. Očekávané/chybějící doklady potřebují také transactions read. Nepřidávat bankovní detaily do obecného guest DTO.
+
+## Automatické ukládání pohybů
+
+- Vlastnické UI ukládá kategorii/osobu bez reloadu přes samostatný JSON endpoint s explicitním same-origin guardem, povinným klientským classification snapshotem a očekávaným user ID. Aktuální owner/disabled, CAS referencí, audit/učení a receipt jsou v jedné D1 dávce; stávající trusted callery zůstávají.
+- `transaction_save_receipts` obsahuje pouze potvrzení úprav, nejvýš 2000 na user/tenant, cleanup starších než 24 hodin při dalším zápisu. UUIDv7 má serverem kontrolovaný nejvýše hodinový čas v identitě, takže promazání neumožní starý replay po undo. Výsledek bez doručené odpovědi zůstává nejasný do ověření původního klíče. Detail kontraktu a migrace: docs/transaction-autosave.md.

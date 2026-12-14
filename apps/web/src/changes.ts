@@ -356,6 +356,105 @@ export async function applyChanges(
   }
 }
 
+export async function applyTransactionSave(
+  scope: TenantScope,
+  userId: string,
+  ops: Operation[],
+  expected: ChangeSnapshot[],
+  receipt: {
+    requestId: string;
+    transactionId: string;
+    hash: string;
+    result: Row;
+    requestedAt: number;
+  },
+): Promise<void> {
+  scope.require('transactions', 'write');
+  if (
+    ops.length > 1 ||
+    ops.some(
+      (op) =>
+        op.entity !== 'transactions' || op.action !== 'update' || op.id !== receipt.transactionId,
+    )
+  )
+    throw new ChangeError('invalid autosave operation');
+  const id = ops.length ? crypto.randomUUID() : null;
+  const meta: ChangeMeta = {
+    source: 'ui',
+    userId,
+    description: 'Ruční změna kategorie nebo osoby pohybu',
+  };
+  for (let attempt = 0; ; attempt++) {
+    const context = { generated: false };
+    const writes = id ? await plan(scope, id, meta, ops, meta.description!, context) : [];
+    try {
+      await transactionSaveBatch(scope, userId, ops, expected, receipt, id, meta, writes);
+      return;
+    } catch (error) {
+      if (attempt > 0 || !context.generated || !isLearningRace(error)) throw error;
+    }
+  }
+}
+
+function transactionSaveBatch(
+  scope: TenantScope,
+  userId: string,
+  ops: Operation[],
+  expected: ChangeSnapshot[],
+  receipt: {
+    requestId: string;
+    transactionId: string;
+    hash: string;
+    result: Row;
+    requestedAt: number;
+  },
+  id: string | null,
+  meta: ChangeMeta,
+  writes: D1PreparedStatement[],
+) {
+  return scope.batch([
+    currentOwnerGuard(scope, userId),
+    ...expected.map((snapshot) => changeSnapshotGuard(scope, snapshot)),
+    scope.prepare(
+      `INSERT INTO change_sets(tenant_id,id,source) SELECT ?1,?2,NULL
+      WHERE ?3 < (julianday('now')-2440587.5)*86400000-3600000
+      OR ?3 > (julianday('now')-2440587.5)*86400000+60000`,
+      crypto.randomUUID(),
+      receipt.requestedAt,
+    ),
+    scope.prepare(
+      "DELETE FROM transaction_save_receipts WHERE tenant_id=?1 AND created_at < (julianday('now')-2440587.5)*86400000-86400000",
+    ),
+    ...(id
+      ? [
+          scope.prepare(
+            `INSERT INTO change_sets(id,tenant_id,author_user_id,source,description,status,applied_at,operations)
+      VALUES(?2,?1,?3,'ui',?4,'applied',strftime('%Y-%m-%dT%H:%M:%fZ','now'),?5)`,
+            id,
+            userId,
+            meta.description!,
+            JSON.stringify(ops),
+          ),
+        ]
+      : []),
+    ...writes,
+    scope.prepare(
+      `INSERT INTO transaction_save_receipts(tenant_id,user_id,request_id,transaction_id,payload_hash,result,created_at)
+      VALUES(?1,?2,?3,?4,?5,?6,CAST((julianday('now')-2440587.5)*86400000 AS INTEGER))`,
+      userId,
+      receipt.requestId,
+      receipt.transactionId,
+      receipt.hash,
+      JSON.stringify({ ...receipt.result, changeSetId: id }),
+    ),
+  ]);
+}
+
+export async function guardTransactionSaveOwner(scope: TenantScope, userId: string): Promise<void> {
+  scope.require('transactions', 'write');
+  await scope.batch([currentOwnerGuard(scope, userId)]);
+}
+
 const TRANSACTION_CONTEXT = [
   'booked_at',
   'currency',
