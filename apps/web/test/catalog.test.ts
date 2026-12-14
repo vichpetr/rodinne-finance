@@ -99,7 +99,7 @@ describe('category catalog safe normalization', () => {
       JSON.stringify({ categoryId: id('a'), type: 'expense' }),
       JSON.stringify({ categoryId: id('b'), type: 'expense' }),
     );
-    for (const query of env.TEST_MIGRATIONS.find((m) => m.name === '0018_category_catalog.sql')!
+    for (const query of env.TEST_MIGRATIONS.find((m) => m.name === '0020_category_catalog.sql')!
       .queries)
       await sql(query);
     await tx('new', null);
