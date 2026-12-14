@@ -94,11 +94,11 @@ export function catalogRoutes() {
       rows = active
         .map(
           (row, index) =>
-            `<tr><td>${scroll(String(row.name) + (row.archived ? ' (archivovaná)' : ''), 'Původní kategorie')}<span class="muted">${escape(kinds[String(row.kind)] ?? String(row.kind))}; pohyby ${row.bankCount}, hotovost ${row.cashCount}</span><input type="hidden" name="source_${index}" value="${escape(String(row.id))}"></td><td><label>Cílová kategorie<select name="target_${index}"><option value="">Bez kategorie</option>${active
+            `<tr><td>${scroll(categoryPath(String(row.id), tree) + (row.archived ? ' (archivovaná)' : ''), 'Původní kategorie')}<span class="muted">${escape(kinds[String(row.kind)] ?? String(row.kind))}; pohyby ${row.bankCount}, hotovost ${row.cashCount}</span><input type="hidden" name="source_${index}" value="${escape(String(row.id))}"></td><td><label>Cílová kategorie<select name="target_${index}"><option value="">Bez kategorie</option>${active
               .filter((x) => x.kind === row.kind)
               .map(
                 (x) =>
-                  `<option value="${escape(String(x.id))}"${x.id === row.id ? ' selected' : ''}>${escape(String(x.name))}</option>`,
+                  `<option value="${escape(String(x.id))}"${x.id === row.id ? ' selected' : ''}>${escape(categoryPath(String(x.id), tree))}</option>`,
               )
               .join(
                 '',
@@ -170,9 +170,17 @@ export function catalogRoutes() {
       draft = p.review.catalog!,
       offset = queryOffset(c.req.query('skupiny'));
     const oldName = (id: string | null) =>
-        id ? String(p.before.get(id)?.name ?? p.after.get(id)?.name ?? id) : 'Bez kategorie',
+        !id
+          ? 'Bez kategorie'
+          : p.before.has(id)
+            ? categoryPath(id, p.before)
+            : categoryPath(id, p.after) || id,
       newName = (id: string | null) =>
-        id ? String(p.after.get(id)?.name ?? p.before.get(id)?.name ?? id) : 'Bez kategorie';
+        !id
+          ? 'Bez kategorie'
+          : p.after.has(id)
+            ? categoryPath(id, p.after)
+            : categoryPath(id, p.before) || id;
     const maps = draft.undoOf
       ? `<p>Tento náhled vrácení obnovuje původní zařazení z vybrané změny. Provede se až po výslovném potvrzení tohoto nového náhledu.</p>`
       : table(

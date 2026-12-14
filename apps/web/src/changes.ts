@@ -644,30 +644,12 @@ export async function applyProposed(
     if (review.policy === CATALOG_POLICY) {
       const draft = review.catalog;
       if (!draft || draft.bulkCount > 50000) throw new ChangeError('invalid catalog review');
+      const control = writes;
+      if (control.length !== ops.length * 2) throw new ChangeError('invalid catalog review');
       catalogWrites = [
-        ...(draft.preCount
-          ? await plan(
-              scope,
-              changeSetId,
-              { source: set.source, userId },
-              ops.slice(0, draft.preCount),
-              set.description,
-              { generated: false },
-              false,
-            )
-          : []),
+        ...control.slice(0, draft.preCount * 2),
         ...applyBulk(scope, changeSetId, userId, set.source),
-        ...(ops.length > draft.preCount
-          ? await plan(
-              scope,
-              changeSetId,
-              { source: set.source, userId },
-              ops.slice(draft.preCount),
-              set.description,
-              { generated: false },
-              false,
-            )
-          : []),
+        ...control.slice(draft.preCount * 2),
       ];
     }
     try {

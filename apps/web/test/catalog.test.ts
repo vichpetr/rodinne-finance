@@ -315,12 +315,49 @@ describe('category catalog safe normalization', () => {
     expect(await parent('energy')).toBe(id('b'));
     expect(await parent('power')).toBe(id('energy'));
     expect(await parent('old-energy')).toBeNull();
+    const token = crypto.randomUUID();
+    await sql(
+      "INSERT INTO sessions(id,user_id,expires_at) VALUES(?1,?2,'2999-01-01')",
+      await sha256Hex(token),
+      user,
+    );
+    const preview = await (
+      await app.request(
+        `https://app.test/t/${tenant}/kategorie/zmeny/${p}`,
+        { headers: { cookie: '__Host-session=' + token } },
+        { ...env, APP_LIMITER: { limit: async () => ({ success: true }) } },
+      )
+    ).text();
+    expect(preview).toContain('Domácnost › Auto › Elektřina');
+    expect(preview).toContain('Domácnost › Energie › Elektřina');
     const labels = (await categoryOptions(scope)).map((o) => o.label);
     expect(labels).toContain('Domácnost › Energie › Elektřina');
     expect(labels).toContain('Domácnost › Auto › Elektřina');
     await applyProposed(scope, await proposeCatalogUndo(scope, user, p), user);
     expect(await parent('old-energy')).toBe(id('b'));
     expect(await n('categories', 'AND archived=0')).toBe(2);
+  });
+  it('reverses the inverse of a plan that creates a parent and moves a category under it', async () => {
+    const p = await proposeCatalog(scope, user, {
+      reason: 'Nový rodič',
+      categories: [
+        { id: id('home'), name: 'Domácnost', kind: 'expense', sort: 0 },
+        { id: id('b'), name: 'Původní B', kind: 'expense', sort: 1, parentId: id('home') },
+      ],
+      mapping: plan().mapping,
+    });
+    await applyProposed(scope, p, user);
+    const parentOfB = () =>
+      scope
+        .prepare('SELECT parent_id FROM categories WHERE tenant_id=?1 AND id=?2', id('b'))
+        .first('parent_id');
+    expect(await parentOfB()).toBe(id('home'));
+    const inverse = await proposeCatalogUndo(scope, user, p);
+    await applyProposed(scope, inverse, user);
+    expect(await parentOfB()).toBeNull();
+    expect(await n('categories', `AND id='${id('home')}'`)).toBe(0);
+    await applyProposed(scope, await proposeCatalogUndo(scope, user, inverse), user);
+    expect(await parentOfB()).toBe(id('home'));
   });
   it('refuses cycles, depth over five, kind mismatch, non-target parents and sibling name clashes', async () => {
     const chain = (n: number) =>
