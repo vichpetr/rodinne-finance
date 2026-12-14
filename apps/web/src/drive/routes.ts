@@ -193,7 +193,7 @@ export function driveRoutes() {
       client_id: c.env.GOOGLE_CLIENT_ID!,
       redirect_uri: new URL('/auth/callback', c.req.url).toString(),
       response_type: 'code',
-      scope: DRIVE_SCOPE,
+      scope: `openid ${DRIVE_SCOPE}`,
       state: pending.s,
       code_challenge: base64url(await sha256(pending.v)),
       code_challenge_method: 'S256',
@@ -310,8 +310,9 @@ export async function driveCallback(c: Context<AppEnv>): Promise<Response | null
   if (!code) return failPage(c, pending.t, 'Google nevrátil autorizační kód.', 400);
 
   let refreshToken: string;
+  let googleAccount: string | null;
   try {
-    ({ refreshToken } = await exchangeDriveCode(defaultFetcher, {
+    ({ refreshToken, googleAccount } = await exchangeDriveCode(defaultFetcher, {
       clientId: c.env.GOOGLE_CLIENT_ID!,
       clientSecret: c.env.GOOGLE_CLIENT_SECRET!,
       redirectUri: new URL('/auth/callback', c.req.url).toString(),
@@ -338,21 +339,24 @@ export async function driveCallback(c: Context<AppEnv>): Promise<Response | null
   const write = keys
     ? scope.prepare(
         `INSERT INTO drive_backups (tenant_id, connected_by, connected_at, refresh_token_iv,
-           refresh_token_enc, public_key, key_fingerprint)
-         VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?3, ?4, ?5, ?6)`,
+           refresh_token_enc, public_key, key_fingerprint, google_account)
+         VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?3, ?4, ?5, ?6, ?7)`,
         user.id,
         sealed.iv,
         sealed.ciphertext,
         keys.publicKey,
         keys.fingerprint,
+        googleAccount,
       )
     : scope.prepare(
         `UPDATE drive_backups SET connected_by = ?2, connected_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
-           refresh_token_iv = ?3, refresh_token_enc = ?4, last_error = NULL, consecutive_failures = 0
+           refresh_token_iv = ?3, refresh_token_enc = ?4, google_account = ?5, last_error = NULL,
+           consecutive_failures = 0
          WHERE tenant_id = ?1`,
         user.id,
         sealed.iv,
         sealed.ciphertext,
+        googleAccount,
       );
   await scope.batch([
     write,

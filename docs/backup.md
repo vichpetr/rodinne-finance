@@ -26,26 +26,32 @@ Aplikace má dvě nezávislé zálohy:
 ### Připojení (`/t/:tenantId/zaloha`, jen aktuální vlastník)
 
 - „Připojit Google Disk“ (POST, same-origin CSRF) nastaví cookie `__Host-drive_connect` (state, PKCE verifier,
-  rodina, uživatel; 10 minut) a přesměruje na Google se `scope=drive.file`, `access_type=offline`,
+  rodina, uživatel; 10 minut) a přesměruje na Google se `scope=openid drive.file`, `access_type=offline`,
   `prompt=consent`, `include_granted_scopes=false`, PKCE S256 a `login_hint`.
 - `/auth/callback` nejdřív zkusí připojení Disku: jen když cookie existuje a její state sedí s vráceným.
   Jinak pokračuje beze změny běžné přihlášení. Callback znovu ověří, že přihlášený uživatel je ten z cookie a je
   pořád vlastníkem rodiny; odpověď Googlu musí obsahovat `refresh_token` a scope `drive.file`, jinak chyba.
+  Z `id_tokenu` v odpovědi token endpointu (přímo přes TLS, ověří se jen `iss` a `aud`) se uloží `sub` Google účtu
+  do `drive_backups.google_account`; když chybí nebo nesedí, uloží se NULL. `openid` nepřidává žádné nové oprávnění.
 - Při prvním připojení aplikace vygeneruje pár ECDH P-256 a **soukromý klíč ukáže jednou** (JWK ke zkopírování a
   stažení, `Cache-Control: no-store`). Uloží jen veřejný klíč (SPKI base64) a otisk (prvních 8 bajtů SHA-256 SPKI
   v hexu). Opětovné připojení klíč zachová. „Vytvořit nový klíč“ vymění pár; starší zálohy zůstanou na starém klíči.
 - Připojení, odpojení a výměna klíče jdou do `audit_log` (`entity = 'drive_backups'`) jen s `connected_by`,
   otiskem klíče a id složky. Tokeny ani klíče nikdy.
-- „Odpojit“ zavolá `oauth2.googleapis.com/revoke` a smaže řádek `drive_backups` (včetně veřejného klíče).
-  Soubory na Disku zůstanou.
+- „Odpojit“ smaže řádek `drive_backups` (včetně veřejného klíče); soubory na Disku zůstanou. Google
+  `oauth2.googleapis.com/revoke` ruší autorizaci celého Google účtu pro náš OAuth klient, ne jen jeden token. Proto
+  se volá jen tehdy, když žádná jiná rodina nemá s tokenem připojený stejný `google_account` (systémový dotaz přes
+  `env.DB` jen nad `tenant_id`, `google_account` a existencí tokenu). Při neznámém účtu (NULL) se neodvolává vůbec,
+  token se jen zapomene. Přístup pak vlastník může odebrat v nastavení Google účtu.
 
 ### Běh
 
 - Noční cron `30 1 * * *` po záloze do R2 projde rodiny s uloženým tokenem, jejichž `last_success_at` je starší
   než 7 dní (s hodinovou rezervou) nebo chybí. Selhání jedné rodiny neovlivní ostatní, R2 zálohu ani údržbu.
   Neúspěšná rodina se zkusí znovu další noc. „Zálohovat teď“ spustí zálohu hned.
-- Před během se ověří, že uživatel, který Disk připojil, je pořád aktivním vlastníkem; jinak se token odvolá a
-  připojení zruší (data rodiny nesmí dál odcházet na Disk bývalého vlastníka).
+- Před během se ověří, že uživatel, který Disk připojil, je pořád aktivním vlastníkem; jinak se připojení zruší
+  (data rodiny nesmí dál odcházet na Disk bývalého vlastníka) a token se odvolá podle stejného pravidla jako při
+  odpojení.
 - Postup: refresh → access token, složka „Rodinné finance – zálohy“ (založí se znovu, když chybí, je v koši nebo
   vrací 404), export, šifrování, upload (`multipart` do 5 MiB, nad to `resumable`), zápis stavu, retence.
 - Jméno souboru nese přesný UTC čas zálohy: `rodinne-finance-<rodina>-YYYY-MM-DDTHHMMSSZ.rfbak`.

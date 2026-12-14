@@ -28,6 +28,7 @@ Jak s tím pracovat:
 - **Týdenní záloha rodiny na Google Disk** (RFIN-9, `apps/web/src/drive/`, kontrakt v `docs/backup.md`): vlastník
   připojí Disk (scope `drive.file`, stejný `/auth/callback` rozlišený cookie `drive_connect`), záloha je šifrovaná
   veřejným klíčem ECDH P-256, soukromý klíč aplikace jen jednou ukáže a neukládá. Dešifruje `scripts/decrypt-backup.mjs`.
+  Revoke u Googlu ruší autorizaci celého účtu, proto jen u posledního připojení téhož `google_account` (`sub`), při NULL nikdy.
 - **Kratší e-mailová adresa rodiny** (`email_inboxes.short_local_part`, bez „+“ pro banky, které delší adresu
   nepřijmou) potřebuje vlastní pravidlo Email Routingu na Worker; nastavuje se přes Cloudflare API/MCP, ne z aplikace.
   Kód adresy patří jen do D1 a do pravidla v Cloudflare, ne do repa.

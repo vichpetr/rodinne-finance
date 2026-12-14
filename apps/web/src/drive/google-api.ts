@@ -40,7 +40,7 @@ export async function exchangeDriveCode(
     code: string;
     codeVerifier: string;
   },
-): Promise<{ refreshToken: string; accessToken: string }> {
+): Promise<{ refreshToken: string; accessToken: string; googleAccount: string | null }> {
   const res = await fetcher(TOKEN_URL, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -54,7 +54,12 @@ export async function exchangeDriveCode(
     }),
   });
   if (!res.ok) throw await googleError(res, 'Výměna kódu');
-  const body = await res.json<{ refresh_token?: string; access_token?: string; scope?: string }>();
+  const body = await res.json<{
+    refresh_token?: string;
+    access_token?: string;
+    scope?: string;
+    id_token?: string;
+  }>();
   if (!body.scope?.split(' ').includes(DRIVE_SCOPE)) {
     throw new DriveError(
       'Google nepovolil přístup k souborům na Disku. Při připojení ponechte zaškrtnutý přístup k Disku.',
@@ -63,7 +68,32 @@ export async function exchangeDriveCode(
   if (!body.refresh_token || !body.access_token) {
     throw new DriveError('Google nevrátil trvalý přístup (refresh token). Zkuste připojení znovu.');
   }
-  return { refreshToken: body.refresh_token, accessToken: body.access_token };
+  return {
+    refreshToken: body.refresh_token,
+    accessToken: body.access_token,
+    googleAccount: accountFromIdToken(body.id_token, params.clientId),
+  };
+}
+
+/**
+ * `sub` z id_tokenu, který přišel přímo z token endpointu Googlu přes TLS, takže podpis se
+ * neověřuje; kontroluje se jen vydavatel a příjemce. Slouží jen k rozhodnutí o odvolání tokenu.
+ */
+export function accountFromIdToken(idToken: string | undefined, clientId: string): string | null {
+  const part = idToken?.split('.')[1];
+  if (!part) return null;
+  try {
+    const json = atob(part.replace(/-/g, '+').replace(/_/g, '/'));
+    const payload = JSON.parse(
+      new TextDecoder().decode(Uint8Array.from(json, (ch) => ch.charCodeAt(0))),
+    ) as { sub?: unknown; aud?: unknown; iss?: unknown };
+    const issuerOk =
+      payload.iss === 'https://accounts.google.com' || payload.iss === 'accounts.google.com';
+    if (!issuerOk || payload.aud !== clientId) return null;
+    return typeof payload.sub === 'string' && payload.sub ? payload.sub : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function refreshAccessToken(

@@ -5,7 +5,13 @@ import { sha256Hex } from '../src/crypto';
 import { generateBackupKeyPair, type BackupKeyPair } from '../src/drive/backup-format';
 import { runDriveBackup, runDriveBackups, sealToken } from '../src/drive/drive-backup';
 import { exportTenant, tenantTables } from '../src/drive/export';
-import { DRIVE_SCOPE, MULTIPART_LIMIT, uploadFile, type Fetcher } from '../src/drive/google-api';
+import {
+  accountFromIdToken,
+  DRIVE_SCOPE,
+  MULTIPART_LIMIT,
+  uploadFile,
+  type Fetcher,
+} from '../src/drive/google-api';
 import worker from '../src/index';
 import { TenantScope } from '../src/tenancy';
 // @ts-expect-error -- plain JS script without type declarations
@@ -33,6 +39,7 @@ class FakeGoogle {
     access_token: 'at-new',
     refresh_token: 'rt-secret-from-google',
     scope: `${DRIVE_SCOPE} openid`,
+    id_token: idToken({ sub: 'google-sub-1' }),
   };
   failUploads = false;
   /** createdTime nahrávaných souborů; jinak serverový čas podle pořadí. */
@@ -147,6 +154,13 @@ class FakeGoogle {
   }
 }
 
+/** Nepodepsaný id_token; aplikace podpis neověřuje, protože token přichází přímo z token endpointu. */
+function idToken(claims: Record<string, unknown>): string {
+  const part = (v: object) =>
+    btoa(JSON.stringify(v)).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
+  return `${part({ alg: 'RS256' })}.${part({ iss: 'https://accounts.google.com', aud: 'test-client', ...claims })}.sig`;
+}
+
 let google: FakeGoogle;
 const keys: Record<string, BackupKeyPair> = {};
 
@@ -200,14 +214,15 @@ async function connect(
     connectedBy?: string;
     lastSuccess?: string | null;
     folderId?: string | null;
+    googleAccount?: string | null;
   } = {},
 ) {
   keys[tenantId] = await generateBackupKeyPair();
   const sealed = await sealToken(KEY, tenantId, opts.refreshToken ?? `rt-${tenantId}`);
   await env.DB.prepare(
     `INSERT INTO drive_backups (tenant_id, connected_by, connected_at, refresh_token_iv, refresh_token_enc,
-       folder_id, public_key, key_fingerprint, last_success_at)
-     VALUES (?1, ?2, '2026-12-01T10:00:00.000Z', ?3, ?4, ?5, ?6, ?7, ?8)`,
+       folder_id, public_key, key_fingerprint, last_success_at, google_account)
+     VALUES (?1, ?2, '2026-12-01T10:00:00.000Z', ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
   )
     .bind(
       tenantId,
@@ -218,6 +233,7 @@ async function connect(
       keys[tenantId].publicKey,
       keys[tenantId].fingerprint,
       opts.lastSuccess ?? null,
+      opts.googleAccount === undefined ? `sub-${tenantId}` : opts.googleAccount,
     )
     .run();
 }
@@ -561,7 +577,7 @@ describe('drive page and OAuth', () => {
     const { location, cookie } = await startConnect();
     expect(location.origin).toBe('https://accounts.google.com');
     const q = location.searchParams;
-    expect(q.get('scope')).toBe(DRIVE_SCOPE);
+    expect(q.get('scope')).toBe(`openid ${DRIVE_SCOPE}`);
     expect(q.get('redirect_uri')).toBe(`${BASE}/auth/callback`);
     expect(q.get('access_type')).toBe('offline');
     expect(q.get('prompt')).toBe('consent');
@@ -591,6 +607,7 @@ describe('drive page and OAuth', () => {
 
     const row = (await state('t1'))!;
     expect(row.connected_by).toBe('owner');
+    expect(row.google_account).toBe('google-sub-1');
     const dump = JSON.stringify(row);
     expect(dump).not.toContain('rt-secret-from-google');
     expect(dump).not.toContain(jwk.d!);
@@ -686,6 +703,53 @@ describe('drive page and OAuth', () => {
       "SELECT action FROM audit_log WHERE entity = 'drive_backups' AND tenant_id = 't1'",
     ).all();
     expect(audit.results).toEqual([{ action: 'delete' }]);
+  });
+
+  it('does not revoke when the same Google account backs up another family', async () => {
+    vi.stubGlobal('fetch', google.fetcher);
+    await connect('t1', { googleAccount: 'shared-sub', refreshToken: 'rt-a' });
+    await connect('t3', { googleAccount: 'shared-sub', refreshToken: 'rt-b' });
+    expect((await request('/t/t1/zaloha/odpojit', { method: 'POST' })).status).toBe(303);
+    expect(google.revoked).toEqual([]);
+    expect(await state('t1')).toBeNull();
+    expect((await runDriveBackup(env, scope('t3'), google.fetcher)).ok).toBe(true);
+    // The last connection of the account revokes.
+    expect((await request('/t/t3/zaloha/odpojit', { method: 'POST' })).status).toBe(303);
+    expect(google.revoked).toEqual(['rt-b']);
+  });
+
+  it('does not revoke a token of an unknown Google account', async () => {
+    vi.stubGlobal('fetch', google.fetcher);
+    await connect('t1', { googleAccount: null });
+    expect((await request('/t/t1/zaloha/odpojit', { method: 'POST' })).status).toBe(303);
+    expect(google.revoked).toEqual([]);
+    expect(await state('t1')).toBeNull();
+  });
+
+  it('keeps the shared account authorised when ownership of one family is lost', async () => {
+    await connect('t1', { googleAccount: 'shared-sub' });
+    await connect('t3', { googleAccount: 'shared-sub' });
+    await env.DB.prepare(
+      "UPDATE memberships SET role = 'member' WHERE tenant_id = 't1' AND user_id = 'owner'",
+    ).run();
+    expect(await runDriveBackup(env, scope('t1'), google.fetcher)).toMatchObject({
+      ok: false,
+      disconnected: true,
+    });
+    expect(google.revoked).toEqual([]);
+    expect((await state('t1'))!.refresh_token_enc).toBeNull();
+    expect((await runDriveBackup(env, scope('t3'), google.fetcher)).ok).toBe(true);
+  });
+
+  it('reads the Google account only from a matching id_token', async () => {
+    expect(accountFromIdToken(idToken({ sub: 's1' }), 'test-client')).toBe('s1');
+    expect(accountFromIdToken(idToken({ sub: 's1', aud: 'other' }), 'test-client')).toBeNull();
+    expect(
+      accountFromIdToken(idToken({ sub: 's1', iss: 'https://evil.test' }), 'test-client'),
+    ).toBeNull();
+    expect(accountFromIdToken(idToken({}), 'test-client')).toBeNull();
+    expect(accountFromIdToken('garbage', 'test-client')).toBeNull();
+    expect(accountFromIdToken(undefined, 'test-client')).toBeNull();
   });
 
   it('shows the status and runs a backup on demand', async () => {

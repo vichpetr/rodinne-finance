@@ -1,11 +1,13 @@
 -- Týdenní šifrovaná záloha rodiny na Google Disk vlastníka (RFIN-9).
 -- Refresh token je šifrovaný AES-GCM klíčem DRIVE_TOKEN_KEY (secret Workeru) s tenant_id jako AAD.
 -- NULL token = nepřipojeno (např. po invalid_grant); veřejný klíč a stav posledního běhu zůstávají.
--- Soukromý klíč k zálohám aplikace nikdy neukládá.
+-- Soukromý klíč k zálohám aplikace nikdy neukládá. google_account je `sub` Google účtu, který token vydal:
+-- odvolání u Googlu ruší autorizaci celého účtu, takže se volá jen u jeho posledního připojení.
 CREATE TABLE drive_backups (
   tenant_id TEXT NOT NULL PRIMARY KEY REFERENCES tenants (id) ON DELETE CASCADE,
   connected_by TEXT REFERENCES users (id) ON DELETE SET NULL,
   connected_at TEXT,
+  google_account TEXT,
   refresh_token_iv TEXT,
   refresh_token_enc TEXT,
   folder_id TEXT,

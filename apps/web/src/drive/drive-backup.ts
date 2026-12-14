@@ -27,6 +27,7 @@ export type DriveState = {
   connected_by: string | null;
   connected_by_email: string | null;
   connected_at: string | null;
+  google_account: string | null;
   refresh_token_iv: string | null;
   refresh_token_enc: string | null;
   folder_id: string | null;
@@ -264,13 +265,26 @@ export async function runDriveBackups(
   return result;
 }
 
-/** Odvolá refresh token u Googlu (best effort); stav v D1 maže volající. */
+/**
+ * Odvolá refresh token u Googlu (best effort); stav v D1 maže volající. Revoke ruší autorizaci
+ * celého Google účtu pro náš klient, proto jen u posledního připojení téhož účtu a nikdy
+ * u neznámého účtu (token se pak jen zapomene).
+ */
 export async function revokeStoredToken(
   env: DriveEnv,
   state: DriveState,
   fetcher: Fetcher = defaultFetcher,
 ): Promise<void> {
   if (!env.DRIVE_TOKEN_KEY || !state.refresh_token_enc || !state.refresh_token_iv) return;
+  if (!state.google_account) return;
+  // Systémový dotaz přes rodiny jako v runDriveBackups, jen nad účtem a existencí tokenu.
+  const shared = await env.DB.prepare(
+    `SELECT 1 AS used FROM drive_backups WHERE google_account = ?1 AND tenant_id <> ?2
+       AND refresh_token_enc IS NOT NULL LIMIT 1`,
+  )
+    .bind(state.google_account, state.tenant_id)
+    .first<{ used: number }>();
+  if (shared) return;
   try {
     const token = await openToken(env.DRIVE_TOKEN_KEY, state.tenant_id, {
       iv: state.refresh_token_iv,
