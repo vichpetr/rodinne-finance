@@ -15,6 +15,8 @@ const TEXT_CHARS = 20_000;
 const RAW_KEEP_BYTES = 1024 * 1024;
 
 export interface AttachmentResult {
+  transactionId?: string | null;
+  notificationKey?: string | null;
   filename: string | null;
   status: ImportResult['status'] | 'error';
   imported: number;
@@ -83,7 +85,7 @@ export function bodyText(text: string | undefined, html: string | undefined): st
     text?.trim() ||
     (html ?? '')
       .replace(/<(script|style)[\s\S]*?<\/\1>/gi, '')
-      .replace(/<br\s*\/?>|<\/(p|div|tr|li|h\d)>/gi, '\n')
+      .replace(/<br\s*\/?>|<tr\b[^>]*>|<\/(p|div|tr|li|h\d)>/gi, '\n')
       .replace(/<[^>]+>/g, ' ')
       .replace(/&nbsp;/g, ' ')
       .replace(/&amp;/g, '&')

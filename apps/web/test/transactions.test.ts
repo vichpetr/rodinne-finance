@@ -11,6 +11,7 @@ beforeEach(async () => {
     'change_sets',
     'rule_suggestions',
     'transactions',
+    'statements',
     'rules',
     'categories',
     'accounts',
@@ -167,5 +168,74 @@ describe('pohyby', () => {
     const { html } = await list('', 'member');
     expect(html).not.toContain('/kategorie"');
     expect(await env.DB.prepare('SELECT count(*) AS n FROM audit_log').first()).toEqual({ n: 0 });
+  });
+});
+
+describe('statement reconciliation controls', () => {
+  it.each([
+    ['2026-11-30', '2026-11-01', '2026-11-30', '2026-12-01', '2026-12-31'],
+    ['2026-12-31', '2026-12-01', '2026-12-31', '2027-01-01', '2027-01-31'],
+  ])(
+    'combines adjacent checked statements across a boundary: %s',
+    async (day, firstFrom, firstTo, nextFrom, nextTo) => {
+      await env.DB.prepare(
+        "UPDATE transactions SET dedup_key = 'alert:x1', booked_at = ?1 WHERE id = 'x1'",
+      )
+        .bind(day)
+        .run();
+      const insert = (id: string, from: string, to: string) =>
+        env.DB.prepare(
+          `INSERT INTO statements
+      (id, tenant_id, account_id, r2_key, sha256, source, status, period_from, period_to, opening_balance, closing_balance, balance_difference)
+      VALUES (?1, 't1', 'a1', ?1, ?1, 'upload', 'imported', ?2, ?3, 0, 0, 0)`,
+        )
+          .bind(id, from, to)
+          .run();
+      await insert('first', firstFrom, firstTo);
+      expect((await list('?kontrola=waiting')).ids).toEqual(['x1']);
+      await insert('next', nextFrom, nextTo);
+      expect((await list('?kontrola=missing')).ids).toEqual(['x1']);
+      await env.DB.prepare(
+        "UPDATE statements SET period_from = date(period_from, '+1 day') WHERE id = 'next'",
+      ).run();
+      expect((await list('?kontrola=missing')).ids).toEqual([]);
+      expect((await list('?kontrola=waiting')).ids).toEqual(['x1']);
+    },
+  );
+
+  it('shows waiting, missing and confirmed movements with scoped filters and statement links', async () => {
+    await env.DB.batch([
+      env.DB
+        .prepare(`INSERT INTO statements (id, tenant_id, account_id, r2_key, sha256, source, status, filename,
+        period_from, period_to, opening_balance, closing_balance, balance_difference)
+        VALUES ('s1', 't1', 'a1', 'test', 'hash', 'upload', 'imported', 'kontrola.pdf', '2026-11-01', '2026-11-30', 0, 0, 0),
+               ('foreign-s', 't2', 'b1', 'other', 'hash', 'upload', 'imported', 'cizi.pdf', '2026-10-01', '2026-12-31', 0, 0, 0)`),
+      env.DB.prepare(
+        "UPDATE transactions SET dedup_key = 'alert:x1', booked_at = '2026-11-15' WHERE id = 'x1'",
+      ),
+      env.DB.prepare("UPDATE transactions SET dedup_key = 'alert:x3' WHERE id = 'x3'"),
+      env.DB.prepare("UPDATE transactions SET statement_id = 's1' WHERE id = 'x2'"),
+    ]);
+    const waiting = await list('?kontrola=waiting');
+    expect(waiting.ids).toEqual(['x3']);
+    expect(waiting.html).toContain('Čeká na výpis');
+    const missing = await list('?kontrola=missing');
+    expect(missing.ids).toEqual(['x1']);
+    expect(missing.html).toContain('Nespárováno s výpisem');
+    expect(missing.html).toContain('/t/t1/vypisy?id=s1');
+    expect((await list('?kontrola=confirmed', 'member')).ids).toEqual(['x2']);
+    expect((await list('?id=x1')).ids).toEqual(['x1']);
+    expect((await list('?id=y1')).ids).toEqual([]);
+    const page = await app.request(
+      `${BASE}/t/t1/vypisy?id=s1`,
+      { headers: { cookie: await cookie('owner') } },
+      env,
+    );
+    const html = await page.text();
+    expect(html).toContain('kontrola.pdf');
+    expect(html).not.toContain('cizi.pdf');
+    await env.DB.prepare("UPDATE statements SET status = 'needs_review' WHERE id = 's1'").run();
+    expect((await list('?kontrola=missing')).ids).toEqual([]);
+    expect((await list('?kontrola=waiting')).ids).toEqual(['x1', 'x3']);
   });
 });

@@ -885,3 +885,22 @@ Datum provedení: 7.11.2026
 Kód transakce: 900000000001
 
 Vaše Air Bank`;
+
+export const csobOrderAlert = `---------- Forwarded message ---------
+Od: ČSOB <noreply@csob.cz>
+Subject: Moje info - Potvrzení přijetí platebního příkazu
+
+Dobrý den,
+
+dne 16.11.2026 jsme přijali následující příkaz.
+
+*Parametry příkazu*
+Typ příkazu Okamžitý příkaz k úhradě
+Účet 000000-1111111111/0300
+Účet protistrany 000000-3333333333/9903
+Částka -250,00 CZK
+Datum splatnosti 16.11.2026
+Variabilní symbol 4321
+
+Přejeme příjemný den.
+Vaše ČSOB`;

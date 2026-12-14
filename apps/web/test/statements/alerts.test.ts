@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseAlert } from '../../src/statements/alerts';
-import { airbankCardAlert, csasIncoming } from './fixtures';
+import { bodyText } from '../../src/email';
+import { airbankCardAlert, csasIncoming, csobOrderAlert } from './fixtures';
 
 const synthetic = (number: string, bank: string) => `${number}/${bank}`;
 
@@ -61,5 +62,52 @@ describe('Air Bank card alerts', () => {
     ['/3030', '/9901'],
   ])('does not import incomplete or unsupported alerts: %s', (before, after) => {
     expect(parseAlert(airbankCardAlert.replace(before, after))).toBeNull();
+  });
+});
+
+describe('ČSOB accepted orders', () => {
+  it('reads the forwarded order and marks it as awaiting a statement', () => {
+    expect(parseAlert(csobOrderAlert)).toMatchObject({
+      bank: 'csob',
+      accountNumber: synthetic('1111111111', '0300'),
+      transaction: {
+        bookedAt: '2026-11-16',
+        amount: -25000,
+        currency: 'CZK',
+        counterpartyAccount: synthetic('3333333333', '9903'),
+        vs: '4321',
+        bankTxId: null,
+        kind: 'Přijatý příkaz ČSOB – čeká na výpis',
+      },
+    });
+  });
+
+  it('accepts table-based HTML after email text normalization', () => {
+    const html =
+      '<p>Vaše ČSOB</p><p>jsme přijali následující příkaz</p><b>Parametry příkazu</b><table>' +
+      [
+        ['Typ příkazu', 'Okamžitý příkaz k úhradě'],
+        ['Účet', '000000-1111111111/0300'],
+        ['Účet protistrany', '000000-3333333333/9903'],
+        ['Částka', '-250,00 CZK'],
+        ['Datum splatnosti', '16.11.2026'],
+      ]
+        .map(([label, value]) => `<tr><td>${label}</td><td>${value}</td></tr>`)
+        .join('') +
+      '</table>';
+    expect(parseAlert(bodyText(undefined, html))?.transaction.amount).toBe(-25000);
+  });
+
+  it.each([
+    ['Částka -250,00 CZK', 'Částka 250,00 CZK'],
+    ['Částka -250,00 CZK', 'Částka -250,00 XYZ'],
+    ['Datum splatnosti 16.11.2026', 'Datum splatnosti 31.11.2026'],
+    ['Datum splatnosti 16.11.2026', ''],
+    ['Účet protistrany 000000-3333333333/9903', ''],
+    ['Účet 000000-1111111111/0300', ''],
+    ['Okamžitý příkaz k úhradě', 'Žádost o půjčku'],
+    ['Vaše ČSOB', 'Podvodná banka'],
+  ])('ignores malformed or unrelated orders: %s', (before, after) => {
+    expect(parseAlert(csobOrderAlert.replace(before, after))).toBeNull();
   });
 });
