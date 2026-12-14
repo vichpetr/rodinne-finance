@@ -301,6 +301,36 @@ describe('stránka Pravidla – zápisy přes sadu změn', () => {
     expect((await rule('r1'))!.enabled).toBe(1);
   });
 
+  it('uzavřený účet zůstane ve formuláři vybraný a uložení podmínku tiše neodebere', async () => {
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO accounts (id, tenant_id, name, closed_at) VALUES ('a0', 't1', 'Starý Alfa', '2025-12-31')",
+      ),
+      env.DB.prepare(
+        `INSERT INTO rules (id, tenant_id, name, priority, conditions, actions, learned) VALUES
+          ('ro', 't1', 'Starý účet', 30, '{"accountId":"a0","counterparty":"stary"}', '{"categoryId":"food","type":"expense"}', 0)`,
+      ),
+    ]);
+    const html = await (await get('/t/t1/pravidla/ro/upravit')).text();
+    expect(html).toContain('<option value="a0" selected>Starý Alfa (uzavřený)</option>');
+    const fresh = await (await get('/t/t1/pravidla/nove')).text();
+    expect(fresh).not.toContain('value="a0"');
+    const res = await post('/t/t1/pravidla/ro', {
+      name: 'Jiný název',
+      priority: '30',
+      accountId: 'a0',
+      counterparty: 'stary',
+      categoryId: 'food',
+      type: 'expense',
+    });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('Vybraný účet je uzavřený');
+    const saved = (await rule('ro'))!;
+    expect(saved.name).toBe('Starý účet');
+    expect(JSON.parse(saved.conditions)).toEqual({ accountId: 'a0', counterparty: 'stary' });
+    expect(JSON.parse(saved.actions)).toEqual({ categoryId: 'food', type: 'expense' });
+  });
+
   it('naučené pravidlo nejde upravit', async () => {
     expect((await get('/t/t1/pravidla/rl/upravit')).status).toBe(409);
     const res = await post('/t/t1/pravidla/rl', { name: 'X', priority: '1', direction: 'in' });

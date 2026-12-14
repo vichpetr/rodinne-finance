@@ -86,6 +86,13 @@ function optionList(options: [string, string][], current: string | undefined): s
     .join('');
 }
 
+const DIRECTION_LABELS: Record<string, string> = {
+  income: 'jen příjem',
+  expense: 'jen výdaj',
+  both: 'příjem i výdaj',
+};
+const directionLabel = (d: string) => DIRECTION_LABELS[d] ?? d;
+
 async function formPage(
   c: Context<AppEnv>,
   opts: {
@@ -100,19 +107,29 @@ async function formPage(
   const [accounts, categories] = await Promise.all([
     tenant
       .prepare(
-        'SELECT id, name FROM accounts WHERE tenant_id = ?1 AND closed_at IS NULL ORDER BY name',
+        'SELECT id, name, closed_at FROM accounts WHERE tenant_id = ?1 AND (closed_at IS NULL OR id = ?2) ORDER BY name',
+        opts.values.accountId ?? '',
       )
-      .all<{ id: string; name: string }>(),
-    categoryOptions(tenant),
+      .all<{ id: string; name: string; closed_at: string | null }>(),
+    categoryOptions(tenant, true),
   ]);
   const v = opts.values;
+  // Uzavřený účet nebo archivovaná kategorie, na které pravidlo už odkazuje, musí zůstat vybrané,
+  // jinak by uložení nesouvisející změny podmínku či akci tiše odebralo.
+  const accountChoices: [string, string][] = accounts.results.map((a) => [
+    a.id,
+    a.closed_at ? `${a.name} (uzavřený)` : a.name,
+  ]);
+  const closedAccount = accounts.results.some((a) => a.id === v.accountId && a.closed_at);
+  if (v.accountId && !accountChoices.some(([id]) => id === v.accountId))
+    accountChoices.push([v.accountId, 'neznámý účet (ponechat)']);
+  const categoryChoices: [string, string][] = categories
+    .filter((c) => !c.archived || c.id === v.categoryId)
+    .map((c) => [c.id, `${c.label} (${directionLabel(c.direction)})`]);
+  if (v.categoryId && !categoryChoices.some(([id]) => id === v.categoryId))
+    categoryChoices.push([v.categoryId, 'neznámá kategorie (ponechat)']);
   const text = (name: string, label: string, extra = '') =>
     `<label>${escape(label)}<input name="${name}" value="${escape(v[name] ?? '')}" maxlength="1000"${extra}></label>`;
-  const directionLabel: Record<string, string> = {
-    income: 'jen příjem',
-    expense: 'jen výdaj',
-    both: 'příjem i výdaj',
-  };
   const pattern = opts.rule?.conditions.pattern;
   const legacyPerson = opts.rule && Object.hasOwn(opts.rule.actions, 'personId');
   const action = opts.rule
@@ -131,9 +148,10 @@ async function formPage(
     ],
     v.direction,
   )}</select></label><label>Účet<select name="accountId">${optionList(
-    [['', 'kterýkoli'], ...accounts.results.map((a): [string, string] => [a.id, a.name])],
+    [['', 'kterýkoli'], ...accountChoices],
     v.accountId,
   )}</select></label></div>
+${closedAccount ? '<p class="muted small">Vybraný účet je uzavřený. Pravidlo s ním nejde uložit: zvolte jiný účet nebo „kterýkoli“, podmínka se sama neodebere.</p>' : ''}
 <div class="row">${TEXT_CONDITIONS.slice(0, 3)
     .map(([key, label]) => text(key, label))
     .join('')}</div>
@@ -150,13 +168,7 @@ ${
 </fieldset>
 <fieldset class="rule-part"><legend>Zařadit do</legend>
 <div class="row"><label>Kategorie<select name="categoryId">${optionList(
-    [
-      ['', 'beze změny kategorie'],
-      ...categories.map((c): [string, string] => [
-        c.id,
-        `${c.label} (${directionLabel[c.direction] ?? c.direction})`,
-      ]),
-    ],
+    [['', 'beze změny kategorie'], ...categoryChoices],
     v.categoryId,
   )}</select></label><label>Typ<select name="type">${optionList(
     [['', 'podle kategorie'], ...TYPES.map((t): [string, string] => [t, TYPE_LABELS[t]])],
