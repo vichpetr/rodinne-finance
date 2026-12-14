@@ -213,6 +213,15 @@ describe('document format and bounded I/O', () => {
     expect(value).not.toContain('.html');
     expect(value).not.toContain('<');
   });
+  it('preserves an allowed astral Unicode character at the download filename boundary', () => {
+    const name = 'a'.repeat(159) + String.fromCodePoint(0x10400) + '.pdf';
+    expect(filename(name)).toBe(name);
+    const header = disposition(name, 'application/pdf');
+    expect(header.startsWith('attachment;')).toBe(true);
+    const encoded = header.split("filename*=UTF-8''")[1]!;
+    expect(decodeURIComponent(encoded)).toBe(name);
+    expect(new Headers({ 'Content-Disposition': header }).get('Content-Disposition')).toBe(header);
+  });
   it('rejects annotation appearance streams before starting the PDF parser', async () => {
     const appearance = 'q\n' + '0 0 m 1 1 l S\n'.repeat(2048) + 'Q\n';
     const compressed = new Uint8Array(

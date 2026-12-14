@@ -25,11 +25,14 @@ export function filename(value: string): string {
 export function disposition(name: string, mime: string): string {
   const ext = mime === 'application/pdf' ? '.pdf' : '.png';
   const safe =
-    name
-      .replace(/\.[^.]*$/, '')
-      .replace(/[^\p{L}\p{N} _.-]/gu, '_')
-      .replace(/^\.+/, '')
-      .slice(0, 160) || 'doklad';
+    Array.from(
+      name
+        .replace(/\.[^.]*$/, '')
+        .replace(/[^\p{L}\p{N} _.-]/gu, '_')
+        .replace(/^\.+/, ''),
+    )
+      .slice(0, 160)
+      .join('') || 'doklad';
   return `attachment; filename="doklad${ext}"; filename*=UTF-8''${encodeURIComponent(safe + ext).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16))}`;
 }
 function crc32(bytes: Uint8Array): number {
