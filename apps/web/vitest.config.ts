@@ -10,6 +10,7 @@ export default defineConfig(async () => {
         miniflare: {
           bindings: {
             TEST_MIGRATIONS: migrations,
+            MCP_RESOURCE_URL: 'https://app.test/mcp',
             GOOGLE_CLIENT_ID: 'test-client',
             GOOGLE_CLIENT_SECRET: 'test-secret',
             PDF_PASSWORD_KEY: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',

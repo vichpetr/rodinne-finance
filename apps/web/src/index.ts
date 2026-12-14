@@ -2,13 +2,14 @@ import { app } from './app';
 import { runBackup } from './backup';
 import { receiveEmail } from './email';
 import { runMaintenance, runRates } from './maintenance';
+import { createGateway } from './mcp/gateway';
 import type { Bindings } from './types';
 
 /** Noční cron (záloha a údržba); ostatní běhy jen obnovují kurzy. Musí sedět s wrangler.jsonc. */
 const NIGHTLY = '30 1 * * *';
 
 export default {
-  fetch: app.fetch,
+  fetch: createGateway(app.fetch),
   async email(message, env) {
     await receiveEmail(message, env);
   },

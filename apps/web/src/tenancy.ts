@@ -78,7 +78,7 @@ export async function listMemberships(db: D1Database, userId: string): Promise<M
   }));
 }
 
-function parseModules(value: string | null): Module[] | null {
+export function parseModules(value: string | null): Module[] | null {
   if (value === null) return null;
   const parsed: unknown = JSON.parse(value);
   if (!Array.isArray(parsed)) return [];

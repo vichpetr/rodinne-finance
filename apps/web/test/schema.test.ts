@@ -9,6 +9,9 @@ const GLOBAL_TABLES = new Set([
   'd1_migrations',
   'fx_rates',
   'fx_years',
+  // Stav OAuth vázaný na prohlížeč nebo uživatele, ne na rodinu.
+  'mcp_consent_claims',
+  'mcp_usage',
 ]);
 
 async function tables(): Promise<string[]> {
