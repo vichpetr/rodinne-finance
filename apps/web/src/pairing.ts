@@ -27,7 +27,17 @@ function days(a: string, b: string): number {
 }
 
 /** Kategorie pro vlastní převody: „interní“ pro sledované účty, „nesledovaný“ pro ostatní. */
-async function transferCategories(scope: TenantScope) {
+export async function transferCategories(
+  scope: TenantScope,
+): Promise<{ tracked: string | null; untracked: string | null }> {
+  const configured = await scope
+    .prepare('SELECT id,category_id FROM category_roles WHERE tenant_id=?1 ORDER BY id')
+    .all<{ id: string; category_id: string | null }>();
+  if (configured.results.length)
+    return {
+      tracked: configured.results.find((r) => r.id === 'tracked')?.category_id ?? null,
+      untracked: configured.results.find((r) => r.id === 'untracked')?.category_id ?? null,
+    };
   const rows = (
     await scope
       .prepare(

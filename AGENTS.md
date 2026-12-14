@@ -117,3 +117,10 @@ Jak s tím pracovat:
 - Bank-native budget a produktové měny/role se nezaměňují. Rozdílné měny vyžadují výslovné částky i FX důkaz; unresolved s null částkou produktu je trvalá neúplná evidence, nikoli vklad. Dva známé bankovní legy zabírá jeden event. Stav samotného legacy internal_transfer neurčuje hranici portfolia.
 - Investiční host nevidí bankovní názvy/detail, protistrany, VS ani mapovací pravidla; bankovní kontext vyžaduje transactions:read. Source odkazy jsou text bez automatického fetch. Nativní canonical decimal a staré localized holdings jsou odlišné kontrakty a oba podléhají globálnímu maskování.
 - Produktové a účetní snímky jsou ve stejné tabulce, ale mají XOR scope; nesčítají se s podkladovými pozicemi. Změna hodnoty není výnos. Kvalita zaznamenaných událostí nikdy nepotvrzuje úplnost historie.
+
+## Katalog kategorií
+
+- Katalogová normalizace má pevnou serverovou policy, vlastní uzavřený bulk snapshot a current-owner/epoch/row/finanční guardy v D1 batchi. Nemění bankovní fakta ani type/provenance a nespouští falešné učení; auditní source zůstává ui/mcp. Kontrakt je v docs/categories.md.
+- Žádné skutečné katalogové názvy/mapování do Gitu ani deploy-time backfill. Cíle a nejednoznačné sloučení potvrzuje vlastník nad immutable server review. Archivované historické přiřazení se při jiné editaci zachová; nově se nepřiřazuje.
+- Nejvýš1pending katalog/tenant,500řídicích operací,50000bank+cash refs,4KiB/context,10MiBcontextsum a16MiBcontext+IDs. Applied frozen data žijí v append-only auditu; rejected/applied staging se čistí atomicky. Backup explicitně vynechává nové category_catalog_rows+category_catalog_seals; po JSONrestore se pending vždy odmítne a vytvoří znovu, i0bulk/rename-only. JSON restore historických archivovaných přiřazení jen s dočasným řádkem `category_catalog_restore` pro tenant (operátor, po importu smazat).
+- Pairing po katalogu používá explicitní category_roles. Starý Worker je ignoruje, proto rollback po skutečném apply vyžaduje compatible catalog inverse či ověřenou koordinovanou obnovu včetně stávajícího OAuth restore caveatu; nikoli prosté vrácení Workeru.

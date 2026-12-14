@@ -1,3 +1,4 @@
+import { CATALOG_TOOLS } from '../catalog/tools';
 import { DOCUMENT_TOOLS } from '../documents/tools';
 import { INVESTMENT_TOOLS } from '../investments/tools';
 import { WRITE_TOOLS } from './write-tools';
@@ -21,6 +22,7 @@ const silent = { debug() {}, info() {}, warn() {}, error() {} };
 /** Doménové nástroje serveru. */
 export const FAMILY_TOOLS: readonly AnyFamilyTool[] = [
   ...WRITE_TOOLS,
+  ...CATALOG_TOOLS,
   ...DOCUMENT_TOOLS,
   ...INVESTMENT_TOOLS,
   listTransactions,

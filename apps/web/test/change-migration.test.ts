@@ -4,6 +4,12 @@ import { applyProposed } from '../src/changes';
 import { TenantScope } from '../src/tenancy';
 
 it('expands existing applied/proposed history without backfill and fails closed on legacy review-less proposals', async () => {
+  const catalogTriggers = await env.DB.prepare(
+    "SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name GLOB 'catalog_*'",
+  ).all<{ name: string; sql: string }>();
+  await env.DB.batch(
+    catalogTriggers.results.map((t) => env.DB.prepare(`DROP TRIGGER "${t.name}"`)),
+  );
   await env.DB.batch([
     env.DB.prepare('DROP TRIGGER change_sets_review_immutable'),
     env.DB.prepare('ALTER TABLE change_sets DROP COLUMN review'),
@@ -19,6 +25,7 @@ it('expands existing applied/proposed history without backfill and fails closed 
   const migration = env.TEST_MIGRATIONS.find((m) => m.name === '0015_change_reviews.sql')!;
   expect(migration).toBeDefined();
   await env.DB.batch(migration.queries.map((sql) => env.DB.prepare(sql)));
+  await env.DB.batch(catalogTriggers.results.map((t) => env.DB.prepare(t.sql)));
   const records = await env.DB.prepare(
     'SELECT id,status,description,operations,review,decided_by,decided_at FROM change_sets ORDER BY id',
   ).all();

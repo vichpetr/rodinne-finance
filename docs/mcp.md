@@ -252,3 +252,7 @@ model a neimplementuje jejich migrace. Produkty a investiční zápisy mají sam
 ## Doklady — modul documents
 
 Upload PDF/PNG přes `start_document_upload`, `upload_document_part`, `finalize_document_upload`, `get_document_upload`; schvalované `propose_document_changes`, čtení `list_documents`, `list_missing_documents` a `create_document_download`. Přesný upload, formátový, auditní, module/guest a krátký autentizovaný odkazový kontrakt je v [docs/documents.md](documents.md). Pevný MCP1MiB request limit se nemění. Upload není zveřejnění ani schválení. Dokumentové sady používají stejný seznam/náhled/apply/reject/revert s pevnou serverovou policy; klasifikační kontrakt výše zůstává.
+
+## Bezpečný katalog kategorií
+
+`get_category_catalog`, `propose_category_catalog`, `list_category_catalog_references` a `propose_category_catalog_undo` rozšiřují transakční modul pouze pro vlastníka. Přesný old→new, finanční, learned identity, phantom/CAS,50k/bytebudget, ephemeral backup a fresh-inverse kontrakt je v [docs/categories.md](categories.md). `apply_changes` katalog provede až po výslovném potvrzení konkrétního review. Katalogové `revert_changes` jen vytvoří novou proposedRevertId pro další kontrolu/potvrzení. Směr použitelnosti kategorií zůstává samostatný od kind; žádný direction backfill ani tagy.

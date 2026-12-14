@@ -1,3 +1,4 @@
+import { categoryPath } from '../transactions';
 import { Where } from '../listing';
 import type { TenantScope } from '../tenancy';
 import { maskAccounts } from './mask';
@@ -101,7 +102,7 @@ export const listPersons = readTool<PageInput & { active?: boolean }>(
 
 export const listCategories = readTool<PageInput & { archived?: boolean; kind?: string }>(
   'list_categories',
-  'Kategorie s parent_id a štítkem Nadřazená › Kategorie jako v UI. archived=false výchozí. parent_id umožňuje sestavit celý strom ze stránek; ID jsou pro filtry, štítek jen pro zobrazení.',
+  'Kategorie s parent_id (nejvýš jeden rodič, strom do hloubky 5) a štítkem s celou cestou Nadřazená › … › Kategorie jako v UI. archived=false výchozí. parent_id umožňuje sestavit celý strom ze stránek; ID jsou pro filtry, štítek jen pro zobrazení.',
   'transactions',
   {
     ...pageProperties,
@@ -123,14 +124,19 @@ export const listCategories = readTool<PageInput & { archived?: boolean; kind?: 
         args,
       )
     ).map(withTextOmissions);
+    const tree = new Map(
+      (
+        await tenant
+          .prepare('SELECT id, name, parent_id FROM categories WHERE tenant_id = ?1 LIMIT 1001')
+          .all<{ id: string; name: string; parent_id: string | null }>()
+      ).results.map((c) => [c.id, c]),
+    );
     return paged(
       items.map((r) => ({
         ...r,
         label: r.omittedFields.some((key) => key === 'name' || key === 'parent_name')
           ? null
-          : r.parent_name
-            ? `${r.parent_name} › ${r.name}`
-            : r.name,
+          : categoryPath(String(r.id), tree) || r.name,
         omittedFields: r.omittedFields.some((key) => key === 'name' || key === 'parent_name')
           ? [...r.omittedFields, 'label']
           : r.omittedFields,

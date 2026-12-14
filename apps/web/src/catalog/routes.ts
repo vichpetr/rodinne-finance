@@ -1,0 +1,274 @@
+import { Hono } from 'hono';
+import { escape, page, userActions } from '../layout';
+import { boundedBody } from '../documents/files';
+import { ToolError } from '../mcp/tools';
+import { applyProposed, rejectProposed } from '../changes';
+import type { AppEnv } from '../types';
+import {
+  MAX_CATEGORY_DEPTH,
+  catalogOwner,
+  catalogRows,
+  proposeCatalog,
+  type CatalogInput,
+} from './domain';
+import { categoryPath } from '../transactions';
+import { catalogInventory, catalogPreview, catalogPath, catalogReferences } from './read';
+import { proposeCatalogUndo } from './undo';
+import type { CatalogTotal } from './policy';
+const kinds: Record<string, string> = {
+  income: 'Příjmová',
+  expense: 'Výdajová',
+  transfer: 'Převodová',
+  investment: 'Investiční',
+};
+const types: Record<string, string> = {
+  income: 'Příjem',
+  expense: 'Výdaj',
+  internal_transfer: 'Vlastní převod',
+  tenant_transfer: 'Převod mezi rodinami',
+  investment: 'Investice',
+  extraordinary: 'Mimořádný pohyb',
+};
+const states: Record<string, string> = {
+  proposed: 'K potvrzení',
+  applied: 'Provedeno',
+  rejected: 'Odmítnuto',
+  reverted: 'Vráceno',
+};
+const scroll = (value: string, label: string) =>
+  `<div class="catalog-cell" role="region" tabindex="0" aria-label="${escape(label)}">${escape(value)}</div>`;
+const table = (label: string, header: string, rows: string) =>
+  `<p class="muted">Tabulku lze posouvat vodorovně, také klávesnicí po zaměření; dlouhý obsah buněk má vlastní posuv.</p><div class="table-wrap" role="region" tabindex="0" aria-label="${escape(label)}"><table><thead><tr>${header}</tr></thead><tbody>${rows}</tbody></table></div>`;
+function money(value: string, currency: string) {
+  const n = BigInt(value),
+    abs = n < 0n ? -n : n;
+  return `${n < 0n ? '−' : ''}${(abs / 100n).toLocaleString('cs-CZ')},${(abs % 100n).toString().padStart(2, '0')} ${currency}`;
+}
+function grouped(rows: CatalogTotal[]) {
+  const result = new Map<string, CatalogTotal>();
+  for (const row of rows) {
+    const key = JSON.stringify([row.entity, row.currency, row.type]),
+      old = result.get(key);
+    result.set(key, {
+      ...row,
+      categoryId: null,
+      count: (old?.count ?? 0) + row.count,
+      amountMinorText: (
+        BigInt(old?.amountMinorText ?? '0') + BigInt(row.amountMinorText)
+      ).toString(),
+    });
+  }
+  return result;
+}
+const queryOffset = (s: string | undefined) => {
+  const n = Number(s ?? 0);
+  return Number.isInteger(n) && n >= 0 && n <= 2000 ? n : 0;
+};
+export function catalogRoutes() {
+  const app = new Hono<AppEnv>();
+  app.use('*', async (c, next) => {
+    catalogOwner(c.get('tenant'));
+    await next();
+  });
+  app.onError((e, c) => {
+    if (
+      e instanceof ToolError ||
+      (e instanceof Error && /constraint|changed|record|catalog|proposed/i.test(e.message))
+    )
+      return c.html(
+        page(
+          'Katalog kategorií',
+          `<div class="catalog"><h1>Plán nelze bezpečně provést</h1><p>${escape(e instanceof ToolError ? e.message : 'Změnily se podklady nebo stav návrhu. Obnovte katalog a vytvořte nový náhled; starý návrh lze výslovně odmítnout.')}</p><p><a href="/t/${encodeURIComponent(c.get('tenant').tenantId)}/kategorie">Zpět na katalog</a></p></div>`,
+        ),
+        409,
+      );
+    throw e;
+  });
+  app.get('/', async (c) => {
+    const scope = c.get('tenant'),
+      data = await catalogInventory(scope),
+      base = `/t/${encodeURIComponent(scope.tenantId)}/kategorie`;
+    const tree = new Map(data.categories.map((x) => [String(x.id), x]));
+    const active = data.categories.filter((x) => x.archived !== 1),
+      archived = data.categories.filter((x) => x.archived === 1),
+      rows = active
+        .map(
+          (row, index) =>
+            `<tr><td>${scroll(String(row.name) + (row.archived ? ' (archivovaná)' : ''), 'Původní kategorie')}<span class="muted">${escape(kinds[String(row.kind)] ?? String(row.kind))}; pohyby ${row.bankCount}, hotovost ${row.cashCount}</span><input type="hidden" name="source_${index}" value="${escape(String(row.id))}"></td><td><label>Cílová kategorie<select name="target_${index}"><option value="">Bez kategorie</option>${active
+              .filter((x) => x.kind === row.kind)
+              .map(
+                (x) =>
+                  `<option value="${escape(String(x.id))}"${x.id === row.id ? ' selected' : ''}>${escape(String(x.name))}</option>`,
+              )
+              .join(
+                '',
+              )}</select></label></td><td><label>Název, pokud kategorie zůstane cílem<input name="name_${index}" maxlength="200" value="${escape(String(row.name))}"></label><label>Nadřazená kategorie<select name="parent_${index}"><option value="">Žádná (hlavní kategorie)</option>${active
+              .filter((x) => x.kind === row.kind && x.id !== row.id)
+              .map(
+                (x) =>
+                  `<option value="${escape(String(x.id))}"${x.id === row.parent_id ? ' selected' : ''}>${escape(categoryPath(String(x.id), tree))}</option>`,
+              )
+              .join('')}</select></label></td></tr>`,
+        )
+        .join('');
+    const pending = await scope
+      .prepare(
+        "SELECT id,description,status FROM change_sets WHERE tenant_id=?1 AND json_extract(review,'$.policy')='mcp_category_catalog_v1' ORDER BY created_at DESC LIMIT 10",
+      )
+      .all<{ id: string; description: string; status: string }>();
+    return c.html(
+      page(
+        'Katalog kategorií',
+        `<div class="catalog"><h1>Katalog kategorií</h1><p>Jeden pohyb má jednu kategorii. Kategorie může mít nejvýš jednu nadřazenou kategorii, strom má nejvýš ${MAX_CATEGORY_DEPTH} úrovní. Zde připravíte katalog a výslovné mapování; změnu provedete až po kontrole a výslovném potvrzení náhledu. Částky, typy, osoby, párování i původ zůstanou.</p><p>Nové cílové kategorie lze připravit přes připojenou aplikaci.</p><ul>${pending.results.map((r) => `<li><a href="${catalogPath(scope, r.id)}">${escape(r.description ?? r.id)}</a> – ${states[r.status] ?? escape(r.status)}</li>`).join('')}</ul><form method="post" action="${base}/navrh"><input type="hidden" name="count" value="${data.categories.length}">${archived.map((row, index) => `<input type="hidden" name="source_${active.length + index}" value="${escape(String(row.id))}"><input type="hidden" name="target_${active.length + index}" value="${escape(String(row.id))}">`).join('')}<label>Důvod<input name="reason" maxlength="1000" required></label>${table('Mapování kategorií', '<th>Původní</th><th>Cíl</th><th>Název cíle</th>', rows)}${archived.length ? `<h2>Historické archivované kategorie</h2><p>Tyto řádky zůstávají beze změny včetně historických přiřazení. Jejich výslovné přemapování vyžaduje samostatný návrh.</p>${table('Historické kategorie', '<th>Kategorie</th><th>Bankovní použití</th><th>Hotovostní použití</th>', archived.map((row) => `<tr><td>${scroll(String(row.name), 'Archivovaná kategorie')}</td><td>${row.bankCount}</td><td>${row.cashCount}</td></tr>`).join(''))}` : ''}<p>Název cíle se bere z jeho vlastního řádku, ne z archivovaného aliasu. Každý cíl bude právě jednou. Druhy se nemění; odlišné role převodů nelze sloučit.</p><button>Vytvořit neměnný náhled</button></form></div>`,
+        userActions(c.get('user').email),
+      ),
+    );
+  });
+  app.post('/navrh', async (c) => {
+    const data = new URLSearchParams(
+        new TextDecoder().decode(await boundedBody(c.req.raw, 128 * 1024)),
+      ),
+      count = Number(data.get('count'));
+    if (!Number.isInteger(count) || count < 1 || count > 200)
+      throw new ToolError('Neplatný počet kategorií.');
+    const scope = c.get('tenant'),
+      current = await catalogRows(scope, 'categories'),
+      definitions = new Map(current.map((r) => [String(r.id), r]));
+    const input: CatalogInput = { reason: data.get('reason') ?? '', mapping: [], categories: [] },
+      targets = new Set<string>(),
+      names = new Map<string, string>(),
+      parents = new Map<string, string | null>();
+    for (let i = 0; i < count; i++) {
+      const sourceId = data.get('source_' + i) ?? '',
+        targetId = data.get('target_' + i) || null;
+      input.mapping.push({ sourceId, targetId });
+      names.set(sourceId, data.get('name_' + i) ?? '');
+      parents.set(sourceId, data.get('parent_' + i) || null);
+      if (targetId && !(targetId === sourceId && definitions.get(sourceId)?.archived === 1))
+        targets.add(targetId);
+    }
+    const targetOf = new Map(input.mapping.map((m) => [m.sourceId, m.targetId]));
+    for (const id of targets) {
+      const old = definitions.get(id),
+        parent = parents.get(id) ?? null;
+      if (!old) throw new ToolError('Cíl není součástí aktuálního katalogu.');
+      input.categories.push({
+        id,
+        name: names.get(id) ?? '',
+        kind: String(old.kind),
+        sort: Number(old.sort),
+        parentId: parent === null ? null : (targetOf.get(parent) ?? parent),
+      });
+    }
+    const id = await proposeCatalog(scope, c.get('user').id, input, 'ui');
+    return c.redirect(catalogPath(scope, id), 303);
+  });
+  app.get('/zmeny/:id', async (c) => {
+    const scope = c.get('tenant'),
+      id = c.req.param('id'),
+      p = await catalogPreview(scope, id),
+      draft = p.review.catalog!,
+      offset = queryOffset(c.req.query('skupiny'));
+    const oldName = (id: string | null) =>
+        id ? String(p.before.get(id)?.name ?? p.after.get(id)?.name ?? id) : 'Bez kategorie',
+      newName = (id: string | null) =>
+        id ? String(p.after.get(id)?.name ?? p.before.get(id)?.name ?? id) : 'Bez kategorie';
+    const maps = draft.undoOf
+      ? `<p>Tento náhled vrácení obnovuje původní zařazení z vybrané změny. Provede se až po výslovném potvrzení tohoto nového náhledu.</p>`
+      : table(
+          'Původní a cílový katalog',
+          '<th>Původní kategorie</th><th>Cílová kategorie</th>',
+          draft.mapping
+            .map(
+              (m) =>
+                `<tr><td>${scroll(oldName(m.sourceId), 'Původní název')}</td><td>${scroll(newName(m.targetId), 'Cílový název')}</td></tr>`,
+            )
+            .join(''),
+        );
+    const targets = p.review.operations
+      .filter((op) => op.entity === 'categories' && op.after)
+      .map((op) => ({ id: op.id, isNew: op.before === null, row: p.after.get(op.id) }))
+      .filter((t, i, all) => t.row && !t.row.archived && all.findIndex((o) => o.id === t.id) === i)
+      .map((t) => ({
+        ...t,
+        isNew: p.review.operations.some(
+          (op) => op.entity === 'categories' && op.id === t.id && op.before === null,
+        ),
+      }));
+    const definitions = targets.length
+      ? table(
+          'Nové a upravené cílové kategorie',
+          '<th>Kategorie</th><th>Druh</th><th>Změna</th>',
+          targets
+            .map(
+              ({ id, row, isNew }) =>
+                `<tr><td>${scroll(categoryPath(id, p.after), 'Kategorie s cestou')}</td><td>${escape(kinds[String(row!.kind)] ?? String(row!.kind))}</td><td>${isNew ? 'Nová' : 'Upravená'}</td></tr>`,
+            )
+            .join(''),
+        )
+      : '<p>Žádná nová ani upravená cílová kategorie.</p>';
+    const before = grouped(draft.baseline),
+      after = grouped(draft.expected);
+    const financial = table(
+      'Kontrolní součty po měnách a typech',
+      '<th>Rozsah</th><th>Před</th><th>Po</th>',
+      [...before]
+        .slice(offset, offset + 25)
+        .map(([key, b]) => {
+          const a = after.get(key)!;
+          return `<tr><td>${b.entity === 'cash_entries' ? 'Hotovost' : (types[b.type ?? ''] ?? 'Bankovní pohyby bez typu')} · ${escape(b.currency)}</td><td>${b.count} pohybů<br>${escape(money(b.amountMinorText, b.currency))}</td><td>${a.count} pohybů<br>${escape(money(a.amountMinorText, a.currency))}</td></tr>`;
+        })
+        .join(''),
+    );
+    const expected = table(
+      'Výsledné rozdělení kategorií',
+      '<th>Kategorie a rozsah</th><th>Počet</th><th>Částka</th>',
+      draft.expected
+        .slice(offset, offset + 25)
+        .map(
+          (row) =>
+            `<tr><td>${scroll(newName(row.categoryId), 'Kategorie')} ${row.entity === 'cash_entries' ? 'Hotovost' : (types[row.type ?? ''] ?? 'Bez typu')}</td><td>${row.count}</td><td>${escape(money(row.amountMinorText, row.currency))}</td></tr>`,
+        )
+        .join(''),
+    );
+    const refs = await catalogReferences(scope, id, {
+      limit: 25,
+      ...(c.req.query('afterRow') ? { afterRow: Number(c.req.query('afterRow')) } : {}),
+    });
+    const refsTable = table(
+      'Kontrolované pohyby',
+      '<th>Pohyb</th><th>Před</th><th>Po</th>',
+      refs.items
+        .map(
+          (r) =>
+            `<tr><td>${r.entity === 'cash_entries' ? 'Hotovost' : 'Bankovní pohyb'} · ${escape(String(r.context.booked_at ?? r.context.occurred_at))}<br>${escape(money(String(r.context.amount), String(r.context.currency)))}</td><td>${scroll(oldName(r.beforeId), 'Původní kategorie pohybu')}</td><td>${scroll(newName(r.afterId), 'Nová kategorie pohybu')}</td></tr>`,
+        )
+        .join(''),
+    );
+    const base = catalogPath(scope, id),
+      form = (action: string, text: string) =>
+        `<form method="post" action="${base}/${action}"><button>${text}</button></form>`;
+    return c.html(
+      page(
+        'Náhled katalogu',
+        `<div class="catalog"><p><a href="/t/${encodeURIComponent(scope.tenantId)}/kategorie">← Katalog</a></p><h1>Konkrétní změna katalogu</h1><p>${escape(states[p.set.status] ?? p.set.status)} · ${escape(p.set.description ?? '')}</p><p>Zařazení se změní u ${draft.bulkCount.toLocaleString('cs-CZ')} bankovních a hotovostních pohybů. Potvrzujete jejich kategorie a podobu katalogu uvedenou níže. Přesné součty před a po jsou uvedené zvlášť pro každou měnu a typ pohybu.</p><h2>Cílové kategorie</h2>${definitions}${maps}<h2>Kontrolní součty</h2>${financial}<h2>Výsledné rozdělení</h2>${expected}${Math.max(before.size, draft.expected.length) > offset + 25 ? `<p><a href="${base}?skupiny=${offset + 25}">Další kontrolní skupiny</a></p>` : ''}<h2>Pohyby se změnou zařazení</h2><p>${refs.source === 'append_only_audit' ? 'Podklady provedené změny zůstávají v auditu.' : refs.source === 'rejected_preview_rows_removed' ? 'Návrh byl odmítnut. Pro další změnu vytvořte nový náhled.' : 'Podklady tohoto náhledu. Po obnově ze zálohy je třeba neprovedený návrh odmítnout a vytvořit nový náhled aktuálních dat.'}</p>${refsTable}${refs.nextCursor ? `<p><a href="${base}?${new URLSearchParams({ afterRow: String(refs.nextCursor.afterRow) })}">Další pohyby</a></p>` : ''}<details><summary>Technické podrobnosti a audit</summary><p>${p.review.operations.length} řídicích operací; kontext ${draft.contextBytes.toLocaleString('cs-CZ')} B. Limity: 4 KiB na kontext, 10 MiB kontextu celkem, ID nejvýše 160 znaků, ID a kontext dohromady 16 MiB a nejvýše 50 000 referencí. Katalogové změny nespouštějí učení.</p><p><a href="/t/${encodeURIComponent(scope.tenantId)}/zmeny/${encodeURIComponent(id)}">Podrobný technický náhled operací a audit</a></p></details>${p.set.status === 'proposed' ? (p.pendingSnapshotAvailable ? form('potvrdit', 'Výslovně potvrdit tento katalog') : '<p class="notice">Podklady potřebné k potvrzení tohoto náhledu nejsou dostupné, například po obnově ze zálohy. Tento plán nelze potvrdit; výslovně jej odmítněte a vytvořte nový náhled z aktuálního katalogu.</p>') + form('odmitnout', 'Odmítnout tento návrh') : p.set.status === 'applied' ? form('inverse', 'Navrhnout konkrétní vrácení katalogu') : ''}</div>`,
+        userActions(c.get('user').email),
+      ),
+    );
+  });
+  app.post('/zmeny/:id/potvrdit', async (c) => {
+    await catalogPreview(c.get('tenant'), c.req.param('id'));
+    await applyProposed(c.get('tenant'), c.req.param('id'), c.get('user').id);
+    return c.redirect(catalogPath(c.get('tenant'), c.req.param('id')), 303);
+  });
+  app.post('/zmeny/:id/odmitnout', async (c) => {
+    await catalogPreview(c.get('tenant'), c.req.param('id'));
+    await rejectProposed(c.get('tenant'), c.req.param('id'), c.get('user').id);
+    return c.redirect(catalogPath(c.get('tenant'), c.req.param('id')), 303);
+  });
+  app.post('/zmeny/:id/inverse', async (c) => {
+    const id = await proposeCatalogUndo(c.get('tenant'), c.get('user').id, c.req.param('id'), 'ui');
+    return c.redirect(catalogPath(c.get('tenant'), id), 303);
+  });
+  return app;
+}

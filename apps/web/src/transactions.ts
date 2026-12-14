@@ -67,21 +67,40 @@ interface TxRow {
 export interface CategoryOption {
   id: string;
   label: string;
+  archived?: boolean;
 }
 
-/** Kategorie jako „Nadřazená › Podkategorie“, seřazené podle názvu. */
-export async function categoryOptions(tenant: TenantScope): Promise<CategoryOption[]> {
+export function categoryPath(id: string, byId: Map<string, Record<string, unknown>>): string {
+  const parts: string[] = [];
+  const seen = new Set<string>();
+  for (let at: string | null = id; at && !seen.has(at) && parts.length < 10;) {
+    seen.add(at);
+    const row = byId.get(at);
+    if (!row) break;
+    parts.unshift(String(row.name));
+    at = typeof row.parent_id === 'string' ? row.parent_id : null;
+  }
+  return parts.join(' › ');
+}
+
+/** Kategorie s celou cestou „Nadřazená › … › Podkategorie“, seřazené podle ní. */
+export async function categoryOptions(
+  tenant: TenantScope,
+  includeArchived = false,
+): Promise<CategoryOption[]> {
   const rows = (
     await tenant
-      .prepare(
-        `SELECT c.id, c.name, p.name AS parent FROM categories c
-         LEFT JOIN categories p ON p.tenant_id = c.tenant_id AND p.id = c.parent_id
-         WHERE c.tenant_id = ?1 AND c.archived = 0`,
-      )
-      .all<{ id: string; name: string; parent: string | null }>()
+      .prepare('SELECT id, name, parent_id, archived FROM categories WHERE tenant_id = ?1')
+      .all<{ id: string; name: string; parent_id: string | null; archived: number }>()
   ).results;
+  const byId = new Map(rows.map((r) => [r.id, r]));
   return rows
-    .map((r) => ({ id: r.id, label: r.parent ? `${r.parent} › ${r.name}` : r.name }))
+    .filter((r) => includeArchived || r.archived === 0)
+    .map((r) => ({
+      id: r.id,
+      label: categoryPath(r.id, byId) + (includeArchived && r.archived ? ' (archivovaná)' : ''),
+      ...(includeArchived ? { archived: r.archived === 1 } : {}),
+    }))
     .sort((a, b) => a.label.localeCompare(b.label, 'cs'));
 }
 
@@ -196,7 +215,7 @@ export function transactionRoutes() {
       tenant
         .prepare('SELECT id, name FROM accounts WHERE tenant_id = ?1 ORDER BY name')
         .all<{ id: string; name: string }>(),
-      categoryOptions(tenant),
+      categoryOptions(tenant, true),
       personOptions(tenant),
     ]);
     const personName = new Map(persons.map((p) => [p.id, p.name]));
@@ -229,6 +248,7 @@ export function transactionRoutes() {
       const options =
         `<option value="">– bez kategorie –</option>` +
         rowCategories
+          .filter((k) => !k.archived || k.id === t.category_id)
           .map(
             (k) =>
               `<option value="${escape(k.id)}"${k.id === t.category_id ? ' selected' : ''}>${escape(k.label)}</option>`,
@@ -394,7 +414,11 @@ export function transactionRoutes() {
     if (!tx) return c.notFound();
     const body = await c.req.parseBody();
     const categoryId =
-      typeof body.category_id === 'string' && body.category_id ? body.category_id : null;
+      body.category_id === undefined
+        ? tx.category_id
+        : typeof body.category_id === 'string' && body.category_id
+          ? body.category_id
+          : null;
     const category = categoryId
       ? await tenant
           .prepare(
@@ -403,7 +427,8 @@ export function transactionRoutes() {
           )
           .first<{ kind: string }>()
       : null;
-    if (categoryId && !category) return c.text('Neznámá kategorie', 400);
+    if (categoryId && !category && categoryId !== tx.category_id)
+      return c.text('Neznámá nebo archivovaná kategorie', 400);
     const values: Record<string, unknown> = {};
     if (categoryId !== tx.category_id) {
       Object.assign(values, {

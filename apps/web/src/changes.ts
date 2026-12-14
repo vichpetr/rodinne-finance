@@ -1,4 +1,16 @@
 import { INVESTMENT_ENTITIES, CHANGE_POLICIES, type ChangePolicy } from './investment-policy';
+import { stagedBudgetGuard } from './catalog/budget';
+import { CATALOG_POLICY, type CatalogDraft } from './catalog/policy';
+import {
+  epochGuard,
+  stageCatalog,
+  stagedCountGuard,
+  bulkGuards,
+  applyBulk,
+  referencePostcondition,
+  cleanCatalog,
+} from './catalog/bulk';
+import { totalsGuard } from './catalog/money';
 import {
   isLearningRace,
   planLearning,
@@ -23,6 +35,7 @@ export type ReviewedOperation = {
 export type ChangeReview = {
   version: 1;
   policy?: ChangePolicy;
+  catalog?: CatalogDraft;
   snapshots: ChangeSnapshot[];
   operations: ReviewedOperation[];
 };
@@ -52,6 +65,7 @@ const ENTITIES: Record<
 > = {
   ...DOCUMENT_ENTITIES,
   ...INVESTMENT_ENTITIES,
+  category_roles: { module: 'transactions', columns: ['category_id'] },
   persons: { module: 'transactions', columns: ['name', 'user_id', 'active'] },
   accounts: {
     module: 'transactions',
@@ -86,6 +100,7 @@ const ENTITIES: Record<
       'status',
       'rule_id',
       'evidence',
+      'created_at',
     ],
   },
   transactions: {
@@ -525,6 +540,7 @@ export async function proposeChanges(
   requested: Operation[],
   expected: ChangeSnapshot[] = [],
   policy?: ChangePolicy,
+  catalog?: CatalogDraft,
 ): Promise<string> {
   if (!requested.length || requested.length > MAX_OPERATIONS)
     throw new ChangeError(`1–${MAX_OPERATIONS} operations required`);
@@ -538,12 +554,15 @@ export async function proposeChanges(
       ? { ...op, values: { ...op.values, id: op.values.id ?? crypto.randomUUID() } }
       : op,
   );
+  if ((policy === CATALOG_POLICY) !== Boolean(catalog))
+    throw new ChangeError('catalog review required');
   const id = crypto.randomUUID();
   const review: ChangeReview = {
     version: 1,
     snapshots: [...expected],
     operations: [],
     ...(policy ? { policy } : {}),
+    ...(catalog ? { catalog } : {}),
   };
   await plan(scope, id, meta, ops, meta.description ?? null, { generated: false, review }, false);
   const operations = JSON.stringify(ops);
@@ -552,6 +571,7 @@ export async function proposeChanges(
     throw new ChangeError('proposal review too large');
   await scope.batch([
     ...(meta.userId ? [currentOwnerGuard(scope, meta.userId)] : []),
+    ...(catalog ? [epochGuard(scope, catalog.revision)] : []),
     ...review.snapshots.map((snapshot) => changeSnapshotGuard(scope, snapshot)),
     scope.prepare(
       `INSERT INTO change_sets (id, tenant_id, author_user_id, source, description, status, operations, review)
@@ -563,6 +583,18 @@ export async function proposeChanges(
       operations,
       serializedReview,
     ),
+    ...(catalog
+      ? [
+          ...stageCatalog(scope, id, catalog),
+          stagedCountGuard(scope, id, catalog.bulkCount, false),
+          stagedBudgetGuard(scope, id, catalog.contextBytes),
+          scope.prepare(
+            'INSERT INTO category_catalog_seals(tenant_id,change_set_id) VALUES(?1,?2)',
+            id,
+          ),
+          ...bulkGuards(scope, id),
+        ]
+      : []),
   ]);
   return id;
 }
@@ -606,10 +638,49 @@ export async function applyProposed(
       ops,
       set.description,
       context,
+      review.policy !== CATALOG_POLICY,
     );
+    let catalogWrites: D1PreparedStatement[] | undefined;
+    if (review.policy === CATALOG_POLICY) {
+      const draft = review.catalog;
+      if (!draft || draft.bulkCount > 50000) throw new ChangeError('invalid catalog review');
+      catalogWrites = [
+        ...(draft.preCount
+          ? await plan(
+              scope,
+              changeSetId,
+              { source: set.source, userId },
+              ops.slice(0, draft.preCount),
+              set.description,
+              { generated: false },
+              false,
+            )
+          : []),
+        ...applyBulk(scope, changeSetId, userId, set.source),
+        ...(ops.length > draft.preCount
+          ? await plan(
+              scope,
+              changeSetId,
+              { source: set.source, userId },
+              ops.slice(draft.preCount),
+              set.description,
+              { generated: false },
+              false,
+            )
+          : []),
+      ];
+    }
     try {
       await scope.batch([
         currentOwnerGuard(scope, userId),
+        ...(review.catalog
+          ? [
+              epochGuard(scope, review.catalog.revision),
+              stagedCountGuard(scope, changeSetId, review.catalog.bulkCount),
+              stagedBudgetGuard(scope, changeSetId, review.catalog.contextBytes),
+              ...bulkGuards(scope, changeSetId),
+            ]
+          : []),
         changeSnapshotGuard(scope, {
           entity: 'change_sets',
           id: changeSetId,
@@ -622,7 +693,43 @@ export async function applyProposed(
           changeSetId,
           userId,
         ),
-        ...writes,
+        ...(review.catalog?.undoOf
+          ? [
+              changeSnapshotGuard(scope, {
+                entity: 'change_sets',
+                id: review.catalog.undoOf,
+                values: { status: 'applied' },
+              }),
+              scope.prepare(
+                "UPDATE change_sets SET status='reverted',reverted_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE tenant_id=?1 AND id=?2",
+                review.catalog.undoOf,
+              ),
+            ]
+          : []),
+        ...(review.catalog
+          ? [
+              scope.prepare(
+                'INSERT INTO category_catalog_execution(tenant_id,change_set_id) VALUES(?1,?2)',
+                changeSetId,
+              ),
+            ]
+          : []),
+        ...(catalogWrites ?? writes),
+        ...(review.catalog
+          ? [
+              scope.prepare(
+                'DELETE FROM category_catalog_execution WHERE tenant_id=?1 AND change_set_id=?2',
+                changeSetId,
+              ),
+            ]
+          : []),
+        ...(review.catalog
+          ? [
+              totalsGuard(scope, review.catalog.expected),
+              referencePostcondition(scope, changeSetId),
+              cleanCatalog(scope, changeSetId),
+            ]
+          : []),
       ]);
       return;
     } catch (error) {
@@ -649,14 +756,18 @@ export async function rejectProposed(
   scope.require(policy ? CHANGE_POLICIES[policy].module : 'transactions', 'write');
   const results = await scope.batch([
     ...(userId ? [currentOwnerGuard(scope, userId)] : []),
+    changeSnapshotGuard(scope, {
+      entity: 'change_sets',
+      id: changeSetId,
+      values: { status: 'proposed' },
+    }),
     scope.prepare(
       "UPDATE change_sets SET status = 'rejected', decided_by = ?3, decided_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE tenant_id = ?1 AND id = ?2 AND status = 'proposed'",
       changeSetId,
       userId,
     ),
   ]);
-  const res = results.at(-1)!;
-  if (res.meta.changes !== 1) throw new ChangeError('change set is not proposed');
+  if (results.at(-1)!.meta.changes === 0) throw new ChangeError('change set is not proposed');
 }
 
 /**
@@ -670,9 +781,11 @@ export async function revertChangeSet(
   expected: ChangeSnapshot[] = [],
 ): Promise<string> {
   const set = await scope
-    .prepare('SELECT status FROM change_sets WHERE tenant_id = ?1 AND id = ?2', changeSetId)
-    .first<{ status: string }>();
+    .prepare('SELECT status,review FROM change_sets WHERE tenant_id = ?1 AND id = ?2', changeSetId)
+    .first<{ status: string; review: string | null }>();
   if (!set) throw new ChangeError('change set not found');
+  if (set.review && JSON.parse(set.review).policy === CATALOG_POLICY)
+    throw new ChangeError('catalog requires a fresh inverse preview');
   if (set.status !== 'applied') throw new ChangeError(`change set is ${set.status}`);
   const audit = await scope
     .prepare(

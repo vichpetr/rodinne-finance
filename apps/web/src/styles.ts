@@ -1,4 +1,14 @@
 export const CSS = `
+.catalog { min-width: 0; overflow-wrap: anywhere; }
+.catalog .table-wrap { max-width: 100%; margin: 12px 0; }
+.catalog table { min-width: 60rem; table-layout: fixed; }
+.catalog th { width: 20rem; }
+.catalog input, .catalog select { max-width: 100%; min-width: 0; width: 100%; }
+.catalog label { display: flex; flex-direction: column; gap: 6px; }
+.catalog form { margin: 12px 0; }
+.catalog-cell { max-height: 10rem; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+.catalog-cell:focus-visible, .catalog .table-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
 .documents { min-width: 0; overflow-wrap: anywhere; }
 .documents .table-wrap { max-width: 100%; }
 .documents table { table-layout: fixed; }

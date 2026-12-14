@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/app';
+import { archiveLegacyCategory } from './helpers/legacy-categories';
 import { sha256Hex } from '../src/crypto';
 import { TenantScope } from '../src/tenancy';
 import { applyTransactionSave, revertChangeSet } from '../src/changes';
@@ -164,12 +165,12 @@ describe('atomic transaction autosave', () => {
   });
   it('no-op and preserved archived/inactive selections have no audit or learning', async () => {
     await env.DB.batch([
-      env.DB.prepare("UPDATE categories SET archived=1 WHERE id='food'"),
-      env.DB.prepare("UPDATE persons SET active=0 WHERE id='p1'"),
       env.DB.prepare(
         "UPDATE transactions SET category_id='food',person_id='p1',type='extraordinary',classified_by='import' WHERE id='x1'",
       ),
+      env.DB.prepare("UPDATE persons SET active=0 WHERE id='p1'"),
     ]);
+    await archiveLegacyCategory(env.DB, 't1', 'food');
     expect((await post(await input({ category_id: 'food', person_id: 'p1' }))).status).toBe(200);
     expect(await counts()).toEqual({ sets: 0, audit: 0, receipts: 1 });
     expect((await post(await input({ person_id: 'p2' }))).status).toBe(200);

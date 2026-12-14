@@ -201,7 +201,7 @@ export function classify(rules: Rule[], tx: TxForRules): Rule | null {
 export async function loadRules(scope: TenantScope): Promise<Rule[]> {
   const rows = await scope
     .prepare(
-      `SELECT r.id, r.priority, r.conditions, r.actions, (r.learned = 1 OR EXISTS (SELECT 1 FROM rule_suggestions s WHERE s.tenant_id = r.tenant_id AND s.rule_id = r.id)) AS learned FROM rules r WHERE r.tenant_id = ?1 AND r.enabled = 1 ORDER BY r.priority, r.created_at, r.id`,
+      `SELECT r.id, r.priority, r.conditions, r.actions, (r.learned = 1 OR EXISTS (SELECT 1 FROM rule_suggestions s WHERE s.tenant_id = r.tenant_id AND s.rule_id = r.id)) AS learned FROM rules r WHERE r.tenant_id = ?1 AND r.enabled = 1 AND (json_extract(r.actions,'$.categoryId') IS NULL OR EXISTS(SELECT 1 FROM categories c WHERE c.tenant_id=r.tenant_id AND c.id=json_extract(r.actions,'$.categoryId') AND c.archived=0)) ORDER BY r.priority, r.created_at, r.id`,
     )
     .all<{ id: string; priority: number; conditions: string; actions: string; learned: number }>();
   return rows.results.map((r) => ({

@@ -97,6 +97,19 @@ function canonical(value: unknown): string {
 function signature(conditions: unknown, actions: unknown): string {
   return `${canonical(conditions)}:${canonical(actions)}`;
 }
+export async function learningIdentity(
+  tenantId: string,
+  conditions: unknown,
+  actions: unknown,
+): Promise<string> {
+  const digest = new Uint8Array(
+    await crypto.subtle.digest(
+      'SHA-256',
+      new TextEncoder().encode(`${tenantId}:${signature(conditions, actions)}`),
+    ),
+  );
+  return 'learned-' + [...digest].map((v) => v.toString(16).padStart(2, '0')).join('');
+}
 function evidence(row: Suggestion): string[] {
   const parsed: unknown = JSON.parse(row.evidence);
   if (!Array.isArray(parsed) || parsed.some((v) => typeof v !== 'string'))
@@ -212,13 +225,10 @@ export async function planLearning(
     const key = signature(definition.conditions, definition.actions);
     let candidate = candidates.get(key);
     if (!candidate) {
-      const digest = new Uint8Array(
-        await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${scope.tenantId}:${key}`)),
-      );
       candidate = {
         definition,
         transactions: [],
-        id: 'learned-' + [...digest].map((v) => v.toString(16).padStart(2, '0')).join(''),
+        id: await learningIdentity(scope.tenantId, definition.conditions, definition.actions),
       };
       candidates.set(key, candidate);
     }
