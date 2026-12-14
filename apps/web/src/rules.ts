@@ -3,6 +3,7 @@ import type { TenantScope } from './tenancy';
 
 export type Conditions = {
   counterparty?: string;
+  counterpartyExact?: string;
   counterpartyAccount?: string;
   vs?: string;
   keyword?: string;
@@ -22,7 +23,13 @@ export type Actions = {
   recurrence?: string;
 };
 
-export type Rule = { id: string; priority: number; conditions: Conditions; actions: Actions };
+export type Rule = {
+  id: string;
+  priority: number;
+  conditions: Conditions;
+  actions: Actions;
+  learned?: boolean;
+};
 
 export type TxForRules = {
   id: string;
@@ -32,12 +39,16 @@ export type TxForRules = {
   counterparty_account: string | null;
   vs: string | null;
   message: string | null;
+  person_id?: string | null;
+  type?: string | null;
+  recurrence?: string | null;
   kind?: string | null;
   bank_category?: string | null;
 };
 
 const CONDITION_KEYS = new Set<keyof Conditions>([
   'counterparty',
+  'counterpartyExact',
   'counterpartyAccount',
   'vs',
   'keyword',
@@ -99,7 +110,7 @@ function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-function norm(value: string | null | undefined): string {
+export function normalizeRuleText(value: string | null | undefined): string {
   return (value ?? '')
     .normalize('NFD')
     .replace(/\p{Diacritic}/gu, '')
@@ -139,10 +150,23 @@ export function matches(rule: Rule, tx: TxForRules): boolean {
   ) {
     return false;
   }
-  if (c.counterparty !== undefined && !norm(tx.counterparty_name).includes(norm(c.counterparty)))
+  if (
+    c.counterpartyExact !== undefined &&
+    normalizeRuleText(tx.counterparty_name) !== normalizeRuleText(c.counterpartyExact)
+  )
     return false;
-  if (c.kind !== undefined && norm(tx.kind) !== norm(c.kind)) return false;
-  if (c.bankCategory !== undefined && norm(tx.bank_category) !== norm(c.bankCategory)) return false;
+  if (
+    c.counterparty !== undefined &&
+    !normalizeRuleText(tx.counterparty_name).includes(normalizeRuleText(c.counterparty))
+  )
+    return false;
+  if (c.kind !== undefined && normalizeRuleText(tx.kind) !== normalizeRuleText(c.kind))
+    return false;
+  if (
+    c.bankCategory !== undefined &&
+    normalizeRuleText(tx.bank_category) !== normalizeRuleText(c.bankCategory)
+  )
+    return false;
   if (
     c.pattern !== undefined &&
     !regex(c.pattern).test(`${tx.counterparty_name ?? ''} ${tx.message ?? ''} ${tx.kind ?? ''}`)
@@ -150,28 +174,42 @@ export function matches(rule: Rule, tx: TxForRules): boolean {
     return false;
   }
   if (c.keyword !== undefined) {
-    const haystack = `${norm(tx.counterparty_name)} ${norm(tx.message)}`;
-    if (!haystack.includes(norm(c.keyword))) return false;
+    const haystack = `${normalizeRuleText(tx.counterparty_name)} ${normalizeRuleText(tx.message)}`;
+    if (!haystack.includes(normalizeRuleText(c.keyword))) return false;
   }
   return true;
 }
 
-/** Pravidla seřazená podle priority (nižší číslo dřív); vyhrává první shoda. */
+/** První ruční shodu doplňují jen naučená pravidla s vyšší předností. */
 export function classify(rules: Rule[], tx: TxForRules): Rule | null {
-  return rules.find((r) => matches(r, tx)) ?? null;
+  const overrides: Rule[] = [];
+  let base: Rule | null = null;
+  for (const rule of rules) {
+    if (!matches(rule, tx)) continue;
+    if (rule.learned) overrides.push(rule);
+    else {
+      base = rule;
+      break;
+    }
+  }
+  if (overrides.length === 0) return base;
+  const actions: Actions = { ...base?.actions };
+  for (let i = overrides.length - 1; i >= 0; i--) Object.assign(actions, overrides[i]!.actions);
+  return { ...overrides[0]!, actions };
 }
 
 export async function loadRules(scope: TenantScope): Promise<Rule[]> {
   const rows = await scope
     .prepare(
-      'SELECT id, priority, conditions, actions FROM rules WHERE tenant_id = ?1 AND enabled = 1 ORDER BY priority, created_at, id',
+      `SELECT r.id, r.priority, r.conditions, r.actions, (r.learned = 1 OR EXISTS (SELECT 1 FROM rule_suggestions s WHERE s.tenant_id = r.tenant_id AND s.rule_id = r.id)) AS learned FROM rules r WHERE r.tenant_id = ?1 AND r.enabled = 1 ORDER BY r.priority, r.created_at, r.id`,
     )
-    .all<{ id: string; priority: number; conditions: string; actions: string }>();
+    .all<{ id: string; priority: number; conditions: string; actions: string; learned: number }>();
   return rows.results.map((r) => ({
     id: r.id,
     priority: r.priority,
     conditions: JSON.parse(r.conditions) as Conditions,
     actions: JSON.parse(r.actions) as Actions,
+    learned: r.learned === 1,
   }));
 }
 
@@ -188,7 +226,7 @@ export async function classifyUnclassified(
   const rules = await loadRules(scope);
   const txs = await scope
     .prepare(
-      `SELECT id, account_id, amount, counterparty_name, counterparty_account, vs, message, kind, bank_category FROM transactions
+      `SELECT id, account_id, amount, counterparty_name, counterparty_account, vs, message, kind, bank_category, person_id, type, recurrence FROM transactions
        WHERE tenant_id = ?1 AND category_id IS NULL AND (classified_by IS NULL OR classified_by = 'rule')
        ORDER BY booked_at, id`,
     )
@@ -199,11 +237,20 @@ export async function classifyUnclassified(
   for (const tx of txs.results) {
     const rule = classify(rules, tx);
     if (!rule) continue;
-    const values: Record<string, unknown> = { rule_id: rule.id, classified_by: 'rule' };
+    const values: Record<string, unknown> = {};
     for (const [key, column] of Object.entries(ACTION_COLUMNS)) {
       const v = rule.actions[key as keyof Actions];
-      if (v !== undefined) values[column] = v;
+      if (v === undefined) continue;
+      if (
+        rule.learned &&
+        column !== 'category_id' &&
+        tx[column as 'person_id' | 'type' | 'recurrence'] != null
+      )
+        continue;
+      values[column] = v;
     }
+    if (rule.learned && Object.keys(values).length === 0) continue;
+    Object.assign(values, { rule_id: rule.id, classified_by: 'rule' });
     ops.push({ action: 'update', entity: 'transactions', id: tx.id, values });
     hits.set(rule.id, (hits.get(rule.id) ?? 0) + 1);
   }

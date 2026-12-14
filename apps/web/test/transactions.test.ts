@@ -9,7 +9,9 @@ beforeEach(async () => {
   for (const t of [
     'audit_log',
     'change_sets',
+    'rule_suggestions',
     'transactions',
+    'rules',
     'categories',
     'accounts',
     'persons',

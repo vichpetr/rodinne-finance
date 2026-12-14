@@ -1,3 +1,10 @@
+import {
+  isLearningRace,
+  planLearning,
+  snapshotGuard,
+  type Correction,
+  type Snapshot,
+} from './rule-learning';
 import type { Module, TenantScope } from './tenancy';
 
 export type Source = 'ui' | 'mcp' | 'import' | 'system';
@@ -47,7 +54,19 @@ const ENTITIES: Record<
   },
   rules: {
     module: 'transactions',
-    columns: ['name', 'priority', 'conditions', 'actions', 'enabled'],
+    columns: ['name', 'priority', 'conditions', 'actions', 'enabled', 'learned'],
+  },
+  rule_suggestions: {
+    module: 'transactions',
+    columns: [
+      'conditions',
+      'actions',
+      'origin_transaction_id',
+      'confirmations',
+      'status',
+      'rule_id',
+      'evidence',
+    ],
   },
   transactions: {
     module: 'transactions',
@@ -95,10 +114,15 @@ async function plan(
   meta: ChangeMeta,
   ops: Operation[],
   reason: string | null,
+  context: { generated: boolean } = { generated: false },
+  learn = true,
 ): Promise<D1PreparedStatement[]> {
   if (ops.length === 0) throw new ChangeError('empty change set');
-  if (ops.length > MAX_OPERATIONS) throw new ChangeError(`max ${MAX_OPERATIONS} operations`);
+  // The limit bounds user input; derived learning and undo remain in the same atomic batch.
+  if (learn && ops.length > MAX_OPERATIONS)
+    throw new ChangeError(`max ${MAX_OPERATIONS} operations`);
   const statements: D1PreparedStatement[] = [];
+  const corrections = new Map<string, Correction>();
   for (const op of ops) {
     const spec = ENTITIES[op.entity];
     if (!spec) throw new ChangeError(`unknown entity ${op.entity}`);
@@ -106,7 +130,22 @@ async function plan(
       throw new ChangeError(`${op.action} ${op.entity} is not allowed`);
     }
     scope.require(spec.module, 'write');
-
+  }
+  const requested = new Map(
+    ops.filter((op) => op.action !== 'insert').map((op) => [`${op.entity}:${op.id}`, op]),
+  );
+  const reads = requested.size
+    ? await scope.batch(
+        [...requested.values()].map((op) =>
+          scope.prepare(`SELECT * FROM ${op.entity} WHERE tenant_id = ?1 AND id = ?2`, op.id),
+        ),
+      )
+    : [];
+  const currentRows = new Map(
+    [...requested.keys()].map((key, index) => [key, reads[index]!.results[0] as Row | undefined]),
+  );
+  for (const op of ops) {
+    const spec = ENTITIES[op.entity]!;
     let id: string;
     let before: Row | null = null;
     let after: Row | null = null;
@@ -123,9 +162,7 @@ async function plan(
       );
     } else {
       id = op.id;
-      const current = await scope
-        .prepare(`SELECT * FROM ${op.entity} WHERE tenant_id = ?1 AND id = ?2`, id)
-        .first<Row>();
+      const current = currentRows.get(`${op.entity}:${id}`);
       if (!current) throw new ChangeError(`${op.entity} ${id} not found`);
       if (op.action === 'update') {
         checkColumns(
@@ -135,6 +172,18 @@ async function plan(
             : spec.columns,
           false,
         );
+        if (
+          learn &&
+          op.entity === 'transactions' &&
+          meta.userId !== null &&
+          (meta.source === 'ui' || meta.source === 'mcp')
+        ) {
+          const previous = corrections.get(id);
+          corrections.set(id, {
+            before: previous?.before ?? current,
+            values: { ...previous?.values, ...op.values },
+          });
+        }
         const cols = Object.keys(op.values);
         before = Object.fromEntries(cols.map((c) => [c, current[c] ?? null]));
         after = { ...op.values };
@@ -156,6 +205,13 @@ async function plan(
         );
       }
     }
+    if (op.action === 'delete') currentRows.delete(`${op.entity}:${id}`);
+    else
+      currentRows.set(`${op.entity}:${id}`, {
+        ...(currentRows.get(`${op.entity}:${id}`) ?? {}),
+        ...after,
+        id,
+      });
     statements.push(
       scope.prepare(
         `INSERT INTO audit_log (tenant_id, change_set_id, user_id, source, entity, entity_id, action, before, after, reason)
@@ -171,6 +227,16 @@ async function plan(
         reason,
       ),
     );
+  }
+  if (corrections.size) {
+    const learning = await planLearning(scope, [...corrections.values()]);
+    if (learning.operations.length) {
+      context.generated = true;
+      statements.unshift(...learning.snapshots.map((expected) => snapshotGuard(scope, expected)));
+      statements.push(
+        ...(await plan(scope, changeSetId, meta, learning.operations, reason, context, false)),
+      );
+    }
   }
   return statements;
 }
@@ -188,22 +254,38 @@ export async function applyChanges(
   scope: TenantScope,
   meta: ChangeMeta,
   ops: Operation[],
+  expected: Snapshot[] = [],
 ): Promise<string> {
   const id = crypto.randomUUID();
-  const writes = await plan(scope, id, meta, ops, meta.description ?? null);
-  await scope.batch([
-    scope.prepare(
-      `INSERT INTO change_sets (id, tenant_id, author_user_id, source, description, status, applied_at, operations)
-       VALUES (?2, ?1, ?3, ?4, ?5, 'applied', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?6)`,
-      id,
-      meta.userId,
-      meta.source,
-      meta.description ?? null,
-      JSON.stringify(ops),
-    ),
-    ...writes,
-  ]);
-  return id;
+  for (let attempt = 0; ; attempt++) {
+    const context = { generated: false };
+    const writes = await plan(scope, id, meta, ops, meta.description ?? null, context);
+    try {
+      await scope.batch([
+        ...expected.map((snapshot) => snapshotGuard(scope, snapshot)),
+        scope.prepare(
+          `INSERT INTO change_sets (id, tenant_id, author_user_id, source, description, status, applied_at, operations)
+           VALUES (?2, ?1, ?3, ?4, ?5, 'applied', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?6)`,
+          id,
+          meta.userId,
+          meta.source,
+          meta.description ?? null,
+          JSON.stringify(ops),
+        ),
+        ...writes,
+      ]);
+      return id;
+    } catch (error) {
+      if (
+        attempt > 0 ||
+        !context.generated ||
+        expected.length ||
+        !ops.every((op) => op.entity === 'transactions') ||
+        !isLearningRace(error)
+      )
+        throw error;
+    }
+  }
 }
 
 /** Uloží návrh sady (např. od Clauda přes MCP); data se nemění, dokud ji vlastník nepotvrdí. */
@@ -238,30 +320,54 @@ export async function applyProposed(
   changeSetId: string,
   userId: string,
 ): Promise<void> {
-  const set = await scope
-    .prepare(
-      'SELECT status, source, operations, description FROM change_sets WHERE tenant_id = ?1 AND id = ?2',
+  for (let attempt = 0; ; attempt++) {
+    const set = await scope
+      .prepare(
+        'SELECT status, source, operations, description FROM change_sets WHERE tenant_id = ?1 AND id = ?2',
+        changeSetId,
+      )
+      .first<{ status: string; source: Source; operations: string; description: string | null }>();
+    if (!set) throw new ChangeError('change set not found');
+    if (set.status !== 'proposed') throw new ChangeError(`change set is ${set.status}`);
+    const ops = JSON.parse(set.operations) as Operation[];
+    const context = { generated: false };
+    const writes = await plan(
+      scope,
       changeSetId,
-    )
-    .first<{ status: string; source: Source; operations: string; description: string | null }>();
-  if (!set) throw new ChangeError('change set not found');
-  if (set.status !== 'proposed') throw new ChangeError(`change set is ${set.status}`);
-  const ops = JSON.parse(set.operations) as Operation[];
-  const writes = await plan(
-    scope,
-    changeSetId,
-    { source: set.source, userId },
-    ops,
-    set.description,
-  );
-  await scope.batch([
-    scope.prepare(
-      `UPDATE change_sets SET status = 'applied', applied_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-       WHERE tenant_id = ?1 AND id = ?2 AND status = 'proposed'`,
-      changeSetId,
-    ),
-    ...writes,
-  ]);
+      { source: set.source, userId },
+      ops,
+      set.description,
+      context,
+    );
+    try {
+      await scope.batch([
+        ...(context.generated
+          ? [
+              snapshotGuard(scope, {
+                entity: 'change_sets',
+                id: changeSetId,
+                values: { status: 'proposed' },
+              }),
+            ]
+          : []),
+        scope.prepare(
+          `UPDATE change_sets SET status = 'applied', applied_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+           WHERE tenant_id = ?1 AND id = ?2 AND status = 'proposed'`,
+          changeSetId,
+        ),
+        ...writes,
+      ]);
+      return;
+    } catch (error) {
+      if (
+        attempt > 0 ||
+        !context.generated ||
+        !ops.every((op) => op.entity === 'transactions') ||
+        !isLearningRace(error)
+      )
+        throw error;
+    }
+  }
 }
 
 export async function rejectProposed(scope: TenantScope, changeSetId: string): Promise<void> {
@@ -297,28 +403,52 @@ export async function revertChangeSet(
     .all<AuditRow>();
 
   const ops: Operation[] = [];
+  for (const a of audit.results)
+    if (!ENTITIES[a.entity]) throw new ChangeError(`unknown entity ${a.entity}`);
+  const currentRows = audit.results.length
+    ? await scope.batch(
+        audit.results.map((a) =>
+          scope.prepare(`SELECT * FROM ${a.entity} WHERE tenant_id = ?1 AND id = ?2`, a.entity_id),
+        ),
+      )
+    : [];
+  const virtualRows = new Map(
+    audit.results.map((a, index) => [
+      `${a.entity}:${a.entity_id}`,
+      currentRows[index]?.results[0] as Row | undefined,
+    ]),
+  );
   for (const a of audit.results) {
     const before = a.before ? (JSON.parse(a.before) as Row) : null;
     const after = a.after ? (JSON.parse(a.after) as Row) : null;
-    const current = await scope
-      .prepare(`SELECT * FROM ${a.entity} WHERE tenant_id = ?1 AND id = ?2`, a.entity_id)
-      .first<Row>();
+    const current = virtualRows.get(`${a.entity}:${a.entity_id}`);
     const conflict = () => new ChangeError(`${a.entity} ${a.entity_id} changed since`);
     if (a.action === 'insert') {
       if (!current || !matches(current, after!)) throw conflict();
       ops.push({ action: 'delete', entity: a.entity, id: a.entity_id });
+      virtualRows.delete(`${a.entity}:${a.entity_id}`);
     } else if (a.action === 'update') {
       if (!current || !matches(current, after!)) throw conflict();
       ops.push({ action: 'update', entity: a.entity, id: a.entity_id, values: before! });
+      virtualRows.set(`${a.entity}:${a.entity_id}`, { ...current, ...before });
     } else {
       if (current) throw conflict();
       ops.push({ action: 'insert', entity: a.entity, values: pick(before!, a.entity) });
+      virtualRows.set(`${a.entity}:${a.entity_id}`, before!);
     }
   }
 
   const revertId = crypto.randomUUID();
   const meta: ChangeMeta = { source: 'system', userId };
-  const writes = await plan(scope, revertId, meta, ops, `Vrácení sady ${changeSetId}`);
+  const writes = await plan(
+    scope,
+    revertId,
+    meta,
+    ops,
+    `Vrácení sady ${changeSetId}`,
+    { generated: false },
+    false,
+  );
   await scope.batch([
     scope.prepare(
       `INSERT INTO change_sets (id, tenant_id, author_user_id, source, description, status, applied_at, operations)
