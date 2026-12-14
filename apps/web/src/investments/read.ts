@@ -208,7 +208,7 @@ export function planDates(start: string, end: string, recurrence: string, from =
   const [fy, fm] = from.split('-').map(Number) as [number, number];
   const first =
     recurrence === 'one_off' ? 0 : Math.max(0, Math.floor(((fy - y) * 12 + fm - m) / step));
-  for (let i = first; i < first + 121; i++) {
+  for (let i = first; i < first + 124; i++) {
     const index = y * 12 + m - 1 + i * step,
       year = Math.floor(index / 12),
       month = (index % 12) + 1;

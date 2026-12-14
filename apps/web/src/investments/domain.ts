@@ -247,8 +247,19 @@ export async function proposeInvestment(
             .all<{ id: string }>()
         ).results
       : [];
-    if (!pair.length)
+    if (!pair.length) {
       pair = (await scope.prepare(BANK_COUNTERPART_SQL, tx.id).all<{ id: string }>()).results;
+      if (typeof requestedPair === 'string' && !pair.some((row) => row.id === requestedPair))
+        pair = (
+          await scope
+            .prepare(
+              BANK_COUNTERPART_SQL.replace('ORDER BY b.id LIMIT 3', 'AND b.id=?3'),
+              tx.id,
+              requestedPair,
+            )
+            .all<{ id: string }>()
+        ).results;
+    }
     if (!tx.pair_id && pair.length > 1 && typeof requestedPair === 'string')
       pair = pair.filter((row) => row.id === requestedPair);
     if (!pair.length && (await scope.prepare(BANK_UNBALANCED_SQL, tx.id).first()))

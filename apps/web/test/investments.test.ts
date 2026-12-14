@@ -779,6 +779,24 @@ describe('investiční evidence', () => {
     });
   });
 
+  it('výslovně zvolený protějšek se najde i za prvními třemi kandidáty', async () => {
+    await apply([product()]);
+    await tx('debit', -100000, 'bank');
+    for (const id of ['c1', 'c2', 'c3', 'c4'])
+      await tx(id, 100000, 'broker', null, '2026-01-15', 'CZK', '000000-1111111111/9901');
+    await apply([flow('explicit', { transactionId: 'debit', pairTransactionId: 'c4' })]);
+    expect((await flows(scope())).items[0]).toMatchObject({ pairTransactionId: 'c4' });
+  });
+
+  it('náhled výběru snímku ukáže všechny rozřešené zdroje', async () => {
+    await apply([product()]);
+    await apply([snapshot('A', 100000), snapshot('B', 200000), snapshot('C', 300000)]);
+    const target = (await snapshots(scope())).items.find((r) => r.source_ref === 'C')!;
+    const id = await proposal([{ kind: 'select_snapshot', valuationId: target.id }]);
+    const preview = await getApprovedPreview(scope(), id);
+    expect(preview.valuationCandidates.map((v) => v.sourceRef).sort()).toEqual(['A', 'B', 'C']);
+  });
+
   it('dva shodné debety k jednomu kreditu vyžadují výslovnou volbu páru', async () => {
     await apply([product()]);
     await tx('debit', -100000, 'bank');
@@ -1075,5 +1093,6 @@ describe('přesnost a termíny', () => {
       '2024-02-29',
       '2024-03-31',
     ]);
+    expect(planDates('2020-01-01', '2030-01-01', 'monthly', '2020-01-02')).toHaveLength(120);
   });
 });

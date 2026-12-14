@@ -457,6 +457,35 @@ export async function getApprovedPreview(scope: TenantScope, id: string, args: P
             };
           })
       : [];
+  const resolvedIds = new Set(
+    review.policy === 'mcp_investments_v1'
+      ? review.operations.flatMap((op) =>
+          op.entity === 'valuations' && typeof op.after?.resolved_sources === 'string'
+            ? (JSON.parse(op.after.resolved_sources) as string[])
+            : [],
+        )
+      : [],
+  );
+  const valuationCandidates = review.snapshots
+    .filter(
+      (s, i, all) =>
+        s.entity === 'valuations' &&
+        s.values !== null &&
+        resolvedIds.has(s.id) &&
+        all.findIndex((o) => o.entity === s.entity && o.id === s.id) === i,
+    )
+    .map((s) => ({
+      valuationId: s.id,
+      productId: s.values!.product_id,
+      asOf: s.values!.as_of,
+      currency: s.values!.currency,
+      state: s.values!.state,
+      valueMinor: s.values!.value,
+      sourceRef: s.values!.source_ref,
+      sourceDate: s.values!.source_date,
+      origin: s.values!.origin,
+      verification: s.values!.verification,
+    }));
   return {
     id,
     policy: review.policy,
@@ -487,6 +516,7 @@ export async function getApprovedPreview(scope: TenantScope, id: string, args: P
         : [],
     references,
     bankReferences,
+    valuationCandidates,
     referencesTruncated: false,
     displayOnly: true,
     requiresExplicitConfirmation: true,
