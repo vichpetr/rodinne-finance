@@ -14,6 +14,7 @@ export default defineConfig(async () => {
             GOOGLE_CLIENT_ID: 'test-client',
             GOOGLE_CLIENT_SECRET: 'test-secret',
             PDF_PASSWORD_KEY: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+            DRIVE_TOKEN_KEY: 'AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=',
           },
         },
       }),

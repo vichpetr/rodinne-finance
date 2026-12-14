@@ -22,6 +22,13 @@ Jak s tím pracovat:
 - **Secrets** jen přes `wrangler secret put` a GitHub Secrets.
   Worker secret `PDF_PASSWORD_KEY` (32 bajtů v base64) šifruje hesla k zamčeným PDF výpisům v D1
   (`pdf_passwords`, AES-GCM). Nový klíč uložená hesla zneplatní, rodina je pak musí zadat znovu.
+  Samostatný secret `DRIVE_TOKEN_KEY` (32 bajtů v base64, nikdy ne kopie `PDF_PASSWORD_KEY`) šifruje refresh tokeny
+  Google Disku v `drive_backups` (AES-GCM, AAD `tenant_id`); bez něj je záloha na Disk vypnutá. Nový klíč tokeny
+  zneplatní, vlastníci pak Disk připojí znovu.
+- **Týdenní záloha rodiny na Google Disk** (RFIN-9, `apps/web/src/drive/`, kontrakt v `docs/backup.md`): vlastník
+  připojí Disk (scope `drive.file`, stejný `/auth/callback` rozlišený cookie `drive_connect`), záloha je šifrovaná
+  veřejným klíčem ECDH P-256, soukromý klíč aplikace jen jednou ukáže a neukládá. Dešifruje `scripts/decrypt-backup.mjs`.
+  Revoke u Googlu ruší autorizaci celého účtu, proto jen u posledního připojení téhož `google_account` (`sub`), při NULL nikdy.
 - **Kratší e-mailová adresa rodiny** (`email_inboxes.short_local_part`, bez „+“ pro banky, které delší adresu
   nepřijmou) potřebuje vlastní pravidlo Email Routingu na Worker; nastavuje se přes Cloudflare API/MCP, ne z aplikace.
   Kód adresy patří jen do D1 a do pravidla v Cloudflare, ne do repa.
@@ -77,7 +84,7 @@ Jak s tím pracovat:
 - Delivery: direct — `main` = produkce, každý merge se nasadí
 - Merge: agent — agent merguje sám přes merge bránu (cross-review SAFE od druhého modelu, zelené CI, `--match-head-commit`); dokud není projekt ve fázi ostrého testování, smí agent mergovat i bez review druhým modelem, když ten není k dispozici (Petr 11. 12. 2026); pak přejít na kontrolovanější režim
 - Release: každý merge do `main` = nasazení do produkce; smoke `GET /healthz`; rollback předchozí verze Workeru (`wrangler rollback`) + D1 Time Travel nebo noční export D1 v R2 (`backups/YYYY-MM-DD/`, 35 dní)
-- Crony Workeru: `30 1 * * *` záloha D1 do R2, noční údržba (vlastní převody) a kurzy; `20 * * * *` kurzy ČNB (`fx_rates`, stahuje roky z API ČNB `api.cnb.cz/cnbapi/exrates`) a přepočet cizích měn na Kč (`amount_czk`, jen systém přes sady změn)
+- Crony Workeru: `30 1 * * *` záloha D1 do R2, týdenní šifrovaná záloha rodin s připojeným Google Diskem (po R2, každá rodina nejvýš jednou za 7 dní), noční údržba (vlastní převody) a kurzy; `20 * * * *` kurzy ČNB (`fx_rates`, stahuje roky z API ČNB `api.cnb.cz/cnbapi/exrates`) a přepočet cizích měn na Kč (`amount_czk`, jen systém přes sady změn)
 - Consult before: default
 - AI provider(s): Anthropic (Claude přes MCP, volitelně API pro PDF výpisy)
 - Checks: `pnpm check` (citlivá data, lint, formát, typecheck, testy) / plná: `pnpm check` + E2E (od RFIN-4)
