@@ -6,6 +6,7 @@ import {
   type Snapshot,
 } from './rule-learning';
 import type { Module, TenantScope } from './tenancy';
+import { DOCUMENT_ENTITIES, policyAllows } from './document-policy';
 
 export type Source = 'ui' | 'mcp' | 'import' | 'system';
 export type Row = Record<string, unknown>;
@@ -20,7 +21,7 @@ export type ReviewedOperation = {
 };
 export type ChangeReview = {
   version: 1;
-  policy?: 'mcp_classification_v1';
+  policy?: 'mcp_classification_v1' | 'mcp_documents_v1';
   snapshots: ChangeSnapshot[];
   operations: ReviewedOperation[];
 };
@@ -48,6 +49,7 @@ const ENTITIES: Record<
     systemColumns?: readonly string[];
   }
 > = {
+  ...DOCUMENT_ENTITIES,
   persons: { module: 'transactions', columns: ['name', 'user_id', 'active'] },
   accounts: {
     module: 'transactions',
@@ -383,10 +385,14 @@ export function changeSnapshotGuard(
   scope: TenantScope,
   snapshot: ChangeSnapshot,
 ): D1PreparedStatement {
-  if (!Object.hasOwn(ENTITIES, snapshot.entity) && snapshot.entity !== 'change_sets')
+  if (
+    !Object.hasOwn(ENTITIES, snapshot.entity) &&
+    snapshot.entity !== 'change_sets' &&
+    snapshot.entity !== 'document_uploads'
+  )
     throw new ChangeError('invalid review entity');
   const entries = snapshot.values === null ? [] : Object.entries(snapshot.values);
-  if (entries.some(([key]) => !/^[a-z_]+$/.test(key)))
+  if (entries.some(([key]) => !/^[a-z_][a-z0-9_]*$/.test(key)))
     throw new ChangeError('invalid review field');
   // The NOT NULL constraint aborts the whole batch; a lost CAS must never leave business writes.
   return scope.prepare(
@@ -417,10 +423,12 @@ export async function proposeChanges(
   meta: ChangeMeta,
   requested: Operation[],
   expected: ChangeSnapshot[] = [],
-  policy?: 'mcp_classification_v1',
+  policy?: ChangeReview['policy'],
 ): Promise<string> {
   if (!requested.length || requested.length > MAX_OPERATIONS)
     throw new ChangeError(`1–${MAX_OPERATIONS} operations required`);
+  if (policy && requested.some((op) => !policyAllows(policy, op.entity)))
+    throw new ChangeError('invalid approval policy entity');
   const ops = requested.map((op) =>
     op.action === 'insert'
       ? { ...op, values: { ...op.values, id: op.values.id ?? crypto.randomUUID() } }
@@ -480,6 +488,8 @@ export async function applyProposed(
     if (review.version !== 1 || !Array.isArray(review.snapshots))
       throw new ChangeError('invalid review');
     const ops = JSON.parse(set.operations) as Operation[];
+    if (review.policy && ops.some((op) => !policyAllows(review.policy!, op.entity)))
+      throw new ChangeError('invalid approval policy entity');
     const context = { generated: false };
     const writes = await plan(
       scope,
@@ -524,7 +534,15 @@ export async function rejectProposed(
   changeSetId: string,
   userId: string | null = null,
 ): Promise<void> {
-  scope.require('transactions', 'write');
+  const row = await scope
+    .prepare('SELECT review FROM change_sets WHERE tenant_id=?1 AND id=?2', changeSetId)
+    .first<{ review: string | null }>();
+  scope.require(
+    row?.review && JSON.parse(row.review).policy === 'mcp_documents_v1'
+      ? 'documents'
+      : 'transactions',
+    'write',
+  );
   const results = await scope.batch([
     ...(userId ? [currentOwnerGuard(scope, userId)] : []),
     scope.prepare(

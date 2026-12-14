@@ -54,7 +54,7 @@ export function createProvider(
           if (parsed.tooLarge) {
             return new Response(`Dávka smí mít nejvýš ${MAX_BATCH} zpráv.`, { status: 400 });
           }
-          return await serveMcp(request, env.DB, principal, attempts, tools);
+          return await serveMcp(request, env.DB, principal, attempts, tools, env.FILES);
         } finally {
           await attempts.rejectUntaken();
         }

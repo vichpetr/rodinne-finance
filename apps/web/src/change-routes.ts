@@ -18,6 +18,15 @@ const STATES: Record<string, string> = {
   reverted: 'Vráceno',
 };
 const LABELS: Record<string, string> = {
+  upload_id: 'Ověřené nahrávání',
+  document_id: 'Doklad',
+  transaction_id: 'Pohyb',
+  active: 'Aktivní vazba',
+  expected: 'Doklad očekáván',
+  note: 'Poznámka',
+  sha256: 'SHA-256 originálu',
+  size: 'Velikost (bajty)',
+  mime: 'Detekovaný formát',
   category_id: 'Kategorie',
   categoryId: 'Kategorie',
   person_id: 'Osoba',
@@ -89,15 +98,17 @@ function renderValue(key: string, value: unknown, refs: Preview['references']): 
           ? 'Bez kategorie'
           : 'Nenastaveno',
     );
-  if (key === 'enabled' || key === 'learned') return value ? 'Ano' : 'Ne';
+  if (['enabled', 'learned', 'active', 'expected'].includes(key)) return value ? 'Ano' : 'Ne';
   const entity =
-    key === 'category_id' || key === 'categoryId'
-      ? 'categories'
-      : key === 'person_id' || key === 'personId'
-        ? 'persons'
-        : key === 'accountId'
-          ? 'accounts'
-          : null;
+    key === 'document_id'
+      ? 'documents'
+      : key === 'category_id' || key === 'categoryId'
+        ? 'categories'
+        : key === 'person_id' || key === 'personId'
+          ? 'persons'
+          : key === 'accountId'
+            ? 'accounts'
+            : null;
   if (entity) {
     const ref = refs.find((r) => r.entity === entity && r.id === value);
     return escape(ref ? String(ref.name) : `ID ${String(value)}`);
@@ -121,8 +132,14 @@ function operationCard(
   index: number,
   result: Preview,
 ): string {
-  const title =
-    op.entity === 'transactions'
+  const isDocument = op.entity.startsWith('document');
+  const title = isDocument
+    ? ({
+        documents: 'Ověřený originál dokladu',
+        document_links: 'Vazba dokladu na pohyb',
+        document_expectations: 'Očekávání dokladu',
+      }[op.entity] ?? 'Doklad')
+    : op.entity === 'transactions'
       ? 'Zařazení pohybu'
       : op.action === 'insert'
         ? 'Nové ruční pravidlo'
@@ -131,19 +148,28 @@ function operationCard(
   const account = result.references.find(
     (r) => r.entity === 'accounts' && r.id === context.account_id,
   );
-  const heading =
-    op.entity === 'transactions'
+  const txid = op.after?.transaction_id ?? op.before?.transaction_id ?? context.transaction_id;
+  const bank = result.transactionReferences.find((r) => r.id === txid);
+  const bankAccount = bank
+    ? result.references.find((r) => r.entity === 'accounts' && r.id === bank.account_id)
+    : undefined;
+  const heading = isDocument
+    ? `<p>${escape(String(context.name ?? op.after?.name ?? 'Doklad nebo explicitní očekávání'))}</p>${bank ? `<p>Pohyb ${escape(String(bank.booked_at))}, ${escape(formatMinorAmount(bank.amount as number, String(bank.currency)))}; účet ${escape(String(bankAccount?.name ?? ''))}; protistrana ${escape(String(bank.counterparty_name ?? 'neuvedena'))}, ${escape(String(bank.counterparty_account ?? ''))}; variabilní symbol ${escape(String(bank.vs ?? 'neuveden'))}.</p>` : ''}`
+    : op.entity === 'transactions'
       ? `<p>Datum zaúčtování: ${escape(String(context.booked_at))}; účet: ${escape(String(account?.name ?? context.account_id))}.</p><p>Částka: <strong>${escape(formatMinorAmount(context.amount as number, String(context.currency)))}</strong>; protistrana: ${escape(String(context.counterparty_name ?? 'neuvedena'))}.</p>`
       : `<p>${escape(String(context.name ?? op.after?.name ?? 'Nové pravidlo'))}</p>`;
   const keys = [...new Set([...Object.keys(op.before ?? {}), ...Object.keys(op.after ?? {})])];
   const rows = keys
     .filter((key) => key !== 'id' && key !== 'learned')
-    .map(
-      (key) =>
-        `<tr><th>${escape(label(key))}</th><td>${op.before === null ? 'Záznam dosud neexistuje' : renderValue(key, op.before[key], result.references)}</td><td>${op.after === null ? 'Záznam se odstraní' : renderValue(key, op.after[key], result.references)}</td></tr>`,
-    )
+    .map((key) => {
+      const cell = (value: string, side: string) =>
+        isDocument
+          ? `<div class="document-cell-content" role="region" aria-label="${escape(side + ': ' + label(key))}" tabindex="0">${value}</div>`
+          : value;
+      return `<tr><th>${escape(label(key))}</th><td>${cell(op.before === null ? 'Záznam dosud neexistuje' : renderValue(key, op.before[key], result.references), 'Před')}</td><td>${cell(op.after === null ? 'Záznam se odstraní' : renderValue(key, op.after[key], result.references), 'Po')}</td></tr>`;
+    })
     .join('');
-  return `<section class="card"><h2>${index}. ${title}</h2>${heading}<div class="table-wrap"><table><thead><tr><th>Pole</th><th>Před</th><th>Po</th></tr></thead><tbody>${rows}</tbody></table></div><details><summary>Technický náhled a identifikátor</summary>${json(op)}</details></section>`;
+  return `<section class="card"><h2>${index}. ${title}</h2>${heading}<p class="muted">Tabulku lze posouvat vodorovně, také klávesnicí po zaměření.</p><div class="table-wrap ${isDocument ? 'document-review' : ''}" role="region" aria-label="Před a po" tabindex="0"><table><thead><tr><th>Pole</th><th>Před</th><th>Po</th></tr></thead><tbody>${rows}</tbody></table></div><details><summary>Technický náhled a identifikátor</summary>${json(op)}</details></section>`;
 }
 export function changeRoutes() {
   const app = new Hono<AppEnv>();
@@ -187,7 +213,7 @@ export function changeRoutes() {
     return c.html(
       changePage(
         'Náhled změn',
-        `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/zmeny">← Schvalované změny</a></p><h1>Náhled konkrétní sady</h1><p>${escape(result.id)} – ${escape(STATES[result.status] ?? result.status)}</p><p>Důvod: ${escape(result.reason ?? '')}</p><p>Autor: ${escape(result.authorUserId ?? 'neznámý')}; vytvořeno ${escape(result.createdAt)}; operací ${result.operationCount}.</p><p>Změny níže jsou neměnné. Při změně kontextu se schválení odmítne. Potvrzené opravy se učí do pravidel; toto učení patří do stejné auditované a vratné sady.</p>${result.operations.items.map((op, index) => operationCard(op, start + index + 1, result)).join('')}${result.referencesTruncated ? '<p>Část názvů odkazovaných záznamů není na této stránce zobrazena.</p>' : ''}${result.operations.nextOffset !== null ? `<a href="${base}?offset=${result.operations.nextOffset}">Další operace</a>` : ''}<p>Auditních záznamů: ${result.auditCount}. <a href="${base}/audit">Zobrazit audit</a></p>${actions}`,
+        `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/zmeny">← Schvalované změny</a></p><h1>Náhled konkrétní sady</h1><p>${escape(result.id)} – ${escape(STATES[result.status] ?? result.status)}</p><p>Důvod: ${escape(result.reason ?? '')}</p><p>Autor: ${escape(result.authorUserId ?? 'neznámý')}; vytvořeno ${escape(result.createdAt)}; operací ${result.operationCount}.</p><p>Změny níže jsou neměnné. Při změně kontextu se schválení odmítne. U klasifikačních oprav patří případné učení do stejné auditované a vratné sady. Odebrání dokumentové vazby zachová originál; vrácení vazby neoživí staré přístupové odkazy.</p>${result.operations.items.map((op, index) => operationCard(op, start + index + 1, result)).join('')}${result.referencesTruncated ? '<p>Část názvů odkazovaných záznamů není na této stránce zobrazena.</p>' : ''}${result.operations.nextOffset !== null ? `<a href="${base}?offset=${result.operations.nextOffset}">Další operace</a>` : ''}<p>Auditních záznamů: ${result.auditCount}. <a href="${base}/audit">Zobrazit audit</a></p>${actions}`,
         userActions(c.get('user').email),
       ),
     );
