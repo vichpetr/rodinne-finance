@@ -104,29 +104,44 @@ describe('pohyby', () => {
     expect((await list('?hledat=100%25')).ids).toEqual(['x3']);
   });
 
-  it('osoba pohybu je vlastník účtu, jde přenastavit a filtrovat', async () => {
+  it('osoba pohybu je vždy vlastník účtu a filtr bez osoby jsou účty bez vlastníka', async () => {
     expect((await list('?osoba=p1')).ids).toEqual(['x2', 'x1']);
     expect((await list('?osoba=bez')).ids).toEqual(['x3']);
-    const post = async (person: string) =>
-      app.request(
-        `${BASE}/t/t1/pohyby/x1/kategorie`,
-        {
-          method: 'POST',
-          headers: { cookie: await cookie('owner'), origin: BASE },
-          body: new URLSearchParams({ category_id: '', person_id: person }),
-        },
-        env,
-      );
-    expect((await post('p2')).status).toBe(303);
-    expect((await list('?osoba=p2')).ids).toEqual(['x1']);
-    expect((await list('?osoba=p1')).ids).toEqual(['x2']);
-    const audit = await env.DB.prepare(
-      "SELECT after FROM audit_log WHERE entity = 'transactions'",
-    ).first<{ after: string }>();
-    expect(JSON.parse(audit!.after)).toEqual({ person_id: 'p2' });
-    expect((await post('q1')).status).toBe(400);
-    await post('');
+    // Starší ručně uložená osoba se ignoruje.
+    await env.DB.prepare("UPDATE transactions SET person_id = 'p2' WHERE id IN ('x1', 'x3')").run();
+    expect((await list('?osoba=p2')).ids).toEqual([]);
     expect((await list('?osoba=p1')).ids).toEqual(['x2', 'x1']);
+    expect((await list('?osoba=bez')).ids).toEqual(['x3']);
+    const { html } = await list('?id=x3');
+    expect(html).toContain('Osoba: vlastník účtu neznámý');
+    expect(html).not.toContain('name="person_id"');
+    expect(html).not.toContain('Karel Testový</div>');
+    await env.DB.prepare("UPDATE accounts SET owner_person_id = 'p2' WHERE id = 'a1'").run();
+    expect((await list('?osoba=p2')).ids).toEqual(['x2', 'x1']);
+    expect((await list('?osoba=p1')).ids).toEqual([]);
+    expect((await list('?id=x1')).html).toContain('Osoba: Karel Testový');
+    expect((await list('?id=x1', 'member')).html).toContain('Osoba: Karel Testový');
+    expect((await list('?osoba=q1')).ids).toEqual([]);
+  });
+
+  it('osobu pohybu nejde ručně přenastavit', async () => {
+    const res = await app.request(
+      `${BASE}/t/t1/pohyby/x1/kategorie`,
+      {
+        method: 'POST',
+        headers: { cookie: await cookie('owner'), origin: BASE },
+        body: new URLSearchParams({ category_id: 'shop', person_id: 'p2' }),
+      },
+      env,
+    );
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('určuje ji vlastník účtu');
+    expect(
+      await env.DB.prepare(
+        "SELECT category_id, person_id FROM transactions WHERE id = 'x1'",
+      ).first(),
+    ).toEqual({ category_id: null, person_id: null });
+    expect(await env.DB.prepare('SELECT count(*) AS n FROM audit_log').first('n')).toBe(0);
   });
 
   it('vlastník změní kategorii přes sadu změn, ostatní údaje zůstanou', async () => {

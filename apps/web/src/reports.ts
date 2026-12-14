@@ -412,7 +412,7 @@ export function reportRoutes() {
           'osoba',
           'Osoba',
           [
-            ['bez', 'Bez osoby'],
+            ['bez', 'Vlastník účtu neznámý'],
             ...lists.persons.map(
               (p) => [p.id, `${p.name}${p.active ? '' : ' (neaktivní)'}`] as [string, string],
             ),
@@ -487,9 +487,10 @@ export function reportRoutes() {
         rows(5),
         'Osoba',
         (r) => href({ osoba: r.group_id ?? 'bez' }),
-        (r) => (r.group_id ? (personNames.get(r.group_id) ?? 'Neznámá osoba') : 'Bez osoby'),
+        (r) =>
+          r.group_id ? (personNames.get(r.group_id) ?? 'Neznámá osoba') : 'Vlastník účtu neznámý',
       )}
-      <p class="muted">Osoba pohybu je vlastník účtu, pokud u pohybu není nastavená jiná.</p>
+      <p class="muted">Osoba pohybu je vždy aktuální vlastník účtu; mění se jen v nastavení účtu.</p>
       <h2 id="roky">Roky v číslech – celé dostupné roky</h2><p class="muted">Všechny dostupné kalendářní roky pro vybraný účet a osobu, po 20 řádcích. Tento rozsah se liší od vybraných měsíců nahoře; aktuální rok může být neúplný.</p>${moneyTable(
         years,
         'Rok',

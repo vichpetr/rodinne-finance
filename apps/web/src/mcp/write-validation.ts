@@ -1,13 +1,12 @@
 import { fromJsonSchema, type JsonSchemaType } from '@modelcontextprotocol/server';
 import type { Actions, Conditions } from '../rules';
-import { validateRule } from '../rules';
+import { RULE_PERSON_ERROR, validateRule } from '../rules';
 import { idSchema, RECURRENCES, TYPES } from './read-common';
 import { ToolError } from './tools';
 
 export type Classification = {
   categoryId?: string | null;
   type?: string | null;
-  personId?: string | null;
   recurrence?: string | null;
 };
 export type RulePatch = {
@@ -76,9 +75,16 @@ const editableConditions = Object.fromEntries(
 );
 const actionProperties = {
   categoryId: idSchema,
-  personId: idSchema,
   type: { type: 'string', enum: TYPES },
   recurrence: { type: 'string', enum: RECURRENCES },
+};
+// Pole zůstává ve schématu jen proto, aby validateProposal vrátil srozumitelnou chybu místo obecné chyby SDK.
+const legacyPerson = {
+  personId: {
+    ...nullable(idSchema),
+    description:
+      'Nepodporováno: osobu bankovního pohybu určuje vlastník účtu. Návrh s tímto polem se odmítne (u edit_rule null jen odebere osobu ze staršího pravidla).',
+  },
 };
 const nullableProperties = (properties: NonNullable<JsonSchemaType['properties']>) =>
   Object.fromEntries(Object.entries(properties).map(([key, value]) => [key, nullable(value)]));
@@ -87,11 +93,11 @@ const ruleFields = {
   priority: { type: 'integer', minimum: -1000000, maximum: 1000000 },
   enabled: { type: 'boolean' },
 };
-const classificationSchema = object(nullableProperties(actionProperties));
+const classificationSchema = object({ ...nullableProperties(actionProperties), ...legacyPerson });
 const editSchema = object({
   ...ruleFields,
   conditionsPatch: object({ ...nullableProperties(editableConditions), pattern: { type: 'null' } }),
-  actionsPatch: object(nullableProperties(actionProperties)),
+  actionsPatch: object({ ...nullableProperties(actionProperties), ...legacyPerson }),
 });
 export const proposalSchema = fromJsonSchema<ProposalInput>(
   object(
@@ -116,7 +122,7 @@ export const proposalSchema = fromJsonSchema<ProposalInput>(
                 kind: { const: 'create_rule' },
                 ...ruleFields,
                 conditions: object(editableConditions),
-                actions: object(actionProperties),
+                actions: object({ ...actionProperties, ...legacyPerson }),
               },
               ['kind', 'name', 'conditions', 'actions'],
             ),
@@ -146,8 +152,26 @@ export function opaqueId(value: string): void {
   if (!value.trim() || Array.from(value).length > 160 || value.includes('*'))
     throw new ToolError('Neplatný nebo maskovaný identifikátor. Použijte původní nemaskované ID.');
 }
+const PERSON_ERROR =
+  'Osobu bankovního pohybu nelze navrhnout ani nastavit pravidlem: určuje ji vlastník účtu. Odeberte personId a vlastníka případně změňte u účtu.';
+function setsPerson(op: unknown): boolean {
+  if (!op || typeof op !== 'object') return false;
+  const { changes, actions } = op as Record<string, unknown>;
+  const has = (v: unknown, nullAllowed = false) =>
+    !!v &&
+    typeof v === 'object' &&
+    Object.hasOwn(v, 'personId') &&
+    !(nullAllowed && (v as Record<string, unknown>).personId === null);
+  const patch =
+    changes && typeof changes === 'object'
+      ? (changes as Record<string, unknown>).actionsPatch
+      : undefined;
+  return has(changes) || has(actions) || has(patch, true);
+}
 export async function validateProposal(input: unknown): Promise<ProposalInput> {
   if (!ownData(input)) throw new ToolError('Neplatná struktura návrhu.');
+  const operations = (input as { operations?: unknown } | null)?.operations;
+  if (Array.isArray(operations) && operations.some(setsPerson)) throw new ToolError(PERSON_ERROR);
   const validated = await proposalSchema['~standard'].validate(input);
   if (validated.issues)
     throw new ToolError('Neplatný návrh: povoleno 1–500 operací a pouze popsaná pole.');
@@ -157,7 +181,6 @@ export async function validateProposal(input: unknown): Promise<ProposalInput> {
     if (op.kind === 'classify_transaction') {
       opaqueId(op.transactionId);
       if (op.changes.categoryId) opaqueId(op.changes.categoryId);
-      if (op.changes.personId) opaqueId(op.changes.personId);
     } else if (op.kind === 'create_rule') {
       if (!op.name.trim()) throw new ToolError('Název pravidla je povinný.');
       checkedRule(op.conditions, op.actions);
@@ -183,17 +206,11 @@ export function checkedRule(
       if (typeof value === 'number' && !Number.isSafeInteger(value)) throw new Error('integer');
     }
     if (
-      Object.keys(result.actions).some(
-        (key) => !['categoryId', 'personId', 'type', 'recurrence'].includes(key),
-      )
+      Object.keys(result.actions).some((key) => !['categoryId', 'type', 'recurrence'].includes(key))
     )
       throw new Error('action');
     if (result.conditions.counterpartyAccount?.includes('*')) throw new Error('redacted');
-    for (const id of [
-      result.conditions.accountId,
-      result.actions.categoryId,
-      result.actions.personId,
-    ])
+    for (const id of [result.conditions.accountId, result.actions.categoryId])
       if (id !== undefined) opaqueId(id);
     if (result.actions.type && !(TYPES as readonly string[]).includes(result.actions.type))
       throw new Error('type');
@@ -209,7 +226,9 @@ export function checkedRule(
     )
       throw new Error('range');
     return result;
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message === RULE_PERSON_ERROR)
+      throw new ToolError(PERSON_ERROR);
     throw new ToolError(
       'Neplatné pravidlo nebo maskovaný identifikátor/protiúčet. Neuvedené podmínky při dílčí úpravě zůstanou zachované.',
     );

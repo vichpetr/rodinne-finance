@@ -1,7 +1,7 @@
 import { assetVersion } from './styles';
 
 export const SAVE_MODEL = `function createSaveModel(initial, send, changed, clock, makeId, userId) {
-  let confirmed = {...initial}, desired = {category_id: initial.category_id, person_id: initial.person_id};
+  let confirmed = {...initial}, desired = {category_id: initial.category_id};
   let flight = null, timer = null, running = false, error = null, reload = false, acknowledged = 0;
   const differs = () => Object.keys(desired).some(k => desired[k] !== confirmed[k]);
   const state = () => ({confirmed: {...confirmed}, desired: {...desired}, pending: !!flight || differs(), running, error, reload, acknowledged});

@@ -39,7 +39,7 @@ export type ChangeReview = {
   snapshots: ChangeSnapshot[];
   operations: ReviewedOperation[];
 };
-type PlanContext = { generated: boolean; review?: ChangeReview };
+type PlanContext = { generated: boolean; review?: ChangeReview; undo?: boolean };
 
 export type Operation =
   | { action: 'insert'; entity: string; values: Row }
@@ -61,6 +61,8 @@ const ENTITIES: Record<
     actions?: readonly Action[];
     /** Odvozené sloupce, které smí měnit jen systém (např. přepočet na Kč). */
     systemColumns?: readonly string[];
+    /** Historické sloupce, které smí obnovit jen vrácení dřívější sady. */
+    undoColumns?: readonly string[];
   }
 > = {
   ...DOCUMENT_ENTITIES,
@@ -106,16 +108,10 @@ const ENTITIES: Record<
   transactions: {
     module: 'transactions',
     actions: ['update'],
-    columns: [
-      'category_id',
-      'type',
-      'person_id',
-      'recurrence',
-      'pair_id',
-      'rule_id',
-      'classified_by',
-    ],
+    columns: ['category_id', 'type', 'recurrence', 'pair_id', 'rule_id', 'classified_by'],
     systemColumns: ['amount_czk'],
+    // Osobu bankovního pohybu určuje vlastník účtu (RFIN-51).
+    undoColumns: ['person_id'],
   },
   cash_entries: {
     module: 'transactions',
@@ -132,6 +128,12 @@ const ENTITIES: Record<
 };
 
 export class ChangeError extends Error {}
+/** Sada mění osobu bankovního pohybu, kterou už určuje jen vlastník účtu. */
+export class DerivedPersonError extends ChangeError {
+  constructor() {
+    super('transactions.person_id is derived from the account owner');
+  }
+}
 
 type AuditRow = {
   id: number;
@@ -149,6 +151,7 @@ function planningColumns(entity: string): string {
           'id',
           ...ENTITIES.transactions!.columns,
           ...(ENTITIES.transactions!.systemColumns ?? []),
+          ...(ENTITIES.transactions!.undoColumns ?? []),
           ...TRANSACTION_CONTEXT,
         ]),
       ].join(', ')
@@ -223,7 +226,7 @@ async function plan(
     let before: Row | null = null;
     let after: Row | null = null;
     if (op.action === 'insert') {
-      checkColumns(op.values, spec.columns, true);
+      checkColumns(op.entity, op.values, spec.columns, true);
       id = typeof op.values.id === 'string' ? op.values.id : crypto.randomUUID();
       after = { ...op.values, id };
       const cols = Object.keys(after);
@@ -239,10 +242,13 @@ async function plan(
       if (!current) throw new ChangeError(`${op.entity} ${id} not found`);
       if (op.action === 'update') {
         checkColumns(
+          op.entity,
           op.values,
-          meta.source === 'system'
-            ? [...spec.columns, ...(spec.systemColumns ?? [])]
-            : spec.columns,
+          [
+            ...spec.columns,
+            ...(meta.source === 'system' ? (spec.systemColumns ?? []) : []),
+            ...(context.undo ? (spec.undoColumns ?? []) : []),
+          ],
           false,
         );
         if (
@@ -326,11 +332,18 @@ async function plan(
   return statements;
 }
 
-function checkColumns(values: Row, allowed: readonly string[], insert: boolean): void {
+function checkColumns(
+  entity: string,
+  values: Row,
+  allowed: readonly string[],
+  insert: boolean,
+): void {
   const keys = Object.keys(values).filter((k) => !(insert && k === 'id'));
   if (keys.length === 0) throw new ChangeError('no values');
   for (const k of keys) {
-    if (!allowed.includes(k)) throw new ChangeError(`column ${k} cannot be changed`);
+    if (allowed.includes(k)) continue;
+    if (entity === 'transactions' && k === 'person_id') throw new DerivedPersonError();
+    throw new ChangeError(`column ${k} cannot be changed`);
   }
 }
 
@@ -832,7 +845,7 @@ export async function revertChangeSet(
     meta,
     ops,
     `Vrácení sady ${changeSetId}`,
-    { generated: false },
+    { generated: false, undo: true },
     false,
   );
   await scope.batch([

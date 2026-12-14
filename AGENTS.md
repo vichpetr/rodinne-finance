@@ -108,7 +108,8 @@ Jak s tím pracovat:
 
 ## Automatické ukládání pohybů
 
-- Vlastnické UI ukládá kategorii/osobu bez reloadu přes samostatný JSON endpoint s explicitním same-origin guardem, povinným klientským classification snapshotem a očekávaným user ID. Aktuální owner/disabled, CAS referencí, audit/učení a receipt jsou v jedné D1 dávce; stávající trusted callery zůstávají.
+- Osoba bankovního pohybu je vždy aktuální vlastník účtu (`PERSON_SQL`, RFIN-51), jen ke čtení. `transactions.person_id` je historický sloupec: zapsat ho smí jen undo dřívější sady; UI, autosave, pravidla, učení i MCP návrhy osobu odmítnou. Hotovost (`cash_entries.person_id`) se tím neomezuje.
+- Vlastnické UI ukládá kategorii bez reloadu přes samostatný JSON endpoint s explicitním same-origin guardem, povinným klientským classification snapshotem a očekávaným user ID. Aktuální owner/disabled, CAS referencí, audit/učení a receipt jsou v jedné D1 dávce; stávající trusted callery zůstávají.
 - `transaction_save_receipts` obsahuje pouze potvrzení úprav, nejvýš 2000 na user/tenant, cleanup starších než 24 hodin při dalším zápisu. UUIDv7 má serverem kontrolovaný nejvýše hodinový čas v identitě, takže promazání neumožní starý replay po undo. Výsledek bez doručené odpovědi zůstává nejasný do ověření původního klíče. Detail kontraktu a migrace: docs/transaction-autosave.md.
 
 ## Investiční evidence

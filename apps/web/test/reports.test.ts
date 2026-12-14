@@ -112,17 +112,24 @@ describe('přehledy', () => {
     expect(tile(byPerson, 'Výdaje')).toBe('15 000 Kč (známý mezisoučet)');
   });
 
-  it('rozdělí příjmy a výdaje podle osoby pohybu', async () => {
+  it('rozdělí příjmy a výdaje podle aktuálního vlastníka účtu, starší osobu pohybu ignoruje', async () => {
     await env.DB.prepare("UPDATE transactions SET person_id = 'p2' WHERE id = 'e1'").run();
     const html = await report('?od=2026-10&do=2026-11');
-    expect(html).toMatch(
-      /Jana Testová<\/a><\/td><td class="num">60 000 Kč<\/td><td class="num">0 Kč/,
-    );
-    expect(html).toMatch(
-      /Karel Testový<\/a><\/td><td class="num">0 Kč<\/td><td class="num">15 000 Kč/,
-    );
+    expect(html).toMatch(/Jana Testová<\/a><\/td><td class="num">60 000 Kč<\/td>/);
+    expect(html).toMatch(/Karel Testový<\/a><\/td><td class="num">0 Kč<\/td><td class="num">0 Kč/);
+    expect(tile(await report('?od=2026-10&do=2026-11&osoba=p2'), 'Výdaje')).toBe('0 Kč');
+    await env.DB.batch([
+      env.DB.prepare("UPDATE accounts SET owner_person_id = 'p2' WHERE id = 'a1'"),
+      env.DB.prepare("UPDATE accounts SET owner_person_id = NULL WHERE id = 'a2'"),
+    ]);
     const karel = await report('?od=2026-10&do=2026-11&osoba=p2');
-    expect(tile(karel, 'Výdaje')).toBe('15 000 Kč');
+    expect(tile(karel, 'Příjmy')).toBe('60 000 Kč');
+    expect(tile(karel, 'Výdaje')).toBe('15 000 Kč (známý mezisoučet)');
+    expect(tile(await report('?od=2026-10&do=2026-11&osoba=p1'), 'Příjmy')).toBe('0 Kč');
+    const unknown = await report('?od=2026-10&do=2026-11&osoba=bez');
+    expect(tile(unknown, 'Mimořádné pohyby')).toBe('-5 000 Kč');
+    expect(tile(unknown, 'Příjmy')).toBe('0 Kč');
+    expect(await report('?od=2026-10&do=2026-11')).toContain('Vlastník účtu neznámý');
   });
 
   it('roky v číslech pokryjí celou historii', async () => {
@@ -229,15 +236,9 @@ describe('správnost finančního přehledu', () => {
   });
 
   it('oddělí chybějící typ od kategorie a následované drilldowny zachovají přesnou množinu a filtry', async () => {
-    await env.DB.prepare(
-      "UPDATE transactions SET person_id = 'p2' WHERE id IN ('e1', 'fx', 'n1')",
-    ).run();
+    await env.DB.prepare("UPDATE accounts SET owner_person_id = 'p2' WHERE id = 'a1'").run();
     await insert('uncat', '2026-11-30T23:59:59', -101, 'expense');
-    await env.DB.prepare("UPDATE transactions SET person_id = 'p2' WHERE id = 'uncat'").run();
     await insert('typed-category', '2026-11-30', -202, null, { category: 'food' });
-    await env.DB.prepare(
-      "UPDATE transactions SET person_id = 'p2' WHERE id = 'typed-category'",
-    ).run();
     const html = await report('?od=2026-10&do=2026-11&ucet=a1&osoba=p2');
     const category = linkTo(html, 'Jídlo');
     const url = new URL(category, BASE);

@@ -123,7 +123,7 @@ describe('atomic transaction autosave', () => {
   });
   it('genuine stale window conflicts, and cannot reuse key for a different payload or row', async () => {
     const body = await input();
-    const stale = { ...body, requestId: key(), patch: { person_id: 'p1' } };
+    const stale = { ...body, requestId: key(), patch: { category_id: 'other' } };
     await post(body);
     const before = await counts();
     expect((await post(stale)).status).toBe(409);
@@ -156,10 +156,10 @@ describe('atomic transaction autosave', () => {
         'n',
       ),
     ).toBe(1);
-    const next = await input({ person_id: 'p1' });
+    const next = await input({ category_id: 'other' });
     const pair = await Promise.all([
       post(next),
-      post({ ...next, requestId: key(), patch: { person_id: 'p2' } }),
+      post({ ...next, requestId: key(), patch: { category_id: null } }),
     ]);
     expect(pair.map((r) => r.status).sort()).toEqual([200, 409]);
   });
@@ -171,12 +171,11 @@ describe('atomic transaction autosave', () => {
       env.DB.prepare("UPDATE persons SET active=0 WHERE id='p1'"),
     ]);
     await archiveLegacyCategory(env.DB, 't1', 'food');
-    expect((await post(await input({ category_id: 'food', person_id: 'p1' }))).status).toBe(200);
+    expect((await post(await input({ category_id: 'food' }))).status).toBe(200);
     expect(await counts()).toEqual({ sets: 0, audit: 0, receipts: 1 });
-    expect((await post(await input({ person_id: 'p2' }))).status).toBe(200);
     expect(await readSaveSnapshot(scope(), 'x1')).toMatchObject({
       category_id: 'food',
-      person_id: 'p2',
+      person_id: 'p1',
       type: 'extraordinary',
       classified_by: 'import',
     });
@@ -186,6 +185,40 @@ describe('atomic transaction autosave', () => {
     expect(html).toContain('value="food" selected');
     expect(html).toContain('(archivovaná)');
     expect(html).not.toContain('>Uložit</button>');
+  });
+  it('rejects a person patch from an older client with a clear error and no writes', async () => {
+    await env.DB.prepare("UPDATE transactions SET person_id='p1' WHERE id='x1'").run();
+    const base = (await readSaveSnapshot(scope(), 'x1'))!;
+    for (const patch of [
+      { person_id: 'p2' },
+      { person_id: null },
+      { category_id: 'food', person_id: 'p2' },
+    ]) {
+      const res = await post({ requestId: key(), userId: 'owner', base, patch });
+      expect(res.status).toBe(400);
+      expect((await res.json<{ error: string }>()).error).toContain('určuje ji vlastník účtu');
+    }
+    expect(await counts()).toEqual({ sets: 0, audit: 0, receipts: 0 });
+    expect(await readSaveSnapshot(scope(), 'x1')).toMatchObject({
+      category_id: null,
+      person_id: 'p1',
+    });
+    await expect(
+      applyTransactionSave(
+        scope(),
+        'owner',
+        [{ entity: 'transactions', action: 'update', id: 'x1', values: { person_id: 'p2' } }],
+        [{ entity: 'transactions', id: 'x1', values: base }],
+        {
+          requestId: key(),
+          transactionId: 'x1',
+          hash: 'test',
+          requestedAt: Date.now(),
+          result: {},
+        },
+      ),
+    ).rejects.toThrow('derived from the account owner');
+    expect(await counts()).toEqual({ sets: 0, audit: 0, receipts: 0 });
   });
   it('validates changed fields only and rejects unknown fields, foreign references, bad bodies', async () => {
     expect((await post(await input({ category_id: 'foreign' }))).status).toBe(400);
@@ -262,7 +295,7 @@ describe('atomic transaction autosave', () => {
       applyTransactionSave(
         scope(),
         'owner',
-        [{ entity: 'transactions', action: 'update', id: 'x1', values: { person_id: 'p1' } }],
+        [{ entity: 'transactions', action: 'update', id: 'x1', values: { category_id: 'food' } }],
         [{ entity: 'transactions', id: 'x1', values: (await readSaveSnapshot(scope(), 'x1'))! }],
         {
           requestId: key(Date.now() - 25 * 3600000),
@@ -276,13 +309,13 @@ describe('atomic transaction autosave', () => {
     expect(await counts()).toEqual({ sets: 0, audit: 0, receipts: 0 });
   });
   it('keeps unrelated system FX changes and recurrence protected by the client base', async () => {
-    const body = await input({ person_id: 'p1' });
+    const body = await input({ category_id: 'food' });
     await env.DB.prepare("UPDATE transactions SET amount_czk=9999 WHERE id='x1'").run();
     expect((await post(body)).status).toBe(200);
     expect(
       await env.DB.prepare("SELECT amount_czk FROM transactions WHERE id='x1'").first('amount_czk'),
     ).toBe(9999);
-    const stale = await input({ person_id: 'p2' });
+    const stale = await input({ category_id: 'other' });
     await env.DB.prepare("UPDATE transactions SET recurrence='monthly' WHERE id='x1'").run();
     expect((await post(stale)).status).toBe(409);
   });

@@ -47,8 +47,9 @@ indikátorem sourceTextRedacted a takový text je pouze pro zobrazení.
   `categoryMissing`, `typeMissing`, `type`, `recurrence`, `direction`, `search` a stránkování.
   `categoryMissing`/`typeMissing`: true pouze chybějící, false pouze vyplněné. True nelze
   kombinovat s konkrétním ID/typem stejné dimenze. `direction`: `in` (>0), `out` (<0),
-  `zero` (=0). Pořadí `bookedAt DESC, id ASC`. Vrací také explicitní `personId`,
-  `effectivePersonId` (explicitní osoba, jinak vlastník účtu), samostatné indikátory
+  `zero` (=0). Pořadí `bookedAt DESC, id ASC`. Vrací také `personId` = aktuální vlastník
+  účtu (`personSource: 'account_owner'`, null = vlastník neznámý; dřívější
+  `effectivePersonId` a historický sloupec `transactions.person_id` se nevydávají), samostatné indikátory
   chybějící kategorie/typu, původ klasifikace a reconciliationState (viz níže). Nevydává bankovní raw payload, bank_tx_id,
   statement R2 key ani auditní before/after.
 - `list_unclassified`: stejné filtry bez kategorií/typů a jejich missing přepínačů;
@@ -59,7 +60,8 @@ indikátorem sourceTextRedacted a takový text je pouze pro zobrazení.
   `category`, `person` nebo `account`. Nejvýš 3660 dnů rozdílu mezi hranicemi. Výchozí
   `to` je dnešní UTC datum, `from` první den měsíce o 11 měsíců dříve vzhledem k `to`.
   Vrací souhrn celého filtrovaného období v `totals` a stránkované `groups`.
-  `groupId=null` bez group_id v omittedFields je skutečně chybějící osoba/kategorie;
+  `groupId=null` bez group_id v omittedFields je skutečně chybějící osoba (účet bez
+  vlastníka)/kategorie. Filtr `personId` i `groupBy=person` používají vlastníka účtu jako UI a přehledy;
   označené null znamená vynechaný nepodporovaný identifikátor. Skupiny se řadí vzestupně
   podle původního ID a neslučují se kvůli vynechání.
 
@@ -200,13 +202,15 @@ název entity/sloupce, amount/amount_czk, importní fakta, learned/evidence, aud
 ani čítače. Povoleno je jen:
 
 - `{kind:'classify_transaction', transactionId, changes}`; changes obsahuje categoryId,
-  type, personId, recurrence (alespoň jedno). Null znamená vymazání explicitní hodnoty,
+  type, recurrence (alespoň jedno). Null znamená vymazání explicitní hodnoty,
   neuvedené pole se zachová. Nová kategorie odvodí typ přes stejný helper jako UI;
   explicitní typ musí odpovídat kategorii. Expense připouští extraordinary a transfer
   tenant_transfer. Vymazání samotné kategorie zachová typ jako stávající UI. Skutečná
   ruční oprava zruší rule_id a označí MCP původ; vymazaná kategorie má původ null.
-  Chybějící explicitní přiřazení osoby v uloženém pohybu znamená vlastníka účtu podle
-  nasazeného modelu; neuvedené personId ve vstupním patchi stávající přiřazení zachová.
+  Osoba bankovního pohybu se nenavrhuje: určuje ji vlastník účtu (RFIN-51). `personId`
+  v changes, v actions nového pravidla nebo s hodnotou v actionsPatch odmítne celý návrh
+  srozumitelnou chybou; `actionsPatch.personId: null` jen odebere osobu ze staršího pravidla.
+  Starší pravidlo s osobou nejde jinak upravit, dokud ji neodebere.
 - `{kind:'create_rule', name, priority?, enabled?, conditions, actions}`; název 1–200 znaků,
   výchozí priorita 100, zapnuto. Povolený rozsah priorit −1000000 až 1000000 ponechává rezervu
   pro pozdější učená pravidla. Podmínky/akce používají známé klíče klasifikátoru, bezpečná
@@ -222,7 +226,7 @@ Nový nebo změněný `pattern` se přes MCP nepřijímá: omezení délky není
 RegExp před backtrackingem. Existující pattern se při jiném patchi zachová, `pattern:null`
 v conditionsPatch jej odstraní. Globální matcher ani starší UI se tím nemění.
 
-Všechny nové reference musí patřit do stejné rodiny: kategorie nearchivovaná, osoba aktivní,
+Všechny nové reference musí patřit do stejné rodiny: kategorie nearchivovaná,
 pravidlový účet neuzavřený. Staré reference pro náhled mohou zůstat historické. Celá sada
 se ověří ještě před uložením. Cizí/neexistující ID mají stejnou bezpečnou chybu bez odhalení
 existence rodiny. Pro plný náhled je kontext omezený a součet uložených operations+review
@@ -244,8 +248,13 @@ ponechat nové sloupce i návrhy; starší verze nemá nové MCP nástroje/SSR s
 sady se potom obslouží až znovunasazením podporující verze. Není potřeba nový secret ani
 binding. Produkční stav a bod obnovy před nasazením ověřuje release koordinátor.
 
-Budoucí RFIN-51 sjednotí vlastnictví bankovních pohybů/osoby napříč UI, pravidly i MCP;
-RFIN-52 oddělí použitelnost kategorií dle směru. Tento kontrakt používá nynější nasazený
+RFIN-51: osoba bankovního pohybu je napříč UI, přehledy, pravidly i MCP aktuální vlastník
+účtu. Zápis `transactions.person_id` odmítá datová vrstva (`applyChanges`, autosave, návrhy)
+pro všechny zdroje kromě vrácení dříve provedené sady, které smí obnovit historickou hodnotu.
+Dříve uložený pending návrh se změnou osoby se při apply (MCP i SSR) celý odmítne bez zápisu
+a je třeba ho odmítnout a případně vytvořit nový bez osoby. Existující pravidla s osobou se
+při klasifikaci ignorují a vlastníka nepřepíší. Hotovost (`cash_entries.person_id`) zůstává
+samostatně editovatelná. RFIN-52 oddělí použitelnost kategorií dle směru. Tento kontrakt používá nynější nasazený
 model a neimplementuje jejich migrace. Produkty a investiční zápisy mají samostatnou politiku v [investičním kontraktu](investments.md). Smlouvy a
 čisté jmění dále čekají na RFIN-38/37; nahrávání výpisů patří do RFIN-13.
 
