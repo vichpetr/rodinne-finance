@@ -261,7 +261,7 @@ export function transactionRoutes() {
       page(
         'Pohyby',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
-          `<h1>Pohyby</h1>${saved}${filters}${summary}${table}${pager(base, filter, pageNo, totals?.n ?? 0)}` +
+          `<h1>Pohyby</h1><p><a href="/t/${encodeURIComponent(tenant.tenantId)}/pravidla/navrhy">Návrhy pravidel z oprav</a></p>${saved}${filters}${summary}${table}${pager(base, filter, pageNo, totals?.n ?? 0)}` +
           '<p class="muted">Údaje pohybů pocházejí z výpisů a nejdou měnit. Upravit jde jen kategorie a osoba (bez nastavení platí vlastník účtu).</p>',
         userActions(c.get('user').email),
       ),
