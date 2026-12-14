@@ -20,6 +20,8 @@ import { CSS } from './styles';
 import { TRANSACTION_JS } from './transaction-script';
 import { UPLOAD_JS } from './upload-script';
 import { NAV_JS } from './nav-script';
+import { UI_JS } from './ui-script';
+import { wantsJson } from './flash';
 import { authRoutes, requireUser } from './auth';
 import { google, type IdentityProvider } from './google';
 import {
@@ -112,6 +114,13 @@ export function createApp(provider: IdentityProvider = google) {
     }),
   );
 
+  app.get('/assets/ui.js', (c) =>
+    c.body(UI_JS, 200, {
+      'Content-Type': 'text/javascript; charset=utf-8',
+      'Cache-Control': 'public, max-age=31536000, immutable',
+    }),
+  );
+
   app.get('/assets/upload.js', (c) =>
     c.body(UPLOAD_JS, 200, {
       'Content-Type': 'text/javascript; charset=utf-8',
@@ -193,6 +202,17 @@ export function createApp(provider: IdentityProvider = google) {
     return c.redirect(returnPath(tenantId, typeof back === 'string' ? back : undefined), 303);
   });
 
+  // Fetch z automatického ukládání a dávkového nahrávání: výslovná same-origin kontrola ještě před routou,
+  // i když tělo není formulářový typ, který hlídá csrf().
+  app.use('/t/:tenantId/*', async (c, next) => {
+    if (
+      c.req.method === 'POST' &&
+      wantsJson(c) &&
+      c.req.header('origin') !== new URL(c.req.url).origin
+    )
+      return c.json({ ok: false, error: 'Neplatný původ požadavku.' }, 403);
+    await next();
+  });
   app.use('/t/:tenantId/*', requireTenant);
 
   app.get('/t/:tenantId/', async (c) => {

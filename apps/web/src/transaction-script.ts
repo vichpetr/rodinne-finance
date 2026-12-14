@@ -1,4 +1,5 @@
 import { assetVersion } from './styles';
+import { TOAST_TIMER } from './ui-script';
 
 export const SAVE_MODEL = `function createSaveModel(initial, send, changed, clock, makeId, userId) {
   let confirmed = {...initial}, desired = {category_id: initial.category_id};
@@ -44,15 +45,6 @@ export const SAVE_MODEL = `function createSaveModel(initial, send, changed, cloc
   };
 }`;
 
-export const TOAST_TIMER = `function toastTimer(remove, clock, persistent) {
-  let remaining = 4000, started = 0, timer = null;
-  const pauses = new Set();
-  const stop = () => { if (timer !== null) { clock.clearTimeout(timer); timer = null; remaining = Math.max(0, remaining - (clock.now() - started)); } };
-  const resume = () => { if (!persistent && !pauses.size && timer === null) { started = clock.now(); timer = clock.setTimeout(() => {timer = null; remove();}, remaining); } };
-  resume();
-  return { pause(key) { pauses.add(key); stop(); }, resume(key) { pauses.delete(key); resume(); }, close() {stop(); remove();} };
-}`;
-
 export const TRANSACTION_JS = `(() => {
   const createSaveModel = ${SAVE_MODEL};
   const toastTimer = ${TOAST_TIMER};
@@ -70,24 +62,30 @@ export const TRANSACTION_JS = `(() => {
     const h = Array.from(bytes,b => b.toString(16).padStart(2,'0')).join('');
     return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20);
   };
-  function toast(text, persistent, form) {
-    const region = document.querySelector(persistent ? '[data-toast-errors]' : '[data-toast-status]');
-    const item = document.createElement('div'); item.className = 'save-toast' + (persistent ? ' save-toast-error' : '');
-    const message = document.createElement('span'); message.textContent = text;
-    const close = document.createElement('button'); close.type = 'button'; close.className = 'secondary'; close.textContent = 'Zavřít'; close.setAttribute('aria-label','Zavřít oznámení');
-    item.append(message,close); region.append(item);
+  const fallbackToast = (kind, text, opts) => {
+    const region = document.querySelector('[data-toasts]') || document.body;
+    const item = document.createElement('div'); item.className = 'toast toast-' + kind; item.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+    const message = document.createElement('span'); message.className = 'toast-text'; message.textContent = text;
+    const close = document.createElement('button'); close.type = 'button'; close.className = 'toast-close'; close.textContent = '×'; close.setAttribute('aria-label','Zavřít oznámení');
+    item.append(message, close); region.append(item);
     const timer = toastTimer(() => {
       const focused = item.contains(document.activeElement); item.remove();
-      if (focused) form.querySelector('select').focus();
-    },clock,persistent);
-    close.addEventListener('click',() => timer.close());
-    item.addEventListener('mouseenter',() => timer.pause('hover'));
-    item.addEventListener('mouseleave',() => timer.resume('hover'));
-    item.addEventListener('focusin',() => timer.pause('focus'));
-    item.addEventListener('focusout',e => { if (!item.contains(e.relatedTarget)) timer.resume('focus'); });
-    item.addEventListener('keydown',e => { if(e.key==='Escape') { e.preventDefault(); timer.close(); } });
+      if (focused && opts.returnFocus) opts.returnFocus.focus();
+    }, clock, kind === 'error' ? null : 5000);
+    close.addEventListener('click', () => timer.close());
+    item.addEventListener('mouseenter', () => timer.pause('hover'));
+    item.addEventListener('mouseleave', () => timer.resume('hover'));
+    item.addEventListener('focusin', () => timer.pause('focus'));
+    item.addEventListener('focusout', e => { if (!item.contains(e.relatedTarget)) timer.resume('focus'); });
+    item.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); timer.close(); } });
     return () => timer.close();
-  }
+  };
+  const toast = (text, persistent, form) =>
+    (window.rfUi ? window.rfUi.toast : fallbackToast)(persistent ? 'error' : 'success', text, {returnFocus: form.querySelector('select')});
+  const showState = (el, state, text) => {
+    if (window.rfUi) { window.rfUi.saveState(el, state, text); return; }
+    el.hidden = false; el.dataset.state = state; el.textContent = text;
+  };
   function validSnapshot(s) {
     const keys = ['category_id','person_id','type','classified_by','rule_id','recurrence'];
     return s && typeof s === 'object' && keys.every(k => Object.hasOwn(s,k) && (s[k] === null || typeof s[k] === 'string'));
@@ -119,8 +117,9 @@ export const TRANSACTION_JS = `(() => {
       } catch(e) { if(e.name === 'AbortError' || e instanceof TypeError) throw new Error('Spojení se přerušilo. Výsledek není potvrzený; zkuste znovu.'); throw e; }
       finally { clearTimeout(timeout); }
     },state => {
-      status.textContent = state.error ? 'Neuloženo: ' + state.error : state.pending ? (state.running ? 'Ukládám…' : 'Čeká na uložení…') : 'Uloženo';
-      status.className = state.error ? 'error-text' : 'muted';
+      if (state.error) showState(status, 'error', 'Neuloženo: ' + state.error);
+      else if (state.pending) showState(status, state.running ? 'saving' : 'pending', state.running ? 'Ukládám…' : 'Čeká na uložení…');
+      else showState(status, 'saved', 'Uloženo');
       retry.hidden = !state.error || state.reload; retry.disabled = state.running;
       refresh.hidden = !state.reload;
       if(state.error && state.error !== lastError) { if(dismissError) dismissError(); dismissError = toast(state.error,true,form); }

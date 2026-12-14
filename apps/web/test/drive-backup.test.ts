@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flashCookie, toastFrom } from './helpers/flash';
 import { app } from '../src/app';
 import { sha256Hex } from '../src/crypto';
 import { generateBackupKeyPair, type BackupKeyPair } from '../src/drive/backup-format';
@@ -254,9 +255,17 @@ async function cookie(userId: string) {
   return `__Host-session=${token}`;
 }
 
+const CONFIRM = { potvrzeno: '1' };
+
 async function request(
   path: string,
-  opts: { user?: string; method?: string; extraCookie?: string; bindings?: object } = {},
+  opts: {
+    user?: string;
+    method?: string;
+    extraCookie?: string;
+    bindings?: object;
+    form?: Record<string, string>;
+  } = {},
 ) {
   const cookies = [await cookie(opts.user ?? 'owner'), opts.extraCookie].filter(Boolean).join('; ');
   return app.request(
@@ -264,7 +273,7 @@ async function request(
     {
       method: opts.method ?? 'GET',
       headers: { cookie: cookies, ...(opts.method === 'POST' ? { origin: BASE } : {}) },
-      ...(opts.method === 'POST' ? { body: new URLSearchParams() } : {}),
+      ...(opts.method === 'POST' ? { body: new URLSearchParams(opts.form ?? {}) } : {}),
     },
     { ...env, ...opts.bindings },
   );
@@ -725,8 +734,18 @@ describe('drive page and OAuth', () => {
   it('disconnects, revokes the token and keeps Drive files', async () => {
     vi.stubGlobal('fetch', google.fetcher);
     await connect('t1', { refreshToken: 'rt-live', folderId: 'folder-1' });
-    const res = await request('/t/t1/zaloha/odpojit', { method: 'POST' });
+    // Odpojení je nevratné: bez výslovného potvrzení se nic nestane.
+    const unconfirmed = await request('/t/t1/zaloha/odpojit', { method: 'POST' });
+    expect(unconfirmed.status).toBe(303);
+    expect(toastFrom(unconfirmed)).toMatchObject({ kind: 'error' });
+    expect(google.revoked).toEqual([]);
+    expect(await state('t1')).not.toBeNull();
+    const page = await (await request('/t/t1/zaloha')).text();
+    expect(page).toContain('<details class="confirm"><summary class="button danger">');
+    expect(page).toContain('name="potvrzeno" value="1"');
+    const res = await request('/t/t1/zaloha/odpojit', { method: 'POST', form: CONFIRM });
     expect(res.status).toBe(303);
+    expect(toastFrom(res)).toMatchObject({ kind: 'info' });
     expect(google.revoked).toEqual(['rt-live']);
     expect(await state('t1')).toBeNull();
     expect(google.calls.filter((c) => c.startsWith('DELETE'))).toEqual([]);
@@ -740,19 +759,25 @@ describe('drive page and OAuth', () => {
     vi.stubGlobal('fetch', google.fetcher);
     await connect('t1', { googleAccount: 'shared-sub', refreshToken: 'rt-a' });
     await connect('t3', { googleAccount: 'shared-sub', refreshToken: 'rt-b' });
-    expect((await request('/t/t1/zaloha/odpojit', { method: 'POST' })).status).toBe(303);
+    expect((await request('/t/t1/zaloha/odpojit', { method: 'POST', form: CONFIRM })).status).toBe(
+      303,
+    );
     expect(google.revoked).toEqual([]);
     expect(await state('t1')).toBeNull();
     expect((await runDriveBackup(env, scope('t3'), google.fetcher)).ok).toBe(true);
     // The last connection of the account revokes.
-    expect((await request('/t/t3/zaloha/odpojit', { method: 'POST' })).status).toBe(303);
+    expect((await request('/t/t3/zaloha/odpojit', { method: 'POST', form: CONFIRM })).status).toBe(
+      303,
+    );
     expect(google.revoked).toEqual(['rt-b']);
   });
 
   it('does not revoke a token of an unknown Google account', async () => {
     vi.stubGlobal('fetch', google.fetcher);
     await connect('t1', { googleAccount: null });
-    expect((await request('/t/t1/zaloha/odpojit', { method: 'POST' })).status).toBe(303);
+    expect((await request('/t/t1/zaloha/odpojit', { method: 'POST', form: CONFIRM })).status).toBe(
+      303,
+    );
     expect(google.revoked).toEqual([]);
     expect(await state('t1')).toBeNull();
   });
@@ -787,8 +812,8 @@ describe('drive page and OAuth', () => {
     vi.stubGlobal('fetch', google.fetcher);
     await connect('t1');
     const run = await request('/t/t1/zaloha/spustit', { method: 'POST' });
-    expect(run.headers.get('location')).toBe('/t/t1/zaloha?hotovo');
-    const html = await (await request('/t/t1/zaloha?hotovo')).text();
+    expect(run.headers.get('location')).toBe('/t/t1/zaloha');
+    const html = await (await request('/t/t1/zaloha', { extraCookie: flashCookie(run) })).text();
     expect(html).toContain('Připojeno uživatelem o@example.com');
     expect(html).toContain('Záloha je nahraná na Disk');
     expect(html).toContain('rodinne-finance-t1-');

@@ -1,6 +1,8 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { applyChanges } from './changes';
+import { formResult, type FlashKey } from './flash';
 import { escape, tenantPage } from './layout';
+import { button, confirmAction, infoTip, saveState } from './ui';
 import { MODULES, type Module, type Role, type TenantScope } from './tenancy';
 import type { AppEnv } from './types';
 
@@ -103,26 +105,20 @@ export function householdRoutes() {
         )
         .join('');
 
-    const notice = c.req.query('chyba')
-      ? `<p class="notice error-text" role="alert">${escape(c.req.query('chyba')!)}</p>`
-      : c.req.query('ulozeno') !== undefined
-        ? '<p class="notice">Uloženo.</p>'
-        : '';
-
     const nameSection = isOwner
-      ? `<form class="inline" method="post" action="${base}/nazev">
+      ? `<form class="inline" method="post" action="${base}/nazev" data-autosave-form>
            <label>Název <input name="name" value="${escape(tenant.membership.tenantName)}" required maxlength="100"></label>
-           <button type="submit">Přejmenovat</button></form>`
+           ${button('Přejmenovat', { icon: 'save', attrs: 'data-autosave-submit' })}${saveState()}</form>`
       : `<p>${escape(tenant.membership.tenantName)}</p>`;
 
     const personRows = persons.results
       .map((p) =>
         isOwner
-          ? `<tr${p.active ? '' : ' class="muted"'}><td colspan="3"><form class="inline" method="post" action="${base}/osoby/${encodeURIComponent(p.id)}">
+          ? `<tr${p.active ? '' : ' class="muted"'}><td colspan="3"><form class="inline" method="post" action="${base}/osoby/${encodeURIComponent(p.id)}" data-autosave-form>
                <input name="name" value="${escape(p.name)}" required maxlength="100" aria-label="Jméno">
                <select name="user_id" aria-label="Přihlášení">${userOptions(p.user_id)}</select>
                <label class="check"><input type="checkbox" name="active"${p.active ? ' checked' : ''}> aktivní</label>
-               <button class="secondary" type="submit">Uložit</button></form></td></tr>`
+               ${button('Uložit', { icon: 'save', attrs: 'data-autosave-submit' })}${saveState()}</form></td></tr>`
           : `<tr${p.active ? '' : ' class="muted"'}><td>${escape(p.name)}</td><td>${escape(emailOf(p.user_id))}</td><td>${p.active ? 'aktivní' : 'neaktivní'}</td></tr>`,
       )
       .join('');
@@ -131,8 +127,7 @@ export function householdRoutes() {
       (isOwner
         ? `<form class="inline" method="post" action="${base}/osoby">
              <label>Nová osoba <input name="name" required maxlength="100"></label>
-             <button type="submit">Přidat</button></form>
-           <p class="muted">Osoby jsou členové domácnosti, ke kterým patří účty a výdaje (i děti bez přihlášení).</p>`
+             ${button('Přidat osobu', { icon: 'plus' })}</form>`
         : '');
 
     const memberList = memberRows
@@ -146,7 +141,7 @@ export function householdRoutes() {
             `<label class="check"><input type="checkbox" name="modules" value="${mod}"${modules?.includes(mod) ? ' checked' : ''}> ${escape(MODULE_NAMES[mod])}</label>`,
         ).join('');
         return `<tr><td>${escape(m.email)}</td><td>
-          <form class="inline" method="post" action="${base}/uzivatele/${encodeURIComponent(m.user_id)}">
+          <div class="actions"><form class="inline" method="post" action="${base}/uzivatele/${encodeURIComponent(m.user_id)}" data-autosave-form>
             <select name="role" aria-label="Role">${(Object.keys(ROLES) as Role[])
               .map(
                 (r) =>
@@ -154,9 +149,15 @@ export function householdRoutes() {
               )
               .join('')}</select>
             <span class="modules">${checks}</span>
-            <button class="secondary" type="submit">Uložit</button></form>
-          <form class="inline" method="post" action="${base}/uzivatele/${encodeURIComponent(m.user_id)}/odebrat">
-            <button class="secondary" type="submit">Odebrat přístup</button></form></td></tr>`;
+            ${button('Uložit', { icon: 'save', attrs: 'data-autosave-submit' })}${saveState()}</form>
+          ${confirmAction({
+            action: `${base}/uzivatele/${encodeURIComponent(m.user_id)}/odebrat`,
+            text: 'Odebrat přístup',
+            icon: 'close',
+            trigger: 'reject',
+            question: `Odebrat přístup uživateli ${m.email}? Vrátit ho jde jen novým přidáním přístupu.`,
+            confirm: 'Ano, odebrat přístup',
+          })}</div></td></tr>`;
       })
       .join('');
     const membersSection =
@@ -170,8 +171,8 @@ export function householdRoutes() {
                    `<option value="${r}"${r === 'member' ? ' selected' : ''}>${escape(ROLES[r])}</option>`,
                )
                .join('')}</select>
-             <button type="submit">Přidat přístup</button></form>
-           <p class="muted">Přidat jde jen adresu, která má povolené přihlášení do aplikace (to se zatím nastavuje v konfiguraci). Moduly se použijí jen u role host.</p>`
+             ${button('Přidat přístup', { icon: 'plus' })}
+             ${infoTip('pristupy', 'Přidat jde jen adresu, která má povolené přihlášení do aplikace (to se zatím nastavuje v konfiguraci). Moduly se použijí jen u role host.', 'Nápověda k přístupům')}</form>`
         : '');
 
     return c.html(
@@ -179,8 +180,11 @@ export function householdRoutes() {
         c,
         'Domácnost',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
-          `<h1>Domácnost</h1>${notice}<div class="card">${nameSection}</div>` +
-          `<h2>Osoby</h2>${personsSection}<h2>Uživatelé s přístupem</h2>${membersSection}`,
+          `<h1>Domácnost</h1><div class="card">${nameSection}</div>` +
+          `<h2>Osoby ${infoTip('osoby', 'Osoby jsou členové domácnosti, ke kterým patří účty a výdaje (i děti bez přihlášení).', 'Nápověda k osobám')}</h2>${personsSection}<h2>Uživatelé s přístupem</h2>${membersSection}` +
+          (isOwner
+            ? '<p class="muted">Úpravy existujících osob a přístupů se ukládají automaticky.</p>'
+            : ''),
       ),
     );
   });
@@ -192,16 +196,13 @@ export function householdRoutes() {
     await next();
   });
 
-  const back = (tenant: TenantScope, query: string) =>
-    `/t/${encodeURIComponent(tenant.tenantId)}/domacnost?${query}`;
-  const fail = (tenant: TenantScope, message: string) =>
-    back(tenant, new URLSearchParams({ chyba: message }).toString());
+  const page = (tenant: TenantScope) => `/t/${encodeURIComponent(tenant.tenantId)}/domacnost`;
+  const result = (c: Context<AppEnv>, key: FlashKey) => formResult(c, key, page(c.get('tenant')));
 
   app.post('/nazev', async (c) => {
     const tenant = c.get('tenant');
     const name = text(await c.req.parseBody(), 'name');
-    if (!name || name.length > 100)
-      return c.redirect(fail(tenant, 'Název je povinný (nejvýš 100 znaků).'), 303);
+    if (!name || name.length > 100) return result(c, 'household_name_invalid');
     if (name !== tenant.membership.tenantName) {
       await tenant.batch([
         // Řádek rodiny samotné: jeho id je tenant_id.
@@ -217,20 +218,19 @@ export function householdRoutes() {
         ),
       ]);
     }
-    return c.redirect(back(tenant, 'ulozeno'), 303);
+    return result(c, 'saved');
   });
 
   app.post('/osoby', async (c) => {
     const tenant = c.get('tenant');
     const name = text(await c.req.parseBody(), 'name');
-    if (!name || name.length > 100)
-      return c.redirect(fail(tenant, 'Jméno je povinné (nejvýš 100 znaků).'), 303);
+    if (!name || name.length > 100) return result(c, 'person_name_invalid');
     await applyChanges(
       tenant,
       { source: 'ui', userId: c.get('user').id, description: `Nová osoba ${name}` },
       [{ action: 'insert', entity: 'persons', values: { name } }],
     );
-    return c.redirect(back(tenant, 'ulozeno'), 303);
+    return result(c, 'person_added');
   });
 
   app.post('/osoby/:id', async (c) => {
@@ -249,13 +249,10 @@ export function householdRoutes() {
       active: body.active === 'on' ? 1 : 0,
     };
     if (!values.name || values.name.length > 100) {
-      return c.redirect(fail(tenant, 'Jméno je povinné (nejvýš 100 znaků).'), 303);
+      return result(c, 'person_name_invalid');
     }
     if (values.user_id && !(await members(tenant)).some((m) => m.user_id === values.user_id)) {
-      return c.redirect(
-        fail(tenant, 'Přihlášení musí patřit uživateli s přístupem do domácnosti.'),
-        303,
-      );
+      return result(c, 'person_login_foreign');
     }
     const changed = Object.fromEntries(
       Object.entries(values).filter(([k, v]) => person[k as keyof PersonRow] !== v),
@@ -267,7 +264,7 @@ export function householdRoutes() {
         [{ action: 'update', entity: 'persons', id: person.id, values: changed }],
       );
     }
-    return c.redirect(back(tenant, 'ulozeno'), 303);
+    return result(c, 'saved');
   });
 
   app.post('/uzivatele', async (c) => {
@@ -275,15 +272,15 @@ export function householdRoutes() {
     const body = await c.req.parseBody();
     const email = text(body, 'email');
     const role = text(body, 'role') as Role;
-    if (!(role in ROLES)) return c.redirect(fail(tenant, 'Neznámá role.'), 303);
+    if (!(role in ROLES)) return result(c, 'role_unknown');
     const user = await c.env.DB.prepare('SELECT id FROM users WHERE email = ?1 AND disabled = 0')
       .bind(email)
       .first<{ id: string }>();
     if (!user) {
-      return c.redirect(fail(tenant, 'Tahle adresa nemá povolené přihlášení do aplikace.'), 303);
+      return result(c, 'email_not_allowed');
     }
     if ((await members(tenant)).some((m) => m.user_id === user.id)) {
-      return c.redirect(fail(tenant, 'Tento uživatel už přístup má.'), 303);
+      return result(c, 'already_member');
     }
     const modules = role === 'guest' ? JSON.stringify([]) : null;
     await tenant.batch([
@@ -295,7 +292,7 @@ export function householdRoutes() {
       ),
       audit(tenant, c.get('user').id, 'memberships', user.id, 'insert', null, { role, modules }),
     ]);
-    return c.redirect(back(tenant, 'ulozeno'), 303);
+    return result(c, 'access_added');
   });
 
   /** Nesmí zmizet poslední vlastník, jinak by rodinu nikdo nespravoval. */
@@ -311,9 +308,9 @@ export function householdRoutes() {
     if (!current) return c.notFound();
     const body = await c.req.parseBody({ all: true });
     const role = text(body, 'role') as Role;
-    if (!(role in ROLES)) return c.redirect(fail(tenant, 'Neznámá role.'), 303);
+    if (!(role in ROLES)) return result(c, 'role_unknown');
     if (role !== 'owner' && lastOwner(rows, userId)) {
-      return c.redirect(fail(tenant, 'Domácnost musí mít aspoň jednoho vlastníka.'), 303);
+      return result(c, 'last_owner');
     }
     const modules = role === 'guest' ? JSON.stringify(modulesFrom(body)) : null;
     if (role !== current.role || modules !== current.modules) {
@@ -335,7 +332,7 @@ export function householdRoutes() {
         ),
       ]);
     }
-    return c.redirect(back(tenant, 'ulozeno'), 303);
+    return result(c, 'saved');
   });
 
   app.post('/uzivatele/:userId/odebrat', async (c) => {
@@ -345,7 +342,7 @@ export function householdRoutes() {
     const current = rows.find((m) => m.user_id === userId);
     if (!current) return c.notFound();
     if (lastOwner(rows, userId)) {
-      return c.redirect(fail(tenant, 'Domácnost musí mít aspoň jednoho vlastníka.'), 303);
+      return result(c, 'last_owner');
     }
     await tenant.batch([
       tenant.prepare('DELETE FROM memberships WHERE tenant_id = ?1 AND user_id = ?2', userId),
@@ -360,7 +357,7 @@ export function householdRoutes() {
       ),
     ]);
     if (userId === c.get('user').id) return c.redirect('/', 303);
-    return c.redirect(back(tenant, 'ulozeno'), 303);
+    return result(c, 'access_removed');
   });
 
   return app;

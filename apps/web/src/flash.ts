@@ -1,0 +1,253 @@
+import type { Context } from 'hono';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { icon } from './icons';
+import { escape } from './layout';
+import type { AppEnv } from './types';
+
+export type ToastKind = 'success' | 'info' | 'warning' | 'error';
+
+/** `action` je důvěryhodné HTML ze serveru (formulář nebo odkaz), nikdy ne text z požadavku. */
+export interface Toast {
+  kind: ToastKind;
+  text: string;
+  action?: string;
+}
+
+/**
+ * Obsah krátké flash cookie. Hlášku vybírá jen klíč z pevného katalogu `MESSAGES`;
+ * počty, názvy souborů a chybový text služby nastavuje server, nikdy adresa ani formulář.
+ */
+export interface FlashPayload {
+  t: string;
+  k: FlashKey;
+  n?: Record<string, number>;
+  s?: string;
+  id?: string;
+  names?: string[];
+}
+
+const COOKIE = 'rf_flash';
+const MAX_AGE = 120;
+
+const plural = (n: number, one: string, few: string, many: string) =>
+  n === 1 ? one : n >= 2 && n <= 4 ? few : many;
+
+function uploadSummary(p: FlashPayload): Omit<Toast, 'action'> {
+  const n = (k: string) => p.n?.[k] ?? 0;
+  const parts = [`Zpracováno souborů: ${n('souboru')}.`];
+  if (n('nahrano'))
+    parts.push(
+      `Nahráno ${n('nahrano')} (${n('nove')} nových pohybů, ${n('preskoceno')} už evidovaných).`,
+    );
+  if (n('duplicit')) parts.push(`Už nahrané dřív: ${n('duplicit')}.`);
+  if (n('kontrola')) parts.push(`Ke kontrole: ${n('kontrola')}.`);
+  if (n('chyba')) parts.push(`Nepřečtené: ${n('chyba')} (viz seznam).`);
+  if (p.names?.length)
+    parts.push(`Odmítnuté (nepodporovaný formát nebo velikost): ${p.names.join(', ')}.`);
+  const problem = n('kontrola') || n('chyba') || p.names?.length;
+  return { kind: problem ? 'warning' : 'success', text: parts.join(' ') };
+}
+
+const fixed = (kind: ToastKind, text: string) => (): Omit<Toast, 'action'> => ({ kind, text });
+
+const MESSAGES = {
+  saved: fixed('success', 'Uloženo.'),
+  confirm_required: fixed('error', 'Akci je potřeba výslovně potvrdit. Nic se nezměnilo.'),
+  household_name_invalid: fixed('error', 'Název je povinný (nejvýš 100 znaků).'),
+  person_name_invalid: fixed('error', 'Jméno je povinné (nejvýš 100 znaků).'),
+  person_login_foreign: fixed(
+    'error',
+    'Přihlášení musí patřit uživateli s přístupem do domácnosti.',
+  ),
+  role_unknown: fixed('error', 'Neznámá role.'),
+  email_not_allowed: fixed('error', 'Tahle adresa nemá povolené přihlášení do aplikace.'),
+  already_member: fixed('error', 'Tento uživatel už přístup má.'),
+  last_owner: fixed('error', 'Domácnost musí mít aspoň jednoho vlastníka.'),
+  person_added: fixed('success', 'Osoba je přidaná.'),
+  access_added: fixed('success', 'Přístup je přidaný.'),
+  access_removed: fixed('info', 'Přístup je odebraný.'),
+  account_created: fixed('success', 'Účet je přidaný.'),
+  category_saved: fixed('success', 'Kategorie uložena.'),
+  suggestion_confirmed: fixed('success', 'Pravidlo je potvrzené. Rozhodnutí uloženo.'),
+  suggestion_rejected: fixed('info', 'Návrh je odmítnutý. Rozhodnutí uloženo.'),
+  drive_connected: fixed(
+    'success',
+    'Google Disk je připojený. První záloha proběhne v noci, nebo hned tlačítkem Zálohovat teď.',
+  ),
+  drive_backup_done: fixed('success', 'Záloha je nahraná na Disk.'),
+  drive_backup_failed: (p: FlashPayload) => ({
+    kind: 'error' as const,
+    text: `Záloha se nepodařila: ${p.s ?? 'neznámá chyba'}`,
+  }),
+  drive_disconnected: fixed('info', 'Google Disk je odpojený. Soubory na Disku zůstaly.'),
+  upload_summary: uploadSummary,
+  password_saved: (p: FlashPayload) => ({
+    kind: 'success' as const,
+    text: `Heslo uloženo. Zamčených výpisů: ${p.n?.zamcenych ?? 0}, z toho otevřeno: ${p.n?.otevreno ?? 0}.`,
+  }),
+  password_removed: fixed('info', 'Heslo je odebrané.'),
+  sender_added: fixed('success', 'Odesílatel je povolený.'),
+  sender_removed: fixed('info', 'Odesílatel je odebraný.'),
+  address_created: fixed('success', 'Adresa pro výpisy je připravená.'),
+  address_regenerated: fixed('success', 'Nová adresa je připravená. Stará přestala fungovat.'),
+  email_processed: fixed('success', 'E-mail je zpracovaný.'),
+  connection_revoked: fixed('info', 'Přístup aplikace je zrušený.'),
+  change_applied: fixed('success', 'Sada změn je potvrzená a provedená.'),
+  change_rejected: fixed('info', 'Sada změn je odmítnutá.'),
+  change_reverted: fixed('success', 'Sada změn je vrácená.'),
+  catalog_done: fixed('success', 'Hotovo.'),
+  reprocessed: (p: FlashPayload) => ({
+    kind: 'info' as const,
+    text: `Zpracováno znovu: ${p.n?.souboru ?? 0} ${plural(p.n?.souboru ?? 0, 'výpis', 'výpisy', 'výpisů')}.`,
+  }),
+} satisfies Record<string, (p: FlashPayload) => Omit<Toast, 'action'>>;
+
+export type FlashKey = keyof typeof MESSAGES;
+
+const isKey = (k: unknown): k is FlashKey => typeof k === 'string' && Object.hasOwn(MESSAGES, k);
+
+/** Ověří tvar cookie; cokoli mimo katalog nebo s nečekanými hodnotami zahodí. */
+export function parseFlash(raw: string | undefined): FlashPayload | null {
+  if (!raw || raw.length > 2048) return null;
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.t !== 'string' || !isKey(o.k)) return null;
+  const out: FlashPayload = { t: o.t, k: o.k };
+  if (o.n !== undefined) {
+    if (!o.n || typeof o.n !== 'object' || Array.isArray(o.n)) return null;
+    const n: Record<string, number> = {};
+    for (const [key, value] of Object.entries(o.n)) {
+      if (!/^[a-z]{1,20}$/.test(key) || !Number.isSafeInteger(value) || (value as number) < 0)
+        return null;
+      n[key] = value as number;
+    }
+    out.n = n;
+  }
+  if (o.s !== undefined) {
+    if (typeof o.s !== 'string' || o.s.length > 300) return null;
+    out.s = o.s;
+  }
+  if (o.id !== undefined) {
+    if (typeof o.id !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(o.id)) return null;
+    out.id = o.id;
+  }
+  if (o.names !== undefined) {
+    if (
+      !Array.isArray(o.names) ||
+      o.names.length > 5 ||
+      !o.names.every((x) => typeof x === 'string' && x.length <= 60)
+    )
+      return null;
+    out.names = o.names as string[];
+  }
+  return out;
+}
+
+const cookieOptions = {
+  path: '/',
+  httpOnly: true,
+  secure: true,
+  sameSite: 'Lax',
+  prefix: 'host',
+} as const;
+
+export function setFlash(
+  c: Context<AppEnv>,
+  key: FlashKey,
+  extra: Omit<FlashPayload, 't' | 'k'> = {},
+  tenantId: string = c.get('tenant').tenantId,
+): void {
+  const payload: FlashPayload = { t: tenantId, k: key, ...extra };
+  if (payload.s) payload.s = payload.s.slice(0, 300);
+  setCookie(c, COOKIE, JSON.stringify(payload), { ...cookieOptions, maxAge: MAX_AGE });
+}
+
+/** Hláška z předchozí dávky téhož nahrávání (bez spotřebování), aby šlo sečíst počty. */
+export function peekFlash(c: Context<AppEnv>): FlashPayload | null {
+  const p = parseFlash(getCookie(c, COOKIE, 'host'));
+  return p && p.t === c.get('tenant').tenantId ? p : null;
+}
+
+type Memo = { payload: FlashPayload | null; claimed: boolean };
+const memo = new WeakMap<Request, Memo>();
+
+/**
+ * Přečte a smaže hlášku pro aktuální rodinu (jednou za požadavek). Hláška jiné rodiny
+ * zůstává do vypršení, aby se neukázala na cizí stránce.
+ */
+export function readFlash(c: Context<AppEnv>): Memo {
+  let m = memo.get(c.req.raw);
+  if (!m) {
+    const payload = peekFlash(c);
+    if (payload) deleteCookie(c, COOKIE, cookieOptions);
+    m = { payload, claimed: false };
+    memo.set(c.req.raw, m);
+  }
+  return m;
+}
+
+/** Stránka si hlášku vykreslí sama (např. s odkazem Vrátit); layout ji pak nepřidá. */
+export function claimFlash(c: Context<AppEnv>): FlashPayload | null {
+  const m = readFlash(c);
+  m.claimed = true;
+  return m.payload;
+}
+
+export function toastOf(p: FlashPayload): Toast {
+  return MESSAGES[p.k](p);
+}
+
+export function messageOf(key: FlashKey, extra: Omit<FlashPayload, 't' | 'k'> = {}): Toast {
+  return MESSAGES[key]({ t: '', k: key, ...extra });
+}
+
+/** Požadavek z automatického ukládání nebo dávkového nahrávání, který chce JSON místo přesměrování. */
+export function wantsJson(c: Context<AppEnv>): boolean {
+  return (c.req.header('accept') ?? '').includes('application/json');
+}
+
+/**
+ * Výsledek formulářové akce: běžné odeslání dostane hlášku a přesměrování (PRG),
+ * fetch s `Accept: application/json` stejnou hlášku jako JSON. Same-origin kontrolu
+ * dělá `csrf()` a pro JSON požadavky pod /t/ navíc middleware v app.ts ještě před zápisem.
+ */
+export function formResult(
+  c: Context<AppEnv>,
+  key: FlashKey,
+  location: string,
+  extra: Omit<FlashPayload, 't' | 'k'> = {},
+): Response {
+  if (wantsJson(c)) {
+    const t = messageOf(key, extra);
+    return t.kind === 'error'
+      ? c.json({ ok: false, error: t.text }, 400)
+      : c.json({ ok: true, kind: t.kind, message: t.text });
+  }
+  setFlash(c, key, extra);
+  return c.redirect(location, 303);
+}
+
+const TOAST_ICON = { success: 'check', info: 'info', warning: 'warning', error: 'error' } as const;
+const TIMEOUT: Record<ToastKind, number | null> = {
+  success: 5000,
+  info: 5000,
+  warning: 8000,
+  error: null,
+};
+
+export function renderToast(t: Toast): string {
+  const role = t.kind === 'error' ? 'alert' : 'status';
+  const timeout = TIMEOUT[t.kind];
+  return (
+    `<div class="toast toast-${t.kind}" role="${role}"${timeout ? ` data-timeout="${timeout}"` : ''}>` +
+    `${icon(TOAST_ICON[t.kind], 18)}<span class="toast-text">${escape(t.text)}</span>` +
+    `${t.action ? `<span class="toast-action">${t.action}</span>` : ''}` +
+    '<button type="button" class="toast-close" data-toast-close hidden aria-label="Zavřít oznámení">×</button></div>'
+  );
+}

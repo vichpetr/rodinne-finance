@@ -9,6 +9,7 @@ import { Hono, type Context } from 'hono';
 import { getSessionUser, rememberReturnTo } from '../auth';
 import { sha256Hex } from '../crypto';
 import { escape, page, userActions } from '../layout';
+import { button, callout } from '../ui';
 import { listMemberships, TenantScope, type Membership } from '../tenancy';
 import type { AppEnv } from '../types';
 import { AUTHORIZE_PATH, mcpConfig, SCOPE_READ, SCOPE_WRITE } from './config';
@@ -86,14 +87,18 @@ function consentBody(
     `<p><strong>${escape(details.clientName)}</strong> žádá o přístup k datům rodiny.</p><p>${who}</p>` +
     `<p>Přístup bude odeslán na <strong>${escape(details.redirectHost)}</strong>.</p>` +
     (details.redirectIsLoopback
-      ? '<p class="notice error-text" role="alert">Přístup se odešle aplikaci ve vašem počítači. Pokračujte, jen pokud jste připojení právě sami spustili.</p>'
+      ? callout(
+          'warning',
+          '<p>Přístup se odešle aplikaci ve vašem počítači. Pokračujte, jen pokud jste připojení právě sami spustili.</p>',
+          true,
+        )
       : '') +
     `<form method="post" action="${AUTHORIZE_PATH}">` +
     `<input type="hidden" name="handle" value="${escape(handle)}">` +
     `<p><label>Rodina <select name="tenant">${options}</select></label></p>` +
     `<p>Čtení dat (${SCOPE_READ}). Čísla účtů se aplikaci předávají zamaskovaná.</p>${write}` +
-    '<p><button name="decision" value="approve">Povolit</button> ' +
-    '<button class="secondary" name="decision" value="deny">Zamítnout</button></p></form></div>' +
+    `<p class="actions">${button('Povolit', { icon: 'check', attrs: 'name="decision" value="approve"' })} ` +
+    `${button('Zamítnout', { variant: 'reject', icon: 'close', attrs: 'name="decision" value="deny"' })}</p></form></div>` +
     '<p class="muted">Přístup platí nejvýš 30 dní, dřív ho zrušíte v sekci Připojené aplikace.</p>'
   );
 }

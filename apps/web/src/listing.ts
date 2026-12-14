@@ -1,4 +1,5 @@
 import { escape } from './layout';
+import { button } from './ui';
 
 export const PAGE_SIZE = 50;
 
@@ -51,7 +52,7 @@ export function textField(name: string, label: string, current: string): string 
 
 export function filterForm(action: string, fields: string[], active: boolean): string {
   return `<form class="inline filters" method="get" action="${escape(action)}">${fields.join('')}
-    <button type="submit">Filtrovat</button>${active ? `<a href="${escape(action)}">Zrušit filtry</a>` : ''}</form>`;
+    ${button('Filtrovat', { variant: 'secondary', icon: 'filter' })}${active ? `<a href="${escape(action)}">Zrušit filtry</a>` : ''}</form>`;
 }
 
 /** Odkazy na předchozí a další stranu, filtry v adrese zůstanou. */

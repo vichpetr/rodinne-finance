@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { callout } from './ui';
 import { escape, page, tenantPage } from './layout';
 import { filterForm, selectField, Where } from './listing';
 import { PERSON_SQL } from './transactions';
@@ -392,10 +393,10 @@ export function reportRoutes() {
       tile('Vloženo do investic', valueText(total, 'investment', -1)) +
       tile('Mimořádné pohyby', valueText(total, 'extraordinary'), 'mimo příjmy a výdaje') +
       '</div>';
-    const notices = `${total.count ? '' : '<p class="notice">Žádné dostupné pohyby za zvolené období. Nulový součet není důkazem nulové aktivity rodiny.</p>'}
-      ${missing(total) ? '<p class="notice">Chybí přepočet cizích měn. Zobrazené známé mezisoučty nejsou úplné částky.</p>' : ''}
-      ${total.untyped ? `<p class="notice">Pohyby bez určeného typu za období: ${total.untyped}. V součtech podle typu chybí. <a href="${escape(drill({ typ: 'bez' }))}">Zobrazit pohyby bez typu</a></p>` : ''}
-      ${total.uncategorized ? `<p class="notice">Pohyby bez kategorie: ${total.uncategorized}. Určený typ se do součtů počítá. <a href="${escape(drill({ kategorie: 'bez' }))}">Zobrazit pohyby bez kategorie</a></p>` : ''}`;
+    const notices = `${total.count ? '' : callout('info', '<p>Žádné dostupné pohyby za zvolené období. Nulový součet není důkazem nulové aktivity rodiny.</p>')}
+      ${missing(total) ? callout('warning', '<p>Chybí přepočet cizích měn. Zobrazené známé mezisoučty nejsou úplné částky.</p>') : ''}
+      ${total.untyped ? callout('warning', `<p>Pohyby bez určeného typu za období: ${total.untyped}. V součtech podle typu chybí. <a href="${escape(drill({ typ: 'bez' }))}">Zobrazit pohyby bez typu</a></p>`) : ''}
+      ${total.uncategorized ? callout('info', `<p>Pohyby bez kategorie: ${total.uncategorized}. Určený typ se do součtů počítá. <a href="${escape(drill({ kategorie: 'bez' }))}">Zobrazit pohyby bez kategorie</a></p>`) : ''}`;
     const personNames = new Map(lists.persons.map((p) => [p.id, p.name]));
     const filters = filterForm(
       base,

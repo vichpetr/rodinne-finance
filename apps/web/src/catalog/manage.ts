@@ -1,6 +1,7 @@
 import { applyProposed, rejectProposed, type Row } from '../changes';
 import { escape } from '../layout';
 import { ToolError } from '../mcp/tools';
+import { button, iconLink, linkButton } from '../ui';
 import type { TenantScope } from '../tenancy';
 import {
   catalogOwner,
@@ -253,13 +254,6 @@ export function totalOf(tree: Map<string, Node>, id: string) {
   );
 }
 
-const icon = {
-  rename:
-    '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>',
-  move: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 4v9a3 3 0 003 3h11"/><path d="M15 12l4 4-4 4"/></svg>',
-  del: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/></svg>',
-};
-
 /** Řádky stromu jako vnořené <details>; rozbalování funguje bez JavaScriptu. */
 export function treeHtml(
   tree: Map<string, Node>,
@@ -279,9 +273,9 @@ export function treeHtml(
         : '—';
     const name =
       opts.editing === n.id
-        ? `<form class="cat-rename" method="post" action="${base}/upravit"><input type="hidden" name="akce" value="rename"><input type="hidden" name="id" value="${escape(n.id)}"><input type="hidden" name="druh" value="${escape(kind)}"><input name="nazev" value="${escape(n.name)}" maxlength="200" required aria-label="Nový název kategorie" autofocus><button>Uložit</button><a class="button secondary" href="${q({})}">Zrušit</a></form>`
+        ? `<form class="cat-rename" method="post" action="${base}/upravit"><input type="hidden" name="akce" value="rename"><input type="hidden" name="id" value="${escape(n.id)}"><input type="hidden" name="druh" value="${escape(kind)}"><input name="nazev" value="${escape(n.name)}" maxlength="200" required aria-label="Nový název kategorie" autofocus>${button('Uložit', { icon: 'check' })}${linkButton('Zrušit', q({}), { variant: 'secondary' })}</form>`
         : `<span class="cat-name${depth ? '' : ' top'}">${escape(n.name)}</span>${kids.length ? `<span class="muted cat-kids">${kids.length === 1 ? '1 podkategorie' : `${kids.length} podkategorie`}</span>` : ''}`;
-    const line = `<div class="cat-row" style="--depth:${depth}"><div class="cat-label">${kids.length ? '<span class="cat-chevron" aria-hidden="true"></span>' : '<span class="cat-spacer"></span>'}<span class="cat-dot${depth ? ' sub' : ''}"></span>${name}</div><span class="num muted">${count}</span><span class="num">${total.sum ? czk(total.sum) : '—'}</span><span class="cat-actions"><a class="cat-act" href="${q({ prejmenovat: n.id })}" title="Přejmenovat" aria-label="Přejmenovat ${escape(n.name)}">${icon.rename}</a><a class="cat-act" href="${base}/presunout/${encodeURIComponent(n.id)}" title="Přesunout pod jinou kategorii" aria-label="Přesunout ${escape(n.name)}">${icon.move}</a><a class="cat-act danger" href="${base}/smazat/${encodeURIComponent(n.id)}" title="Smazat" aria-label="Smazat ${escape(n.name)}">${icon.del}</a></span></div>`;
+    const line = `<div class="cat-row d${Math.min(depth, 4)}"><div class="cat-label">${kids.length ? '<span class="cat-chevron" aria-hidden="true"></span>' : '<span class="cat-spacer"></span>'}<span class="cat-dot${depth ? ' sub' : ''}"></span>${name}</div><span class="num muted">${count}</span><span class="num">${total.sum ? czk(total.sum) : '—'}</span><span class="cat-actions">${iconLink(`Přejmenovat ${n.name}`, 'edit', q({ prejmenovat: n.id }))}${iconLink(`Přesunout ${n.name} pod jinou kategorii`, 'move', `${base}/presunout/${encodeURIComponent(n.id)}`)}${iconLink(`Smazat ${n.name}`, 'trash', `${base}/smazat/${encodeURIComponent(n.id)}`, 'reject')}</span></div>`;
     if (!kids.length) return `<div class="cat-leaf">${line}</div>`;
     if (opts.editing === n.id)
       return `<div class="cat-node">${line}${kids.map((k) => row(k, depth + 1)).join('')}</div>`;

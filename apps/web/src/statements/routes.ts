@@ -1,4 +1,6 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
+import { peekFlash, setFlash, wantsJson } from '../flash';
+import { button, infoTip } from '../ui';
 import { escape, formatDate, formatDateTime, tenantPage } from '../layout';
 import {
   filterForm,
@@ -77,24 +79,6 @@ const formatMoney = (cents: number, currency: string) =>
 
 export const MAX_UPLOAD_FILES = UPLOAD_BATCH_FILES;
 
-/** Souhrn nahrávání více souborů z parametrů adresy po přesměrování. */
-function uploadNotice(q: (name: string) => string | undefined): string {
-  const n = (name: string) => Number(q(name) ?? 0);
-  if (q('souboru') === undefined) return '';
-  const parts = [`Zpracováno souborů: ${n('souboru')}.`];
-  if (n('nahrano')) {
-    parts.push(
-      `Nahráno ${n('nahrano')} (${n('nove')} nových pohybů, ${n('preskoceno')} už evidovaných).`,
-    );
-  }
-  if (n('duplicit')) parts.push(`Už nahrané dřív: ${n('duplicit')}.`);
-  if (n('kontrola')) parts.push(`Ke kontrole: ${n('kontrola')}.`);
-  if (n('chyba')) parts.push(`Nepřečtené: ${n('chyba')} (viz seznam).`);
-  const rejected = q('odmitnuto');
-  if (rejected) parts.push(`Odmítnuté (nepodporovaný formát nebo velikost): ${rejected}.`);
-  return `<p class="notice" role="status">${escape(parts.join(' '))}</p>`;
-}
-
 function tally(counts: Record<string, number>, result: ImportResult) {
   if (result.status === 'imported') counts.nahrano!++;
   else if (result.status === 'duplicate') counts.duplicit!++;
@@ -113,17 +97,17 @@ const emptyCounts = () => ({
   preskoceno: 0,
 });
 
-function summaryQuery(files: number, counts: Record<string, number>): URLSearchParams {
-  const q = new URLSearchParams({ souboru: String(files) });
-  for (const [k, v] of Object.entries(counts)) if (v) q.set(k, String(v));
-  return q;
+function summaryCounts(files: number, counts: Record<string, number>): Record<string, number> {
+  const n: Record<string, number> = { souboru: files };
+  for (const [k, v] of Object.entries(counts)) if (v) n[k] = v;
+  return n;
 }
 
-/** Parametry souhrnu na stránce výpisů po opakovaném zpracování. */
-export function resultsQuery(results: ImportResult[]): URLSearchParams {
+/** Souhrn opakovaného zpracování jako hláška na stránce výpisů. */
+export function flashResults(c: Context<AppEnv>, results: ImportResult[]): void {
   const counts = emptyCounts();
   for (const result of results) tally(counts, result);
-  return summaryQuery(results.length, counts);
+  setFlash(c, 'upload_summary', { n: summaryCounts(results.length, counts) });
 }
 
 export function statementRoutes() {
@@ -205,7 +189,6 @@ export function statementRoutes() {
       Object.values(filter).some((v) => v !== ''),
     );
     const pages = pager(base, filter, pageNo, total?.n ?? 0);
-    const notice = uploadNotice((name) => c.req.query(name));
     const form = tenant.can('transactions', 'write')
       ? `<div class="card"><form method="post" enctype="multipart/form-data" data-upload>
            <label class="dropzone">
@@ -213,17 +196,16 @@ export function statementRoutes() {
              <input type="file" name="file" accept=".pdf,.csv,.xlsx,application/pdf,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple required>
              <span class="muted" data-files></span>
            </label>
-           <button type="submit">Nahrát</button>
+           ${button('Nahrát', { icon: 'upload' })}
          </form>
-         <p class="muted">Větší výběr se nahraje po dávkách po ${MAX_UPLOAD_FILES} souborech.</p><p class="muted">PDF – podporované banky: ${Object.values(BANKS).join(', ')}.</p>
-         <p class="muted">CSV: Air Bank (původní název airbank_čísloúčtu_…), Raiffeisenbank a ČSOB. XLSX: George. CSV a XLSX exporty neobsahují zůstatky, proto u nich nelze ověřit úplnost podle zůstatku. Air Bank a RB CSV s nenulovým poplatkem použij ve formátu PDF.</p>
+         <p class="muted">Větší výběr se nahraje po dávkách po ${MAX_UPLOAD_FILES} souborech. PDF – podporované banky: ${Object.values(BANKS).join(', ')}. ${infoTip('csv', 'CSV: Air Bank (původní název airbank_čísloúčtu_…), Raiffeisenbank a ČSOB. XLSX: George. CSV a XLSX exporty neobsahují zůstatky, proto u nich nelze ověřit úplnost podle zůstatku. Air Bank a RB CSV s nenulovým poplatkem použij ve formátu PDF.', 'Podporované CSV a XLSX')}</p>
          <p><a href="/t/${encodeURIComponent(tenant.tenantId)}/vypisy/email">Příjem výpisů e-mailem</a></p></div>`
       : '';
     const unfinished = unfinishedCount?.n ?? 0;
     const retry =
       unfinished && tenant.can('transactions', 'write')
         ? `<form method="post" action="/t/${encodeURIComponent(tenant.tenantId)}/vypisy/znovu" class="inline">
-             <button type="submit">Zpracovat znovu výpisy s chybou nebo ke kontrole</button>
+             ${button('Zpracovat znovu výpisy s chybou nebo ke kontrole', { variant: 'secondary', icon: 'refresh' })}
              <span class="muted">Hodí se po opravě čtečky nebo doplnění účtu.</span></form>`
         : '';
     const canWrite = tenant.can('transactions', 'write');
@@ -255,7 +237,7 @@ export function statementRoutes() {
         c,
         'Výpisy',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
-          `<h1>Výpisy</h1>${notice}${form}${retry}${filters}${table}${pages}`,
+          `<h1>Výpisy</h1>${form}${retry}${filters}${table}${pages}`,
         `<script src="${UPLOAD_JS_URL}" defer></script>`,
       ),
     );
@@ -290,9 +272,18 @@ export function statementRoutes() {
         rejected.push(file.name.slice(0, 60));
       }
     }
-    const q = summaryQuery(files.length, counts);
-    if (rejected.length) q.set('odmitnuto', rejected.slice(0, 5).join(', '));
-    return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy?${q}`, 303);
+    let n = summaryCounts(files.length, counts);
+    let names = rejected.slice(0, 5);
+    // Dávky jednoho nahrávání ze skriptu se sčítají do jedné hlášky.
+    const previous = c.req.header('x-upload-batch') === 'next' ? peekFlash(c) : null;
+    if (wantsJson(c) && previous?.k === 'upload_summary') {
+      for (const [k, v] of Object.entries(previous.n ?? {})) n[k] = (n[k] ?? 0) + v;
+      names = [...(previous.names ?? []), ...names].slice(0, 5);
+    }
+    n = Object.fromEntries(Object.entries(n).filter(([, v]) => v));
+    setFlash(c, 'upload_summary', { n, ...(names.length ? { names } : {}) });
+    if (wantsJson(c)) return c.json({ ok: true });
+    return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy`, 303);
   });
 
   app.post('/znovu', async (c) => {
@@ -305,10 +296,8 @@ export function statementRoutes() {
       c.get('user').id,
       'unfinished',
     );
-    return c.redirect(
-      `/t/${encodeURIComponent(tenant.tenantId)}/vypisy?${resultsQuery(results)}`,
-      303,
-    );
+    flashResults(c, results);
+    return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy`, 303);
   });
 
   app.route('/email', emailSettingsRoutes());

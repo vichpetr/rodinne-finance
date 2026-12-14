@@ -9,6 +9,8 @@ import {
   RECONCILIATION_LABELS,
 } from './statements/reconciliation';
 import { escape, formatDate, tenantPage } from './layout';
+import { setFlash } from './flash';
+import { infoTip, label as withIcon } from './ui';
 import {
   filterForm,
   likePattern,
@@ -288,8 +290,8 @@ export function transactionRoutes() {
       const snapshot = Object.fromEntries(SAVE_FIELDS.map((k) => [k, t[k]]));
       return `<form class="tx-edit" data-save-row data-snapshot="${escape(JSON.stringify(snapshot))}" autocomplete="off" method="post" action="${base}/${encodeURIComponent(t.id)}/ulozit">
           <select disabled name="category_id" aria-label="Kategorie">${options}</select>
-          <span data-save-status class="muted">Uloženo</span>
-          <button hidden data-save-retry class="secondary" type="button">Zkusit znovu</button>
+          <span data-save-status class="save-state" data-state="saved">Uloženo</span>
+          <button hidden data-save-retry class="secondary" type="button">${withIcon('Zkusit znovu', 'refresh')}</button>
           <a hidden data-save-refresh href="${escape(`${base}?${back}#${encodeURIComponent(t.id)}`)}">Obnovit a porovnat</a>
           <noscript>Pro automatické ukládání zapněte JavaScript.</noscript></form>${mismatch}<div class="muted" data-classified-note>${escape(by ?? '')}</div>${owner}`;
     };
@@ -381,16 +383,14 @@ export function transactionRoutes() {
     const summary = totals
       ? `<p class="muted">Příjmy ${escape(formatAmount(totals.income))}, výdaje ${escape(formatAmount(totals.expense))}, rozdíl ${escape(formatAmount(totals.income + totals.expense))} (v CZK).</p>`
       : '';
-    const saved =
-      c.req.query('ulozeno') !== undefined ? '<p class="notice">Kategorie uložena.</p>' : '';
 
     return c.html(
       await tenantPage(
         c,
         'Pohyby',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
-          `<section data-autosave data-user="${escape(c.get('user').id)}" data-server-time="${Date.now()}"><h1>Pohyby</h1><p><a href="/t/${encodeURIComponent(tenant.tenantId)}/pravidla/navrhy">Návrhy pravidel z oprav</a></p>${saved}${filters}${summary}${table}${pager(base, filter, pageNo, totals?.n ?? 0)}` +
-          '<p class="muted">Pohyby čekající na výpis jsou předběžné a jsou zahrnuté do součtů. Nespárované pohyby už pokrývá výpis se zkontrolovanými zůstatky, včetně třídenní tolerance data. Upravit jde jen kategorie; nabízejí se jen kategorie použitelné pro příjem, nebo výdaj podle znaménka částky. Osoba pohybu je vždy vlastník účtu a mění se jen u účtu. Výběr se ukládá automaticky; upravený řádek zůstane do obnovení i při změně filtru.</p></section><aside class="save-toasts" aria-label="Oznámení"><div data-toast-status role="status" aria-live="polite"></div><div data-toast-errors role="alert" aria-live="assertive"></div></aside>',
+          `<section data-autosave data-user="${escape(c.get('user').id)}" data-server-time="${Date.now()}"><h1>Pohyby ${infoTip('pohyby', 'Pohyby čekající na výpis jsou předběžné a jsou zahrnuté do součtů. Nespárované pohyby už pokrývá výpis se zkontrolovanými zůstatky, včetně třídenní tolerance data. Upravit jde jen kategorie; nabízejí se jen kategorie použitelné pro příjem, nebo výdaj podle znaménka částky. Osoba pohybu je vždy vlastník účtu a mění se jen u účtu.', 'Nápověda k pohybům')}</h1><p><a href="/t/${encodeURIComponent(tenant.tenantId)}/pravidla/navrhy">Návrhy pravidel z oprav</a></p>${filters}${summary}${table}${pager(base, filter, pageNo, totals?.n ?? 0)}` +
+          '<p class="muted">Výběr kategorie se ukládá automaticky; upravený řádek zůstane do obnovení i při změně filtru.</p></section>',
         canEdit ? `<script defer src="${TRANSACTION_JS_URL}"></script>` : '',
       ),
     );
@@ -475,8 +475,10 @@ export function transactionRoutes() {
       );
     }
     const back = new URLSearchParams(typeof body.zpet === 'string' ? body.zpet : '');
-    back.set('ulozeno', '');
-    return c.redirect(`${base}?${back.toString()}#${encodeURIComponent(tx.id)}`, 303);
+    back.delete('ulozeno');
+    const query = back.toString();
+    setFlash(c, 'category_saved');
+    return c.redirect(`${base}${query ? `?${query}` : ''}#${encodeURIComponent(tx.id)}`, 303);
   });
 
   return app;
