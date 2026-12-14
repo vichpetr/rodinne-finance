@@ -8,7 +8,23 @@ import {
 import type { Module, TenantScope } from './tenancy';
 
 export type Source = 'ui' | 'mcp' | 'import' | 'system';
-type Row = Record<string, unknown>;
+export type Row = Record<string, unknown>;
+export type ChangeSnapshot = { entity: string; id: string; values: Row | null };
+export type ReviewedOperation = {
+  action: Operation['action'];
+  entity: string;
+  id: string;
+  before: Row | null;
+  after: Row | null;
+  context: Row;
+};
+export type ChangeReview = {
+  version: 1;
+  policy?: 'mcp_classification_v1';
+  snapshots: ChangeSnapshot[];
+  operations: ReviewedOperation[];
+};
+type PlanContext = { generated: boolean; review?: ChangeReview };
 
 export type Operation =
   | { action: 'insert'; entity: string; values: Row }
@@ -107,6 +123,19 @@ type AuditRow = {
   after: string | null;
 };
 
+function planningColumns(entity: string): string {
+  return entity === 'transactions'
+    ? [
+        ...new Set([
+          'id',
+          ...ENTITIES.transactions!.columns,
+          ...(ENTITIES.transactions!.systemColumns ?? []),
+          ...TRANSACTION_CONTEXT,
+        ]),
+      ].join(', ')
+    : '*';
+}
+
 /** Ověří operace a vrátí příkazy zápisu včetně auditu; nic nespouští. */
 async function plan(
   scope: TenantScope,
@@ -114,7 +143,7 @@ async function plan(
   meta: ChangeMeta,
   ops: Operation[],
   reason: string | null,
-  context: { generated: boolean } = { generated: false },
+  context: PlanContext = { generated: false },
   learn = true,
 ): Promise<D1PreparedStatement[]> {
   if (ops.length === 0) throw new ChangeError('empty change set');
@@ -137,13 +166,38 @@ async function plan(
   const reads = requested.size
     ? await scope.batch(
         [...requested.values()].map((op) =>
-          scope.prepare(`SELECT * FROM ${op.entity} WHERE tenant_id = ?1 AND id = ?2`, op.id),
+          scope.prepare(
+            `SELECT ${planningColumns(op.entity)} FROM ${op.entity} WHERE tenant_id = ?1 AND id = ?2`,
+            op.id,
+          ),
         ),
       )
     : [];
   const currentRows = new Map(
     [...requested.keys()].map((key, index) => [key, reads[index]!.results[0] as Row | undefined]),
   );
+  if (context.review) {
+    for (const [key, op] of requested) {
+      const current = currentRows.get(key);
+      if (!current) {
+        if (
+          ops.some(
+            (candidate) =>
+              candidate.action === 'insert' &&
+              candidate.entity === op.entity &&
+              candidate.values.id === op.id,
+          )
+        )
+          continue;
+        throw new ChangeError('record not found');
+      }
+      context.review.snapshots.push({
+        entity: op.entity,
+        id: op.id!,
+        values: reviewValues(op.entity, current),
+      });
+    }
+  }
   for (const op of ops) {
     const spec = ENTITIES[op.entity]!;
     let id: string;
@@ -204,6 +258,18 @@ async function plan(
           scope.prepare(`DELETE FROM ${op.entity} WHERE tenant_id = ?1 AND id = ?2`, id),
         );
       }
+    }
+    if (context.review) {
+      if (op.action === 'insert')
+        context.review.snapshots.push({ entity: op.entity, id, values: null });
+      context.review.operations.push({
+        action: op.action,
+        entity: op.entity,
+        id,
+        before,
+        after,
+        context: reviewValues(op.entity, currentRows.get(`${op.entity}:${id}`) ?? after ?? {}),
+      });
     }
     if (op.action === 'delete') currentRows.delete(`${op.entity}:${id}`);
     else
@@ -288,30 +354,104 @@ export async function applyChanges(
   }
 }
 
-/** Uloží návrh sady (např. od Clauda přes MCP); data se nemění, dokud ji vlastník nepotvrdí. */
+const TRANSACTION_CONTEXT = [
+  'booked_at',
+  'currency',
+  'account_id',
+  'amount',
+  'vs',
+  'counterparty_name',
+  'counterparty_account',
+  'message',
+  'kind',
+  'bank_category',
+];
+function reviewValues(entity: string, row: Row): Row {
+  const spec = ENTITIES[entity]!;
+  return Object.fromEntries(
+    [
+      ...new Set([
+        ...spec.columns,
+        ...(spec.systemColumns ?? []),
+        ...(entity === 'transactions' ? TRANSACTION_CONTEXT : []),
+      ]),
+    ].map((key) => [key, row[key] ?? null]),
+  );
+}
+
+export function changeSnapshotGuard(
+  scope: TenantScope,
+  snapshot: ChangeSnapshot,
+): D1PreparedStatement {
+  if (!Object.hasOwn(ENTITIES, snapshot.entity) && snapshot.entity !== 'change_sets')
+    throw new ChangeError('invalid review entity');
+  const entries = snapshot.values === null ? [] : Object.entries(snapshot.values);
+  if (entries.some(([key]) => !/^[a-z_]+$/.test(key)))
+    throw new ChangeError('invalid review field');
+  // The NOT NULL constraint aborts the whole batch; a lost CAS must never leave business writes.
+  return scope.prepare(
+    `INSERT INTO change_sets (tenant_id, id, source)
+    SELECT ?1, ?2, NULL WHERE ${snapshot.values === null ? '' : 'NOT '}EXISTS (
+      SELECT 1 FROM ${snapshot.entity} WHERE tenant_id = ?1 AND id = ?3
+      ${entries.map(([key], i) => `AND ${key} IS ?${i + 4}`).join(' ')}
+    )`,
+    crypto.randomUUID(),
+    snapshot.id,
+    ...entries.map(([, value]) => value),
+  );
+}
+
+function currentOwnerGuard(scope: TenantScope, userId: string): D1PreparedStatement {
+  return scope.prepare(
+    `INSERT INTO change_sets(tenant_id,id,source) SELECT ?1,?2,NULL WHERE NOT EXISTS (
+    SELECT 1 FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.tenant_id=?1 AND m.user_id=?3 AND m.role='owner' AND u.disabled=0
+  )`,
+    crypto.randomUUID(),
+    userId,
+  );
+}
+
+/** Uloží neměnný konkrétní návrh; audit a učení vzniknou až při schválení. */
 export async function proposeChanges(
   scope: TenantScope,
   meta: ChangeMeta,
-  ops: Operation[],
+  requested: Operation[],
+  expected: ChangeSnapshot[] = [],
+  policy?: 'mcp_classification_v1',
 ): Promise<string> {
-  if (ops.length === 0 || ops.length > MAX_OPERATIONS) {
+  if (!requested.length || requested.length > MAX_OPERATIONS)
     throw new ChangeError(`1–${MAX_OPERATIONS} operations required`);
-  }
-  for (const op of ops) {
-    if (!ENTITIES[op.entity]) throw new ChangeError(`unknown entity ${op.entity}`);
-  }
+  const ops = requested.map((op) =>
+    op.action === 'insert'
+      ? { ...op, values: { ...op.values, id: op.values.id ?? crypto.randomUUID() } }
+      : op,
+  );
   const id = crypto.randomUUID();
-  await scope
-    .prepare(
-      `INSERT INTO change_sets (id, tenant_id, author_user_id, source, description, status, operations)
-       VALUES (?2, ?1, ?3, ?4, ?5, 'proposed', ?6)`,
+  const review: ChangeReview = {
+    version: 1,
+    snapshots: [...expected],
+    operations: [],
+    ...(policy ? { policy } : {}),
+  };
+  await plan(scope, id, meta, ops, meta.description ?? null, { generated: false, review }, false);
+  const operations = JSON.stringify(ops);
+  const serializedReview = JSON.stringify(review);
+  if (new TextEncoder().encode(operations + serializedReview).length > 1500000)
+    throw new ChangeError('proposal review too large');
+  await scope.batch([
+    ...(meta.userId ? [currentOwnerGuard(scope, meta.userId)] : []),
+    ...review.snapshots.map((snapshot) => changeSnapshotGuard(scope, snapshot)),
+    scope.prepare(
+      `INSERT INTO change_sets (id, tenant_id, author_user_id, source, description, status, operations, review)
+      VALUES (?2, ?1, ?3, ?4, ?5, 'proposed', ?6, ?7)`,
       id,
       meta.userId,
       meta.source,
       meta.description ?? null,
-      JSON.stringify(ops),
-    )
-    .run();
+      operations,
+      serializedReview,
+    ),
+  ]);
   return id;
 }
 
@@ -323,12 +463,22 @@ export async function applyProposed(
   for (let attempt = 0; ; attempt++) {
     const set = await scope
       .prepare(
-        'SELECT status, source, operations, description FROM change_sets WHERE tenant_id = ?1 AND id = ?2',
+        'SELECT status, source, operations, description, review FROM change_sets WHERE tenant_id = ?1 AND id = ?2',
         changeSetId,
       )
-      .first<{ status: string; source: Source; operations: string; description: string | null }>();
+      .first<{
+        status: string;
+        source: Source;
+        operations: string;
+        description: string | null;
+        review: string | null;
+      }>();
     if (!set) throw new ChangeError('change set not found');
     if (set.status !== 'proposed') throw new ChangeError(`change set is ${set.status}`);
+    if (!set.review) throw new ChangeError('legacy proposal has no review; create a new proposal');
+    const review = JSON.parse(set.review) as ChangeReview;
+    if (review.version !== 1 || !Array.isArray(review.snapshots))
+      throw new ChangeError('invalid review');
     const ops = JSON.parse(set.operations) as Operation[];
     const context = { generated: false };
     const writes = await plan(
@@ -341,19 +491,18 @@ export async function applyProposed(
     );
     try {
       await scope.batch([
-        ...(context.generated
-          ? [
-              snapshotGuard(scope, {
-                entity: 'change_sets',
-                id: changeSetId,
-                values: { status: 'proposed' },
-              }),
-            ]
-          : []),
+        currentOwnerGuard(scope, userId),
+        changeSnapshotGuard(scope, {
+          entity: 'change_sets',
+          id: changeSetId,
+          values: { status: 'proposed', operations: set.operations, review: set.review },
+        }),
+        ...review.snapshots.map((snapshot) => changeSnapshotGuard(scope, snapshot)),
         scope.prepare(
-          `UPDATE change_sets SET status = 'applied', applied_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+          `UPDATE change_sets SET status = 'applied', applied_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), decided_by = ?3, decided_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
            WHERE tenant_id = ?1 AND id = ?2 AND status = 'proposed'`,
           changeSetId,
+          userId,
         ),
         ...writes,
       ]);
@@ -370,14 +519,21 @@ export async function applyProposed(
   }
 }
 
-export async function rejectProposed(scope: TenantScope, changeSetId: string): Promise<void> {
+export async function rejectProposed(
+  scope: TenantScope,
+  changeSetId: string,
+  userId: string | null = null,
+): Promise<void> {
   scope.require('transactions', 'write');
-  const res = await scope
-    .prepare(
-      "UPDATE change_sets SET status = 'rejected' WHERE tenant_id = ?1 AND id = ?2 AND status = 'proposed'",
+  const results = await scope.batch([
+    ...(userId ? [currentOwnerGuard(scope, userId)] : []),
+    scope.prepare(
+      "UPDATE change_sets SET status = 'rejected', decided_by = ?3, decided_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE tenant_id = ?1 AND id = ?2 AND status = 'proposed'",
       changeSetId,
-    )
-    .run();
+      userId,
+    ),
+  ]);
+  const res = results.at(-1)!;
   if (res.meta.changes !== 1) throw new ChangeError('change set is not proposed');
 }
 
@@ -389,6 +545,7 @@ export async function revertChangeSet(
   scope: TenantScope,
   changeSetId: string,
   userId: string,
+  expected: ChangeSnapshot[] = [],
 ): Promise<string> {
   const set = await scope
     .prepare('SELECT status FROM change_sets WHERE tenant_id = ?1 AND id = ?2', changeSetId)
@@ -408,7 +565,10 @@ export async function revertChangeSet(
   const currentRows = audit.results.length
     ? await scope.batch(
         audit.results.map((a) =>
-          scope.prepare(`SELECT * FROM ${a.entity} WHERE tenant_id = ?1 AND id = ?2`, a.entity_id),
+          scope.prepare(
+            `SELECT ${planningColumns(a.entity)} FROM ${a.entity} WHERE tenant_id = ?1 AND id = ?2`,
+            a.entity_id,
+          ),
         ),
       )
     : [];
@@ -418,6 +578,15 @@ export async function revertChangeSet(
       currentRows[index]?.results[0] as Row | undefined,
     ]),
   );
+  const expectedRows = [...virtualRows.entries()].map(([key, current]) => {
+    const separator = key.indexOf(':');
+    const entity = key.slice(0, separator);
+    return {
+      entity,
+      id: key.slice(separator + 1),
+      values: current ? reviewValues(entity, current) : null,
+    };
+  });
   for (const a of audit.results) {
     const before = a.before ? (JSON.parse(a.before) as Row) : null;
     const after = a.after ? (JSON.parse(a.after) as Row) : null;
@@ -450,6 +619,14 @@ export async function revertChangeSet(
     false,
   );
   await scope.batch([
+    currentOwnerGuard(scope, userId),
+    ...expected.map((snapshot) => changeSnapshotGuard(scope, snapshot)),
+    changeSnapshotGuard(scope, {
+      entity: 'change_sets',
+      id: changeSetId,
+      values: { status: 'applied' },
+    }),
+    ...expectedRows.map((snapshot) => changeSnapshotGuard(scope, snapshot)),
     scope.prepare(
       `INSERT INTO change_sets (id, tenant_id, author_user_id, source, description, status, applied_at, operations)
        VALUES (?2, ?1, ?3, 'system', ?4, 'applied', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?5)`,
@@ -460,7 +637,7 @@ export async function revertChangeSet(
     ),
     scope.prepare(
       `UPDATE change_sets SET status = 'reverted', reverted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-       WHERE tenant_id = ?1 AND id = ?2`,
+       WHERE tenant_id = ?1 AND id = ?2 AND status = 'applied'`,
       changeSetId,
     ),
     ...writes,

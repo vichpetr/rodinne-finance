@@ -1,0 +1,494 @@
+import {
+  applyProposed,
+  ChangeError,
+  proposeChanges,
+  rejectProposed,
+  revertChangeSet,
+  type ChangeReview,
+  type ChangeSnapshot,
+  type Operation,
+  type Row,
+} from '../changes';
+import type { TenantScope } from '../tenancy';
+import { TenantAccessError } from '../tenancy';
+import { LearningError } from '../rule-learning';
+import { typeForCategory } from '../transactions';
+import { minor, paged, pagination, type PageInput } from './read-common';
+import { ToolError } from './tools';
+import {
+  checkedRule,
+  opaqueId,
+  patchJson,
+  validateProposal,
+  type ProposalInput,
+} from './write-validation';
+
+export const APPROVAL_POLICY = 'mcp_classification_v1';
+const TX_COLUMNS = [
+  'category_id',
+  'type',
+  'person_id',
+  'recurrence',
+  'pair_id',
+  'rule_id',
+  'classified_by',
+  'account_id',
+  'booked_at',
+  'currency',
+  'amount',
+  'counterparty_name',
+  'counterparty_account',
+  'vs',
+];
+const RULE_COLUMNS = ['name', 'priority', 'enabled', 'conditions', 'actions', 'learned'];
+const bad = () => new ToolError('Návrh odkazuje na neplatný, cizí nebo neaktivní záznam.');
+export function requireOwner(scope: TenantScope): void {
+  scope.require('transactions', 'read');
+  if (scope.membership.role !== 'owner') throw new TenantAccessError('owner required');
+}
+function snapshot(entity: string, id: string, row: Row): ChangeSnapshot {
+  return {
+    entity,
+    id,
+    values: Object.fromEntries(
+      Object.entries(row).filter(([key]) => key !== 'id' && key !== 'oversized'),
+    ),
+  };
+}
+function projection(columns: string[]) {
+  const numeric = new Set(['amount', 'priority', 'enabled', 'learned', 'active', 'archived']);
+  const texts = columns.filter((col) => !numeric.has(col));
+  const limit = (col: string) => (col === 'conditions' || col === 'actions' ? 8192 : 1000);
+  return `id, ${columns.map((col) => (numeric.has(col) ? col : `CASE WHEN length(${col}) > ${limit(col)} THEN NULL ELSE ${col} END AS ${col}`)).join(', ')},
+    max(${texts.map((col) => `coalesce(length(${col}) > ${limit(col)},0)`).join(', ')},0) AS oversized`;
+}
+async function readTargets(scope: TenantScope, input: ProposalInput) {
+  const requests = new Map<string, { entity: string; id: string; columns: string[] }>();
+  for (const op of input.operations) {
+    if (op.kind === 'classify_transaction')
+      requests.set(`transactions:${op.transactionId}`, {
+        entity: 'transactions',
+        id: op.transactionId,
+        columns: TX_COLUMNS,
+      });
+    if (op.kind === 'edit_rule')
+      requests.set(`rules:${op.ruleId}`, { entity: 'rules', id: op.ruleId, columns: RULE_COLUMNS });
+  }
+  const entries = [...requests.entries()];
+  const read = entries.length
+    ? await scope.batch(
+        entries.map(([, r]) =>
+          scope.prepare(
+            `SELECT ${projection(r.columns)} FROM ${r.entity} WHERE tenant_id = ?1 AND id = ?2`,
+            r.id,
+          ),
+        ),
+      )
+    : [];
+  return new Map(
+    entries.map(([key], i) => {
+      const row = read[i]!.results[0] as Row | undefined;
+      if (!row) throw bad();
+      if (row.oversized) throw new ToolError('Kontext záznamu přesahuje bezpečný limit náhledu.');
+      return [key, row];
+    }),
+  );
+}
+export async function proposeApproved(
+  scope: TenantScope,
+  userId: string,
+  input: unknown,
+): Promise<string> {
+  requireOwner(scope);
+  scope.require('transactions', 'write');
+  const parsed = await validateProposal(input);
+  const original = await readTargets(scope, parsed);
+  const virtual = new Map([...original].map(([key, row]) => [key, { ...row }]));
+  const refs = new Map<
+    string,
+    { entity: string; id: string; columns: string[]; active: boolean }
+  >();
+  const reference = (entity: string, id: unknown, active = true) => {
+    if (typeof id !== 'string' || !id) return;
+    opaqueId(id);
+    refs.set(`${entity}:${id}`, {
+      entity,
+      id,
+      active: active || (refs.get(`${entity}:${id}`)?.active ?? false),
+      columns:
+        entity === 'categories'
+          ? ['name', 'kind', 'archived']
+          : entity === 'persons'
+            ? ['name', 'active']
+            : ['name', 'closed_at', 'owner_person_id'],
+    });
+  };
+  for (const [key, row] of original) {
+    if (key.startsWith('transactions:')) {
+      reference('accounts', row.account_id, false);
+      reference('categories', row.category_id, false);
+      reference('persons', row.person_id, false);
+    } else {
+      const conditions = patchJson(String(row.conditions), undefined);
+      const actions = patchJson(String(row.actions), undefined);
+      reference('accounts', conditions.accountId, false);
+      reference('categories', actions.categoryId, false);
+      reference('persons', actions.personId, false);
+    }
+  }
+  const referenceCategories = new Map([...original].map(([key, row]) => [key, row.category_id]));
+  for (const op of parsed.operations) {
+    if (op.kind === 'classify_transaction') {
+      reference('categories', op.changes.categoryId);
+      reference('persons', op.changes.personId);
+      const key = `transactions:${op.transactionId}`;
+      if (Object.hasOwn(op.changes, 'categoryId'))
+        referenceCategories.set(key, op.changes.categoryId);
+      if (op.changes.type !== undefined) reference('categories', referenceCategories.get(key));
+    } else {
+      const previous = op.kind === 'edit_rule' ? virtual.get(`rules:${op.ruleId}`)! : undefined;
+      if (previous?.learned)
+        throw new ToolError('Tento nástroj upravuje pouze ručně spravovaná pravidla.');
+      const definition =
+        op.kind === 'create_rule'
+          ? checkedRule(op.conditions, op.actions)
+          : checkedRule(
+              patchJson(String(previous!.conditions), op.changes.conditionsPatch),
+              patchJson(String(previous!.actions), op.changes.actionsPatch),
+            );
+      reference('accounts', definition.conditions.accountId);
+      reference('categories', definition.actions.categoryId);
+      reference('persons', definition.actions.personId);
+      if (previous) {
+        previous.conditions = JSON.stringify(definition.conditions);
+        previous.actions = JSON.stringify(definition.actions);
+      }
+    }
+  }
+  const referenceRows = refs.size
+    ? await scope.batch(
+        [...refs.values()].map((r) =>
+          scope.prepare(
+            `SELECT ${projection(r.columns)} FROM ${r.entity} WHERE tenant_id = ?1 AND id = ?2`,
+            r.id,
+          ),
+        ),
+      )
+    : [];
+  const known = new Map(
+    [...refs].map(([key, r], index) => {
+      const row = referenceRows[index]!.results[0] as Row | undefined;
+      if (!row) {
+        if (r.active) throw bad();
+        return [key, undefined];
+      }
+      if (
+        row.oversized ||
+        (r.active &&
+          (row.archived === 1 ||
+            row.active === 0 ||
+            (r.entity === 'accounts' && row.closed_at !== null)))
+      )
+        throw bad();
+      return [key, row];
+    }),
+  );
+  const expected = [...original].map(([key, row]) =>
+    snapshot(key.slice(0, key.indexOf(':')), String(row.id), row),
+  );
+  for (const [key, r] of refs) {
+    const row = known.get(key);
+    if (row) expected.push(snapshot(r.entity, r.id, row));
+  }
+  const ops: Operation[] = [];
+  const txState = new Map([...original].map(([key, row]) => [key, { ...row }]));
+  for (const op of parsed.operations) {
+    if (op.kind === 'classify_transaction') {
+      const current = txState.get(`transactions:${op.transactionId}`)!;
+      minor(current.amount as number);
+      const values: Row = {};
+      const columns = {
+        categoryId: 'category_id',
+        type: 'type',
+        personId: 'person_id',
+        recurrence: 'recurrence',
+      };
+      for (const [key, column] of Object.entries(columns))
+        if (Object.hasOwn(op.changes, key))
+          values[column] = op.changes[key as keyof typeof columns];
+      const categoryId = Object.hasOwn(values, 'category_id')
+        ? values.category_id
+        : current.category_id;
+      const category = categoryId ? known.get(`categories:${categoryId}`) : undefined;
+      if (values.category_id && values.category_id !== current.category_id)
+        values.type = typeForCategory(
+          String(category!.kind),
+          Object.hasOwn(values, 'type')
+            ? (values.type as string | null)
+            : (current.type as string | null),
+        );
+      if (
+        Object.hasOwn(op.changes, 'type') &&
+        category &&
+        typeForCategory(String(category.kind), op.changes.type ?? null) !== op.changes.type
+      )
+        throw new ToolError(
+          'Zvolený typ neodpovídá kategorii. Zvolte odpovídající typ nebo kategorii vymažte.',
+        );
+      const changed = Object.fromEntries(
+        Object.entries(values).filter(([key, v]) => (current[key] ?? null) !== v),
+      );
+      if (Object.keys(changed).length) {
+        changed.rule_id = null;
+        changed.classified_by = changed.category_id === null ? null : 'mcp';
+        Object.assign(current, changed);
+        ops.push({
+          action: 'update',
+          entity: 'transactions',
+          id: op.transactionId,
+          values: changed,
+        });
+      } else {
+        // A no-op remains one reviewed user operation without resetting provenance or learning.
+        ops.push({
+          action: 'update',
+          entity: 'transactions',
+          id: op.transactionId,
+          values: { ...values },
+        });
+      }
+    } else {
+      const previous = op.kind === 'edit_rule' ? txState.get(`rules:${op.ruleId}`)! : undefined;
+      const definition =
+        op.kind === 'create_rule'
+          ? checkedRule(op.conditions, op.actions)
+          : checkedRule(
+              patchJson(String(previous!.conditions), op.changes.conditionsPatch),
+              patchJson(String(previous!.actions), op.changes.actionsPatch),
+            );
+      if (definition.actions.categoryId) {
+        const category = known.get(`categories:${definition.actions.categoryId}`)!;
+        const categoryChanged =
+          op.kind === 'create_rule' || Object.hasOwn(op.changes.actionsPatch ?? {}, 'categoryId');
+        const explicitType =
+          op.kind === 'create_rule'
+            ? op.actions.type !== undefined
+            : Object.hasOwn(op.changes.actionsPatch ?? {}, 'type');
+        const inferred = typeForCategory(String(category.kind), definition.actions.type ?? null);
+        if (explicitType && inferred !== definition.actions.type)
+          throw new ToolError('Typ pravidla neodpovídá zvolené kategorii.');
+        if (categoryChanged && !explicitType && inferred) definition.actions.type = inferred;
+      }
+      if (op.kind === 'create_rule')
+        ops.push({
+          action: 'insert',
+          entity: 'rules',
+          values: {
+            id: crypto.randomUUID(),
+            name: op.name,
+            priority: op.priority ?? 100,
+            enabled: Number(op.enabled ?? true),
+            conditions: JSON.stringify(definition.conditions),
+            actions: JSON.stringify(definition.actions),
+            learned: 0,
+          },
+        });
+      else {
+        const values: Row = {};
+        for (const key of ['name', 'priority', 'enabled'] as const)
+          if (op.changes[key] !== undefined)
+            values[key] = key === 'enabled' ? Number(op.changes[key]) : op.changes[key];
+        if (op.changes.conditionsPatch) values.conditions = JSON.stringify(definition.conditions);
+        if (op.changes.actionsPatch) values.actions = JSON.stringify(definition.actions);
+        Object.assign(previous!, values);
+        ops.push({ action: 'update', entity: 'rules', id: op.ruleId, values });
+      }
+    }
+  }
+  try {
+    return await proposeChanges(
+      scope,
+      { source: 'mcp', userId, description: parsed.reason },
+      ops,
+      expected,
+      APPROVAL_POLICY,
+    );
+  } catch (error) {
+    if (
+      error instanceof ChangeError ||
+      (error instanceof Error && /constraint/i.test(error.message))
+    )
+      throw new ToolError(
+        'Návrh nelze bezpečně uložit: kontext se změnil nebo je náhled příliš velký. Zmenšete sadu a vytvořte nový návrh. Obchodní data se nezměnila.',
+      );
+    throw error;
+  }
+}
+
+export type ApprovedSet = {
+  id: string;
+  status: string;
+  source: string;
+  author_user_id: string | null;
+  description: string | null;
+  created_at: string;
+  applied_at: string | null;
+  reverted_at: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  review: string;
+  operations: string;
+};
+export async function loadApprovedSet(
+  scope: TenantScope,
+  id: string,
+): Promise<{ set: ApprovedSet; review: ChangeReview }> {
+  requireOwner(scope);
+  opaqueId(id);
+  const set = await scope
+    .prepare(
+      `SELECT id,status,source,author_user_id,description,created_at,applied_at,reverted_at,decided_by,decided_at,review,operations
+    FROM change_sets WHERE tenant_id = ?1 AND id = ?2 AND source = 'mcp' AND json_extract(review,'$.policy') = ?3`,
+      id,
+      APPROVAL_POLICY,
+    )
+    .first<ApprovedSet>();
+  if (!set)
+    throw new ToolError('Schvalovaná sada nebyla nalezena nebo nemá podporovaný bezpečný náhled.');
+  const review = JSON.parse(set.review) as ChangeReview;
+  if (review.version !== 1 || !Array.isArray(review.operations))
+    throw new ToolError('Sada nemá podporovaný bezpečný náhled.');
+  return { set, review };
+}
+export const previewPath = (scope: TenantScope, id: string) =>
+  `/t/${encodeURIComponent(scope.tenantId)}/zmeny/${encodeURIComponent(id)}`;
+function displayValues(row: Row | null): Row | null {
+  if (row === null) return null;
+  return Object.fromEntries(
+    Object.entries(row).map(([key, value]) => [
+      key,
+      (key === 'conditions' || key === 'actions') && typeof value === 'string'
+        ? JSON.parse(value)
+        : value,
+    ]),
+  );
+}
+export async function getApprovedPreview(scope: TenantScope, id: string, args: PageInput = {}) {
+  const { set, review } = await loadApprovedSet(scope, id);
+  const pageArgs = { ...args, limit: args.limit ?? 25 };
+  const { limit, offset } = pagination(pageArgs);
+  const auditCount = await scope
+    .prepare('SELECT count(*) AS n FROM audit_log WHERE tenant_id = ?1 AND change_set_id = ?2', id)
+    .first<number>('n');
+  const selected = review.operations.slice(offset, offset + limit + 1);
+  const items = selected.map((op) => ({
+    ...op,
+    before: displayValues(op.before),
+    after: displayValues(op.after),
+    context: displayValues(op.context)!,
+  }));
+
+  const wanted = new Set<string>();
+  const collect = (value: unknown): void => {
+    if (typeof value === 'string') {
+      wanted.add(value);
+    } else if (value && typeof value === 'object')
+      for (const nested of Object.values(value)) collect(nested);
+  };
+  collect(items.slice(0, limit));
+  const references = review.snapshots
+    .filter(
+      (s) =>
+        ['persons', 'categories', 'accounts'].includes(s.entity) &&
+        s.values !== null &&
+        wanted.has(s.id),
+    )
+    .map((s) => ({ entity: s.entity, id: s.id, name: s.values!.name, kind: s.values!.kind }));
+  return {
+    id,
+    status: set.status,
+    source: set.source,
+    authorUserId: set.author_user_id,
+    reason: set.description,
+    createdAt: set.created_at,
+    appliedAt: set.applied_at,
+    revertedAt: set.reverted_at,
+    decisionUserId: set.decided_by,
+    decidedAt: set.decided_at,
+    operationCount: review.operations.length,
+    units: 'signed_minor_units',
+    ruleAmountBoundsCurrency: 'native_transaction_currency',
+    previewUrl: previewPath(scope, id),
+    auditCount: auditCount ?? 0,
+    operations: paged(items, pageArgs),
+    references,
+    referencesTruncated: false,
+    displayOnly: true,
+    requiresExplicitConfirmation: true,
+  };
+}
+export async function listApprovedSets(
+  scope: TenantScope,
+  args: PageInput & { status?: string } = {},
+) {
+  requireOwner(scope);
+  const { limit, offset } = pagination(args);
+  const rows = await scope
+    .prepare(
+      `SELECT id,status,source,author_user_id,description,created_at,json_array_length(operations) AS operation_count
+    FROM change_sets WHERE tenant_id = ?1 AND source = 'mcp' AND json_extract(review,'$.policy') = ?2
+    ${args.status ? 'AND status = ?5' : ''} ORDER BY created_at DESC,id LIMIT ?3 OFFSET ?4`,
+      APPROVAL_POLICY,
+      limit + 1,
+      offset,
+      ...(args.status ? [args.status] : []),
+    )
+    .all<{
+      id: string;
+      status: string;
+      source: string;
+      author_user_id: string | null;
+      description: string | null;
+      created_at: string;
+      operation_count: number;
+    }>();
+  return paged(
+    rows.results.map((r) => ({ ...r, previewUrl: previewPath(scope, String(r.id)) })),
+    args,
+  );
+}
+export async function decideApproved(
+  scope: TenantScope,
+  id: string,
+  userId: string,
+  action: 'apply' | 'reject' | 'revert',
+): Promise<{ id: string; revertId?: string }> {
+  requireOwner(scope);
+  scope.require('transactions', 'write');
+  const { review } = await loadApprovedSet(scope, id);
+  try {
+    if (action === 'apply') await applyProposed(scope, id, userId);
+    else if (action === 'reject') await rejectProposed(scope, id, userId);
+    else
+      return {
+        id,
+        revertId: await revertChangeSet(
+          scope,
+          id,
+          userId,
+          review.snapshots.filter((s) => ['accounts', 'persons', 'categories'].includes(s.entity)),
+        ),
+      };
+    return { id };
+  } catch (error) {
+    if (
+      error instanceof ChangeError ||
+      error instanceof LearningError ||
+      (error instanceof Error && /constraint|changed since/i.test(error.message))
+    )
+      throw new ToolError(
+        'Sada už není v očekávaném stavu nebo se změnil schválený kontext. Obnovte náhled; při konfliktu vytvořte nový návrh.',
+      );
+    throw error;
+  }
+}

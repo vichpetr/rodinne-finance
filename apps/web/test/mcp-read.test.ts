@@ -144,9 +144,10 @@ describe('MCP read contracts', () => {
     }
   });
   it('exposes strict closed schemas, only registered read tools and no tenant or raw query inputs', () => {
-    expect(FAMILY_TOOLS).toHaveLength(10);
+    expect(FAMILY_TOOLS.filter((tool) => tool.access === 'write').map((tool) => tool.name)).toEqual(
+      ['propose_changes', 'apply_changes', 'reject_changes', 'revert_changes'],
+    );
     for (const tool of FAMILY_TOOLS) {
-      expect(tool.access).toBe('read');
       const schema = tool.inputSchema['~standard'].jsonSchema.input({ target: 'draft-2020-12' });
       expect(schema).toMatchObject({ type: 'object', additionalProperties: false });
       expect(Object.keys(schema.properties as object)).not.toContain('tenantId');

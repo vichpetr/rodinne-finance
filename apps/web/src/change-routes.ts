@@ -1,0 +1,261 @@
+import { Hono } from 'hono';
+import {
+  decideApproved,
+  getApprovedPreview,
+  listApprovedSets,
+  loadApprovedSet,
+  requireOwner,
+} from './mcp/approved-changes';
+import { escape, page, userActions } from './layout';
+import { ToolError } from './mcp/tools';
+import type { AppEnv } from './types';
+
+type Preview = Awaited<ReturnType<typeof getApprovedPreview>>;
+const STATES: Record<string, string> = {
+  proposed: 'K potvrzení',
+  applied: 'Provedeno',
+  rejected: 'Odmítnuto',
+  reverted: 'Vráceno',
+};
+const LABELS: Record<string, string> = {
+  category_id: 'Kategorie',
+  categoryId: 'Kategorie',
+  person_id: 'Osoba',
+  personId: 'Osoba',
+  type: 'Typ',
+  recurrence: 'Pravidelnost',
+  name: 'Název',
+  priority: 'Priorita',
+  enabled: 'Zapnuto',
+  conditions: 'Podmínky',
+  actions: 'Zařazení',
+  rule_id: 'Pravidlo',
+  classified_by: 'Původ zařazení',
+  learned: 'Naučené pravidlo',
+  id: 'Identifikátor',
+  accountId: 'Účet',
+  direction: 'Směr',
+  counterparty: 'Protistrana obsahuje',
+  counterpartyExact: 'Přesná protistrana',
+  counterpartyAccount: 'Protiúčet',
+  vs: 'Variabilní symbol',
+  keyword: 'Text obsahuje',
+  pattern: 'Stávající vzor',
+  kind: 'Druh bankovního pohybu',
+  bankCategory: 'Kategorie banky',
+  amountMin: 'Částka od (nejmenší jednotky měny pohybu)',
+  amountMax: 'Částka do (nejmenší jednotky měny pohybu)',
+};
+const VALUES: Record<string, string> = {
+  income: 'Příjem',
+  expense: 'Výdaj',
+  investment: 'Investice',
+  extraordinary: 'Mimořádný pohyb',
+  internal_transfer: 'Převod mezi vlastními účty',
+  tenant_transfer: 'Převod mezi rodinami',
+  one_off: 'Jednorázově',
+  monthly: 'Měsíčně',
+  quarterly: 'Čtvrtletně',
+  yearly: 'Ročně',
+  irregular: 'Nepravidelně',
+  in: 'Příchozí',
+  out: 'Odchozí',
+  rule: 'Pravidlem',
+  user: 'Ručně',
+  mcp: 'MCP',
+  import: 'Import',
+};
+const offset = (raw: string | undefined) => {
+  const n = Number(raw ?? 0);
+  return Number.isInteger(n) && n >= 0 && n <= 10000 ? n : 0;
+};
+const json = (value: unknown) =>
+  `<pre class="change-json">${escape(JSON.stringify(value, null, 2))}</pre>`;
+const label = (key: string) => (Object.hasOwn(LABELS, key) ? LABELS[key]! : key);
+export function formatMinorAmount(amount: number, currency: string): string {
+  if (!Number.isSafeInteger(amount)) throw new ToolError('Částku nelze bezpečně zobrazit.');
+  const value = BigInt(amount);
+  const absolute = value < 0n ? -value : value;
+  return `${value < 0n ? '−' : ''}${(absolute / 100n).toLocaleString('cs-CZ')},${(absolute % 100n).toString().padStart(2, '0')} ${currency}`;
+}
+const changePage = (title: string, body: string, actions: string) =>
+  page(title, `<div class="change-preview">${body}</div>`, actions);
+function renderValue(key: string, value: unknown, refs: Preview['references']): string {
+  if (value === null)
+    return escape(
+      key === 'person_id' || key === 'personId'
+        ? 'Vlastník účtu'
+        : key === 'category_id' || key === 'categoryId'
+          ? 'Bez kategorie'
+          : 'Nenastaveno',
+    );
+  if (key === 'enabled' || key === 'learned') return value ? 'Ano' : 'Ne';
+  const entity =
+    key === 'category_id' || key === 'categoryId'
+      ? 'categories'
+      : key === 'person_id' || key === 'personId'
+        ? 'persons'
+        : key === 'accountId'
+          ? 'accounts'
+          : null;
+  if (entity) {
+    const ref = refs.find((r) => r.entity === entity && r.id === value);
+    return escape(ref ? String(ref.name) : `ID ${String(value)}`);
+  }
+  if (value && typeof value === 'object')
+    return `<dl>${Object.entries(value)
+      .map(
+        ([field, v]) => `<dt>${escape(label(field))}</dt><dd>${renderValue(field, v, refs)}</dd>`,
+      )
+      .join('')}</dl>`;
+  return escape(
+    typeof value === 'string' &&
+      ['type', 'recurrence', 'direction', 'classified_by'].includes(key) &&
+      Object.hasOwn(VALUES, value)
+      ? VALUES[value]!
+      : String(value),
+  );
+}
+function operationCard(
+  op: Preview['operations']['items'][number],
+  index: number,
+  result: Preview,
+): string {
+  const title =
+    op.entity === 'transactions'
+      ? 'Zařazení pohybu'
+      : op.action === 'insert'
+        ? 'Nové ruční pravidlo'
+        : 'Úprava ručního pravidla';
+  const context = op.context;
+  const account = result.references.find(
+    (r) => r.entity === 'accounts' && r.id === context.account_id,
+  );
+  const heading =
+    op.entity === 'transactions'
+      ? `<p>Datum zaúčtování: ${escape(String(context.booked_at))}; účet: ${escape(String(account?.name ?? context.account_id))}.</p><p>Částka: <strong>${escape(formatMinorAmount(context.amount as number, String(context.currency)))}</strong>; protistrana: ${escape(String(context.counterparty_name ?? 'neuvedena'))}.</p>`
+      : `<p>${escape(String(context.name ?? op.after?.name ?? 'Nové pravidlo'))}</p>`;
+  const keys = [...new Set([...Object.keys(op.before ?? {}), ...Object.keys(op.after ?? {})])];
+  const rows = keys
+    .filter((key) => key !== 'id' && key !== 'learned')
+    .map(
+      (key) =>
+        `<tr><th>${escape(label(key))}</th><td>${op.before === null ? 'Záznam dosud neexistuje' : renderValue(key, op.before[key], result.references)}</td><td>${op.after === null ? 'Záznam se odstraní' : renderValue(key, op.after[key], result.references)}</td></tr>`,
+    )
+    .join('');
+  return `<section class="card"><h2>${index}. ${title}</h2>${heading}<div class="table-wrap"><table><thead><tr><th>Pole</th><th>Před</th><th>Po</th></tr></thead><tbody>${rows}</tbody></table></div><details><summary>Technický náhled a identifikátor</summary>${json(op)}</details></section>`;
+}
+export function changeRoutes() {
+  const app = new Hono<AppEnv>();
+  app.use('*', async (c, next) => {
+    requireOwner(c.get('tenant'));
+    await next();
+  });
+  app.get('/', async (c) => {
+    const tenant = c.get('tenant');
+    const start = offset(c.req.query('offset'));
+    const base = `/t/${encodeURIComponent(tenant.tenantId)}/zmeny`;
+    const result = await listApprovedSets(tenant, { limit: 25, offset: start });
+    return c.html(
+      changePage(
+        'Schvalované změny',
+        `<h1>Schvalované změny</h1><p>Návrh nemění data ani učení. Potvrďte až po kontrole konkrétního náhledu.</p><ul>${result.items.map((row) => `<li><a href="${escape(row.previewUrl)}">${escape(row.description ?? row.id)}</a> – ${escape(STATES[row.status] ?? row.status)}</li>`).join('')}</ul>${result.nextOffset !== null ? `<a href="${base}?offset=${result.nextOffset}">Další</a>` : ''}`,
+        userActions(c.get('user').email),
+      ),
+    );
+  });
+  app.get('/:id', async (c) => {
+    const tenant = c.get('tenant');
+    const id = c.req.param('id');
+    const start = offset(c.req.query('offset'));
+    let result: Preview;
+    try {
+      result = await getApprovedPreview(tenant, id, { limit: 25, offset: start });
+    } catch (error) {
+      if (error instanceof ToolError) return c.text(error.message, 404);
+      throw error;
+    }
+    const base = `/t/${encodeURIComponent(tenant.tenantId)}/zmeny/${encodeURIComponent(id)}`;
+    const form = (action: string, text: string) =>
+      `<form method="post" action="${base}/${action}"><button type="submit">${text}</button></form>`;
+    const actions =
+      result.status === 'proposed'
+        ? form('potvrdit', 'Výslovně potvrdit tuto sadu') + form('odmitnout', 'Odmítnout tuto sadu')
+        : result.status === 'applied'
+          ? form('vratit', 'Potvrdit vrácení této sady')
+          : '';
+    return c.html(
+      changePage(
+        'Náhled změn',
+        `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/zmeny">← Schvalované změny</a></p><h1>Náhled konkrétní sady</h1><p>${escape(result.id)} – ${escape(STATES[result.status] ?? result.status)}</p><p>Důvod: ${escape(result.reason ?? '')}</p><p>Autor: ${escape(result.authorUserId ?? 'neznámý')}; vytvořeno ${escape(result.createdAt)}; operací ${result.operationCount}.</p><p>Změny níže jsou neměnné. Při změně kontextu se schválení odmítne. Potvrzené opravy se učí do pravidel; toto učení patří do stejné auditované a vratné sady.</p>${result.operations.items.map((op, index) => operationCard(op, start + index + 1, result)).join('')}${result.referencesTruncated ? '<p>Část názvů odkazovaných záznamů není na této stránce zobrazena.</p>' : ''}${result.operations.nextOffset !== null ? `<a href="${base}?offset=${result.operations.nextOffset}">Další operace</a>` : ''}<p>Auditních záznamů: ${result.auditCount}. <a href="${base}/audit">Zobrazit audit</a></p>${actions}`,
+        userActions(c.get('user').email),
+      ),
+    );
+  });
+  app.get('/:id/audit', async (c) => {
+    const tenant = c.get('tenant');
+    const id = c.req.param('id');
+    try {
+      await loadApprovedSet(tenant, id);
+    } catch (error) {
+      if (error instanceof ToolError) return c.text(error.message, 404);
+      throw error;
+    }
+    const start = offset(c.req.query('offset'));
+    const entries = await tenant
+      .prepare(
+        `SELECT id,entity,entity_id,action,user_id,source,reason,created_at FROM audit_log WHERE tenant_id=?1 AND change_set_id=?2 ORDER BY id LIMIT 26 OFFSET ?3`,
+        id,
+        start,
+      )
+      .all<{
+        id: number;
+        entity: string;
+        entity_id: string;
+        action: string;
+        user_id: string | null;
+        source: string;
+        reason: string | null;
+        created_at: string;
+      }>();
+    const names: Record<string, string> = {
+      transactions: 'Zařazení pohybu',
+      rules: 'Pravidlo',
+      rule_suggestions: 'Učení z oprav',
+    };
+    return c.html(
+      changePage(
+        'Audit změn',
+        `<h1>Audit změn</h1><div class="table-wrap"><table><thead><tr><th>Záznam</th><th>Změna</th><th>Uživatel</th><th>Důvod</th><th>Čas</th></tr></thead><tbody>${entries.results
+          .slice(0, 25)
+          .map(
+            (r) =>
+              `<tr><td>${escape(names[r.entity] ?? r.entity)} (${escape(r.entity_id)})</td><td>${escape(({ insert: 'Vytvoření', update: 'Úprava', delete: 'Odstranění' } as Record<string, string>)[r.action] ?? r.action)}</td><td>${escape(r.user_id ?? 'neznámý')} (${escape(r.source)})</td><td>${escape(r.reason ?? '')}</td><td>${escape(r.created_at)}</td></tr>`,
+          )
+          .join(
+            '',
+          )}</tbody></table></div>${entries.results.length > 25 ? `<a href="?offset=${start + 25}">Další</a>` : ''}`,
+        userActions(c.get('user').email),
+      ),
+    );
+  });
+  for (const [path, action] of [
+    ['potvrdit', 'apply'],
+    ['odmitnout', 'reject'],
+    ['vratit', 'revert'],
+  ] as const)
+    app.post(`/:id/${path}`, async (c) => {
+      const tenant = c.get('tenant');
+      try {
+        await decideApproved(tenant, c.req.param('id'), c.get('user').id, action);
+      } catch (error) {
+        if (error instanceof ToolError) return c.text(error.message, 409);
+        throw error;
+      }
+      return c.redirect(
+        `/t/${encodeURIComponent(tenant.tenantId)}/zmeny/${encodeURIComponent(c.req.param('id'))}`,
+        303,
+      );
+    });
+  return app;
+}

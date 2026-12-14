@@ -1,9 +1,9 @@
-# Čtení rodinných financí přes MCP
+# Rodinné finance přes MCP
 
-Server používá OAuth připojení z RFIN-23 a `mcp:read`. Rodina je pevně daná souhlasem; žádný
+Server používá OAuth připojení z RFIN-23; čtení potřebuje `mcp:read`. Rodina je pevně daná souhlasem; žádný
 nástroj nepřijímá tenant ID, SQL, název tabulky ani sloupce. Aktuální členství, role, modul,
 stáří a zrušení připojení se ověřují při každém volání. Změna role/modulů platí i pro již
-vydaný token. Nástroje nemění doménová data; kvóta a audit provozních metadat se zapisují.
+vydaný token. Čtecí nástroje nemění doménová data; kvóta a audit provozních metadat se zapisují. Schvalované zápisy jsou popsány níže.
 
 ## Společný kontrakt
 
@@ -157,5 +157,94 @@ pokrývá existující model; úplný projektový rozsah se doplní s těmito do
 Další nástroj se přidá do `FAMILY_TOOLS` v `apps/web/src/mcp/server.ts` přes
 `registerFamilyTool`, s konkrétním modulem, striktním schématem a `TenantScope.prepare`.
 U budoucího sdíleného předplatného nestačí členství hosta v modulu: bude nutný řádkový
-filtr účastníka uvnitř rodiny. Zápisy patří do samostatného RFIN-25 a musí používat
-existující změnové sady, nikoli zobrazovací výstup pravidel jako autoritativní vstup.
+filtr účastníka uvnitř rodiny. Schvalované zápisy níže používají existující změnové sady, nikoli zobrazovací výstup pravidel jako autoritativní vstup.
+
+## Schvalované zápisy — modul transactions
+
+`propose_changes`, `apply_changes`, `reject_changes` a `revert_changes` potřebují `mcp:write`
+a aktuálního vlastníka. `list_change_sets` a `get_change_set` potřebují `mcp:read`, ale také
+vlastníka. Role, modul, uživatel a pevná rodina připojení se ověřují znovu při každém volání;
+vlastnické oprávnění se kontroluje i uvnitř atomické dávky. Souhlas s OAuth není souhlas
+s finanční změnou. Modelový přepínač typu humanConfirmed se nepřijímá a nepovažoval by se
+za důkaz lidského rozhodnutí.
+
+1. `propose_changes` přijme `{reason, operations}`. `reason` je neprázdný text do 1000 znaků,
+   `operations` má 1–500 uživatelských operací. Uloží neměnné konkrétní před/po, kontext,
+   reference a stabilní ID nových pravidel. Nezařadí pohyby, nevytvoří pravidlo, nezačne
+   učení a nezapíše obchodní audit. Provozní kvóta, metadata návrhu a volání se zapisují.
+   Vrátí ID, stav, důvod, autora, počet, URL a první operaci náhledu; další lze načíst.
+2. `get_change_set {changeSetId, limit?, offset?}` vrací konkrétní uložený náhled,
+   stránkované operace, relevantní názvy referencí, rozhodnutí a auditní počet. Výchozí
+   limit je 25, obecný limit 1–100 a offset 0–10000. `list_change_sets` má stejné obecné
+   stránkování (výchozí 50), volitelný stav proposed/applied/rejected/reverted. Zobrazuje
+   pouze podporované schvalované MCP sady, nikoli libovolné importy či historii bez důkazu.
+3. Klient MUSÍ před `apply_changes {changeSetId}` ukázat náhled a získat výslovný souhlas
+   uživatele s touto konkrétní sadou. Nikdy automaticky po návrhu ani v rámci OAuth souhlasu.
+   Alternativou je české SSR rozhraní `/t/:tenantId/zmeny`: vlastník má seznam, konkrétní
+   náhled před→po s částkou/měnou a názvy, výslovné potvrzení/odmítnutí a audit. Stránka
+   zobrazuje 25 operací; technický JSON je až doplňující detail. Původní čísla smí vidět jen
+   přihlášený vlastník v aplikaci, MCP vrací maskovaný display-only výstup.
+4. `reject_changes {changeSetId}` odmítne stále navrženou sadu. `revert_changes {changeSetId}`
+   po výslovném uživatelském potvrzení vrátí podporovanou provedenou sadu jako novou
+   auditovanou systémovou inverzi s aktuálním uživatelem. Učení, jeho evidence a vytvořené
+   pravidlo jsou součástí stejného vrácení. Undo další učení nespouští. Import s vloženými
+   bankovními pohyby nebo nepodporovanými entitami není nabízen jako toto undo.
+
+Náhled uvádí `units=signed_minor_units`: `context.amount` je podepsané celé číslo
+v nejmenších jednotkách `context.currency`, nikoli částka v hlavních jednotkách.
+`ruleAmountBoundsCurrency=native_transaction_currency` vyjadřuje také význam amountMin/amountMax
+v pravidlech: nativní měna odpovídajícího pohybu, nikoli přepočet na CZK.
+
+Externí operace jsou uzavřené objekty; nepřijímají tenant, autora, zdroj, SQL, libovolný
+název entity/sloupce, amount/amount_czk, importní fakta, learned/evidence, audit, provenance
+ani čítače. Povoleno je jen:
+
+- `{kind:'classify_transaction', transactionId, changes}`; changes obsahuje categoryId,
+  type, personId, recurrence (alespoň jedno). Null znamená vymazání explicitní hodnoty,
+  neuvedené pole se zachová. Nová kategorie odvodí typ přes stejný helper jako UI;
+  explicitní typ musí odpovídat kategorii. Expense připouští extraordinary a transfer
+  tenant_transfer. Vymazání samotné kategorie zachová typ jako stávající UI. Skutečná
+  ruční oprava zruší rule_id a označí MCP původ; vymazaná kategorie má původ null.
+  Chybějící explicitní přiřazení osoby v uloženém pohybu znamená vlastníka účtu podle
+  nasazeného modelu; neuvedené personId ve vstupním patchi stávající přiřazení zachová.
+- `{kind:'create_rule', name, priority?, enabled?, conditions, actions}`; název 1–200 znaků,
+  výchozí priorita 100, zapnuto. Povolený rozsah priorit −1000000 až 1000000 ponechává rezervu
+  pro pozdější učená pravidla. Podmínky/akce používají známé klíče klasifikátoru, bezpečná
+  celočíselná rozmezí a výčty čtecího kontraktu. Nová kategorie pravidla odvodí typ, pokud
+  ho klient nepošle; výslovný neslučitelný typ je chyba. Pravidlo vzniká ruční, nikoli learned.
+- `{kind:'edit_rule', ruleId, changes}`; jen ručně spravované pravidlo. Changes smí name,
+  priority, enabled, conditionsPatch, actionsPatch. Patche mění jen uvedené klíče, null
+  klíč odstraní. Neuvedené i maskované klientovi nezpřístupněné podmínky zůstávají na serveru.
+  Maskovaný protiúčet nebo identifikátor nelze uložit jako náhradu; hvězdička ve skutečném
+  názvu obchodníka/keywordu je dovolená. Výstup list_rules není plná náhrada originálu.
+
+Nový nebo změněný `pattern` se přes MCP nepřijímá: omezení délky není ochranou nativního
+RegExp před backtrackingem. Existující pattern se při jiném patchi zachová, `pattern:null`
+v conditionsPatch jej odstraní. Globální matcher ani starší UI se tím nemění.
+
+Všechny nové reference musí patřit do stejné rodiny: kategorie nearchivovaná, osoba aktivní,
+pravidlový účet neuzavřený. Staré reference pro náhled mohou zůstat historické. Celá sada
+se ověří ještě před uložením. Cizí/neexistující ID mají stejnou bezpečnou chybu bez odhalení
+existence rodiny. Pro plný náhled je kontext omezený a součet uložených operations+review
+nejvýš 1500000 UTF-8 bajtů (pod limitem řádku D1); příliš velkou sadu je třeba zmenšit.
+Raw bank JSON ani R2 klíče se do návrhu nekopírují. Peněžní hodnoty a ID se nekrátí.
+
+Apply/undo mají statusový CAS a očekávaná data ve stejné D1 transakci jako všechny změny,
+audit a učení. Opakování/souběh tak nezdvojí zápisy. Při změně zkontrolovaného kontextu/reference
+se sada odmítne; obnovte náhled, ověřte aktuální stav a vytvořte nový návrh. Nepřepisuje se
+sama na aktuální data. Undo zachová pozdější nezávislé hodnoty jiných polí, ale konflikt
+v obnovených polích či referencích odmítne. Stav proposed/applied/rejected/reverted je
+trvalý; při neznámé síťové chybě nejdřív načtěte stav podle ID, neopakujte vytvoření naslepo.
+Nové návrhy bez bezpečného review nejsou přípustné; staré návrhy bez review se neuplatní
+ani nezobrazují jako nové schvalovatelné sady.
+
+Migrace 0015 je aditivní: nullable review/rozhodnutí a trigger neměnnosti, bez backfillu
+nebo změny applied historie. CI ji aplikuje před Workerem. Rollback staršího Workeru může
+ponechat nové sloupce i návrhy; starší verze nemá nové MCP nástroje/SSR schválení. Nové
+sady se potom obslouží až znovunasazením podporující verze. Není potřeba nový secret ani
+binding. Produkční stav a bod obnovy před nasazením ověřuje release koordinátor.
+
+Budoucí RFIN-51 sjednotí vlastnictví bankovních pohybů/osoby napříč UI, pravidly i MCP;
+RFIN-52 oddělí použitelnost kategorií dle směru. Tento kontrakt používá nynější nasazený
+model a neimplementuje jejich migrace. Produkty/investiční zápisy, dokumenty, smlouvy a
+čisté jmění dále čekají na RFIN-30/35/38/37; nahrávání výpisů patří do RFIN-13.
