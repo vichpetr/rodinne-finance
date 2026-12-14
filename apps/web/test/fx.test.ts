@@ -1,16 +1,33 @@
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { applyChanges, ChangeError } from '../src/changes';
-import { fillAmountCzk, parseCnbYear, syncCnbRates } from '../src/fx';
+import { fillAmountCzk, parseCnbRates, syncCnbRates } from '../src/fx';
 import { TenantScope } from '../src/tenancy';
 
-const YEAR_2025 = [
-  'Datum|1 AUD|1 EUR|100 JPY|1 USD',
-  '02.01.2025|15,000|25,000|16,000|24,000',
-  '03.01.2025|15,100|25,100|16,100|24,100',
-  'Datum|1 EUR|1 USD',
-  '06.01.2025|25,500|24,500',
-].join('\n');
+const r = (validFor: string, currencyCode: string, rate: number, amount = 1) => ({
+  validFor,
+  currencyCode,
+  amount,
+  rate,
+});
+
+const YEAR_2025 = {
+  rates: [
+    r('2025-01-02', 'AUD', 15),
+    r('2025-01-02', 'EUR', 25),
+    r('2025-01-02', 'JPY', 16, 100),
+    r('2025-01-02', 'USD', 24),
+    r('2025-01-03', 'AUD', 15.1),
+    r('2025-01-03', 'EUR', 25.1),
+    r('2025-01-03', 'JPY', 16.1, 100),
+    r('2025-01-03', 'USD', 24.1),
+    r('2025-01-06', 'EUR', 25.5),
+    r('2025-01-06', 'USD', 24.5),
+  ],
+};
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 const scope = () =>
   new TenantScope(env.DB, { tenantId: 't1', tenantName: 'A', role: 'owner', modules: null });
@@ -43,25 +60,38 @@ beforeEach(async () => {
 });
 
 describe('kurzy ČNB', () => {
-  it('rozebere roční soubor včetně změny hlavičky a množství', () => {
-    const rates = parseCnbYear(YEAR_2025);
+  it('rozebere odpověď API, kurz přepočte na 1 jednotku a přeskočí neplatné položky', () => {
+    const rates = parseCnbRates({
+      rates: [
+        ...YEAR_2025.rates,
+        r('2025-01-06', 'XDR', 30),
+        r('2025-01-06', 'GBP', 0),
+        r('6.1.2025', 'CHF', 27),
+        { validFor: '2025-01-06', currencyCode: 'PLN', rate: 6 },
+        null,
+      ],
+    });
     expect(rates).toContainEqual({ currency: 'JPY', date: '2025-01-02', rate: 0.16 });
     expect(rates).toContainEqual({ currency: 'EUR', date: '2025-01-06', rate: 25.5 });
-    expect(rates.filter((r) => r.date === '2025-01-06').map((r) => r.currency)).toEqual([
+    expect(rates.filter((x) => x.date === '2025-01-06').map((x) => x.currency)).toEqual([
       'EUR',
       'USD',
     ]);
+    expect(parseCnbRates({ rates: [] })).toEqual([]);
+    expect(parseCnbRates({ description: 'chyba' })).toEqual([]);
+    expect(parseCnbRates(null)).toEqual([]);
   });
 
   it('stáhne chybějící roky, uzavřený rok už znovu nestahuje', async () => {
     const urls: string[] = [];
     const fetcher = async (url: string) => {
       urls.push(url);
-      return new Response(url.endsWith('rok=2025') ? YEAR_2025 : '', { status: 200 });
+      return json(url.endsWith('year=2025') ? YEAR_2025 : { rates: [] });
     };
     const now = new Date('2026-01-10T12:00:00Z');
     expect(await syncCnbRates(env.DB, fetcher, now)).toEqual([2025]);
-    expect(urls.filter((u) => u.includes('rok=')).map((u) => u.slice(-4))).toEqual([
+    expect(urls.every((u) => u.startsWith('https://api.cnb.cz/cnbapi/exrates/'))).toBe(true);
+    expect(urls.filter((u) => u.includes('year=')).map((u) => u.slice(-4))).toEqual([
       '2026',
       '2025',
       '2024',
@@ -69,7 +99,7 @@ describe('kurzy ČNB', () => {
     ]);
     urls.length = 0;
     await syncCnbRates(env.DB, fetcher, now);
-    expect(urls.filter((u) => u.includes('rok=')).map((u) => u.slice(-4))).toEqual([
+    expect(urls.filter((u) => u.includes('year=')).map((u) => u.slice(-4))).toEqual([
       '2026',
       '2024',
       '2023',
@@ -80,11 +110,7 @@ describe('kurzy ČNB', () => {
   });
 
   it('doplní částku v Kč přes sadu změn podle kurzu k datu nebo posledního dřívějšího', async () => {
-    await syncCnbRates(
-      env.DB,
-      async () => new Response(YEAR_2025),
-      new Date('2025-02-01T00:00:00Z'),
-    );
+    await syncCnbRates(env.DB, async () => json(YEAR_2025), new Date('2025-02-01T00:00:00Z'));
     expect(await fillAmountCzk(scope())).toBe(2);
     const rows = await env.DB.prepare('SELECT id, amount_czk FROM transactions ORDER BY id').all();
     expect(Object.fromEntries(rows.results.map((r) => [r.id, r.amount_czk]))).toEqual({
@@ -113,26 +139,43 @@ describe('kurzy ČNB', () => {
 });
 
 describe('denní kurzy ČNB', () => {
-  it('když roční soubor neodpoví, doplní letošek po dnech bez víkendů', async () => {
+  it('když roční data neodpoví, doplní letošek po dnech bez víkendů', async () => {
     const urls: string[] = [];
     const fetcher = async (url: string) => {
       urls.push(url);
-      if (url.includes('rok=')) return new Response('', { status: 522 });
-      const date = /date=(\d\d)\.(\d\d)\.(\d{4})/.exec(url)!;
-      return new Response(
-        `${date[1]}.${date[2]}.${date[3]} #1\nzemě|měna|množství|kód|kurz\nEMU|euro|1|EUR|25,000\nJaponsko|jen|100|JPY|15,000`,
-      );
+      if (url.includes('daily-year')) return json({ errorCode: 'X' }, 522);
+      const date = /date=(\d{4}-\d\d-\d\d)$/.exec(url)![1]!;
+      // 1. 1. je svátek: ČNB vrátí poslední platný den předchozího roku.
+      const validFor = date === '2026-01-01' ? '2025-12-31' : date;
+      return json({ rates: [r(validFor, 'EUR', 25), r(validFor, 'JPY', 15, 100)] });
     };
     await syncCnbRates(env.DB, fetcher, new Date('2026-01-06T12:00:00Z'));
-    expect(urls.filter((u) => u.includes('denni')).map((u) => u.slice(-10))).toEqual([
-      '01.01.2026',
-      '02.01.2026',
-      '05.01.2026',
-      '06.01.2026',
+    expect(urls.filter((u) => u.includes('daily?')).map((u) => u.slice(-10))).toEqual([
+      '2026-01-01',
+      '2026-01-02',
+      '2026-01-05',
+      '2026-01-06',
     ]);
     const jpy = await env.DB.prepare(
       "SELECT czk_per_unit FROM fx_rates WHERE currency = 'JPY' AND rate_date = '2026-01-05'",
     ).first<{ czk_per_unit: number }>();
     expect(jpy!.czk_per_unit).toBe(0.15);
+    const dates = await env.DB.prepare(
+      "SELECT rate_date FROM fx_rates WHERE currency = 'EUR' ORDER BY rate_date",
+    ).all<{ rate_date: string }>();
+    expect(dates.results.map((x) => x.rate_date)).toEqual([
+      '2025-12-31',
+      '2026-01-02',
+      '2026-01-05',
+      '2026-01-06',
+    ]);
+  });
+
+  it('nečitelnou odpověď nepovažuje za stažený rok', async () => {
+    const fetcher = async (url: string) =>
+      url.includes('daily-year') ? new Response('<html>údržba</html>') : json({ rates: [] });
+    expect(await syncCnbRates(env.DB, fetcher, new Date('2026-01-06T12:00:00Z'))).toEqual([]);
+    const n = await env.DB.prepare('SELECT count(*) AS n FROM fx_years').first<{ n: number }>();
+    expect(n!.n).toBe(0);
   });
 });
