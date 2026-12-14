@@ -6,6 +6,7 @@ export type BankId =
   | 'csas'
   | 'csob'
   | 'fio'
+  | 'jt'
   | 'kb'
   | 'mintos'
   | 'moneta'
@@ -42,6 +43,22 @@ export interface ParsedStatement {
   transactions: ParsedTransaction[];
   /** Hodnota investičního účtu (výpisy investičních společností), jedna za každou měnu fondů. */
   valuations?: ParsedValuation[];
+  /** Pokyny z přehledu obchodů majetkového účtu; peníze za ně jdou přes bankovní účet. */
+  trades?: ParsedTrade[];
+  /** Shrnutí dokumentu bez pohybů a hodnot, ukáže se u importu. */
+  summary?: string;
+}
+
+export interface ParsedTrade {
+  date: string;
+  kind: string;
+  name: string | null;
+  isin: string | null;
+  units: string | null;
+  /** Objem obchodu nebo cena služby v měně `currency`, v haléřích (centech). */
+  amount: number;
+  currency: string;
+  reference: string | null;
 }
 
 export interface ParsedHolding {

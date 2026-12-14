@@ -6,6 +6,7 @@ import { parseCreditas } from './creditas';
 import { parseCsas } from './csas';
 import { parseCsob } from './csob';
 import { parseFio } from './fio';
+import { parseJt } from './jt';
 import { parseKb } from './kb';
 import { parseMintos } from './mintos';
 import { parseMoneta } from './moneta';
@@ -16,7 +17,13 @@ import type { BankId, ParsedStatement } from './types';
 
 export { StatementFormatError } from './common';
 export { extractLines, PdfPasswordError } from './pdf';
-export type { BankId, ParsedStatement, ParsedTransaction, ParsedValuation } from './types';
+export type {
+  BankId,
+  ParsedStatement,
+  ParsedTrade,
+  ParsedTransaction,
+  ParsedValuation,
+} from './types';
 
 const PARSERS: Record<BankId, (lines: Line[]) => ParsedStatement> = {
   airbank: parseAirBank,
@@ -26,6 +33,7 @@ const PARSERS: Record<BankId, (lines: Line[]) => ParsedStatement> = {
   csas: parseCsas,
   csob: parseCsob,
   fio: parseFio,
+  jt: parseJt,
   kb: parseKb,
   mintos: parseMintos,
   moneta: parseMoneta,
@@ -40,6 +48,7 @@ const SIGNATURES: [BankId, RegExp][] = [
   ['creditas', /Banka CREDITAS a\.s\./],
   ['csob', /Československá obchodní banka, a\. ?s\./],
   ['csas', /Česká spořitelna, a\.s\./],
+  ['jt', /J&T BANKA, a\.s\./],
   ['kb', /Komerční banka, a\. ?s\./],
   ['mintos', /^Periodic statement of Financial instruments$|held by Mintos at the end/],
   ['moneta', /MONETA Money Bank, a\. ?s\./],

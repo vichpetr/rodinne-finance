@@ -15,12 +15,14 @@ import {
   symbol,
   tableLines,
 } from './common';
+import { parseCsasMu } from './csas-mu';
 import type { Line } from './pdf';
 import type { ParsedStatement, ParsedTransaction } from './types';
 
 const HEADER_ROWS = /^(Zaúčtováno|Provedeno|Částka obratu cizí měny|Popis$)/;
 
 export function parseCsas(lines: Line[]): ParsedStatement {
+  if (lines.some((l) => l.text.includes('Číslo majetkového účtu:'))) return parseCsasMu(lines);
   const accountNumber = parseAccount(
     firstMatch(lines, /Číslo účtu\/kód banky:\s*([\d\s/-]+)/)?.[1],
   );
