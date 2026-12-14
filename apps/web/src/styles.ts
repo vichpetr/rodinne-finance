@@ -166,6 +166,24 @@ table.bars .bar-col { width: 30%; min-width: 80px; }
 .change-preview { min-width: 0; overflow-wrap: anywhere; }
 .change-json { max-width: 100%; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: auto; }
 .pager { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin: 12px 0; }
+.reports { min-width: 0; overflow-wrap: anywhere; }
+.reports .filters label { min-width: 0; max-width: 100%; }
+.reports .filters input, .reports .filters select { min-width: 0; max-width: 100%; }
+.reports .table-wrap { max-width: 100%; overflow-x: auto; }
+.reports .table-wrap table { min-width: 640px; }
+.reports .tile { min-width: 0; }
+.reports .report-chart-scroll { max-width: 100%; overflow-x: auto; }
+.reports .report-chart-scroll svg { min-width: 960px; }
+.reports figure.chart .tick { font-size: 12px; }
+.reports .report-chart-hint { display: none; }
+@media (max-width: 1000px) { .reports .report-chart-hint { display: block; } }
+
+.reports .report-label { width: 14rem; min-width: 14rem; }
+.reports .report-label.report-period { width: 7rem; min-width: 7rem; white-space: nowrap; }
+.reports .report-name { display: block; width: 14rem; max-height: 8rem; overflow: auto; overflow-wrap: anywhere; white-space: normal; }
+.reports .report-status { display: grid; gap: .25rem; min-width: 14rem; max-width: 20rem; }
+
+
 `;
 
 /** Krátký otisk obsahu do adresy souboru, aby prohlížeč po nasazení nebral starou verzi z mezipaměti. */

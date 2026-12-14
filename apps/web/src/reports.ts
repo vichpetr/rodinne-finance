@@ -2,18 +2,10 @@ import { Hono } from 'hono';
 import { escape, page, userActions } from './layout';
 import { filterForm, selectField, Where } from './listing';
 import { PERSON_SQL } from './transactions';
-import type { TenantScope } from './tenancy';
+import { aggregateColumns, KINDS } from './financial-summary';
+import { RECONCILIATION_SQL } from './statements/reconciliation';
 import type { AppEnv } from './types';
 
-/** Částka v CZK; pohyby v cizí měně bez přepočtu se do součtů nepočítají. */
-const CZK = "coalesce(t.amount_czk, CASE WHEN t.currency = 'CZK' THEN t.amount END)";
-const INCOME = "t.type = 'income'";
-const EXPENSE = "t.type = 'expense'";
-/** Mimořádné pohyby (refinancování, půjčky, kauce) stojí mimo běžné příjmy a výdaje. */
-const EXTRAORDINARY = "t.type = 'extraordinary'";
-const INVESTMENT = "t.type = 'investment'";
-
-const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const MONTH_NAMES = [
   'led',
   'úno',
@@ -30,15 +22,54 @@ const MONTH_NAMES = [
 ];
 
 export function addMonths(month: string, n: number): string {
-  const [y, m] = month.split('-').map(Number) as [number, number];
-  const d = new Date(Date.UTC(y, m - 1 + n, 1));
-  return d.toISOString().slice(0, 7);
+  if (!/^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(month) || !Number.isInteger(n))
+    throw new RangeError('Neplatný měsíc.');
+  const index = Number(month.slice(0, 4)) * 12 + Number(month.slice(5)) - 1 + n;
+  const year = Math.floor(index / 12);
+  if (year < 1 || year > 9999) throw new RangeError('Rok musí být mezi 0001 a 9999.');
+  return `${String(year).padStart(4, '0')}-${String((index % 12) + 1).padStart(2, '0')}`;
 }
 
 export function monthsBetween(from: string, to: string): string[] {
-  const out: string[] = [];
-  for (let m = from; m <= to && out.length < 240; m = addMonths(m, 1)) out.push(m);
-  return out;
+  addMonths(from, 0);
+  addMonths(to, 0);
+  const index = (m: string) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5));
+  const count = index(to) - index(from) + 1;
+  if (count < 1 || count > 240)
+    throw new RangeError('Vyberte 1 až 240 měsíců ve vzestupném pořadí.');
+  return Array.from({ length: count }, (_, i) => addMonths(from, i));
+}
+
+export function pragueMonth(now = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en', {
+    timeZone: 'Europe/Prague',
+    year: 'numeric',
+    month: '2-digit',
+  }).formatToParts(now);
+  return `${parts.find((p) => p.type === 'year')!.value.padStart(4, '0')}-${parts.find((p) => p.type === 'month')!.value}`;
+}
+
+export function lastDay(month: string): string {
+  addMonths(month, 0);
+  const year = Number(month.slice(0, 4)),
+    m = Number(month.slice(5));
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1];
+  return `${month}-${days}`;
+}
+
+export function safeMinor(value: number): number {
+  if (!Number.isSafeInteger(value))
+    throw new RangeError('Částka překračuje bezpečný rozsah celých haléřů.');
+  return value;
+}
+export function sumMinor(values: number[]): number {
+  return safeMinor(Number(values.reduce((sum, value) => sum + BigInt(safeMinor(value)), 0n)));
+}
+export function averageMinor(value: number, months: number): number {
+  const v = BigInt(safeMinor(value)),
+    d = BigInt(months);
+  return Number((v + (v < 0n ? -(d / 2n) : d / 2n)) / d);
 }
 
 const monthLabel = (month: string) => {
@@ -46,18 +77,25 @@ const monthLabel = (month: string) => {
   return `${MONTH_NAMES[Number(m) - 1]} ${y!.slice(2)}`;
 };
 
-export const czk = (cents: number) =>
-  `${(Math.round(cents / 100) || 0).toLocaleString('cs-CZ')} Kč`;
+export const czk = (cents: number) => {
+  const value = BigInt(safeMinor(cents));
+  const abs = value < 0n ? -value : value;
+  const fraction = abs % 100n;
+  return `${value < 0n ? '-' : ''}${(abs / 100n).toLocaleString('cs-CZ')}${fraction ? ',' + String(fraction).padStart(2, '0') : ''} Kč`;
+};
 
 const percent = (part: number, whole: number) =>
   whole ? `${((part / whole) * 100).toLocaleString('cs-CZ', { maximumFractionDigits: 1 })} %` : '–';
 
-function axisLabel(cents: number): string {
-  const czk = cents / 100;
-  if (Math.abs(czk) >= 1_000_000) {
-    return `${(czk / 1_000_000).toLocaleString('cs-CZ', { maximumFractionDigits: 1 })} mil.`;
-  }
-  return czk === 0 ? '0' : `${Math.round(czk / 1000).toLocaleString('cs-CZ')} tis.`;
+export function axisLabel(cents: number): string {
+  if (cents === 0) return '0';
+  const crowns = cents / 100;
+  const format = (value: number, digits: number) =>
+    value.toLocaleString('cs-CZ', { maximumFractionDigits: digits });
+  if (Math.abs(crowns) >= 1_000_000) return `${format(crowns / 1_000_000, 1)} mil.`;
+  if (Math.abs(crowns) >= 1000) return `${format(crowns / 1000, 1)} tis.`;
+  if (Math.abs(crowns) >= 1) return `${format(crowns, 2)} Kč`;
+  return `${cents.toLocaleString('cs-CZ', { maximumSignificantDigits: 3 })} hal.`;
 }
 
 /** Zaokrouhlí nahoru na „hezké“ číslo pro osu. */
@@ -150,216 +188,220 @@ export function monthChart(months: string[], series: Series[], title: string): s
     series.length > 1
       ? `<div class="legend">${series.map((s) => `<span><i class="${s.cls}"></i>${escape(s.name)}</span>`).join('')}</div>`
       : '';
-  return `<figure class="chart"><figcaption>${escape(title)}</figcaption>${legend}<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${escape(title)}">${grid}${bars}${labels}</svg></figure>`;
+  return `<figure class="chart"><figcaption>${escape(title)}</figcaption>${legend}<p class="muted report-chart-hint">Na úzké obrazovce posuňte graf vodorovně.</p><div class="report-chart-scroll" tabindex="0" role="region" aria-label="${escape(title)} – vodorovně posuvný graf"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${escape(title)}">${grid}${bars}${labels}</svg></div></figure>`;
 }
 
-interface MonthRow {
-  month: string;
-  income: number;
-  expense: number;
-  investment: number;
-  extraordinary: number;
-}
-
-interface CategoryRow {
-  id: string | null;
+type Summary = Record<string, number | string | null> & {
+  count: number;
+  untyped: number;
+  uncategorized: number;
+  unsafe: number;
+  group_id: string | null;
   name: string | null;
-  total: number;
-  n: number;
+};
+const n = (r: Summary, key: string): number => safeMinor(Number(r[key] ?? 0));
+const known = (r: Summary, kind: string): number => n(r, `${kind}_known`);
+const missing = (r: Summary, kinds: readonly string[] = KINDS): number =>
+  sumMinor(kinds.map((kind) => n(r, `${kind}_missing`)));
+const balanceOf = (r: Summary): number => sumMinor([known(r, 'income'), known(r, 'expense')]);
+const savingRate = (r: Summary): string =>
+  !missing(r, ['income', 'expense']) && !r.untyped && known(r, 'income') > 0
+    ? percent(balanceOf(r), known(r, 'income'))
+    : '– (neúplné vstupy nebo nekladné příjmy)';
+const valueText = (r: Summary, kind: string, sign = 1): string =>
+  `${czk(known(r, kind) * sign)}${n(r, `${kind}_missing`) ? ' (známý mezisoučet)' : ''}`;
+const balanceText = (r: Summary): string =>
+  `${czk(balanceOf(r))}${missing(r, ['income', 'expense']) || r.untyped ? ' (známý mezisoučet)' : ''}`;
+
+function quality(r: Summary): string {
+  const waiting = n(r, 'source_waiting'),
+    absent = n(r, 'source_missing');
+  return `Pohyby: ${n(r, 'count')}. Navázané na výpis: ${n(r, 'source_confirmed')}; čekající alerty: ${waiting}; nespárované alerty po výpisu: ${absent}; starší bez prokázaného zdroje: ${n(r, 'source_legacy_unlinked')}. ${waiting + absent ? 'Zahrnuje předběžné alerty. ' : ''}Chybějící přepočty zahrnutých typů do Kč: ${missing(r)}. Bez typu: ${n(r, 'untyped')}. Počty zdrojů zahrnují všechny filtrované pohyby včetně převodů a pohybů bez typu.`;
+}
+
+function rowQuality(r: Summary): string {
+  return `<span class="report-status"><span>Pohyby: ${n(r, 'count')} · bez typu: ${n(r, 'untyped')} · chybí přepočet: ${missing(r)}</span><span>Výpis: ${n(r, 'source_confirmed')} · čeká: ${n(r, 'source_waiting')} · nespárováno: ${n(r, 'source_missing')}</span><span>Zdroj neprokázán: ${n(r, 'source_legacy_unlinked')}</span></span>`;
+}
+
+function moneyTable(
+  rows: Summary[],
+  label: string,
+  link: (r: Summary) => string,
+  name: (r: Summary) => string,
+): string {
+  if (!rows.length) return '<p class="muted">Žádné dostupné pohyby pro tento výběr.</p>';
+  const identityClass = `report-label${label === 'Rok' || label === 'Měsíc' ? ' report-period' : ''}`;
+  return `<div class="table-wrap"><table><thead><tr><th class="${identityClass}">${escape(label)}</th><th class="num">Příjmy</th><th class="num">Výdaje</th><th class="num">Bilance</th><th class="num">Míra úspor</th><th class="num">Vloženo do investic</th><th class="num">Mimořádné pohyby</th><th>Úplnost dostupných dat</th></tr></thead><tbody>${rows.map((r) => `<tr><td class="${identityClass}">${link(r) ? `<a class="report-name" href="${escape(link(r))}">${escape(name(r))}</a>` : escape(name(r))}</td><td class="num">${escape(valueText(r, 'income'))}</td><td class="num">${escape(valueText(r, 'expense', -1))}</td><td class="num">${escape(balanceText(r))}</td><td class="num">${escape(savingRate(r))}</td><td class="num">${escape(valueText(r, 'investment', -1))}</td><td class="num">${escape(valueText(r, 'extraordinary'))}</td><td>${rowQuality(r)}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
 function categoryTable(
-  rows: CategoryRow[],
-  total: number,
+  rows: Summary[],
+  kind: string,
   months: number,
+  total: Summary,
   link: (id: string | null) => string,
-  cls: string,
 ): string {
-  if (rows.length === 0) return '<p class="muted">Nic za zvolené období.</p>';
-  const max = Math.max(...rows.map((r) => Math.abs(r.total)));
-  return `<div class="table-wrap"><table class="bars"><thead><tr><th>Kategorie</th><th class="num">Celkem</th><th class="num">Měsíčně</th><th class="num">Podíl</th><th class="num">Pohyby</th><th class="bar-col"><span class="sr-only">Graf</span></th></tr></thead><tbody>${rows
-    .map(
-      (r) =>
-        `<tr><td><a href="${escape(link(r.id))}">${escape(r.name ?? 'Bez kategorie')}</a></td>` +
-        `<td class="num">${escape(czk(Math.abs(r.total)))}</td>` +
-        `<td class="num">${escape(czk(Math.abs(r.total) / months))}</td>` +
-        `<td class="num">${escape(percent(Math.abs(r.total), Math.abs(total)))}</td>` +
-        `<td class="num">${r.n.toLocaleString('cs-CZ')}</td>` +
-        `<td class="bar-col"><span class="hbar ${cls}" style="width:${((Math.abs(r.total) / max) * 100).toFixed(1)}%"></span></td></tr>`,
-    )
-    .join('')}</tbody></table></div>`;
-}
-
-async function personsAndAccounts(tenant: TenantScope) {
-  const [accounts, persons] = await Promise.all([
-    tenant
-      .prepare('SELECT id, name FROM accounts WHERE tenant_id = ?1 ORDER BY name')
-      .all<{ id: string; name: string }>(),
-    tenant
-      .prepare('SELECT id, name FROM persons WHERE tenant_id = ?1 AND active = 1 ORDER BY name')
-      .all<{ id: string; name: string }>(),
-  ]);
-  return { accounts: accounts.results, persons: persons.results };
+  if (!rows.length) return '<p class="muted">Nic za zvolené období.</p>';
+  const sign = kind === 'expense' ? -1 : 1;
+  const max = Math.max(1, ...rows.map((r) => Math.abs(known(r, kind))));
+  return `<div class="table-wrap"><table class="bars"><thead><tr><th class="report-label">Kategorie</th><th class="num">Celkem</th><th class="num">Měsíčně</th><th class="num">Podíl</th><th class="num">Pohyby</th><th>Úplnost</th><th class="bar-col"><span class="sr-only">Graf</span></th></tr></thead><tbody>${rows.map((r) => `<tr><td class="report-label"><a class="report-name" href="${escape(link(r.group_id))}">${escape(r.name ?? 'Bez kategorie')}</a></td><td class="num">${escape(valueText(r, kind, sign))}</td><td class="num">${escape(czk(averageMinor(known(r, kind) * sign, months)))}${missing(r) ? ' (známý mezisoučet)' : ''}</td><td class="num">${escape(!missing(total) && known(total, kind) !== 0 ? percent(known(r, kind), known(total, kind)) : '–')}</td><td class="num">${r.count}</td><td>${rowQuality(r)}</td><td class="bar-col"><span class="hbar ${kind === 'expense' ? 's-expense' : 's-income'}" style="width:${((Math.abs(known(r, kind)) / max) * 100).toFixed(1)}%"></span></td></tr>`).join('')}</tbody></table></div>`;
 }
 
 export function reportRoutes() {
   const app = new Hono<AppEnv>();
-
   app.get('/', async (c) => {
     const tenant = c.get('tenant');
     tenant.require('transactions', 'read');
     const base = `/t/${encodeURIComponent(tenant.tenantId)}/prehledy`;
     const txBase = `/t/${encodeURIComponent(tenant.tenantId)}/pohyby`;
-    const thisMonth = new Date().toISOString().slice(0, 7);
     const q = (name: string) => (c.req.query(name) ?? '').trim();
-    let to = MONTH.test(q('do')) ? q('do') : thisMonth;
-    let from = MONTH.test(q('od')) ? q('od') : addMonths(to, -11);
-    if (from > to) [from, to] = [to, from];
+    let from: string, to: string, previousFrom: string, previousTo: string, months: string[];
+    const yearOffset = Number(q('rokyOffset') || 0);
+    try {
+      to = q('do') || pragueMonth();
+      from = q('od') || addMonths(to, -11);
+      months = monthsBetween(from, to);
+      if (Number(from.slice(0, 4)) < 2)
+        throw new RangeError('Pro meziroční srovnání vyberte roky 0002 až 9999.');
+      previousFrom = addMonths(from, -12);
+      previousTo = addMonths(to, -12);
+      if (!Number.isInteger(yearOffset) || yearOffset < 0 || yearOffset > 10000 || yearOffset % 20)
+        throw new RangeError('Neplatná strana roků.');
+    } catch (e) {
+      return c.html(
+        page(
+          'Neplatné období',
+          `<h1>Neplatné období</h1><p>${escape((e as Error).message)}</p><a href="${base}">Zvolit období znovu</a>`,
+        ),
+        400,
+      );
+    }
     const filter = { od: from, do: to, ucet: q('ucet'), osoba: q('osoba') };
-
-    const accountScope = () => {
+    const scope = (start?: string, end?: string) => {
       const w = new Where();
       if (filter.ucet) w.add((p) => `t.account_id = ${p}`, filter.ucet);
-      if (filter.osoba) {
-        w.add((p) => `${PERSON_SQL} = ${p}`, filter.osoba);
-      }
+      if (filter.osoba === 'bez') w.raw(`${PERSON_SQL} IS NULL`);
+      else if (filter.osoba) w.add((p) => `${PERSON_SQL} = ${p}`, filter.osoba);
+      if (start) w.add((p) => `t.booked_at >= ${p}`, `${start}-01`);
+      if (end) w.add((p) => `substr(t.booked_at, 1, 10) <= ${p}`, lastDay(end));
       return w;
     };
-    const scope = accountScope();
-    const period = accountScope();
-    period.add((p) => `t.booked_at >= ${p}`, `${from}-01`);
-    period.add((p) => `t.booked_at < ${p}`, `${addMonths(to, 1)}-01`);
-    const inRange = period.sql();
-    const params = period.params;
-
-    const byCategory = (kind: string) =>
-      tenant
-        .prepare(
-          `SELECT t.category_id AS id, cat.name, sum(${CZK}) AS total, count(*) AS n
-           FROM transactions t LEFT JOIN categories cat ON cat.tenant_id = t.tenant_id AND cat.id = t.category_id
-           WHERE t.tenant_id = ?1 AND ${kind}${inRange}
-           GROUP BY t.category_id ORDER BY abs(sum(${CZK})) DESC`,
-          ...params,
-        )
-        .all<CategoryRow>();
-
-    const [monthly, expenses, incomes, years, unclassified, lists, people] = await Promise.all([
-      tenant
-        .prepare(
-          `SELECT substr(t.booked_at, 1, 7) AS month,
-             coalesce(sum(CASE WHEN ${INCOME} THEN ${CZK} END), 0) AS income,
-             coalesce(sum(CASE WHEN ${EXPENSE} THEN ${CZK} END), 0) AS expense,
-             coalesce(sum(CASE WHEN ${INVESTMENT} THEN ${CZK} END), 0) AS investment,
-             coalesce(sum(CASE WHEN ${EXTRAORDINARY} THEN ${CZK} END), 0) AS extraordinary
-           FROM transactions t WHERE t.tenant_id = ?1${inRange}
-           GROUP BY month ORDER BY month`,
-          ...params,
-        )
-        .all<MonthRow>(),
-      byCategory(EXPENSE),
-      byCategory(INCOME),
-      tenant
-        .prepare(
-          `SELECT substr(t.booked_at, 1, 4) AS month,
-             coalesce(sum(CASE WHEN ${INCOME} THEN ${CZK} END), 0) AS income,
-             coalesce(sum(CASE WHEN ${EXPENSE} THEN ${CZK} END), 0) AS expense,
-             coalesce(sum(CASE WHEN ${INVESTMENT} THEN ${CZK} END), 0) AS investment,
-             coalesce(sum(CASE WHEN ${EXTRAORDINARY} THEN ${CZK} END), 0) AS extraordinary
-           FROM transactions t WHERE t.tenant_id = ?1${scope.sql()}
-           GROUP BY month ORDER BY month DESC`,
-          ...scope.params,
-        )
-        .all<MonthRow>(),
-      tenant
-        .prepare(
-          `SELECT count(*) AS n FROM transactions t
-           WHERE t.tenant_id = ?1 AND t.type IS NULL${inRange}`,
-          ...params,
-        )
-        .first<{ n: number }>(),
-      personsAndAccounts(tenant),
-      tenant
-        .prepare(
-          `SELECT ${PERSON_SQL} AS person_id,
-             coalesce(sum(CASE WHEN ${INCOME} THEN ${CZK} END), 0) AS income,
-             coalesce(sum(CASE WHEN ${EXPENSE} THEN ${CZK} END), 0) AS expense,
-             coalesce(sum(CASE WHEN ${INVESTMENT} THEN ${CZK} END), 0) AS investment
-           FROM transactions t WHERE t.tenant_id = ?1${inRange}
-           GROUP BY 1 ORDER BY abs(expense) DESC`,
-          ...params,
-        )
-        .all<{ person_id: string | null; income: number; expense: number; investment: number }>(),
-    ]);
-
-    const months = monthsBetween(from, to);
-    const byMonth = new Map(monthly.results.map((r) => [r.month, r]));
-    const income = months.map((m) => byMonth.get(m)?.income ?? 0);
-    const expense = months.map((m) => byMonth.get(m)?.expense ?? 0);
-    const balance = months.map((_, i) => income[i]! + expense[i]!);
-    const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
-    const totalIncome = sum(income);
-    const totalExpense = sum(expense);
-    const totalInvest = sum(months.map((m) => byMonth.get(m)?.investment ?? 0));
-    const totalExtra = sum(months.map((m) => byMonth.get(m)?.extraordinary ?? 0));
-    const totalBalance = totalIncome + totalExpense;
-
+    const columns = `${aggregateColumns()},
+      coalesce(sum(CASE WHEN t.category_id IS NULL THEN 1 ELSE 0 END), 0) AS uncategorized,
+      coalesce(sum(CASE WHEN t.amount != cast(t.amount AS INTEGER) OR abs(t.amount) > 9007199254740991 OR
+        (t.amount_czk IS NOT NULL AND (t.amount_czk != cast(t.amount_czk AS INTEGER) OR abs(t.amount_czk) > 9007199254740991)) THEN 1 ELSE 0 END), 0) AS unsafe`;
+    const query = (w: Where, group = '', join = '', extra = '', suffix = '') =>
+      tenant.prepare(
+        `WITH filtered AS MATERIALIZED (
+      SELECT t.*, ${PERSON_SQL} AS effective_person_id, (${RECONCILIATION_SQL}) AS reconciliation_state
+      FROM transactions t WHERE t.tenant_id = ?1${w.sql()}
+    ) SELECT ${group ? `${group} AS group_id,` : ''} ${columns}${extra} FROM filtered t ${join}${group ? ` GROUP BY ${group}` : ''}${suffix}`,
+        ...w.params,
+      );
+    const selected = scope(from, to);
+    const categoryQuery = (kind: string) => {
+      const w = scope(from, to);
+      w.raw(`t.type = '${kind}'`);
+      return query(
+        w,
+        't.category_id',
+        'LEFT JOIN categories cat ON cat.tenant_id = ?1 AND cat.id = t.category_id',
+        ', cat.name',
+        ` ORDER BY abs(${kind}_known) DESC, group_id`,
+      );
+    };
+    let results: D1Result[];
+    try {
+      results = await tenant.batch([
+        query(selected),
+        query(selected, 'substr(t.booked_at, 1, 7)', '', '', ' ORDER BY group_id'),
+        query(scope(previousFrom, previousTo)),
+        categoryQuery('expense'),
+        categoryQuery('income'),
+        query(
+          selected,
+          't.effective_person_id',
+          '',
+          '',
+          ' ORDER BY abs(expense_known) DESC, group_id',
+        ),
+        query(
+          scope(),
+          'substr(t.booked_at, 1, 4)',
+          '',
+          '',
+          ` ORDER BY group_id DESC LIMIT 21 OFFSET ${yearOffset}`,
+        ),
+        tenant.prepare('SELECT id, name FROM accounts WHERE tenant_id = ?1 ORDER BY name'),
+        tenant.prepare('SELECT id, name, active FROM persons WHERE tenant_id = ?1 ORDER BY name'),
+      ]);
+      for (const result of results.slice(0, 7))
+        for (const raw of result.results) {
+          const row = raw as Summary;
+          if (row.unsafe) throw new RangeError('Unsafe monetary input');
+          for (const kind of KINDS) known(row, kind);
+          balanceOf(row);
+        }
+    } catch {
+      return c.html(
+        page(
+          'Přehled nelze bezpečně vyčíslit',
+          '<h1>Přehled nelze bezpečně vyčíslit</h1><p>Dostupné částky nebo jejich součty nelze bezpečně zobrazit v celých haléřích, případně nejsou dostupné podklady. Zužte období či účet a ověřte zdrojová data.</p>',
+        ),
+        422,
+      );
+    }
+    const rows = (i: number) => results[i]!.results as Summary[];
+    const total = rows(0)[0]!,
+      previous = rows(2)[0]!;
+    const byMonth = new Map(rows(1).map((r) => [r.group_id, r]));
+    const empty = { count: 0, untyped: 0, uncategorized: 0 } as Summary;
+    const monthly = months.map((m) => byMonth.get(m) ?? { ...empty, group_id: m });
+    const income = monthly.map((r) => known(r, 'income'));
+    const expense = monthly.map((r) => known(r, 'expense'));
+    const balance = monthly.map(balanceOf);
+    const lists = {
+      accounts: results[7]!.results as { id: string; name: string }[],
+      persons: results[8]!.results as { id: string; name: string; active: number }[],
+    };
+    const drill = (extra: Record<string, string>) =>
+      `${txBase}?${new URLSearchParams({
+        od: `${from}-01`,
+        do: lastDay(to),
+        ...(filter.ucet ? { ucet: filter.ucet } : {}),
+        ...(filter.osoba ? { osoba: filter.osoba } : {}),
+        ...extra,
+      })}`;
+    const href = (extra: Record<string, string>) =>
+      `${base}?${new URLSearchParams({ ...filter, ...extra })}`;
     const tile = (label: string, value: string, note = '') =>
-      `<div class="tile"><div class="muted">${escape(label)}</div><div class="hero">${escape(value)}</div>${note ? `<div class="muted">${escape(note)}</div>` : ''}</div>`;
+      `<div class="tile"><div class="muted">${escape(label)}</div><div class="hero">${escape(value)}</div><div class="muted">${escape(note)}</div></div>`;
     const tiles =
       '<div class="tiles">' +
-      tile('Příjmy', czk(totalIncome), `průměr ${czk(totalIncome / months.length)} měsíčně`) +
-      tile('Výdaje', czk(-totalExpense), `průměr ${czk(-totalExpense / months.length)} měsíčně`) +
-      tile('Bilance', czk(totalBalance), `míra úspor ${percent(totalBalance, totalIncome)}`) +
-      tile('Vloženo do investic', czk(-totalInvest)) +
-      tile('Mimořádné pohyby', czk(totalExtra), 'mimo příjmy a výdaje') +
+      tile(
+        'Příjmy',
+        valueText(total, 'income'),
+        `průměr ${czk(averageMinor(known(total, 'income'), months.length))} měsíčně${missing(total, ['income']) ? ' ze známých částek' : ''}`,
+      ) +
+      tile(
+        'Výdaje',
+        valueText(total, 'expense', -1),
+        `průměr ${czk(averageMinor(-known(total, 'expense'), months.length))} měsíčně${missing(total, ['expense']) ? ' ze známých částek' : ''}`,
+      ) +
+      tile('Bilance', balanceText(total), `míra úspor ${savingRate(total)}`) +
+      tile('Vloženo do investic', valueText(total, 'investment', -1)) +
+      tile('Mimořádné pohyby', valueText(total, 'extraordinary'), 'mimo příjmy a výdaje') +
       '</div>';
-
-    const drill = (extra: Record<string, string>) => {
-      // „do“ v pohybech platí včetně, proto poslední den měsíce.
-      const last = new Date(Date.UTC(Number(to.slice(0, 4)), Number(to.slice(5, 7)), 0));
-      const p = new URLSearchParams({
-        od: `${from}-01`,
-        do: last.toISOString().slice(0, 10),
-        ...(filter.ucet ? { ucet: filter.ucet } : {}),
-        ...extra,
-      });
-      return `${txBase}?${p}`;
-    };
-    const unclassifiedNote = unclassified?.n
-      ? `<p class="notice">Pohyby bez určeného typu za období: ${unclassified.n.toLocaleString('cs-CZ')}. V součtech chybí. <a href="${escape(drill({ kategorie: 'bez' }))}">Zobrazit pohyby bez kategorie</a></p>`
-      : '';
-
-    const yearTable = `<div class="table-wrap"><table><thead><tr><th>Rok</th><th class="num">Příjmy</th><th class="num">Výdaje</th><th class="num">Bilance</th><th class="num">Míra úspor</th><th class="num">Vloženo do investic</th></tr></thead><tbody>${years.results
-      .map(
-        (y) =>
-          `<tr><td>${escape(y.month)}</td><td class="num">${escape(czk(y.income))}</td><td class="num">${escape(czk(-y.expense))}</td>` +
-          `<td class="num ${y.income + y.expense < 0 ? 'neg' : ''}">${escape(czk(y.income + y.expense))}</td>` +
-          `<td class="num">${escape(percent(y.income + y.expense, y.income))}</td><td class="num">${escape(czk(-y.investment))}</td></tr>`,
-      )
-      .join('')}</tbody></table></div>`;
-
-    const personName = new Map(lists.persons.map((p) => [p.id, p.name]));
-    const personTable = `<div class="table-wrap"><table><thead><tr><th>Osoba</th><th class="num">Příjmy</th><th class="num">Výdaje</th><th class="num">Bilance</th><th class="num">Vloženo do investic</th></tr></thead><tbody>${people.results
-      .filter((r) => r.income || r.expense || r.investment)
-      .map((r) => {
-        const name = r.person_id ? (personName.get(r.person_id) ?? '?') : 'Bez osoby';
-        const link = r.person_id
-          ? `<a href="${escape(`${base}?${new URLSearchParams({ od: from, do: to, osoba: r.person_id })}`)}">${escape(name)}</a>`
-          : escape(name);
-        return (
-          `<tr><td>${link}</td><td class="num">${escape(czk(r.income))}</td><td class="num">${escape(czk(-r.expense))}</td>` +
-          `<td class="num ${r.income + r.expense < 0 ? 'neg' : ''}">${escape(czk(r.income + r.expense))}</td><td class="num">${escape(czk(-r.investment))}</td></tr>`
-        );
-      })
-      .join(
-        '',
-      )}</tbody></table></div><p class="muted">Osoba pohybu je vlastník účtu, pokud u pohybu není nastavená jiná.</p>`;
-
+    const notices = `${total.count ? '' : '<p class="notice">Žádné dostupné pohyby za zvolené období. Nulový součet není důkazem nulové aktivity rodiny.</p>'}
+      ${missing(total) ? '<p class="notice">Chybí přepočet cizích měn. Zobrazené známé mezisoučty nejsou úplné částky.</p>' : ''}
+      ${total.untyped ? `<p class="notice">Pohyby bez určeného typu za období: ${total.untyped}. V součtech podle typu chybí. <a href="${escape(drill({ typ: 'bez' }))}">Zobrazit pohyby bez typu</a></p>` : ''}
+      ${total.uncategorized ? `<p class="notice">Pohyby bez kategorie: ${total.uncategorized}. Určený typ se do součtů počítá. <a href="${escape(drill({ kategorie: 'bez' }))}">Zobrazit pohyby bez kategorie</a></p>` : ''}`;
+    const personNames = new Map(lists.persons.map((p) => [p.id, p.name]));
     const filters = filterForm(
       base,
       [
-        `<label>Od <input type="month" name="od" value="${escape(from)}"></label>`,
-        `<label>Do <input type="month" name="do" value="${escape(to)}"></label>`,
+        `<label>Od <input type="month" name="od" value="${from}" min="0002-01" max="9999-12"></label>`,
+        `<label>Do <input type="month" name="do" value="${to}" min="0002-01" max="9999-12"></label>`,
         selectField(
           'ucet',
           'Účet',
@@ -369,40 +411,95 @@ export function reportRoutes() {
         selectField(
           'osoba',
           'Osoba',
-          lists.persons.map((p) => [p.id, p.name]),
+          [
+            ['bez', 'Bez osoby'],
+            ...lists.persons.map(
+              (p) => [p.id, `${p.name}${p.active ? '' : ' (neaktivní)'}`] as [string, string],
+            ),
+          ],
           filter.osoba,
         ),
       ],
       Boolean(q('od') || q('do') || filter.ucet || filter.osoba),
     );
-
+    const comparison = moneyTable(
+      [
+        { ...total, name: `${from} až ${to} (vybrané měsíce)` },
+        { ...previous, name: `${previousFrom} až ${previousTo} (stejné měsíce předchozího roku)` },
+      ],
+      'Období',
+      () => '',
+      (r) => r.name!,
+    );
+    const differences = KINDS.map((kind) => {
+      const labels = {
+        income: 'Příjmy',
+        expense: 'Výdaje',
+        investment: 'Investice',
+        extraordinary: 'Mimořádné pohyby',
+      };
+      if (
+        missing(total, [kind]) ||
+        missing(previous, [kind]) ||
+        total.untyped ||
+        previous.untyped ||
+        !total.count ||
+        !previous.count
+      )
+        return `${labels[kind]}: rozdíl nelze úplně vyčíslit.`;
+      const sign = kind === 'expense' || kind === 'investment' ? -1 : 1;
+      try {
+        return `${labels[kind]}: rozdíl známých dostupných částek ${czk(sumMinor([known(total, kind), -known(previous, kind)]) * sign)}.`;
+      } catch {
+        return `${labels[kind]}: rozdíl přesahuje bezpečný rozsah.`;
+      }
+    }).join(' ');
+    const years = rows(6).slice(0, 20);
+    const yearNav = `<nav class="pager">${yearOffset ? `<a href="${escape(href({ rokyOffset: String(yearOffset - 20) }))}#roky">Novější roky</a>` : ''}${rows(6).length > 20 ? `<a href="${escape(href({ rokyOffset: String(yearOffset + 20) }))}#roky">Starší roky</a>` : ''}</nav>`;
     return c.html(
       page(
         'Přehledy',
-        `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
-          `<h1>Přehledy</h1>${filters}${unclassifiedNote}${tiles}` +
-          monthChart(
-            months,
-            [
-              { name: 'Příjmy', cls: 's-income', values: income },
-              { name: 'Výdaje', cls: 's-expense', values: expense.map((v) => -v) },
-            ],
-            'Příjmy a výdaje po měsících',
-          ) +
-          monthChart(
-            months,
-            [{ name: 'Bilance', cls: 's-income', negCls: 's-expense', values: balance }],
-            'Bilance po měsících (přebytek nahoru, schodek dolů)',
-          ) +
-          `<h2>Výdaje podle kategorií</h2>${categoryTable(expenses.results, totalExpense, months.length, (id) => drill({ kategorie: id ?? 'bez' }), 's-expense')}` +
-          `<h2>Příjmy podle kategorií</h2>${categoryTable(incomes.results, totalIncome, months.length, (id) => drill({ kategorie: id ?? 'bez' }), 's-income')}` +
-          `<h2>Podle osob</h2>${personTable}` +
-          `<h2>Roky v číslech</h2>${yearTable}` +
-          '<p class="muted">Příjmy, výdaje a investice podle typu pohybu; mimořádné pohyby a převody mezi vlastními účty se do nich nepočítají. Částky v CZK.</p>',
+        `<div class="reports"><p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>
+      <h1>Přehledy</h1>${filters}${notices}${tiles}
+      <h2>Úplnost podkladů</h2><p>${escape(quality(total))}</p>
+      <p class="muted">Řádkové stavy: „výpis“ je navázání na výpis, „čeká“ je čekající alert, „nespárováno“ je alert po pokrytí výpisem. Oba druhy alertů jsou předběžné; „zdroj neprokázán“ označuje starší pohyby bez vazby. „Chybí přepočet“ počítá chybějící přepočty zahrnutých typů do Kč. Zdrojové počty zahrnují i převody a pohyby bez typu.</p>
+      <p class="muted">Přehled dostupných dat, nikoli potvrzení úplné historie. Vazba na výpis nepotvrzuje kontrolu všech zůstatků ani přítomnost všech výpisů. U starších pohybů bez vazby není zdrojový stav prokázaný. Přepočty měn a stav zdrojů jsou oddělené informace.</p>
+      ${monthChart(
+        months,
+        [
+          { name: 'Příjmy', cls: 's-income', values: income },
+          { name: 'Výdaje', cls: 's-expense', values: expense.map((v) => -v) },
+        ],
+        'Příjmy a výdaje po měsících',
+      )}
+      ${monthChart(months, [{ name: 'Bilance', cls: 's-income', negCls: 's-expense', values: balance }], 'Bilance po měsících (přebytek nahoru, schodek dolů)')}
+      <p class="muted">Grafy ukazují pouze známé částky. Měsíc bez dostupných pohybů není důkazem nulové aktivity; chybějící přepočty a zdroje uvádí tabulka.</p>
+      <h2>Měsíce v číslech</h2>${moneyTable(
+        monthly,
+        'Měsíc',
+        () => '',
+        (r) => r.group_id!,
+      )}
+      <h2>Stejné měsíce předchozího roku</h2>${comparison}<p>${escape(differences)}</p><p class="muted">Obě období používají stejný účet a osobu. Rozdíly dostupných částek nejsou potvrzením úplné historie obou období.</p>
+      <h2>Výdaje podle kategorií</h2>${categoryTable(rows(3), 'expense', months.length, total, (id) => drill({ kategorie: id ?? 'bez', typ: 'expense' }))}
+      <h2>Příjmy podle kategorií</h2>${categoryTable(rows(4), 'income', months.length, total, (id) => drill({ kategorie: id ?? 'bez', typ: 'income' }))}
+      <h2>Podle osob</h2>${moneyTable(
+        rows(5),
+        'Osoba',
+        (r) => href({ osoba: r.group_id ?? 'bez' }),
+        (r) => (r.group_id ? (personNames.get(r.group_id) ?? 'Neznámá osoba') : 'Bez osoby'),
+      )}
+      <p class="muted">Osoba pohybu je vlastník účtu, pokud u pohybu není nastavená jiná.</p>
+      <h2 id="roky">Roky v číslech – celé dostupné roky</h2><p class="muted">Všechny dostupné kalendářní roky pro vybraný účet a osobu, po 20 řádcích. Tento rozsah se liší od vybraných měsíců nahoře; aktuální rok může být neúplný.</p>${moneyTable(
+        years,
+        'Rok',
+        () => '',
+        (r) => r.group_id!,
+      )}${yearNav}
+      <p class="muted">Příjmy, výdaje a investice podle typu pohybu. Mimořádné pohyby, vlastní převody a převody mezi rodinami jsou mimo běžné příjmy a výdaje. Předběžné alerty zůstávají zahrnuté. Výdaje a investice jsou zobrazeny s obráceným znaménkem: čistá vratka je záporný výdaj. Částky v Kč, přesně na haléře; měsíční průměry zaokrouhlené na haléře. Podíly jsou orientační, při vratkách mohou být záporné nebo přes 100 %. Míra úspor vychází jen z dostupných určených typů a nekladné příjmy nemají sazbu.</p></div>`,
         userActions(c.get('user').email),
       ),
     );
   });
-
   return app;
 }

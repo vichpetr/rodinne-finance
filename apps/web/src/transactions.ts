@@ -120,6 +120,7 @@ export function transactionRoutes() {
       kategorie: q('kategorie'),
       osoba: q('osoba'),
       smer: q('smer'),
+      typ: q('typ'),
       od: DATE.test(q('od')) ? q('od') : '',
       do: DATE.test(q('do')) ? q('do') : '',
       hledat: q('hledat'),
@@ -134,10 +135,22 @@ export function transactionRoutes() {
     else if (filter.kategorie) where.add((p) => `t.category_id = ${p}`, filter.kategorie);
     if (filter.osoba === NONE) where.raw(`${PERSON_SQL} IS NULL`);
     else if (filter.osoba) where.add((p) => `${PERSON_SQL} = ${p}`, filter.osoba);
+    if (filter.typ === 'bez') where.raw('t.type IS NULL');
+    else if (
+      [
+        'income',
+        'expense',
+        'investment',
+        'extraordinary',
+        'internal_transfer',
+        'tenant_transfer',
+      ].includes(filter.typ)
+    )
+      where.add((p) => `t.type = ${p}`, filter.typ);
     if (filter.smer === 'prijem') where.raw('t.amount > 0');
     if (filter.smer === 'vydaj') where.raw('t.amount < 0');
     if (filter.od) where.add((p) => `t.booked_at >= ${p}`, filter.od);
-    if (filter.do) where.add((p) => `t.booked_at <= ${p}`, filter.do);
+    if (filter.do) where.add((p) => `substr(t.booked_at, 1, 10) <= ${p}`, filter.do);
     if (filter.hledat) {
       where.add(
         (p) =>
@@ -275,6 +288,20 @@ export function transactionRoutes() {
             ['vydaj', 'výdaje'],
           ],
           filter.smer,
+        ),
+        selectField(
+          'typ',
+          'Typ',
+          [
+            ['bez', 'Bez typu'],
+            ['income', 'Příjem'],
+            ['expense', 'Výdaj'],
+            ['investment', 'Investice'],
+            ['extraordinary', 'Mimořádný'],
+            ['internal_transfer', 'Vlastní převod'],
+            ['tenant_transfer', 'Převod mezi rodinami'],
+          ],
+          filter.typ,
         ),
         `<label>Od <input type="date" name="od" value="${escape(filter.od)}"></label>`,
         `<label>Do <input type="date" name="do" value="${escape(filter.do)}"></label>`,
