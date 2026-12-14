@@ -71,6 +71,14 @@ const LABELS: Record<string, string> = {
   closed_at: 'Uzavřeno k datu',
   aliases: 'Historické názvy',
   isin: 'ISIN',
+  parent_id: 'Nadřazená kategorie',
+  archived: 'Archivovaná',
+  sort: 'Pořadí',
+  origin_transaction_id: 'Důkazový pohyb',
+  confirmations: 'Nezávislá potvrzení',
+  status: 'Stav návrhu',
+  evidence: 'Důkazy',
+  created_at: 'Původní datum vytvoření',
   category_id: 'Kategorie',
   categoryId: 'Kategorie',
   person_id: 'Osoba',
@@ -190,18 +198,18 @@ function renderValue(
     return escape(
       key === 'person_id' || key === 'personId'
         ? 'Vlastník účtu'
-        : key === 'category_id' || key === 'categoryId'
+        : key === 'category_id' || key === 'categoryId' || key === 'parent_id'
           ? 'Bez kategorie'
           : 'Nenastaveno',
     );
-  if (['enabled', 'learned', 'active', 'expected', 'allInvestment'].includes(key))
+  if (['enabled', 'learned', 'active', 'expected', 'allInvestment', 'archived'].includes(key))
     return value ? 'Ano' : 'Ne';
   const entity =
     key === 'document_id'
       ? 'documents'
       : key === 'product_id' || key === 'productId' || key === 'counterProductId'
         ? 'investment_products'
-        : key === 'category_id' || key === 'categoryId'
+        : key === 'category_id' || key === 'categoryId' || key === 'parent_id'
           ? 'categories'
           : key === 'person_id' || key === 'personId'
             ? 'persons'
@@ -262,11 +270,17 @@ function operationCard(
             investment_mapping_rules: 'Přesné mapovací pravidlo',
           } as Record<string, string>
         )[op.entity]!
-      : op.entity === 'transactions'
-        ? 'Zařazení pohybu'
-        : op.action === 'insert'
-          ? 'Nové ruční pravidlo'
-          : 'Úprava ručního pravidla';
+      : op.entity === 'categories'
+        ? 'Definice kategorie'
+        : op.entity === 'category_roles'
+          ? 'Role kategorie pro vlastní převody'
+          : op.entity === 'rule_suggestions'
+            ? 'Návrh naučeného pravidla'
+            : op.entity === 'transactions'
+              ? 'Zařazení pohybu'
+              : op.action === 'insert'
+                ? 'Nové ruční pravidlo'
+                : 'Úprava ručního pravidla';
   const context = op.context;
   const account = result.references.find(
     (r) => r.entity === 'accounts' && r.id === context.account_id,
@@ -334,11 +348,14 @@ export function changeRoutes() {
     const form = (action: string, text: string) =>
       `<form method="post" action="${base}/${action}"><button type="submit">${text}</button></form>`;
     const actions =
-      result.status === 'proposed'
-        ? form('potvrdit', 'Výslovně potvrdit tuto sadu') + form('odmitnout', 'Odmítnout tuto sadu')
-        : result.status === 'applied'
-          ? form('vratit', 'Potvrdit vrácení této sady')
-          : '';
+      result.previewUrl !== base
+        ? `<p><a href="${escape(result.previewUrl)}">Potvrdit, odmítnout nebo vrátit změnu katalogu lze jen v jejím úplném náhledu</a></p>`
+        : result.status === 'proposed'
+          ? form('potvrdit', 'Výslovně potvrdit tuto sadu') +
+            form('odmitnout', 'Odmítnout tuto sadu')
+          : result.status === 'applied'
+            ? form('vratit', 'Potvrdit vrácení této sady')
+            : '';
     return c.html(
       changePage(
         'Náhled změn',
@@ -401,8 +418,24 @@ export function changeRoutes() {
   ] as const)
     app.post(`/:id/${path}`, async (c) => {
       const tenant = c.get('tenant');
+      const own = `/t/${encodeURIComponent(tenant.tenantId)}/zmeny/${encodeURIComponent(c.req.param('id'))}`;
+      const full = await getApprovedPreview(tenant, c.req.param('id'), { limit: 1, offset: 0 })
+        .then((r) => r.previewUrl)
+        .catch(() => own);
+      if (full !== own) return c.redirect(full, 303);
       try {
-        await decideApproved(tenant, c.req.param('id'), c.get('user').id, action);
+        const decision = await decideApproved(
+          tenant,
+          c.req.param('id'),
+          c.get('user').id,
+          action,
+          'ui',
+        );
+        if (decision.proposedRevertId)
+          return c.redirect(
+            `/t/${encodeURIComponent(tenant.tenantId)}/kategorie/zmeny/${encodeURIComponent(decision.proposedRevertId)}`,
+            303,
+          );
       } catch (error) {
         if (error instanceof ToolError) return c.text(error.message, 409);
         throw error;

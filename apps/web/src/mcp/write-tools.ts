@@ -55,7 +55,7 @@ const actions = (['apply', 'reject', 'revert'] as const).map((action): AnyFamily
       ? 'Provede konkrétní schválenou sadu. Klient MUSÍ nejdřív ukázat náhled a získat výslovné uživatelovo potvrzení této konkrétní changeSetId. Nikdy automaticky po propose_changes ani na základě OAuth souhlasu. Modelový boolean není důkaz souhlasu. Změněný kontext nebo opakování bezpečně odmítne.'
       : action === 'reject'
         ? 'Odmítne konkrétní navrženou sadu po výslovném rozhodnutí uživatele. Obchodní data se nemění.'
-        : 'Vrátí konkrétní provedenou MCP sadu až po výslovném uživatelském potvrzení. Pozdější konfliktní změny ochrání odmítnutím. Nikdy automaticky a nikdy libovolný bankovní import.',
+        : 'Vrátí konkrétní provedenou MCP sadu až po výslovném uživatelském potvrzení. Pozdější konfliktní změny ochrání odmítnutím. Nikdy automaticky a nikdy libovolný bankovní import. U katalogu připraví pouze novou inverse sadu proposedRevertId, která vyžaduje další výslovné potvrzení; původní katalog zatím nevrací.',
     'transactions',
     { changeSetId: idSchema },
     async () => null,

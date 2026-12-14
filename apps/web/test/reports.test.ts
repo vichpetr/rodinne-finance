@@ -1,3 +1,4 @@
+import { archiveLegacyCategory } from './helpers/legacy-categories';
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../src/app';
@@ -318,7 +319,7 @@ describe('správnost finančního přehledu', () => {
 
   it('zachová historické neaktivní osoby a archivované kategorie, nuly i prázdné období', async () => {
     await env.DB.prepare("UPDATE persons SET active = 0 WHERE id = 'p1'").run();
-    await env.DB.prepare("UPDATE categories SET archived = 1 WHERE id = 'food'").run();
+    await archiveLegacyCategory(env.DB, 't1', 'food');
     const historical = await report('?od=2026-10&do=2026-10&osoba=p1');
     expect(historical).toContain('Jana Testová (neaktivní)');
     expect(historical).toContain('>Jídlo</a>');

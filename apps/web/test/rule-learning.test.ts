@@ -1,3 +1,4 @@
+import { archiveLegacyCategory } from './helpers/legacy-categories';
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../src/app';
@@ -448,7 +449,7 @@ describe('suggestion decisions and UI', () => {
   it('rejects a pending suggestion whose category was archived', async () => {
     const scope = await scopeFor();
     await applyChanges(scope, meta, [correction('x1')]);
-    await env.DB.prepare("UPDATE categories SET archived = 1 WHERE id = 'food'").run();
+    await archiveLegacyCategory(env.DB, 't1', 'food');
     await expect(
       decideSuggestion(scope, (await suggestions())[0]!.id, 'owner', true),
     ).rejects.toThrow(/neplatný/);

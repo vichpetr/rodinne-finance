@@ -1543,6 +1543,11 @@ describe('registered family read tools over OAuth and real MCP transport', () =>
   });
   it('keeps overlong rule IDs invalid per row next to a valid rule instead of failing the page', async () => {
     const id = 'x'.repeat(161);
+    await env.DB.prepare(
+      "INSERT INTO categories(id,tenant_id,name,kind) VALUES(?1,'t1','Dlouhé historické ID','expense')",
+    )
+      .bind(id)
+      .run();
     const cases = [
       [{ accountId: id }, { type: 'expense' }],
       [{ keyword: 'x' }, { categoryId: id }],
@@ -2748,5 +2753,69 @@ describe('schválené investiční MCP zápisy', () => {
     await readData(tokens.access_token, 'revert_changes', { changeSetId: snap.id });
     await readData(tokens.access_token, 'revert_changes', { changeSetId: preview.id });
     expect(await count('investment_products')).toBe(0);
+  });
+});
+
+describe('category catalog OAuth / SDK approval', () => {
+  it('keeps bounded proposals explicit, publishes one flat category and confirms a fresh inverse separately', async () => {
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO categories(id,tenant_id,name,kind) VALUES('ca','t1','Jemná A','expense'),('cb','t1','Jemná B','expense')",
+      ),
+      env.DB.prepare(
+        "INSERT INTO transactions(id,tenant_id,account_id,dedup_key,booked_at,amount,currency,type,category_id) VALUES('cat-a','t1','a1','cat-a','2026-03-01',-100,'CZK','expense','ca'),('cat-b','t1','a1','cat-b','2026-03-02',20,'CZK','expense','cb')",
+      ),
+    ]);
+    const { tokens } = await connect('owner', { write: true }),
+      client = await mcpClient(tokens.access_token);
+    async function invoke(name: string, args: Record<string, unknown>) {
+      const result = await client.callTool({ name, arguments: args });
+      expect(result.isError).not.toBe(true);
+      return JSON.parse((result.content as { text: string }[])[0]!.text);
+    }
+    const inventory = await invoke('get_category_catalog', {});
+    expect(inventory.categories.items).toHaveLength(2);
+    const proposal = await invoke('propose_category_catalog', {
+      reason: 'Jeden hlavní katalog',
+      categories: [{ id: 'cb', name: 'Běžné výdaje', kind: 'expense', sort: 0 }],
+      mapping: [
+        { sourceId: 'ca', targetId: 'cb' },
+        { sourceId: 'cb', targetId: 'cb' },
+      ],
+    });
+    expect(proposal.previewUrl).toContain('/kategorie/zmeny/');
+    expect(proposal.catalog.bulkCount).toBe(1);
+    expect(
+      await env.DB.prepare("SELECT category_id FROM transactions WHERE id='cat-a'").first(
+        'category_id',
+      ),
+    ).toBe('ca');
+    const preview = await invoke('get_change_set', { changeSetId: proposal.id, limit: 100 });
+    expect(preview.catalog.mapping.items).toHaveLength(2);
+    await invoke('apply_changes', { changeSetId: proposal.id });
+    const categories = await invoke('list_categories', {});
+    expect(categories.items).toHaveLength(1);
+    expect(categories.items[0].name).toBe('Běžné výdaje');
+    const refs = await invoke('list_category_catalog_references', {
+      changeSetId: proposal.id,
+      limit: 1,
+    });
+    expect(refs.source).toBe('append_only_audit');
+    expect(refs.items[0].beforeId).toBe('ca');
+    const inverse = await invoke('propose_category_catalog_undo', { changeSetId: proposal.id });
+    expect(inverse.status).toBe('proposed');
+    expect(
+      await env.DB.prepare('SELECT status FROM change_sets WHERE id=?1')
+        .bind(proposal.id)
+        .first('status'),
+    ).toBe('applied');
+    await invoke('apply_changes', { changeSetId: inverse.id });
+    expect(
+      await env.DB.prepare("SELECT category_id FROM transactions WHERE id='cat-a'").first(
+        'category_id',
+      ),
+    ).toBe('ca');
+    expect(await env.DB.prepare('SELECT count(*) AS n FROM rule_suggestions').first('n')).toBe(0);
+    await client.close();
   });
 });

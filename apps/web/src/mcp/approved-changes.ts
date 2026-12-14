@@ -1,3 +1,5 @@
+import { CATALOG_POLICY } from '../catalog/policy';
+import { proposeCatalogUndo } from '../catalog/undo';
 import { DOCUMENT_POLICY } from '../document-policy';
 import { CHANGE_POLICIES } from '../investment-policy';
 import {
@@ -349,11 +351,12 @@ export async function loadApprovedSet(
   const set = await scope
     .prepare(
       `SELECT id,status,source,author_user_id,description,created_at,applied_at,reverted_at,decided_by,decided_at,review,operations
-    FROM change_sets WHERE tenant_id = ?1 AND id = ?2 AND source IN ('mcp','ui') AND json_extract(review,'$.policy') IN (?3,?4,?5)`,
+    FROM change_sets WHERE tenant_id = ?1 AND id = ?2 AND source IN ('mcp','ui') AND json_extract(review,'$.policy') IN (?3,?4,?5,?6)`,
       id,
       APPROVAL_POLICY,
       DOCUMENT_POLICY,
       'mcp_investments_v1',
+      CATALOG_POLICY,
     )
     .first<ApprovedSet>();
   if (!set)
@@ -380,6 +383,7 @@ function displayValues(row: Row | null): Row | null {
         'aliases',
         'fx_evidence',
         'insurance_evidence',
+        'evidence',
       ].includes(key) && typeof value === 'string'
         ? JSON.parse(value)
         : value,
@@ -409,6 +413,7 @@ export async function getApprovedPreview(scope: TenantScope, id: string, args: P
       for (const nested of Object.values(value)) collect(nested);
   };
   collect(items.slice(0, limit));
+  if (review.catalog) collect(review.catalog.mapping.slice(offset, offset + limit));
   const references = review.snapshots
     .filter(
       (s) =>
@@ -499,13 +504,24 @@ export async function getApprovedPreview(scope: TenantScope, id: string, args: P
     revertedAt: set.reverted_at,
     decisionUserId: set.decided_by,
     decidedAt: set.decided_at,
+    catalog: review.catalog
+      ? {
+          ...review.catalog,
+          baseline: paged(review.catalog.baseline, pageArgs),
+          expected: paged(review.catalog.expected, pageArgs),
+          mapping: paged(review.catalog.mapping, pageArgs),
+        }
+      : null,
     operationCount: review.operations.length,
     units:
       review.policy === 'mcp_investments_v1'
         ? 'native_bank_budget_and_product_minor_units'
         : 'signed_minor_units',
     ruleAmountBoundsCurrency: 'native_transaction_currency',
-    previewUrl: previewPath(scope, id),
+    previewUrl:
+      review.policy === CATALOG_POLICY
+        ? `/t/${encodeURIComponent(scope.tenantId)}/kategorie/zmeny/${encodeURIComponent(id)}`
+        : previewPath(scope, id),
     auditCount: auditCount ?? 0,
     operations: paged(items, pageArgs),
     transactionReferences:
@@ -530,8 +546,8 @@ export async function listApprovedSets(
   const { limit, offset } = pagination(args);
   const rows = await scope
     .prepare(
-      `SELECT id,status,source,author_user_id,description,created_at,json_array_length(operations) AS operation_count
-    FROM change_sets WHERE tenant_id = ?1 AND source IN ('mcp','ui') AND json_extract(review,'$.policy') IN (?2,?5,'mcp_documents_v1')
+      `SELECT id,status,source,author_user_id,description,created_at,json_array_length(operations) AS operation_count,json_extract(review,'$.policy') AS policy
+    FROM change_sets WHERE tenant_id = ?1 AND source IN ('mcp','ui') AND json_extract(review,'$.policy') IN (?2,?5,'mcp_documents_v1','mcp_category_catalog_v1')
     ${args.status ? 'AND status = ?6' : ''} ORDER BY created_at DESC,id LIMIT ?3 OFFSET ?4`,
       APPROVAL_POLICY,
       limit + 1,
@@ -547,9 +563,16 @@ export async function listApprovedSets(
       description: string | null;
       created_at: string;
       operation_count: number;
+      policy: string;
     }>();
   return paged(
-    rows.results.map((r) => ({ ...r, previewUrl: previewPath(scope, String(r.id)) })),
+    rows.results.map((r) => ({
+      ...r,
+      previewUrl:
+        r.policy === CATALOG_POLICY
+          ? `/t/${encodeURIComponent(scope.tenantId)}/kategorie/zmeny/${encodeURIComponent(r.id)}`
+          : previewPath(scope, String(r.id)),
+    })),
     args,
   );
 }
@@ -558,13 +581,16 @@ export async function decideApproved(
   id: string,
   userId: string,
   action: 'apply' | 'reject' | 'revert',
-): Promise<{ id: string; revertId?: string }> {
+  source: 'ui' | 'mcp' = 'mcp',
+): Promise<{ id: string; revertId?: string; proposedRevertId?: string }> {
   requireOwner(scope);
   const { review } = await loadApprovedSet(scope, id);
   scope.require(CHANGE_POLICIES[review.policy!].module, 'write');
   try {
     if (action === 'apply') await applyProposed(scope, id, userId);
     else if (action === 'reject') await rejectProposed(scope, id, userId);
+    else if (review.policy === CATALOG_POLICY)
+      return { id, proposedRevertId: await proposeCatalogUndo(scope, userId, id, source) };
     else
       return {
         id,

@@ -3,7 +3,14 @@ import type { Bindings } from './types';
 const PREFIX = 'backups/';
 const PAGE = 1000;
 const KEEP_DAYS = 35;
-const SKIP = new Set(['sessions', 'd1_migrations']);
+// Catalog previews are ephemeral; restored pending sets require a new sealed preview.
+const SKIP = new Set([
+  'sessions',
+  'd1_migrations',
+  'category_catalog_rows',
+  'category_catalog_seals',
+  'category_catalog_restore',
+]);
 
 export type BackupResult = { date: string; tables: Record<string, number> };
 
@@ -20,17 +27,8 @@ export async function runBackup(
   const counts: Record<string, number> = {};
   for (const { name } of tables.results) {
     if (SKIP.has(name)) continue;
-    let lines = '';
-    let count = 0;
-    for (let offset = 0; ; offset += PAGE) {
-      const page = await env.DB.prepare(`SELECT * FROM "${name}" ORDER BY rowid LIMIT ?1 OFFSET ?2`)
-        .bind(PAGE, offset)
-        .all();
-      for (const row of page.results) lines += JSON.stringify(row) + '\n';
-      count += page.results.length;
-      if (page.results.length < PAGE) break;
-    }
-    await env.FILES.put(`${PREFIX}${date}/${name}.ndjson.gz`, await gzip(lines), {
+    const { body, count } = await exportTable(env.DB, name);
+    await env.FILES.put(`${PREFIX}${date}/${name}.ndjson.gz`, body, {
       httpMetadata: { contentType: 'application/x-ndjson', contentEncoding: 'gzip' },
       customMetadata: { rows: String(count) },
     });
@@ -43,9 +41,51 @@ export async function runBackup(
   return { date, tables: counts };
 }
 
-async function gzip(text: string): Promise<ArrayBuffer> {
-  const stream = new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'));
-  return new Response(stream).arrayBuffer();
+/** Compresses page by page so memory holds one page plus the gzip output, not the raw table. */
+async function exportTable(
+  db: D1Database,
+  name: string,
+): Promise<{ body: Uint8Array; count: number }> {
+  const gzip = new CompressionStream('gzip');
+  const writer = gzip.writable.getWriter();
+  const chunks: Uint8Array[] = [];
+  const collected = (async () => {
+    const reader = gzip.readable.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      chunks.push(value);
+    }
+  })();
+  const encoder = new TextEncoder();
+  let count = 0;
+  try {
+    for (let offset = 0; ; offset += PAGE) {
+      const page = await db
+        .prepare(`SELECT * FROM "${name}" ORDER BY rowid LIMIT ?1 OFFSET ?2`)
+        .bind(PAGE, offset)
+        .all();
+      if (page.results.length)
+        await writer.write(
+          encoder.encode(page.results.map((row) => JSON.stringify(row) + '\n').join('')),
+        );
+      count += page.results.length;
+      if (page.results.length < PAGE) break;
+    }
+    await writer.close();
+  } catch (error) {
+    await writer.abort(error);
+    await collected.catch(() => {});
+    throw error;
+  }
+  await collected;
+  const body = new Uint8Array(chunks.reduce((n, c) => n + c.byteLength, 0));
+  let at = 0;
+  for (const c of chunks) {
+    body.set(c, at);
+    at += c.byteLength;
+  }
+  return { body, count };
 }
 
 async function pruneOld(bucket: R2Bucket, now: Date): Promise<void> {
