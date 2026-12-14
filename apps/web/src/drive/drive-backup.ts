@@ -177,16 +177,18 @@ export async function runDriveBackup(
     const fileName = backupFileName(scope.tenantId, now);
     const fileId = await uploadFile(fetcher, accessToken, folderId, fileName, file);
     // Úspěch se zapíše hned; selhání úklidu starých souborů zálohu nezneplatní.
+    // Stav se mění jen u připojení, se kterým běh začal: souběžné znovupřipojení nepřepíše.
     await scope
       .prepare(
         `UPDATE drive_backups SET folder_id = ?2, last_attempt_at = ?3, last_success_at = ?3,
            last_file_id = ?4, last_file_name = ?5, last_size = ?6, last_error = NULL,
-           consecutive_failures = 0 WHERE tenant_id = ?1`,
+           consecutive_failures = 0 WHERE tenant_id = ?1 AND refresh_token_enc IS ?7`,
         folderId,
         nowIso,
         fileId,
         fileName,
         file.byteLength,
+        state.refresh_token_enc,
       )
       .run();
     let pruned = 0;
@@ -213,11 +215,12 @@ export async function runDriveBackup(
            consecutive_failures = consecutive_failures + 1,
            refresh_token_iv = CASE WHEN ?5 THEN NULL ELSE refresh_token_iv END,
            refresh_token_enc = CASE WHEN ?5 THEN NULL ELSE refresh_token_enc END
-         WHERE tenant_id = ?1`,
+         WHERE tenant_id = ?1 AND refresh_token_enc IS ?6`,
         folderId,
         nowIso,
         message,
         disconnected ? 1 : 0,
+        state.refresh_token_enc,
       )
       .run();
     return { ok: false, error: message, disconnected };

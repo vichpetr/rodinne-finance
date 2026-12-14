@@ -508,6 +508,28 @@ describe('drive backup run', () => {
     expect(row.consecutive_failures).toBe(1);
   });
 
+  it('does not clear a connection replaced while the backup was running', async () => {
+    await connect('t1', { refreshToken: 'rt-old' });
+    google.invalid.add('rt-old');
+    const replacement = await sealToken(KEY, 't1', 'rt-new');
+    const fetcher: Fetcher = async (input, init) => {
+      if (String(input) === 'https://oauth2.googleapis.com/token') {
+        await env.DB.prepare(
+          'UPDATE drive_backups SET refresh_token_iv = ?2, refresh_token_enc = ?3 WHERE tenant_id = ?1',
+        )
+          .bind('t1', replacement.iv, replacement.ciphertext)
+          .run();
+      }
+      return google.fetcher(input, init);
+    };
+    const result = await runDriveBackup(env, scope('t1'), fetcher);
+    expect(result).toMatchObject({ ok: false, disconnected: true });
+    const row = (await state('t1'))!;
+    expect(row.refresh_token_enc).toBe(replacement.ciphertext);
+    expect(row.consecutive_failures).toBe(0);
+    expect((await runDriveBackup(env, scope('t1'), google.fetcher)).ok).toBe(true);
+  });
+
   it('stops when the connecting user is no longer the owner', async () => {
     await connect('t1');
     await env.DB.prepare(
