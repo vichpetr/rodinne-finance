@@ -331,6 +331,12 @@ beforeEach(async () => {
   writes = 0;
   await env.DB.batch(
     [
+      'DELETE FROM document_grants',
+      'DELETE FROM document_links',
+      'DELETE FROM document_expectations',
+      'DELETE FROM documents',
+      'DELETE FROM document_parts',
+      'DELETE FROM document_uploads',
       'DELETE FROM rule_suggestions',
       'DELETE FROM valuation_holdings',
       'DELETE FROM valuations',
@@ -2547,5 +2553,97 @@ describe('approved MCP writes and owner SSR', () => {
       (await call(tokens.access_token, 'revert_changes', { changeSetId: 'unsupported-import' }))
         .error,
     ).toBe(true);
+  });
+});
+
+describe('document attachment OAuth / SDK lifecycle', () => {
+  it('uploads real PDF bytes under the existing request limit, approves a link, masks context and revokes authenticated downloads', async () => {
+    await env.DB.prepare(
+      "INSERT INTO transactions(id,tenant_id,account_id,dedup_key,booked_at,amount,currency,counterparty_name,counterparty_account,vs) VALUES('doc-tx','t1','a1','doc-dedup','2026-03-01',-12345,'CZK','Testovací obchod',?1,'123')",
+    )
+      .bind(ACCOUNT)
+      .run();
+    const { tokens } = await connect('owner', { write: true });
+    const client = await mcpClient(tokens.access_token);
+    async function invoke(name: string, args: Record<string, unknown>) {
+      const result = await client.callTool({ name, arguments: args });
+      expect(result.isError).not.toBe(true);
+      return JSON.parse((result.content as { text: string }[])[0]!.text);
+    }
+    // Use a generated PDF with a classic xref so no external fixture is needed.
+    let body = '%PDF-1.4\n';
+    const offsets = [0];
+    const objects = [
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>',
+      '<< /Length 0 >>\nstream\n\nendstream',
+    ];
+    for (const [i, obj] of objects.entries()) {
+      offsets.push(body.length);
+      body += `${i + 1} 0 obj\n${obj}\nendobj\n`;
+    }
+    const xref = body.length;
+    body += `xref\n0 5\n0000000000 65535 f \n${offsets
+      .slice(1)
+      .map((n) => n.toString().padStart(10, '0') + ' 00000 n \n')
+      .join('')}trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+    const sha = await sha256Hex(body),
+      u = await invoke('start_document_upload', {
+        clientUploadId: 'sdk-document',
+        name: 'Syntetický doklad.pdf',
+        size: body.length,
+        sha256: sha,
+      });
+    expect(
+      (
+        await invoke('upload_document_part', {
+          uploadId: u.uploadId,
+          part: 0,
+          sha256: sha,
+          base64: btoa(body),
+        })
+      ).nextPart,
+    ).toBe(1);
+    await invoke('finalize_document_upload', { uploadId: u.uploadId });
+    expect((await invoke('list_documents', {})).items).toEqual([]);
+    const proposal = await invoke('propose_document_changes', {
+      reason: 'Účtenka k pohybu',
+      operations: [{ kind: 'link_document', uploadId: u.uploadId, transactionId: 'doc-tx' }],
+    });
+    const review = await invoke('get_change_set', { changeSetId: proposal.id });
+    expect(JSON.stringify(review)).not.toContain(ACCOUNT);
+    expect(JSON.stringify(review)).toContain('****');
+    expect(JSON.stringify(review)).not.toContain('document-originals/');
+    await invoke('apply_changes', { changeSetId: proposal.id });
+    const docs = await invoke('list_documents', {});
+    expect(docs.items).toHaveLength(1);
+    const grant = await invoke('create_document_download', { linkId: docs.items[0].linkId });
+    const browser = await session('owner');
+    const response = await send(BASE + grant.downloadUrl, { headers: { cookie: browser } });
+    expect(response.status).toBe(200);
+    expect(new TextDecoder().decode(await response.arrayBuffer())).toBe(body);
+    expect(response.headers.get('content-disposition')).toContain('attachment');
+    expect(response.headers.get('content-security-policy')).toContain('sandbox');
+    const unlinked = await invoke('propose_document_changes', {
+      reason: 'Odebrat vazbu',
+      operations: [{ kind: 'unlink_document', linkId: docs.items[0].linkId }],
+    });
+    await invoke('apply_changes', { changeSetId: unlinked.id });
+    await invoke('revert_changes', { changeSetId: unlinked.id });
+    expect((await send(BASE + grant.downloadUrl, { headers: { cookie: browser } })).status).toBe(
+      404,
+    );
+    const fresh = await invoke('create_document_download', { linkId: docs.items[0].linkId });
+    expect((await send(BASE + fresh.downloadUrl, { headers: { cookie: browser } })).status).toBe(
+      200,
+    );
+    await env.DB.prepare(
+      "UPDATE mcp_connections SET revoked_at='2026-01-01' WHERE user_id='owner'",
+    ).run();
+    expect(
+      (await send(BASE + fresh.downloadUrl, { headers: { cookie: browser } })).status,
+    ).not.toBe(200);
+    await client.close();
   });
 });

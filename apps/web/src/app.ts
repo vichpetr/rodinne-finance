@@ -1,3 +1,4 @@
+import { documentRoutes } from './documents/routes';
 import { changeRoutes } from './change-routes';
 import { learningRoutes } from './learning-routes';
 import { accountRoutes } from './accounts';
@@ -28,6 +29,13 @@ export function createApp(provider: IdentityProvider = google) {
   // Registrováno první, takže po odpovědi běží poslední a smí upravit CSP od secureHeaders.
   app.use('*', async (c, next) => {
     await next();
+    if (c.req.path.includes('/doklady/stahnout/')) {
+      c.res.headers.set(
+        'Content-Security-Policy',
+        "sandbox; default-src 'none'; frame-ancestors 'none'",
+      );
+      c.res.headers.set('X-Content-Type-Options', 'nosniff');
+    }
     const target = c.get('formAction');
     const csp = c.res.headers.get('content-security-policy');
     if (target && csp) {
@@ -117,6 +125,8 @@ export function createApp(provider: IdentityProvider = google) {
 
   app.get('/t/:tenantId/', async (c) => {
     const tenant = c.get('tenant');
+    if (!tenant.can('transactions', 'read') && tenant.can('documents', 'read'))
+      return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/doklady`);
     tenant.require('transactions', 'read');
     const stats = await tenant
       .prepare(
@@ -144,12 +154,13 @@ export function createApp(provider: IdentityProvider = google) {
           `<tr><th>Bez kategorie</th><td class="num">${n(stats?.unclassified)}</td></tr>` +
           `<tr><th>Poslední pohyb</th><td class="num">${escape(stats?.last_booked ? formatDate(stats.last_booked) : '–')}</td></tr>` +
           '</tbody></table></div>' +
-          `<p><a href="${base}/zmeny">Schvalované změny</a></p><h2>Moduly</h2><ul class="links"><li><a href="${base}/prehledy">Přehledy</a></li><li><a href="${base}/pohyby">Pohyby</a></li><li><a href="${base}/pravidla/navrhy">Návrhy pravidel</a></li><li><a href="${base}/vypisy">Výpisy</a></li><li><a href="${base}/ucty">Účty</a></li><li><a href="${base}/domacnost">Domácnost a přístupy</a></li><li><a href="${base}/pripojeni">Připojené aplikace</a></li></ul>`,
+          `<p><a href="${base}/zmeny">Schvalované změny</a></p><h2>Moduly</h2><ul class="links"><li><a href="${base}/doklady">Doklady</a></li><li><a href="${base}/prehledy">Přehledy</a></li><li><a href="${base}/pohyby">Pohyby</a></li><li><a href="${base}/pravidla/navrhy">Návrhy pravidel</a></li><li><a href="${base}/vypisy">Výpisy</a></li><li><a href="${base}/ucty">Účty</a></li><li><a href="${base}/domacnost">Domácnost a přístupy</a></li><li><a href="${base}/pripojeni">Připojené aplikace</a></li></ul>`,
         userActions(c.get('user').email),
       ),
     );
   });
 
+  app.route('/t/:tenantId/doklady', documentRoutes());
   app.route('/t/:tenantId/zmeny', changeRoutes());
   app.route('/t/:tenantId/vypisy', statementRoutes());
   app.route('/t/:tenantId/ucty', accountRoutes());

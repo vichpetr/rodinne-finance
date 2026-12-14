@@ -1,3 +1,4 @@
+import { DOCUMENT_POLICY } from '../document-policy';
 import {
   applyProposed,
   ChangeError,
@@ -348,9 +349,10 @@ export async function loadApprovedSet(
   const set = await scope
     .prepare(
       `SELECT id,status,source,author_user_id,description,created_at,applied_at,reverted_at,decided_by,decided_at,review,operations
-    FROM change_sets WHERE tenant_id = ?1 AND id = ?2 AND source = 'mcp' AND json_extract(review,'$.policy') = ?3`,
+    FROM change_sets WHERE tenant_id = ?1 AND id = ?2 AND source IN ('mcp','ui') AND json_extract(review,'$.policy') IN (?3,?4)`,
       id,
       APPROVAL_POLICY,
+      DOCUMENT_POLICY,
     )
     .first<ApprovedSet>();
   if (!set)
@@ -399,11 +401,22 @@ export async function getApprovedPreview(scope: TenantScope, id: string, args: P
   const references = review.snapshots
     .filter(
       (s) =>
-        ['persons', 'categories', 'accounts'].includes(s.entity) &&
+        ['persons', 'categories', 'accounts', 'documents'].includes(s.entity) &&
         s.values !== null &&
-        wanted.has(s.id),
+        (wanted.has(s.id) || (review.policy === DOCUMENT_POLICY && s.entity === 'accounts')),
     )
     .map((s) => ({ entity: s.entity, id: s.id, name: s.values!.name, kind: s.values!.kind }));
+  if (review.policy === DOCUMENT_POLICY)
+    for (const op of review.operations) {
+      const row = op.after ?? op.before;
+      if (
+        op.entity === 'documents' &&
+        row &&
+        wanted.has(op.id) &&
+        !references.some((r) => r.entity === 'documents' && r.id === op.id)
+      )
+        references.push({ entity: 'documents', id: op.id, name: row.name, kind: null });
+    }
   return {
     id,
     status: set.status,
@@ -421,6 +434,12 @@ export async function getApprovedPreview(scope: TenantScope, id: string, args: P
     previewUrl: previewPath(scope, id),
     auditCount: auditCount ?? 0,
     operations: paged(items, pageArgs),
+    transactionReferences:
+      review.policy === DOCUMENT_POLICY
+        ? review.snapshots
+            .filter((s) => s.entity === 'transactions' && s.values !== null && wanted.has(s.id))
+            .map((s): Row & { id: string } => ({ ...s.values, id: s.id }))
+        : [],
     references,
     referencesTruncated: false,
     displayOnly: true,
@@ -436,7 +455,7 @@ export async function listApprovedSets(
   const rows = await scope
     .prepare(
       `SELECT id,status,source,author_user_id,description,created_at,json_array_length(operations) AS operation_count
-    FROM change_sets WHERE tenant_id = ?1 AND source = 'mcp' AND json_extract(review,'$.policy') = ?2
+    FROM change_sets WHERE tenant_id = ?1 AND source IN ('mcp','ui') AND json_extract(review,'$.policy') IN (?2,'mcp_documents_v1')
     ${args.status ? 'AND status = ?5' : ''} ORDER BY created_at DESC,id LIMIT ?3 OFFSET ?4`,
       APPROVAL_POLICY,
       limit + 1,
@@ -464,8 +483,8 @@ export async function decideApproved(
   action: 'apply' | 'reject' | 'revert',
 ): Promise<{ id: string; revertId?: string }> {
   requireOwner(scope);
-  scope.require('transactions', 'write');
   const { review } = await loadApprovedSet(scope, id);
+  scope.require(review.policy === DOCUMENT_POLICY ? 'documents' : 'transactions', 'write');
   try {
     if (action === 'apply') await applyProposed(scope, id, userId);
     else if (action === 'reject') await rejectProposed(scope, id, userId);
@@ -476,7 +495,12 @@ export async function decideApproved(
           scope,
           id,
           userId,
-          review.snapshots.filter((s) => ['accounts', 'persons', 'categories'].includes(s.entity)),
+          review.snapshots.filter(
+            (s) =>
+              ['accounts', 'persons', 'categories', 'transactions', 'documents'].includes(
+                s.entity,
+              ) && !review.operations.some((op) => op.entity === s.entity && op.id === s.id),
+          ),
         ),
       };
     return { id };

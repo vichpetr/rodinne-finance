@@ -1,4 +1,17 @@
 export const CSS = `
+.documents { min-width: 0; overflow-wrap: anywhere; }
+.documents .table-wrap { max-width: 100%; }
+.documents table { min-width: 44rem; }
+.documents th:first-child { min-width: 16rem; }
+.documents th { min-width: 10rem; }
+.documents .document-text { min-width: 16rem; max-width: 26rem; overflow-wrap: anywhere; }
+.documents input, .documents select { max-width: 100%; min-width: 0; }
+.documents li { margin-bottom: 1rem; }
+.documents .table-wrap:focus-visible { outline: 3px solid var(--accent); }
+.document-review table { min-width: 50rem; table-layout: fixed; }
+.document-review th:first-child { width: 12rem; }
+.document-review td { min-width: 18rem; overflow-wrap: anywhere; }
+
 :root {
   color-scheme: light dark;
   --bg: #f6f7f9;

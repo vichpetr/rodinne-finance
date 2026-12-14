@@ -1,0 +1,56 @@
+# Doklady k bankovním pohybům
+
+`/t/:tenantId/doklady` je přehled schválených aktivních příloh. Vlastník může nahrát originál a navrhnout vazbu nebo explicitní očekávání dokladu. Bankovní částka, datum, protistrana a výpis se nemění. Automatické párování je samostatný úkol; upload bankovních výpisů má vlastní existující tok.
+
+## Formáty, velikost a originál
+
+Podporujeme **PDF a PNG**, nikoli JPEG, SVG, HTML, Office ani ZIP. Limit jednoho souboru je 10 MiB (10 × 1024 × 1024 bajtů). Název má 1–200 znaků, bez cest a řídicích znaků. MIME a přípona z klienta jsou jen deklarace, rozhoduje struktura originálních bajtů.
+
+PNG vyžaduje správné chunk CRC, IHDR/IDAT/IEND, 8bitový neprokládaný grayscale/RGB s volitelným alpha, nejvýš 4 miliony pixelů a přesnou omezenou délku dekomprimovaných řádků. Neznámé metadata a aktivní či připojené payloady se odmítají. PDF vyžaduje skutečné načtení existujícím `unpdf`, nejvýš 100 stran, omezené rozměry a konzervativní odmítnutí akcí, příloh, šifrování, nestandardních escapovaných názvů a komprimovaných strukturálních objektů/xref. Běžné PDF s podporovanou strukturou může projít i pod zavádějící příponou; při downloadu dostane bezpečnou skutečnou příponu. Omezený whitelist může odmítnout i legitimní složitější PDF. Nejde o antivirovou kontrolu ani tvrzení, že samotný regex zaručuje neaktivitu všech PDF.
+
+Bajty se nepřevádějí, neopravují ani nekomprimují. SHA-256 se počítá ze skutečných celých bajtů. Každý originál je v privátním `FILES` pod serverovým tenant/hash klíčem, conditional PUT brání přepsání. Při nesplněné podmínce se ověří skutečná velikost a hash existujících bajtů; nepostačuje klientská deklarace ani R2 metadata. Stejný hash v jiné rodině má jiný serverový klíč i ID, bez cross-tenant dotazu/dedupu. Klient neurčuje R2 klíč. Žádné URL se nestahuje ze serveru a není potřeba nový secret ani binding. PDF klíč se nepoužívá.
+
+## Upload přes MCP
+
+Všechny upload nástroje potřebují aktuálního vlastníka, documents write a `mcp:write`; upload je svázán s konkrétním uživatelem a MCP připojením. Při každém kroku a finálním D1 commitu se znovu kontroluje současné členství, disabled uživatel a revokace/stáří/scope připojení. Provozní session/parts metadata nejsou publikovaný dokument. Metadata dokladu a vazba vznikají až schválenou sadou s auditem.
+
+1. `start_document_upload {clientUploadId,name,size,sha256}`: stabilní klientské ID pro retry stejného obsahu/názvu. Nejvýš 10 nových souborů na uživatele a rodinu za klouzavých 24 hodin. Vrátí `uploadId`, stav, `nextPart`, `partSize=262144`, velikost/hash a expiry. Session pro příjem/finalizaci platí hodinu. Stejný clientUploadId s jinou definicí se odmítne.
+2. `upload_document_part {uploadId,part,sha256,base64}`: pořadí od 0, přesně 256 KiB kromě poslední části, nejvýš 40 částí. Standardní kanonická base64 bez prefixu data URL. Hash části se ověří před zápisem, R2 staging je neměnný a D1 pořadí zabírá atomický CAS. Opakování již přijaté části je možné jen pro stejné bajty/hash. Části nejsou R2 multipart parts.
+3. `finalize_document_upload {uploadId}`: všechny části v pořadí, celková velikost/hash a formát. Dvouminutová D1 lease s unikátním fencing tokenem dovoluje zotavení po ztraceném požadavku. Opožděný finalizer nemůže potvrdit lease převzatou jiným Workerem. Ověřený originál se ukládá před přechodem session do verified. Opakovaná finalizace verified session vrací stejný výsledek.
+4. `get_document_upload {uploadId}`: aktuální stav vlastního nahrávání. Při neznámém výsledku nejprve načtěte stav; neopakujte vytvoření s novým clientUploadId naslepo. Ztracený start lze zopakovat se stejnou definicí.
+
+Globální MCP limit **1 MiB** se nemění; 256KiB část má přibližně 350 KiB base64 JSON. Nevracíme base64 soubor ani interní R2 metadata/klíče. Nejvýš jeden celý soubor se sestavuje/ověřuje v jednom Worker isolate současně; paralelní HTTP upload/finalizace dostane bezpečnou chybu k pozdějšímu opakování. Tento paměťový backpressure není autorizační ani finanční zámek; autoritativní lifecycle/CAS je v D1 a funguje i napříč isolaty.
+
+UI má samostatný multipart POST se skutečným stream limitem 10 MiB + 16 KiB obálky ještě před formData/arrayBuffer, kontrolu aktuálního vlastníka a same-origin CSRF. Používá stejnou validaci a upload lifecycle. Browserový upload je svázán s uživatelem, MCP upload navíc s connection. Ve webovém staging seznamu jsou pouze vlastní browserová nahrávání; MCP může rovnou vytvořit návrh a předat jeho schvalovací URL do browseru.
+
+## Schválení, očekávání a undo
+
+`propose_document_changes {reason,operations}` přijímá 1–20 uzavřených operací; server určí `mcp_documents_v1`, modul, entity, source a autora. UI návrh má source ui, MCP návrh source mcp. Nepřijímá SQL/table/R2 key ani modelové potvrzení. Rozšíření pevného registry zachovává klasifikace, 500 uživatelských operací i učení beze změny.
+
+- `link_document {uploadId,transactionId}`: jen ověřené vlastní nahrávání ve stejné rodině. Deterministický documentId a linkId brání duplicitám; jedna vazba dokument+pohyb. Soubor může mít více vazeb, ale klient musí každou výslovně navrhnout. Existující aktivní vazba se nezdvojí.
+- `unlink_document {linkId}`: deaktivuje konkrétní vazbu; nesmaže originál ani bankovní pohyb.
+- `expect_document {transactionId,expected,note}`: explicitní očekávání a poznámka do 1000 znaků. Není to automatické pravidlo podle názvu obchodníka ani příznak každé platby bez souboru.
+
+Konkrétní neměnné před/po ukáže `get_change_set` nebo `/t/:tenantId/zmeny`. Vlastník vidí původní escapovaný název dokladu, skutečný typ/hash/velikost, datum/částku/měnu a zmrazený účet/protistranu/VS pohybu. MCP náhled zůstává maskovaný. Změněný kontext, zdroj, role či konkurenční sada odmítnou apply včetně auditu jako celek. Potvrzení používá existující apply_changes nebo výslovné SSR tlačítko; OAuth souhlas ani upload není schválení.
+
+Unlink revokuje vydané přístupové granty fyzickým smazáním v témže D1 batchi. Undo obnoví vazbu, ale **neobnoví staré granty**; lze vydat nový. Vrácení prvního publish odstraní metadata/vazbu a ponechá originál v R2. Pokud dokument používá pozdější druhá vazba, první undo se odmítne jako skutečná závislost. Referenční snapshoty pro undo nezahrnují entity, které sama sada mění; jejich aktuální stav chrání auditní/current-row CAS. Libovolný importní undo se nezpřístupňuje.
+
+## Čtení a přístup k originálu
+
+`list_documents {transactionId?,search?,limit?,offset?}` vrací pouze schválené aktivní vazby, nikoli unapproved staging, opuštěné originály nebo odebrané vazby. Hledání je doslovné `instr/lower`, nejvýš 100 znaků, bez D1 LIKE pattern limitu. Documents-only guest dostane dokumentová metadata a opaque linkId, nikoli transactionId, ledger, účet, protistranu nebo VS. Filtr transactionId potřebuje navíc transactions read. Domovská stránka documents-only hosta ho před bankovní statistikou přesměruje do dokladů.
+
+`list_missing_documents {from?,to?,accountId?,missingOnly?,limit?,offset?}` vyžaduje **documents read i transactions read**. Výchozí missingOnly=true vybírá jen výslovně očekávané pohyby bez aktivní přílohy; false ukáže i doložené. Podepsaná amountMinor a currency jsou původní bankovní nejmenší jednotky, bez přepočtu. Filtry datum včetně, skutečná data YYYY-MM-DD. Nadměrný popisný bankovní kontext se vynechá a označí, nekrátí se před maskováním. Očekávání samo nevytváří finanční záznam.
+
+Seznamy mají limit 1–100, offset 0–10000. Jde o živý výpis, po zápisu měnícím filtr začít od offset 0. Při offsetLimitReached zúžit název, období nebo účet. Pořadí name/linkId nebo datum/pohyb je deterministické, ale není to stabilní snapshot mezi importy.
+
+`create_document_download {linkId}` vydá **krátký autentizovaný přístupový odkaz**, nikoli kryptograficky podepsanou URL. Náhodný 256bitový opaque token má v D1 pouze SHA-256, platí 5 minut a je vázaný na tenant, uživatele, konkrétní aktivní vazbu a případně MCP connection. Nejvýš 50 současných grantů uživatele v rodině, prošlé se při vydávání uklidí. URL vyžaduje browserové přihlášení stejného uživatele. Aktuální documents modul, disabled účet, členství, connection a aktivní vazba se ověří i po R2 čtení před odesláním. Není to veřejný R2 link ani dlouhodobý bearer secret. Odebrání přístupu blokuje i dříve vydanou URL; ztracená/expirovaná URL se nevydává jako autoritativní obsah.
+
+Download je pro všechny formáty `Content-Disposition: attachment`, bezpečná generovaná přípona a UTF-8 název bez header injection, skutečný Content-Type, nosniff, `CSP sandbox; default-src 'none'; frame-ancestors 'none'`, no-store a no-referrer. Originály se v aplikaci nespouštějí jako dokumentové HTML, PDF ani obrázkový iframe. Chybějící R2 originál vrátí nedostupnost, nikoli prázdný úspěšný dokument.
+
+## R2/D1 selhání, migrace a provoz
+
+R2 a D1 nejsou atomické. Selhání před/po PUT ponechá nejvýš neviditelný staging/originál; bez verified session a schváleného D1 batch žádná příloha neexistuje v katalogu. Ztracená odpověď se řeší stejnými identitami a hashem, nikoli přepisem. Fencing a R2 conditional PUT zůstávají nezávislé pojistky. Originály se při unlink/undo ani podle stáří upload session automaticky nemažou. Staging/orphan data se nyní automaticky fyzicky nečistí; případný provozní cleanup musí samostatně prokázat nepublikovaný stav a race guard a nesmí mazat prefix originálů. Session/parts mají pevné meze a kvótu; jejich historická metadata se zachovávají pro vysvětlení retry/auditu. Záloha D1 sama nezálohuje R2 originály.
+
+Migrace `0016_documents.sql` je čistý expand: nové tabulky, indexy, CHECK/FK a triggery, bez přepisu bankovní historie, backfillu nebo změny starých tabulek. Před nasazením koordinátor znovu ověří namespace, D1 preconditions a bod obnovy. Produkční FILES má podle technické kontroly vypnutý veřejný r2.dev přístup a žádnou custom domain; toto musí zůstat pravda. Žádná nová doména/binding/secret není potřeba.
+
+[Workers R2 API](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/) definuje conditional PUT a null při nesplněné podmínce. [Upload API](https://developers.cloudflare.com/r2/objects/upload-objects/) požaduje pro R2 multipart parts 5 MiB mimo poslední část, proto tento protokol používá samostatné malé staging objekty a bounded finální PUT. [D1 migrace](https://developers.cloudflare.com/d1/reference/migrations/) v CI předcházejí Workeru. Rollback staršího Workeru může ponechat aditivní schéma a privátní objekty; nové document policy sady obslouží až znovunasazení podporujícího kódu. Nesnažit se je převést na obecný import ani provozovat destruktivní down migraci.

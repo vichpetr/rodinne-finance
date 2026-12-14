@@ -98,3 +98,10 @@ Jak s tím pracovat:
   aby account-valued klíče zůstaly maskované; display-only výstup není náhrada originálu.
   UI vlastník vidí původní hodnoty s escapováním a přesné částky včetně měny. Detaily jsou
   stránkované i pro 500 operací. Nepodporované importy se nenabízejí k obecnému undo.
+
+## Doklady
+
+- PDF/PNG originály jsou tenantově oddělené neměnné objekty v existujícím privátním FILES, se skutečným SHA-256. Žádný nový secret ani PDF key reuse. Upload není publikace; documents metadata/vazby/očekávání vznikají jen schváleným auditem přes pevnou documents policy. Bankovní údaje se tím nemění.
+- MCP zůstává 1 MiB; bounded upload 10 MiB/40 částí po 256 KiB používá staging objekty, nikoli R2 multipart. UI limituje stream před parse. Podporované formáty a lifecycle/selhání jsou v docs/documents.md.
+- Download je pouze attachment/nosniff/sandbox/no-store; krátký náhodný hashovaný odkaz vyžaduje přihlášení stejného uživatele i aktuální modul/vazbu/connection. Unlink zruší vydané granty i pro pozdější undo; originál se nemaže. Žádné veřejné R2 URL/klíče ani obecný URL fetch.
+- Documents-only host nevidí bankovní ledger/context ani unapproved staging. Očekávané/chybějící doklady potřebují také transactions read. Nepřidávat bankovní detaily do obecného guest DTO.

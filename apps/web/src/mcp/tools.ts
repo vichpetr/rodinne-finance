@@ -11,7 +11,12 @@ import { maskAccounts, maskText } from './mask';
 
 export type McpPrincipal = McpProps & { clientId: string; scopes: string[] };
 
-export type ToolContext = { tenant: TenantScope; userId: string; connectionId: string };
+export type ToolContext = {
+  tenant: TenantScope;
+  userId: string;
+  connectionId: string;
+  files?: R2Bucket | undefined;
+};
 
 /** Chyba, jejíž text smí vidět klient. Ostatní chyby se klientovi neprozrazují. */
 export class ToolError extends Error {}
@@ -50,6 +55,7 @@ export function registerFamilyTool(
   principal: McpPrincipal,
   attempts: AttemptLog,
   tool: AnyFamilyTool,
+  files?: R2Bucket,
 ): void {
   // Po spuštění zápisu nejde z chyby poznat, zda se data změnila.
   const failed =
@@ -61,7 +67,10 @@ export function registerFamilyTool(
     {
       description: tool.description,
       inputSchema: tool.inputSchema,
-      annotations: { ...tool.annotations, readOnlyHint: tool.access === 'read' },
+      annotations: {
+        ...tool.annotations,
+        readOnlyHint: tool.access === 'read' && tool.annotations?.readOnlyHint !== false,
+      },
     },
     async (args, ctx): Promise<CallToolResult> => {
       const callId = attempts.take(ctx.mcpReq.id, tool.name);
@@ -76,7 +85,7 @@ export function registerFamilyTool(
           return text(`K této akci nemáte oprávnění (${scope}).`, true);
         }
         started = true;
-        const result = await tool.run(args, { tenant, userId, connectionId });
+        const result = await tool.run(args, { tenant, userId, connectionId, files });
         const masked = maskAccounts(result);
         const output = JSON.stringify(tool.formatOutput ? tool.formatOutput(masked) : masked);
         await attempts.finish(callId, 'ok');
