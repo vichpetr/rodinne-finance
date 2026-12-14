@@ -317,6 +317,51 @@ describe('MCP proposals', () => {
     await rejects(decideApproved(scope(), pending, 'owner', 'apply'), /podmínky pravidla/);
     expect(await env.DB.prepare('SELECT count(*) n FROM rules').first('n')).toBe(0);
   });
+  it('guards rule direction inside the apply batch against a concurrent change', async () => {
+    const rule = (name: string) =>
+      proposeApproved(scope(), 'owner', {
+        reason: 'Test',
+        operations: [
+          {
+            kind: 'create_rule',
+            name,
+            conditions: { direction: 'in', keyword: 'x' },
+            actions: { categoryId: 'misc' },
+          },
+        ],
+      });
+    const racing = await rule('Souběh');
+    const racedScope = scope();
+    const batch = racedScope.batch.bind(racedScope);
+    let raced = false;
+    racedScope.batch = async (statements) => {
+      if (!raced) {
+        raced = true;
+        await env.DB.prepare("UPDATE categories SET direction='expense' WHERE id='misc'").run();
+      }
+      return batch(statements);
+    };
+    await expect(decideApproved(racedScope, racing, 'owner', 'apply')).rejects.toThrow();
+    expect(raced).toBe(true);
+    expect(await env.DB.prepare('SELECT count(*) n FROM rules').first('n')).toBe(0);
+    expect(
+      await env.DB.prepare('SELECT status FROM change_sets WHERE id=?1')
+        .bind(racing)
+        .first('status'),
+    ).toBe('proposed');
+    expect(
+      await env.DB.prepare('SELECT count(*) n FROM audit_log WHERE change_set_id=?1')
+        .bind(racing)
+        .first('n'),
+    ).toBe(0);
+    // Undo of an earlier applied rule still works after the direction changed.
+    await env.DB.prepare("UPDATE categories SET direction='both' WHERE id='misc'").run();
+    const applied = await rule('Dřívější');
+    await decideApproved(scope(), applied, 'owner', 'apply');
+    await setDirection('misc', 'expense');
+    await decideApproved(scope(), applied, 'owner', 'revert');
+    expect(await env.DB.prepare('SELECT count(*) n FROM rules').first('n')).toBe(0);
+  });
 });
 
 describe('owner direction settings', () => {

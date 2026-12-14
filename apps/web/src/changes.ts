@@ -21,6 +21,7 @@ import {
 import type { Module, TenantScope } from './tenancy';
 import { DOCUMENT_ENTITIES } from './document-policy';
 import {
+  CATEGORY_DIRECTIONS,
   categoryFitsAmount,
   DIRECTION_MISMATCH,
   fitsSql,
@@ -256,13 +257,23 @@ async function plan(
         category &&
         (op.action === 'insert' ||
           category !== ruleCategory(current?.actions) ||
-          next.conditions !== current?.conditions) &&
-        !ruleCategoryFits(
-          JSON.parse(String(next.conditions)) as Conditions,
-          directions.get(category),
-        )
-      )
-        throw new CategoryDirectionError(true);
+          next.conditions !== current?.conditions)
+      ) {
+        const conditions = JSON.parse(String(next.conditions)) as Conditions;
+        if (!ruleCategoryFits(conditions, directions.get(category)))
+          throw new CategoryDirectionError(true);
+        // Fails the batch when the direction changed between planning and the write.
+        statements.push(
+          scope.prepare(
+            `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?2, NULL WHERE EXISTS (
+              SELECT 1 FROM categories WHERE tenant_id = ?1 AND id = ?3
+              AND direction NOT IN (SELECT value FROM json_each(?4)))`,
+            crypto.randomUUID(),
+            category,
+            JSON.stringify(CATEGORY_DIRECTIONS.filter((d) => ruleCategoryFits(conditions, d))),
+          ),
+        );
+      }
     }
     if (op.action === 'insert') {
       checkColumns(op.entity, op.values, spec.columns, true);
