@@ -9,6 +9,70 @@ export const CSS = `
 .catalog-cell { max-height: 10rem; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
 .catalog-cell:focus-visible, .catalog .table-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
+.cat-page { max-width: 980px; margin: 0 auto; min-width: 0; overflow-wrap: anywhere; }
+.cat-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; justify-content: space-between; }
+.cat-head h1 { margin-bottom: 4px; }
+.cat-head p { margin: 0; }
+.cat-head .button { padding: 10px 16px; font-weight: 600; min-height: 44px; display: inline-flex; align-items: center; }
+.cat-toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin: 20px 0 12px; }
+.cat-tabs { display: flex; flex-wrap: wrap; gap: 4px; background: var(--border); padding: 4px; border-radius: 10px; }
+.cat-tab { padding: 7px 14px; border-radius: 7px; color: var(--text); text-decoration: none; min-height: 36px; display: inline-flex; align-items: center; gap: 6px; }
+.cat-tab.active { background: var(--surface); font-weight: 600; box-shadow: 0 1px 2px #0002; }
+.cat-search { display: flex; gap: 8px; }
+.cat-search input { min-width: 0; width: 14rem; }
+.cat-tree { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow-x: auto; }
+.cat-row { display: grid; grid-template-columns: minmax(14rem, 1fr) 7rem 8rem 8.5rem; gap: 12px; align-items: center; padding: 4px 16px; min-height: 46px; border-bottom: 1px solid var(--border); min-width: 40rem; }
+.cat-row .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cat-header { min-height: 36px; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
+.cat-row:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.cat-node > summary { list-style: none; cursor: pointer; }
+.cat-node > summary::-webkit-details-marker { display: none; }
+.cat-label { display: flex; align-items: center; gap: 8px; min-width: 0; padding-left: calc(var(--depth) * 26px); }
+.cat-chevron, .cat-spacer { width: 20px; height: 20px; flex: none; display: inline-flex; align-items: center; justify-content: center; }
+.cat-chevron::before { content: ''; width: 7px; height: 7px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform .15s; }
+.cat-node[open] > summary .cat-chevron::before { transform: rotate(45deg); }
+.cat-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); flex: none; }
+.cat-dot.sub { border-radius: 3px; opacity: .5; }
+.cat-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cat-name.top { font-weight: 600; }
+.cat-kids { font-size: .8rem; white-space: nowrap; }
+.cat-actions { display: flex; justify-content: flex-end; gap: 2px; }
+.cat-act { width: 40px; height: 40px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; color: var(--text); opacity: .55; }
+.cat-act.danger { color: var(--error); }
+.cat-row:hover .cat-act, .cat-act:focus-visible { opacity: 1; }
+.cat-act:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
+.cat-act:focus-visible, .cat-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cat-rename { display: flex; flex: 1; gap: 6px; align-items: center; min-width: 0; }
+.cat-rename input { flex: 1; min-width: 0; font: inherit; padding: 6px 8px; border: 1px solid var(--accent); border-radius: 6px; background: var(--surface); color: var(--text); }
+.cat-empty { padding: 16px; margin: 0; }
+.cat-toast { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; border: 1px solid #659a70; background: #f0fff2; color: #173c22; border-radius: 8px; padding: 8px 14px; margin-bottom: 12px; }
+.cat-toast form { margin: 0; }
+button.link { background: transparent; color: inherit; font-weight: 600; text-decoration: underline; padding: 4px 6px; }
+button.danger { background: var(--error); color: #fff; }
+.cat-archived { margin-top: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 16px; }
+.cat-archived summary { cursor: pointer; color: var(--muted); }
+.cat-dialog { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 24px; max-width: 560px; box-shadow: 0 10px 30px #0001; }
+.cat-dialog h1 { font-size: 1.3rem; }
+.cat-dialog form.stack { max-width: none; }
+.cat-choice { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid var(--border); border-radius: 10px; margin-bottom: 8px; }
+.cat-choice:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.cat-choice > span { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1; }
+.cat-choice input[type='radio'] { margin-top: 4px; }
+.cat-choice select { width: 100%; }
+.cat-warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); border-radius: 8px; padding: 8px 10px; font-size: .9rem; }
+.cat-buttons { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 16px; }
+.cat-buttons > * { min-height: 44px; display: inline-flex; align-items: center; padding: 10px 16px; }
+a.button.secondary { background: transparent; color: var(--text); border: 1px solid var(--border); }
+@media (max-width: 640px) {
+  .cat-row { grid-template-columns: minmax(0, 1fr) auto 7.5rem; min-width: 0; padding: 4px 8px; gap: 8px; }
+  .cat-row > .num:nth-child(3), .cat-kids { display: none; }
+  .cat-label { padding-left: calc(var(--depth) * 14px); }
+  .cat-act { width: 36px; height: 40px; }
+  .cat-search { flex: 1; }
+  .cat-search input { width: auto; flex: 1; }
+}
+@media (prefers-color-scheme: dark) { .cat-toast { background: #173c22; color: #e6f6ea; } }
+
 .documents { min-width: 0; overflow-wrap: anywhere; }
 .documents .table-wrap { max-width: 100%; }
 .documents table { table-layout: fixed; }

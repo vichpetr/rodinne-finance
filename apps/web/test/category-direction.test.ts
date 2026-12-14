@@ -375,7 +375,7 @@ describe('owner direction settings', () => {
       positiveCount: 1,
       negativeCount: 1,
     });
-    const page = await (await request('/t/t1/kategorie')).text();
+    const page = await (await request('/t/t1/kategorie/hromadne')).text();
     expect(page).toContain('Použitelnost podle směru');
     expect(page).toContain('Obě znaménka');
     const body = { count: '1', id_0: 'salary', was_0: 'income', direction_0: 'both' };
