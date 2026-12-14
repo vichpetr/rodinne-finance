@@ -89,7 +89,7 @@ function uploadNotice(q: (name: string) => string | undefined): string {
   if (n('kontrola')) parts.push(`Ke kontrole: ${n('kontrola')}.`);
   if (n('chyba')) parts.push(`Nepřečtené: ${n('chyba')} (viz seznam).`);
   const rejected = q('odmitnuto');
-  if (rejected) parts.push(`Odmítnuté (nejsou PDF nebo jsou moc velké): ${rejected}.`);
+  if (rejected) parts.push(`Odmítnuté (nepodporovaný formát nebo velikost): ${rejected}.`);
   return `<p class="notice" role="status">${escape(parts.join(' '))}</p>`;
 }
 
@@ -198,13 +198,14 @@ export function statementRoutes() {
     const form = tenant.can('transactions', 'write')
       ? `<div class="card"><form method="post" enctype="multipart/form-data" data-upload>
            <label class="dropzone">
-             <span>Přetáhni výpisy v PDF kamkoli na stránku nebo je vyber</span>
-             <input type="file" name="file" accept="application/pdf" multiple required>
+             <span>Přetáhni výpisy v PDF, CSV nebo XLSX kamkoli na stránku nebo je vyber</span>
+             <input type="file" name="file" accept=".pdf,.csv,.xlsx,application/pdf,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple required>
              <span class="muted" data-files></span>
            </label>
            <button type="submit">Nahrát</button>
          </form>
-         <p class="muted">Najednou nejvýš ${MAX_UPLOAD_FILES} souborů.</p><p class="muted">Podporované banky: ${Object.values(BANKS).join(', ')}.</p>
+         <p class="muted">Najednou nejvýš ${MAX_UPLOAD_FILES} souborů.</p><p class="muted">PDF – podporované banky: ${Object.values(BANKS).join(', ')}.</p>
+         <p class="muted">CSV: Air Bank (původní název airbank_čísloúčtu_…), Raiffeisenbank a ČSOB. XLSX: George. CSV a XLSX exporty neobsahují zůstatky, proto u nich nelze ověřit úplnost podle zůstatku. Air Bank a RB CSV s nenulovým poplatkem použij ve formátu PDF.</p>
          <p><a href="/t/${encodeURIComponent(tenant.tenantId)}/vypisy/email">Příjem výpisů e-mailem</a></p></div>`
       : '';
     const unfinished = unfinishedCount?.n ?? 0;

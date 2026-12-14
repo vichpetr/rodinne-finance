@@ -12,6 +12,8 @@ import type { Line } from '../../src/statements/pdf';
 import { listMemberships, TenantScope } from '../../src/tenancy';
 import { airbank, amundi, conseq } from './fixtures';
 import { L, minimalPdf } from './helpers';
+import { RB_CSV } from './csv-fixtures';
+import { george } from './xlsx-fixtures';
 
 const BASE = 'https://finance.example';
 const PDF = minimalPdf([{ x: 10, y: 10, text: 'synthetic' }]);
@@ -67,6 +69,131 @@ async function scopeFor(user: string) {
 }
 
 describe('importStatement', () => {
+  it('imports XLSX through Workers with the stored format and a preserved original', async () => {
+    const data = george([
+      [
+        'Test účet',
+        '000000-1111111111/9901',
+        new Date('2026-12-01T00:00:00Z'),
+        'Obchod Test',
+        null,
+        null,
+        null,
+        -1.23,
+        'CZK',
+      ],
+    ]);
+    const result = await importStatement(await scopeFor('owner'), env.FILES, {
+      data,
+      filename: 'george.xlsx',
+      source: 'upload',
+      userId: 'owner',
+    });
+    expect(result).toMatchObject({ status: 'imported', imported: 1 });
+    const stored = await env.DB.prepare('SELECT format, r2_key FROM statements WHERE id = ?1')
+      .bind(result.statementId)
+      .first<{ format: string; r2_key: string }>();
+    expect(stored!.format).toBe('xlsx');
+    const object = await env.FILES.get(stored!.r2_key);
+    expect(new Uint8Array(await object!.arrayBuffer())).toEqual(data);
+    expect(await env.DB.prepare('SELECT amount FROM transactions').first()).toEqual({
+      amount: -123,
+    });
+  });
+
+  it('imports CSV through the audited pipeline, keeps original bytes and deduplicates overlapping exports', async () => {
+    const data = new TextEncoder().encode(RB_CSV);
+    const scope = await scopeFor('owner');
+    const input = { data, filename: 'rb.csv', source: 'upload' as const, userId: 'owner' };
+    const first = await importStatement(scope, env.FILES, input);
+    expect(first).toMatchObject({ status: 'imported', imported: 1 });
+    const tx = await env.DB.prepare(
+      'SELECT amount, booked_at, account_id FROM transactions',
+    ).first();
+    expect(tx).toMatchObject({ amount: -123456, booked_at: '2026-12-02', account_id: 'a1' });
+    const row = await env.DB.prepare('SELECT r2_key FROM statements WHERE id = ?1')
+      .bind(first.statementId)
+      .first<{ r2_key: string }>();
+    expect(row!.r2_key).toMatch(/\.csv$/);
+    const original = await env.FILES.get(row!.r2_key);
+    expect(new Uint8Array(await original!.arrayBuffer())).toEqual(data);
+    expect(original!.httpMetadata?.contentType).toBe('text/csv');
+    expect(
+      (
+        await env.DB.prepare(
+          "SELECT count(*) AS n FROM audit_log WHERE entity = 'statements' AND action = 'insert'",
+        ).first()
+      )?.n,
+    ).toBe(1);
+    expect(await importStatement(scope, env.FILES, input)).toMatchObject({ status: 'duplicate' });
+    const overlap = await importStatement(scope, env.FILES, {
+      ...input,
+      data: new TextEncoder().encode(RB_CSV + '\n'),
+    });
+    expect(overlap).toMatchObject({ status: 'imported', imported: 0, skipped: 1 });
+  });
+
+  it('rejects malformed CSV without writing any transactions and retries after a missing account is added', async () => {
+    const scope = await scopeFor('owner');
+    const bad = await importStatement(scope, env.FILES, {
+      data: new TextEncoder().encode(RB_CSV + '\nbad row'),
+      filename: 'broken.csv',
+      source: 'upload',
+      userId: 'owner',
+    });
+    expect(bad.status).toBe('failed');
+    expect(await env.DB.prepare('SELECT count(*) AS n FROM transactions').first()).toEqual({
+      n: 0,
+    });
+    const result = await importStatement(scope, env.FILES, {
+      data: new TextEncoder().encode(
+        RB_CSV.replace('000000-1111111111/9901', '000000-5555555555/9905'),
+      ),
+      filename: 'missing.csv',
+      source: 'upload',
+      userId: 'owner',
+    });
+    expect(result.status).toBe('needs_review');
+    await env.DB.prepare(
+      "INSERT INTO accounts (id, tenant_id, name, number, bank_code) VALUES ('missing', 't1', 'Test', '000000-5555555555', '9905')",
+    ).run();
+    const retried = await reprocessStatements(scope, env.FILES, undefined, 'owner', 'unfinished');
+    expect(retried.some((r) => r.status === 'imported' && r.imported === 1)).toBe(true);
+  });
+
+  it('does not resolve an account from another tenant and enforces write permission for CSV', async () => {
+    await env.DB.prepare("INSERT INTO tenants (id, name) VALUES ('t2', 'B')").run();
+    await env.DB.prepare(
+      "INSERT INTO accounts (id, tenant_id, name, number, bank_code) VALUES ('foreign', 't2', 'Test', '000000-5555555555', '9905')",
+    ).run();
+    const input = {
+      data: new TextEncoder().encode(
+        RB_CSV.replace('000000-1111111111/9901', '000000-5555555555/9905'),
+      ),
+      filename: 'rb.csv',
+      source: 'upload' as const,
+      userId: 'owner',
+    };
+    expect(await importStatement(await scopeFor('owner'), env.FILES, input)).toMatchObject({
+      status: 'needs_review',
+      imported: 0,
+    });
+    await expect(importStatement(await scopeFor('member'), env.FILES, input)).rejects.toThrow();
+  });
+
+  it('accepts CSV through the actual upload route', async () => {
+    const form = new FormData();
+    form.append('file', new File([RB_CSV], 'rb.csv', { type: 'text/csv' }));
+    const res = await app.request(
+      `${BASE}/t/t1/vypisy`,
+      { method: 'POST', headers: { cookie: await cookie('owner'), origin: BASE }, body: form },
+      env,
+    );
+    expect(res.status).toBe(303);
+    expect(res.headers.get('location')).toContain('nahrano=1');
+    expect(res.headers.get('location')).toContain('nove=1');
+  });
+
   it('records the value of an investment account', async () => {
     const scope = await scopeFor('owner');
     const result = await importStatement(

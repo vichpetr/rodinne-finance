@@ -37,10 +37,10 @@ export const UPLOAD_JS = `(() => {
     depth = 0;
     zone.classList.remove('dragging');
     const pdfs = Array.from(e.dataTransfer.files).filter(
-      (f) => f.type === 'application/pdf' || /\\.pdf$/i.test(f.name),
+      (f) => f.type === 'application/pdf' || /\\.(pdf|csv|xlsx)$/i.test(f.name),
     );
     if (pdfs.length === 0) {
-      list.textContent = 'Přetažené soubory nejsou PDF.';
+      list.textContent = 'Přetažené soubory nejsou PDF, CSV nebo XLSX.';
       return;
     }
     const transfer = new DataTransfer();

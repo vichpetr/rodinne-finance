@@ -28,7 +28,7 @@ import type { AppEnv } from '../types';
 const STATUS: Record<string, string> = {
   processed: 'zpracováno',
   sender_not_allowed: 'nepovolený odesílatel',
-  no_pdf: 'bez PDF',
+  no_pdf: 'bez výpisu',
   error: 'chyba',
 };
 

@@ -13,6 +13,7 @@ import {
 import type { Line } from './pdf';
 import type { ParsedAlert } from './alerts';
 import { loadPasswords } from './passwords';
+import { parseTabularStatement, statementFormat } from './tabular';
 import type { ParsedStatement, ParsedTransaction } from './types';
 
 export const MAX_STATEMENT_BYTES = 10 * 1024 * 1024;
@@ -36,7 +37,7 @@ interface AccountRow {
 export class StatementInputError extends Error {}
 
 /**
- * Uloží PDF výpis do R2, rozparsuje ho, ověří zůstatky a vloží pohyby, které v účtu ještě nejsou.
+ * Uloží výpis do R2, rozparsuje ho, ověří zůstatky a vloží pohyby, které v účtu ještě nejsou.
  * Výpis, který nejde přečíst nebo nesedí, zůstane uložený se stavem k ruční kontrole.
  */
 export async function importStatement(
@@ -57,9 +58,9 @@ export async function importStatement(
   if (data.byteLength === 0 || data.byteLength > MAX_STATEMENT_BYTES) {
     throw new StatementInputError('Soubor je prázdný nebo větší než 10 MB');
   }
-  if (new TextDecoder().decode(data.subarray(0, 5)) !== '%PDF-') {
-    throw new StatementInputError('Soubor není PDF');
-  }
+  const format = statementFormat(data, input.filename);
+  if (!format) throw new StatementInputError('Soubor není podporované PDF, CSV nebo XLSX');
+  const storedInput = { ...input, format };
 
   const sha = await sha256Bytes(data);
   const existing = await scope
@@ -81,21 +82,31 @@ export async function importStatement(
   }
 
   const statementId = crypto.randomUUID();
-  const r2Key = `statements/${scope.tenantId}/${sha}.pdf`;
-  await files.put(r2Key, data, { httpMetadata: { contentType: 'application/pdf' } });
+  const r2Key = `statements/${scope.tenantId}/${sha}.${format}`;
+  const contentType =
+    format === 'pdf'
+      ? 'application/pdf'
+      : format === 'csv'
+        ? 'text/csv'
+        : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  await files.put(r2Key, data, { httpMetadata: { contentType } });
 
   let parsed: ParsedStatement;
   try {
-    let lines: Line[];
-    try {
-      lines = await extract(data);
-    } catch (err) {
-      if (!(err instanceof PdfPasswordError) || !input.passwordKey) throw err;
-      const passwords = await loadPasswords(scope, input.passwordKey);
-      if (passwords.length === 0) throw err;
-      lines = await extract(data, passwords);
+    if (format !== 'pdf') {
+      parsed = parseTabularStatement(data, input.filename!);
+    } else {
+      let lines: Line[];
+      try {
+        lines = await extract(data);
+      } catch (err) {
+        if (!(err instanceof PdfPasswordError) || !input.passwordKey) throw err;
+        const passwords = await loadPasswords(scope, input.passwordKey);
+        if (passwords.length === 0) throw err;
+        lines = await extract(data, passwords);
+      }
+      parsed = parseStatement(lines);
     }
-    parsed = parseStatement(lines);
   } catch (err) {
     const message =
       err instanceof PdfPasswordError || err instanceof StatementFormatError
@@ -106,7 +117,7 @@ export async function importStatement(
       statementId,
       sha,
       r2Key,
-      input,
+      storedInput,
       null,
       null,
       'failed',
@@ -136,7 +147,7 @@ export async function importStatement(
       statementId,
       sha,
       r2Key,
-      input,
+      storedInput,
       parsed,
       account?.id ?? null,
       'needs_review',
@@ -167,7 +178,7 @@ export async function importStatement(
       statementId,
       sha,
       r2Key,
-      input,
+      storedInput,
       parsed,
       account.id,
       'imported',
@@ -629,7 +640,7 @@ function statementInsert(
   id: string,
   sha: string,
   r2Key: string,
-  input: { filename: string | null; source: StatementSource },
+  input: { filename: string | null; source: StatementSource; format?: string },
   parsed: ParsedStatement | null,
   accountId: string | null,
   status: 'imported' | 'needs_review' | 'failed',
@@ -642,7 +653,7 @@ function statementInsert(
     `INSERT INTO statements (tenant_id, id, account_id, r2_key, sha256, source, format, period_from, period_to,
        opening_balance, closing_balance, status, error, processed_at, bank, statement_no, filename,
        transaction_count, imported_count, balance_difference, change_set_id)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pdf', ?7, ?8, ?9, ?10, ?11, ?12, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?20, ?7, ?8, ?9, ?10, ?11, ?12, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
        ?13, ?14, ?15, ?16, ?17, ?18, ?19)`,
     id,
     accountId,
@@ -662,6 +673,7 @@ function statementInsert(
     imported,
     difference,
     changeSetId,
+    input.format ?? 'pdf',
   );
 }
 
@@ -671,7 +683,7 @@ async function insertStatement(
     string,
     string,
     string,
-    { filename: string | null; source: StatementSource },
+    { filename: string | null; source: StatementSource; format?: string },
     ParsedStatement | null,
     string | null,
     'needs_review' | 'failed',
