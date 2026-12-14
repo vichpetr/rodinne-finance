@@ -69,7 +69,7 @@ ${toast}
 <div class="cat-toolbar"><nav class="cat-tabs" role="tablist" aria-label="Druh kategorií">${tabs}</nav><form class="cat-search" method="get" action="${base}" role="search"><input type="hidden" name="druh" value="${kind}"><input type="search" name="hledat" value="${escape(query)}" placeholder="Hledat kategorii" aria-label="Hledat kategorii"><button class="secondary">Hledat</button></form></div>
 <section class="cat-tree" aria-label="Strom kategorií"><div class="cat-row cat-header" aria-hidden="true"><span>Kategorie</span><span class="num">Pohyby</span><span class="num">Za 12 měsíců</span><span class="num">Akce</span></div>${treeOrEmpty()}</section>
 ${archived.length ? `<details class="cat-archived"><summary>Smazané kategorie se starými pohyby (${archived.length}), jen ke čtení</summary><ul>${archived.map((n) => `<li>${escape(n.name)} <span class="muted">· ${pohyby(n.count)}</span></li>`).join('')}</ul></details>` : ''}
-<p class="muted">Pokročilé: <a href="${base}/hromadne">hromadná přestavba celého katalogu</a>.</p>
+<p class="muted">Pokročilé: <a href="${base}/hromadne">hromadná přestavba celého katalogu</a> · <a href="${base}/hromadne#smer">použitelnost kategorií pro příjmy a výdaje</a>.</p>
 </div>`;
     function treeOrEmpty() {
       return treeHtml(tree, kind, base, { editing: c.req.query('prejmenovat'), visible });

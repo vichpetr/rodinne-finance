@@ -30,7 +30,7 @@ const list = readTool<PageInput & { status?: string }>(
 const propose: AnyFamilyTool = {
   ...readTool(
     'propose_changes',
-    'Navrhne 1–500 klasifikací nebo vytvoření/dílčí úpravy ručních pravidel; obchodní data ani učení se zatím nemění. Vraťte uživateli náhled a vyžádejte výslovné schválení konkrétní sady. Pravidlové JSON patche: null odstraní klíč, neuvedené klíče se zachovají. Priorita −1000000 až1000000 ponechává rezervu pro učení. Vyžaduje mcp:write a aktuálního vlastníka.',
+    'Navrhne 1–500 klasifikací nebo vytvoření/dílčí úpravy ručních pravidel; obchodní data ani učení se zatím nemění. Vraťte uživateli náhled a vyžádejte výslovné schválení konkrétní sady. Pravidlové JSON patche: null odstraní klíč, neuvedené klíče se zachovají. Priorita −1000000 až1000000 ponechává rezervu pro učení. Kategorie musí sedět ke znaménku částky podle direction z list_categories (income kladné, expense záporné, both i nula); pravidlo musí podmínkami připouštět aspoň jednu vhodnou částku. Nekompatibilní návrh se odmítne, apply ho znovu kontroluje. Vyžaduje mcp:write a aktuálního vlastníka.',
     'transactions',
     {},
     async () => null,

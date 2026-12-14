@@ -16,7 +16,21 @@ Archivované kategorie nejsou implicitní „Bez kategorie“. Web je zobrazí s
 
 Normalizace mění v bankovních i hotovostních řádcích **jen category_id**. Částka, měna, datum, účet, osoba, typ, pravidelnost, provenance, aktualizační datum, VS, párování a ID zůstávají. `bank_category` je původní bankovní text a nepřepisuje se. `rules.actions.categoryId` a `rule_suggestions.actions.categoryId` se mění strukturovaně, ostatní podmínky/akce, priority, enabled a learned zůstávají. Null cíl odstraní jen kategorii; rule/suggestion bez jediné zbývající akce se odmítne. Historické audit/review JSON se nepřepisují.
 
-Použitelnost příjem/výdaj/obojí není categories.kind ani znaménko částky. Tento kontrakt nepřidává nový směr ani jeho backfill; ten má samostatnou změnu. Refundace zůstává podepsaná a původní typy převodů, investic a mimořádných pohybů se nemění. Tagy ani deduplikace plateb nejsou součástí katalogu.
+Refundace zůstává podepsaná a původní typy převodů, investic a mimořádných pohybů se nemění. Tagy ani deduplikace plateb nejsou součástí katalogu.
+
+## Použitelnost podle směru (RFIN-52)
+
+`categories.direction` je `income` (příjem), `expense` (výdaj) nebo `both` (obojí). Je to samostatná vlastnost: není to účetní `kind` ani `transactions.type`. Kladná částka smí dostat kategorii income/both, záporná expense/both, nulová jen both; „Bez kategorie“ je vždy možné. Jediná implementace je `categoryFitsAmount` (a SQL `fitsSql`) v `src/category-direction.ts`.
+
+- Migrace 0021 je expand: sloupec `NOT NULL DEFAULT 'both'` s CHECK, **bez backfillu** a bez odhadu podle názvu či kind (v reálných datech existují kategorie s oběma znaménky). Skutečné nastavení dělá vlastník.
+- Vlastník mění použitelnost na `/t/:tenantId/kategorie` v sekci „Použitelnost podle směru“. U každé aktivní kategorie vidí počet kladných a záporných bankovních pohybů; kategorie s oběma znaménky je zvýrazněná. Uložení je jedna auditovaná sada změn (`source: ui`) s CAS na původní hodnotu; posledních pět změn lze vrátit (`revertChangeSet`). Změna nepřesouvá existující přiřazení ani nemění částky či typy a zvýší katalogový revision, takže dosavadní pending katalogový náhled je třeba vytvořit znovu.
+- Výpis pohybů nabízí v řádku jen použitelné kategorie. Současná nesedící kategorie zůstane vybraná s označením „(nesedí ke směru)“ a upozorněním; filtr Kategorie → „kategorie nesedí ke směru“ je najde. Nesouvisející editace hodnotu zachová.
+- Nové přiřazení nesedící kategorie odmítne formulář i autosave (HTTP 400), `applyChanges`/`plan` (`CategoryDirectionError`) i guard ve stejné D1 dávce pro souběžnou změnu směru. Undo dřívější sady historickou hodnotu obnovit smí.
+- Pravidla: při zařazování se nesedící kategorie pravidla nepřiřadí, ostatní akce se použijí podle stávajícího skládání, pohyb zůstane nezařazený a import neselže. Totéž párování vlastních převodů u kategorie z `category_roles`. Naučený návrh, jehož kategorie už nesedí k jeho směru, nejde potvrdit; nové návrhy vznikají jen z povolených oprav.
+- MCP: viz docs/mcp.md (RFIN-52). Pravidlo je kompatibilní, když jeho podmínky `direction`/`amountMin`/`amountMax` připouštějí aspoň jednu vhodnou částku.
+- `typeForCategory` dál odvozuje typ jen z `kind`: vratka v kategorii výdaje s `both` zůstává výdajem; převody, investice a mimořádné pohyby nepadají do běžných příjmů/výdajů.
+- Katalog direction přenáší beze změny: `get_category_catalog` ho vrací spolu s počty znamének, normalizace ho nemění a nová kategorie z katalogu má `both`. Sloučení do cíle s užší použitelností se neodmítá; přesunuté nesedící pohyby jsou pak dohledatelné filtrem. Katalogové undo směr neporovnává ani neobnovuje.
+- Záloha exportuje celé řádky, takže direction obsahuje; JSON restore ho obnoví. Rollback na starší Worker po nastavení direction je funkčně bezpečný jen v tom, že starý kód sloupec ignoruje (default zůstává platný), ale přestane omezení vynucovat; nová nesedící přiřazení pak najde filtr po návratu nové verze.
 
 ## Naučené návrhy a převody
 

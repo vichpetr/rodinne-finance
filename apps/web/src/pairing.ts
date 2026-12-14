@@ -1,6 +1,7 @@
 import { applyChanges, MAX_OPERATIONS, type Operation } from './changes';
 import { normAccount } from './rules';
 import type { TenantScope } from './tenancy';
+import { categoryFitsAmount } from './category-direction';
 
 const MAX_DAYS = 3;
 
@@ -85,6 +86,17 @@ export async function pairInternalTransfers(
     .all<Tx>();
 
   const categories = await transferCategories(scope);
+  const directions = new Map(
+    (
+      await scope
+        .prepare(
+          'SELECT id, direction FROM categories WHERE tenant_id = ?1 AND id IN (?2, ?3)',
+          categories.tracked,
+          categories.untracked,
+        )
+        .all<{ id: string; direction: string }>()
+    ).results.map((c) => [c.id, c.direction]),
+  );
   const candidates = txs.results
     .map((tx) => ({ tx, target: own.get(normAccount(tx.counterparty_account)) }))
     .filter(
@@ -119,7 +131,11 @@ export async function pairInternalTransfers(
     const values: Record<string, unknown> = {};
     if (tx.type !== 'internal_transfer') values.type = 'internal_transfer';
     const category = isTracked ? categories.tracked : categories.untracked;
-    if (category && tx.category_kind !== 'transfer') {
+    if (
+      category &&
+      tx.category_kind !== 'transfer' &&
+      categoryFitsAmount(directions.get(category), tx.amount)
+    ) {
       values.category_id = category;
       values.rule_id = null;
     }

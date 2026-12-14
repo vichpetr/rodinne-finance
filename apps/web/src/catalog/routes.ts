@@ -2,7 +2,15 @@ import { Hono } from 'hono';
 import { escape, page, userActions } from '../layout';
 import { boundedBody } from '../documents/files';
 import { ToolError } from '../mcp/tools';
-import { applyProposed, rejectProposed } from '../changes';
+import {
+  applyChanges,
+  applyProposed,
+  ChangeError,
+  rejectProposed,
+  revertChangeSet,
+} from '../changes';
+import { CATEGORY_DIRECTIONS, DIRECTION_LABELS, isCategoryDirection } from '../category-direction';
+import type { Snapshot } from '../rule-learning';
 import type { AppEnv } from '../types';
 import {
   MAX_CATEGORY_DEPTH,
@@ -61,6 +69,7 @@ function grouped(rows: CatalogTotal[]) {
   }
   return result;
 }
+const DIRECTION_DESCRIPTION = 'Změna použitelnosti kategorií (příjem/výdaj)';
 const queryOffset = (s: string | undefined) => {
   const n = Number(s ?? 0);
   return Number.isInteger(n) && n >= 0 && n <= 2000 ? n : 0;
@@ -118,13 +127,83 @@ export function catalogRoutes() {
         "SELECT id,description,status FROM change_sets WHERE tenant_id=?1 AND json_extract(review,'$.policy')='mcp_category_catalog_v1' ORDER BY created_at DESC LIMIT 10",
       )
       .all<{ id: string; description: string; status: string }>();
+    const directionSets = await scope
+      .prepare(
+        "SELECT id,status,applied_at FROM change_sets WHERE tenant_id=?1 AND source='ui' AND description=?2 ORDER BY applied_at DESC,id LIMIT 5",
+        DIRECTION_DESCRIPTION,
+      )
+      .all<{ id: string; status: string; applied_at: string }>();
+    const conflicts = active.filter((row) => row.positiveCount > 0 && row.negativeCount > 0);
+    const directionRows = active
+      .map(
+        (row, index) =>
+          `<tr><td>${scroll(categoryPath(String(row.id), tree), 'Kategorie')}<span class="muted">${escape(kinds[String(row.kind)] ?? String(row.kind))}</span><input type="hidden" name="id_${index}" value="${escape(String(row.id))}"><input type="hidden" name="was_${index}" value="${escape(row.direction)}"></td><td class="num">${row.positiveCount}</td><td class="num">${row.negativeCount}${row.positiveCount > 0 && row.negativeCount > 0 ? '<div class="error-text">Obě znaménka</div>' : ''}</td><td><label>Použitelnost<select name="direction_${index}">${CATEGORY_DIRECTIONS.map((d) => `<option value="${d}"${d === row.direction ? ' selected' : ''}>${escape(DIRECTION_LABELS[d])}</option>`).join('')}</select></label></td></tr>`,
+      )
+      .join('');
+    const directionSection = active.length
+      ? `<section id="smer"><h2>Použitelnost podle směru</h2><p>Určuje, které kategorie se nabízejí u příchozích (kladných) a odchozích (záporných) pohybů. Nesouvisí s druhem kategorie ani s typem pohybu. Změna neupraví existující přiřazení ani částky; pohyby, kterým kategorie přestane sedět, najdete v Pohybech filtrem „kategorie nesedí ke směru“.</p>${conflicts.length ? `<p class="notice" role="status">Kategorie s kladnými i zápornými pohyby: ${conflicts.length}. Před omezením zkontrolujte jejich pohyby, například vratky.</p>` : ''}<form method="post" action="${base}/smer"><input type="hidden" name="count" value="${active.length}">${table('Použitelnost kategorií', '<th>Kategorie</th><th>Kladných pohybů</th><th>Záporných pohybů</th><th>Použitelnost</th>', directionRows)}<button>Uložit použitelnost</button></form>${directionSets.results.length ? `<h3>Poslední změny použitelnosti</h3><ul>${directionSets.results.map((r) => `<li>${escape(r.applied_at ?? '')} – ${escape(states[r.status] ?? r.status)}${r.status === 'applied' ? `<form method="post" action="${base}/smer/${encodeURIComponent(r.id)}/vratit" class="inline"><button class="secondary">Vrátit tuto změnu</button></form>` : ''}</li>`).join('')}</ul>` : ''}</section>`
+      : '';
     return c.html(
       page(
         'Hromadná přestavba kategorií',
-        `<div class="catalog"><p><a href="/t/${encodeURIComponent(scope.tenantId)}/kategorie">← Kategorie</a></p><h1>Hromadná přestavba kategorií</h1><p class="muted">Pokročilá volba pro změnu celého katalogu najednou. Vlevo je každá dnešní kategorie, vpravo kategorie, do které mají její pohyby po přestavbě patřit. Když vyberete tu samou, kategorie zůstane (případně s novým názvem); když jinou, sloučí se do ní a zmizí. Běžné přejmenování a mazání je jednodušší přímo ve stromu kategorií.</p><p>Jeden pohyb má jednu kategorii. Kategorie může mít nejvýš jednu nadřazenou kategorii, strom má nejvýš ${MAX_CATEGORY_DEPTH} úrovní. Zde připravíte katalog a výslovné mapování; změnu provedete až po kontrole a výslovném potvrzení náhledu. Částky, typy, osoby, párování i původ zůstanou.</p><p>Nové kategorie založíte ve stromu kategorií.</p><ul>${pending.results.map((r) => `<li><a href="${catalogPath(scope, r.id)}">${escape(r.description ?? r.id)}</a> – ${states[r.status] ?? escape(r.status)}</li>`).join('')}</ul><form method="post" action="${base}/navrh"><input type="hidden" name="count" value="${data.categories.length}">${archived.map((row, index) => `<input type="hidden" name="source_${active.length + index}" value="${escape(String(row.id))}"><input type="hidden" name="target_${active.length + index}" value="${escape(String(row.id))}">`).join('')}<label>Důvod<input name="reason" maxlength="1000" required></label>${table('Mapování kategorií', '<th>Dnešní kategorie</th><th>Pohyby po přestavbě patří do</th><th>Název a umístění, pokud kategorie zůstane</th>', rows)}${archived.length ? `<h2>Historické archivované kategorie</h2><p>Tyto řádky zůstávají beze změny včetně historických přiřazení. Jejich výslovné přemapování vyžaduje samostatný návrh.</p>${table('Historické kategorie', '<th>Kategorie</th><th>Bankovní použití</th><th>Hotovostní použití</th>', archived.map((row) => `<tr><td>${scroll(String(row.name), 'Archivovaná kategorie')}</td><td>${row.bankCount}</td><td>${row.cashCount}</td></tr>`).join(''))}` : ''}<p>Název cíle se bere z jeho vlastního řádku, ne z archivovaného aliasu. Každý cíl bude právě jednou. Druhy se nemění; odlišné role převodů nelze sloučit.</p><button>Vytvořit neměnný náhled</button></form></div>`,
+        `<div class="catalog"><p><a href="/t/${encodeURIComponent(scope.tenantId)}/kategorie">← Kategorie</a></p><h1>Hromadná přestavba kategorií</h1><p class="muted">Pokročilá volba pro změnu celého katalogu najednou. Vlevo je každá dnešní kategorie, vpravo kategorie, do které mají její pohyby po přestavbě patřit. Když vyberete tu samou, kategorie zůstane (případně s novým názvem); když jinou, sloučí se do ní a zmizí. Běžné přejmenování a mazání je jednodušší přímo ve stromu kategorií.</p><p>Jeden pohyb má jednu kategorii. Kategorie může mít nejvýš jednu nadřazenou kategorii, strom má nejvýš ${MAX_CATEGORY_DEPTH} úrovní. Zde připravíte katalog a výslovné mapování; změnu provedete až po kontrole a výslovném potvrzení náhledu. Částky, typy, osoby, párování i původ zůstanou.</p><p>Nové kategorie založíte ve stromu kategorií.</p><ul>${pending.results.map((r) => `<li><a href="${catalogPath(scope, r.id)}">${escape(r.description ?? r.id)}</a> – ${states[r.status] ?? escape(r.status)}</li>`).join('')}</ul><form method="post" action="${base}/navrh"><input type="hidden" name="count" value="${data.categories.length}">${archived.map((row, index) => `<input type="hidden" name="source_${active.length + index}" value="${escape(String(row.id))}"><input type="hidden" name="target_${active.length + index}" value="${escape(String(row.id))}">`).join('')}<label>Důvod<input name="reason" maxlength="1000" required></label>${table('Mapování kategorií', '<th>Dnešní kategorie</th><th>Pohyby po přestavbě patří do</th><th>Název a umístění, pokud kategorie zůstane</th>', rows)}${archived.length ? `<h2>Historické archivované kategorie</h2><p>Tyto řádky zůstávají beze změny včetně historických přiřazení. Jejich výslovné přemapování vyžaduje samostatný návrh.</p>${table('Historické kategorie', '<th>Kategorie</th><th>Bankovní použití</th><th>Hotovostní použití</th>', archived.map((row) => `<tr><td>${scroll(String(row.name), 'Archivovaná kategorie')}</td><td>${row.bankCount}</td><td>${row.cashCount}</td></tr>`).join(''))}` : ''}<p>Název cíle se bere z jeho vlastního řádku, ne z archivovaného aliasu. Každý cíl bude právě jednou. Druhy se nemění; odlišné role převodů nelze sloučit.</p><button>Vytvořit neměnný náhled</button></form>${directionSection}</div>`,
         userActions(c.get('user').email),
       ),
     );
+  });
+  app.post('/smer', async (c) => {
+    const scope = c.get('tenant');
+    const data = new URLSearchParams(
+        new TextDecoder().decode(await boundedBody(c.req.raw, 64 * 1024)),
+      ),
+      count = Number(data.get('count'));
+    if (!Number.isInteger(count) || count < 1 || count > 200)
+      throw new ToolError('Neplatný počet kategorií.');
+    const ops: { action: 'update'; entity: string; id: string; values: Record<string, unknown> }[] =
+        [],
+      expected: Snapshot[] = [];
+    for (let i = 0; i < count; i++) {
+      const id = data.get('id_' + i) ?? '',
+        was = data.get('was_' + i),
+        next = data.get('direction_' + i);
+      if (!id || !isCategoryDirection(was) || !isCategoryDirection(next))
+        throw new ToolError('Neplatná použitelnost kategorie.');
+      if (was === next) continue;
+      expected.push({ entity: 'categories', id, values: { direction: was, archived: 0 } });
+      ops.push({ action: 'update', entity: 'categories', id, values: { direction: next } });
+    }
+    if (ops.length)
+      await applyChanges(
+        scope,
+        { source: 'ui', userId: c.get('user').id, description: DIRECTION_DESCRIPTION },
+        ops,
+        expected,
+      ).catch((error: unknown) => {
+        throw error instanceof ChangeError
+          ? new ToolError('Kategorie se mezitím změnily. Obnovte stránku a zkuste to znovu.')
+          : error;
+      });
+    return c.redirect(`/t/${encodeURIComponent(scope.tenantId)}/kategorie/hromadne#smer`, 303);
+  });
+  app.post('/smer/:id/vratit', async (c) => {
+    const scope = c.get('tenant'),
+      id = c.req.param('id');
+    const set = await scope
+      .prepare(
+        'SELECT operations FROM change_sets WHERE tenant_id=?1 AND id=?2 AND source=?3 AND description=?4',
+        id,
+        'ui',
+        DIRECTION_DESCRIPTION,
+      )
+      .first<{ operations: string }>();
+    const ops = set ? (JSON.parse(set.operations) as { entity: string; values: object }[]) : [];
+    if (
+      !ops.length ||
+      ops.some((op) => op.entity !== 'categories' || Object.keys(op.values).join() !== 'direction')
+    )
+      throw new ToolError('Změna použitelnosti nebyla nalezena.');
+    await revertChangeSet(scope, id, c.get('user').id);
+    return c.redirect(`/t/${encodeURIComponent(scope.tenantId)}/kategorie/hromadne#smer`, 303);
   });
   app.post('/navrh', async (c) => {
     const data = new URLSearchParams(
