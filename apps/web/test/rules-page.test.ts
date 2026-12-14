@@ -331,6 +331,25 @@ describe('stránka Pravidla – zápisy přes sadu změn', () => {
     expect(JSON.parse(saved.actions)).toEqual({ categoryId: 'food', type: 'expense' });
   });
 
+  it('volba „podle kategorie“ u stejné kategorie nahradí výslovný typ výchozím', async () => {
+    await env.DB.prepare(
+      `INSERT INTO rules (id, tenant_id, name, priority, conditions, actions, learned) VALUES
+        ('rx', 't1', 'Mimořádné', 40, '{"counterparty":"opravna"}', '{"categoryId":"food","type":"extraordinary"}', 0)`,
+    ).run();
+    const res = await post('/t/t1/pravidla/rx', {
+      name: 'Mimořádné',
+      priority: '40',
+      counterparty: 'opravna',
+      categoryId: 'food',
+      type: '',
+    });
+    expect(res.status).toBe(303);
+    expect(JSON.parse((await rule('rx'))!.actions)).toEqual({
+      categoryId: 'food',
+      type: 'expense',
+    });
+  });
+
   it('naučené pravidlo nejde upravit', async () => {
     expect((await get('/t/t1/pravidla/rl/upravit')).status).toBe(409);
     const res = await post('/t/t1/pravidla/rl', { name: 'X', priority: '1', direction: 'in' });

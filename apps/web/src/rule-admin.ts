@@ -14,7 +14,7 @@ import { ToolError } from './mcp/tools';
 import type { RulePatch } from './mcp/write-validation';
 import { normalizeRuleText, RULE_PERSON_ERROR } from './rules';
 import type { TenantScope } from './tenancy';
-import { categoryOptions } from './transactions';
+import { categoryOptions, typeForCategory } from './transactions';
 
 type Json = Record<string, unknown>;
 
@@ -440,10 +440,25 @@ export async function updateRule(
       if (previous !== undefined) actionsPatch[key] = null;
     } else if (next !== previous) actionsPatch[key] = next;
   }
-  // Prázdný typ = podle kategorie: u změněné kategorie ho dopočítá sdílená logika, jinak zůstane.
+  // Prázdný typ = podle kategorie: u změněné kategorie ho dopočítá sdílená logika, u stejné
+  // kategorie se výslovný typ nahradí výchozím typem kategorie.
   if (form.actions.type !== undefined) {
     if (form.actions.type !== rule.actions.type) actionsPatch.type = form.actions.type;
-  } else if (!form.actions.categoryId && rule.actions.type !== undefined) actionsPatch.type = null;
+  } else if (!form.actions.categoryId) {
+    if (rule.actions.type !== undefined) actionsPatch.type = null;
+  } else if (
+    form.actions.categoryId === rule.actions.categoryId &&
+    rule.actions.type !== undefined
+  ) {
+    const category = await scope
+      .prepare(
+        'SELECT kind FROM categories WHERE tenant_id = ?1 AND id = ?2',
+        form.actions.categoryId,
+      )
+      .first<{ kind: string }>();
+    const derived = category ? typeForCategory(category.kind, null) : null;
+    if (derived !== (rule.actions.type ?? null)) actionsPatch.type = derived;
+  }
   if (Object.hasOwn(rule.actions, 'personId')) actionsPatch.personId = null;
   if (Object.keys(conditionsPatch).length) changes.conditionsPatch = conditionsPatch;
   if (Object.keys(actionsPatch).length) changes.actionsPatch = actionsPatch;
