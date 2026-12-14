@@ -3,7 +3,7 @@ import { period } from '../mcp/read-common';
 import { Hono } from 'hono';
 import { ToolError } from '../mcp/tools';
 import type { AppEnv } from '../types';
-import { escape, page, userActions } from '../layout';
+import { escape, tenantPage } from '../layout';
 import { investmentMoney as formatMinorAmount } from './money';
 import { products, snapshots, flows, plans, planComparisons } from './read';
 const STATES: Record<string, string> = {
@@ -97,7 +97,8 @@ export function investmentRoutes() {
     const next = [p.nextOffset, v.nextOffset, f.nextOffset, pl.nextOffset].find((n) => n !== null);
     const offsetReached = [p, v, f, pl].some((page) => page.offsetLimitReached);
     return c.html(
-      page(
+      await tenantPage(
+        c,
         'Investice',
         `<div class="investment-evidence"><h1>Investice – evidence</h1><p>Produkty, doložené toky a přesné snímky. Hodnota účtu a jeho pozice se nesčítají. Různé měny ani nesoučasná ocenění netvoří jednu aktuální hodnotu portfolia.</p><p>Změna hodnoty není výnos. Úplnost historie není potvrzena; neověřené a neúplné záznamy jsou oddělené od doložených částek. Zápisy se navrhují přes MCP ${tenant.membership.role === 'owner' ? `a potvrzují ve <a href="/t/${encodeURIComponent(tenant.tenantId)}/zmeny">schvalovaných změnách</a>` : 'a potvrzuje je pouze vlastník'}.</p>
   <h2>Produkty</h2>${table(
@@ -135,7 +136,6 @@ export function investmentRoutes() {
         ),
       )}
   ${next !== undefined ? `<p><a href="${base}?${new URLSearchParams({ ...(query.productId ? { produkt: query.productId } : {}), offset: String(next), od: from, do: to })}">Další záznamy</a></p>` : ''}${offsetReached ? '<p>Limit výpisu dosažen. Zužte produkt nebo období.</p>' : ''}<p class="muted">Živý výpis, po zápisu začněte znovu na první stránce. Původní ocenění účtů z PDF a jejich pozice zůstávají oddělené od produktových snímků. Plány určují očekávání, ne bankovní platby.</p></div>`,
-        userActions(c.get('user').email),
       ),
     );
   });

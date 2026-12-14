@@ -81,10 +81,14 @@ describe('tenant scope', () => {
 
 describe('tenant routes', () => {
   it('lists only the families of the user', async () => {
-    const res = await get('/', await sessionFor('owner'));
-    const body = await res.text();
+    const cookie = await sessionFor('owner');
+    const res = await get('/', cookie);
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toBe('/t/t1/');
+    const body = await (await get('/t/t1/', cookie)).text();
     expect(body).toContain('Rodina A');
     expect(body).not.toContain('Rodina B');
+    expect(body).not.toContain('/t/t2/');
   });
 
   it('shows own family data', async () => {

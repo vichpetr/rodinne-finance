@@ -1,5 +1,5 @@
 import { investmentMoney } from './investments/money';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import {
   decideApproved,
   getApprovedPreview,
@@ -7,7 +7,7 @@ import {
   loadApprovedSet,
   requireOwner,
 } from './mcp/approved-changes';
-import { escape, page, userActions } from './layout';
+import { escape, tenantPage } from './layout';
 import { ToolError } from './mcp/tools';
 import type { AppEnv } from './types';
 
@@ -168,8 +168,8 @@ export function formatMinorAmount(amount: number, currency: string): string {
   const absolute = value < 0n ? -value : value;
   return `${value < 0n ? '−' : ''}${(absolute / 100n).toLocaleString('cs-CZ')},${(absolute % 100n).toString().padStart(2, '0')} ${currency}`;
 }
-const changePage = (title: string, body: string, actions: string) =>
-  page(title, `<div class="change-preview">${body}</div>`, actions);
+const changePage = (c: Context<AppEnv>, title: string, body: string) =>
+  tenantPage(c, title, `<div class="change-preview">${body}</div>`);
 function renderValue(
   key: string,
   value: unknown,
@@ -318,10 +318,10 @@ export function changeRoutes() {
     const base = `/t/${encodeURIComponent(tenant.tenantId)}/zmeny`;
     const result = await listApprovedSets(tenant, { limit: 25, offset: start });
     return c.html(
-      changePage(
+      await changePage(
+        c,
         'Schvalované změny',
         `<h1>Schvalované změny</h1><p>Návrh nemění data ani učení. Potvrďte až po kontrole konkrétního náhledu.</p><ul>${result.items.map((row) => `<li><a href="${escape(row.previewUrl)}">${escape(row.description ?? row.id)}</a> – ${escape(STATES[row.status] ?? row.status)}</li>`).join('')}</ul>${result.nextOffset !== null ? `<a href="${base}?offset=${result.nextOffset}">Další</a>` : ''}`,
-        userActions(c.get('user').email),
       ),
     );
   });
@@ -355,10 +355,10 @@ export function changeRoutes() {
             ? form('vratit', 'Potvrdit vrácení této sady')
             : '';
     return c.html(
-      changePage(
+      await changePage(
+        c,
         'Náhled změn',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/zmeny">← Schvalované změny</a></p><h1>Náhled konkrétní sady</h1><p>${escape(result.id)} – ${escape(STATES[result.status] ?? result.status)}</p><p>Důvod: ${escape(result.reason ?? '')}</p><p>Autor: ${escape(result.authorUserId ?? 'neznámý')}; vytvořeno ${escape(result.createdAt)}; operací ${result.operationCount}.</p><p>Změny níže jsou neměnné. Při změně kontextu se schválení odmítne. Politika sady: ${result.module === 'investments' ? 'investiční evidence; změna hodnoty není výnos' : result.module === 'documents' ? 'doklady; odebrání vazby zachová originál a vrácení vazby neoživí staré přístupové odkazy' : 'klasifikace; potvrzené opravy se učí ve stejné auditované sadě'}.</p>${bankContext}${candidates}${result.operations.items.map((op, index) => operationCard(op, start + index + 1, result)).join('')}${result.referencesTruncated ? '<p>Část názvů odkazovaných záznamů není na této stránce zobrazena.</p>' : ''}${result.operations.nextOffset !== null ? `<a href="${base}?offset=${result.operations.nextOffset}">Další operace</a>` : ''}<p>Auditních záznamů: ${result.auditCount}. <a href="${base}/audit">Zobrazit audit</a></p>${actions}`,
-        userActions(c.get('user').email),
       ),
     );
   });
@@ -394,7 +394,8 @@ export function changeRoutes() {
       rule_suggestions: 'Učení z oprav',
     };
     return c.html(
-      changePage(
+      await changePage(
+        c,
         'Audit změn',
         `<h1>Audit změn</h1><div class="table-wrap"><table><thead><tr><th>Záznam</th><th>Změna</th><th>Uživatel</th><th>Důvod</th><th>Čas</th></tr></thead><tbody>${entries.results
           .slice(0, 25)
@@ -405,7 +406,6 @@ export function changeRoutes() {
           .join(
             '',
           )}</tbody></table></div>${entries.results.length > 25 ? `<a href="?offset=${start + 25}">Další</a>` : ''}`,
-        userActions(c.get('user').email),
       ),
     );
   });

@@ -19,9 +19,19 @@ import { consentRoutes } from './mcp/consent';
 import { CSS } from './styles';
 import { TRANSACTION_JS } from './transaction-script';
 import { UPLOAD_JS } from './upload-script';
+import { NAV_JS } from './nav-script';
 import { authRoutes, requireUser } from './auth';
 import { google, type IdentityProvider } from './google';
-import { escape, formatDate, page, userActions } from './layout';
+import {
+  avatarColor,
+  escape,
+  formatDate,
+  page,
+  returnPath,
+  tenantInitials,
+  tenantPage,
+  userActions,
+} from './layout';
 import { listMemberships, requireTenant, TenantAccessError } from './tenancy';
 import type { AppEnv } from './types';
 
@@ -95,6 +105,13 @@ export function createApp(provider: IdentityProvider = google) {
     }),
   );
 
+  app.get('/assets/nav.js', (c) =>
+    c.body(NAV_JS, 200, {
+      'Content-Type': 'text/javascript; charset=utf-8',
+      'Cache-Control': 'public, max-age=31536000, immutable',
+    }),
+  );
+
   app.get('/assets/upload.js', (c) =>
     c.body(UPLOAD_JS, 200, {
       'Content-Type': 'text/javascript; charset=utf-8',
@@ -119,17 +136,61 @@ export function createApp(provider: IdentityProvider = google) {
   app.get('/', async (c) => {
     const user = c.get('user');
     const memberships = await listMemberships(c.env.DB, user.id);
-    const list = memberships.length
-      ? '<ul class="links">' +
-        memberships
-          .map(
-            (m) =>
-              `<li><a href="/t/${encodeURIComponent(m.tenantId)}/">${escape(m.tenantName)}</a></li>`,
-          )
-          .join('') +
-        '</ul>'
-      : '<p class="muted">Zatím nemáte přístup do žádné rodiny.</p>';
-    return c.html(page('Přehled', `<h1>Rodiny</h1>${list}`, userActions(user.email)));
+    const choose = c.req.query('vyber') !== undefined;
+    if (!memberships.length)
+      return c.html(
+        page(
+          'Přehled',
+          '<h1>Rodiny</h1><p class="muted">Zatím nemáte přístup do žádné rodiny.</p>',
+          userActions(user.email),
+        ),
+      );
+    const remembered = memberships.find((m) => m.tenantId === user.defaultTenantId);
+    const target = memberships.length === 1 ? memberships[0] : remembered;
+    if (target && !choose) return c.redirect(`/t/${encodeURIComponent(target.tenantId)}/`);
+    const roles = { owner: 'Vlastník', member: 'Člen', guest: 'Host' } as const;
+    const options = memberships
+      .map(
+        (m) =>
+          `<li><button class="pick-item" type="submit" name="tenant" value="${escape(m.tenantId)}">` +
+          `<span class="avatar lg av-${avatarColor(m.tenantId)}" aria-hidden="true">${escape(tenantInitials(m.tenantName))}</span>` +
+          `<span class="switcher-text"><strong>${escape(m.tenantName)}</strong><small>${roles[m.role]}${m.tenantId === user.defaultTenantId ? ' · otevírá se po přihlášení' : ''}</small></span></button></li>`,
+      )
+      .join('');
+    return c.html(
+      page(
+        'Vyberte domácnost',
+        '<div class="pick"><h1>Vyberte domácnost</h1><p class="muted">Máte přístup do více domácností. Domácnost můžete kdykoli přepnout v horní liště.</p>' +
+          `<form method="post" action="/vychozi-domacnost"><ul class="pick-list">${options}</ul>` +
+          `<label class="check"><input type="checkbox" name="remember" value="1"${remembered ? ' checked' : ''}> Zapamatovat volbu a příště otevřít rovnou</label></form></div>`,
+        userActions(user.email),
+      ),
+    );
+  });
+
+  // Nastavení uživatele, ne data rodiny: stejně jako jméno nebo poslední přihlášení se neaudituje.
+  app.post('/vychozi-domacnost', async (c) => {
+    const user = c.get('user');
+    const form = await c.req.formData();
+    const tenantId = String(form.get('tenant') ?? '');
+    const membership = (await listMemberships(c.env.DB, user.id)).find(
+      (m) => m.tenantId === tenantId,
+    );
+    if (!membership) return c.notFound();
+    if (form.get('remember') === '1') {
+      await c.env.DB.prepare(
+        `UPDATE users SET default_tenant_id = ?2 WHERE id = ?1
+           AND EXISTS (SELECT 1 FROM memberships WHERE tenant_id = ?2 AND user_id = ?1)`,
+      )
+        .bind(user.id, tenantId)
+        .run();
+    } else {
+      await c.env.DB.prepare('UPDATE users SET default_tenant_id = NULL WHERE id = ?1')
+        .bind(user.id)
+        .run();
+    }
+    const back = form.get('back');
+    return c.redirect(returnPath(tenantId, typeof back === 'string' ? back : undefined), 303);
   });
 
   app.use('/t/:tenantId/*', requireTenant);
@@ -155,10 +216,10 @@ export function createApp(provider: IdentityProvider = google) {
         last_booked: string | null;
         unclassified: number;
       }>();
-    const base = `/t/${encodeURIComponent(tenant.tenantId)}`;
     const n = (v: number | undefined) => (v ?? 0).toLocaleString('cs-CZ');
     return c.html(
-      page(
+      await tenantPage(
+        c,
         tenant.membership.tenantName,
         `<h1>${escape(tenant.membership.tenantName)}</h1>` +
           '<div class="table-wrap"><table><tbody>' +
@@ -166,9 +227,7 @@ export function createApp(provider: IdentityProvider = google) {
           `<tr><th>Pohyby</th><td class="num">${n(stats?.transactions)}</td></tr>` +
           `<tr><th>Bez kategorie</th><td class="num">${n(stats?.unclassified)}</td></tr>` +
           `<tr><th>Poslední pohyb</th><td class="num">${escape(stats?.last_booked ? formatDate(stats.last_booked) : '–')}</td></tr>` +
-          '</tbody></table></div>' +
-          `<p><a href="${base}/zmeny">Schvalované změny</a></p><h2>Moduly</h2><ul class="links">${tenant.membership.role === 'owner' ? `<li><a href="${base}/kategorie">Kategorie</a></li>` : ''}<li><a href="${base}/doklady">Doklady</a></li><li><a href="${base}/investice">Investice</a></li><li><a href="${base}/prehledy">Přehledy</a></li><li><a href="${base}/pohyby">Pohyby</a></li><li><a href="${base}/pravidla/navrhy">Návrhy pravidel</a></li><li><a href="${base}/vypisy">Výpisy</a></li><li><a href="${base}/ucty">Účty</a></li><li><a href="${base}/domacnost">Domácnost a přístupy</a></li><li><a href="${base}/pripojeni">Připojené aplikace</a></li>${tenant.membership.role === 'owner' ? `<li><a href="${base}/zaloha">Záloha na Google Disk</a></li>` : ''}</ul>`,
-        userActions(c.get('user').email),
+          '</tbody></table></div>',
       ),
     );
   });

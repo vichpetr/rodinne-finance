@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { escape, page, userActions } from './layout';
+import { escape, tenantPage } from './layout';
 import { PAGE_SIZE, pageNumber, pager } from './listing';
 import {
   decideSuggestion,
@@ -99,7 +99,8 @@ export function learningRoutes() {
       })
       .join('');
     return c.html(
-      page(
+      await tenantPage(
+        c,
         'Návrhy pravidel',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/pohyby">← Pohyby</a></p><h1>Návrhy pravidel</h1>
        <p>Oprava zařazení vytvoří návrh. Dvě shodné opravy různých pohybů jej potvrdí automaticky. Protichůdné návrhy zůstávají k ručnímu potvrzení. Pravidlo se použije na budoucí nezařazené pohyby.</p>` +
@@ -110,7 +111,6 @@ export function learningRoutes() {
             ? `<div class="table-wrap"><table><thead><tr><th>Podmínky</th><th>Zařazení</th><th>Potvrzení</th><th>Stav</th></tr></thead><tbody>${rows}</tbody></table></div>`
             : '<p class="muted">Zatím nejsou žádné návrhy.</p>') +
           pager(base, {}, pageNo, total?.n ?? 0),
-        userActions(c.get('user').email),
       ),
     );
   });

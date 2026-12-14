@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { applyChanges, type Operation } from './changes';
-import { escape, formatDate, page, userActions } from './layout';
+import { escape, formatDate, tenantPage } from './layout';
 import { pairInternalTransfers } from './pairing';
 import { missingAccountOf, reprocessStatements } from './statements/import';
 import { BANKS, resultsQuery } from './statements/routes';
@@ -247,13 +247,13 @@ export function accountRoutes() {
       : '<p class="muted">Zatím žádné účty.</p>';
     const saved = c.req.query('ulozeno') !== undefined ? '<p class="notice">Uloženo.</p>' : '';
     return c.html(
-      page(
+      await tenantPage(
+        c,
         'Účty',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
           `<h1>Účty</h1>${saved}` +
           (canEdit ? `<p><a class="button" href="${base}/novy">Přidat účet</a></p>` : '') +
           table,
-        userActions(c.get('user').email),
       ),
     );
   });
@@ -268,7 +268,8 @@ export function accountRoutes() {
       ? `<p>Výpis patří účtu ${escape(statement.account.accountNumber)}, který rodina zatím nemá. Po přidání účtu se nahrají i další výpisy čekající na tento účet.</p>`
       : '';
     return c.html(
-      page(
+      await tenantPage(
+        c,
         'Nový účet',
         `<p><a href="${base}">← Účty</a></p><h1>Nový účet</h1>${intro}` +
           accountForm(
@@ -279,7 +280,6 @@ export function accountRoutes() {
             statement ? 'Přidat účet a nahrát výpisy' : 'Přidat účet',
             statement?.id ?? null,
           ),
-        userActions(c.get('user').email),
       ),
     );
   });
@@ -299,7 +299,8 @@ export function accountRoutes() {
     if (dup) errors.push(`Účet s tímto číslem už je evidovaný („${dup.name}“).`);
     if (errors.length) {
       return c.html(
-        page(
+        await tenantPage(
+          c,
           'Nový účet',
           `<p><a href="${base}">← Účty</a></p><h1>Nový účet</h1>` +
             accountForm(
@@ -310,7 +311,6 @@ export function accountRoutes() {
               statement ? 'Přidat účet a nahrát výpisy' : 'Přidat účet',
               statement?.id ?? null,
             ),
-          userActions(c.get('user').email),
         ),
         400,
       );
@@ -348,7 +348,8 @@ export function accountRoutes() {
       .first<AccountRow>();
     if (!account) return c.notFound();
     return c.html(
-      page(
+      await tenantPage(
+        c,
         account.name,
         `<p><a href="${base}">← Účty</a></p><h1>${escape(account.name)}</h1>` +
           accountForm(
@@ -358,7 +359,6 @@ export function accountRoutes() {
             [],
             'Uložit',
           ),
-        userActions(c.get('user').email),
       ),
     );
   });
@@ -377,7 +377,8 @@ export function accountRoutes() {
     if (dup) errors.push(`Účet s tímto číslem už je evidovaný („${dup.name}“).`);
     if (errors.length) {
       return c.html(
-        page(
+        await tenantPage(
+          c,
           account.name,
           `<p><a href="${base}">← Účty</a></p><h1>${escape(account.name)}</h1>` +
             accountForm(
@@ -387,7 +388,6 @@ export function accountRoutes() {
               errors,
               'Uložit',
             ),
-          userActions(c.get('user').email),
         ),
         400,
       );

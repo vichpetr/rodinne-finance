@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { escape, page, userActions } from './layout';
+import { escape, page, tenantPage } from './layout';
 import { filterForm, selectField, Where } from './listing';
 import { PERSON_SQL } from './transactions';
 import { aggregateColumns, KINDS } from './financial-summary';
@@ -457,7 +457,8 @@ export function reportRoutes() {
     const years = rows(6).slice(0, 20);
     const yearNav = `<nav class="pager">${yearOffset ? `<a href="${escape(href({ rokyOffset: String(yearOffset - 20) }))}#roky">Novější roky</a>` : ''}${rows(6).length > 20 ? `<a href="${escape(href({ rokyOffset: String(yearOffset + 20) }))}#roky">Starší roky</a>` : ''}</nav>`;
     return c.html(
-      page(
+      await tenantPage(
+        c,
         'Přehledy',
         `<div class="reports"><p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>
       <h1>Přehledy</h1>${filters}${notices}${tiles}
@@ -498,7 +499,6 @@ export function reportRoutes() {
         (r) => r.group_id!,
       )}${yearNav}
       <p class="muted">Příjmy, výdaje a investice podle typu pohybu. Mimořádné pohyby, vlastní převody a převody mezi rodinami jsou mimo běžné příjmy a výdaje. Předběžné alerty zůstávají zahrnuté. Výdaje a investice jsou zobrazeny s obráceným znaménkem: čistá vratka je záporný výdaj. Částky v Kč, přesně na haléře; měsíční průměry zaokrouhlené na haléře. Podíly jsou orientační, při vratkách mohou být záporné nebo přes 100 %. Míra úspor vychází jen z dostupných určených typů a nekladné příjmy nemají sazbu.</p></div>`,
-        userActions(c.get('user').email),
       ),
     );
   });

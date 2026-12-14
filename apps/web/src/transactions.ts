@@ -8,7 +8,7 @@ import {
   RECONCILIATION_SQL,
   RECONCILIATION_LABELS,
 } from './statements/reconciliation';
-import { escape, formatDate, page, userActions } from './layout';
+import { escape, formatDate, tenantPage } from './layout';
 import {
   filterForm,
   likePattern,
@@ -385,12 +385,12 @@ export function transactionRoutes() {
       c.req.query('ulozeno') !== undefined ? '<p class="notice">Kategorie uložena.</p>' : '';
 
     return c.html(
-      page(
+      await tenantPage(
+        c,
         'Pohyby',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
           `<section data-autosave data-user="${escape(c.get('user').id)}" data-server-time="${Date.now()}"><h1>Pohyby</h1><p><a href="/t/${encodeURIComponent(tenant.tenantId)}/pravidla/navrhy">Návrhy pravidel z oprav</a></p>${saved}${filters}${summary}${table}${pager(base, filter, pageNo, totals?.n ?? 0)}` +
           '<p class="muted">Pohyby čekající na výpis jsou předběžné a jsou zahrnuté do součtů. Nespárované pohyby už pokrývá výpis se zkontrolovanými zůstatky, včetně třídenní tolerance data. Upravit jde jen kategorie; nabízejí se jen kategorie použitelné pro příjem, nebo výdaj podle znaménka částky. Osoba pohybu je vždy vlastník účtu a mění se jen u účtu. Výběr se ukládá automaticky; upravený řádek zůstane do obnovení i při změně filtru.</p></section><aside class="save-toasts" aria-label="Oznámení"><div data-toast-status role="status" aria-live="polite"></div><div data-toast-errors role="alert" aria-live="assertive"></div></aside>',
-        userActions(c.get('user').email),
         canEdit ? `<script defer src="${TRANSACTION_JS_URL}"></script>` : '',
       ),
     );

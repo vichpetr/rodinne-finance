@@ -1,6 +1,6 @@
 import { documentMemory } from './memory';
 import { Hono } from 'hono';
-import { escape, page, userActions, formatDate } from '../layout';
+import { escape, page, formatDate, tenantPage } from '../layout';
 import { formatMinorAmount } from '../change-routes';
 import { ToolError } from '../mcp/tools';
 import type { AppEnv } from '../types';
@@ -82,10 +82,10 @@ export function documentRoutes() {
       upload = `<section class="card"><h2>Nahrát originál</h2><p>PDF nebo PNG, nejvýše 10 MiB. PDF bez anotací, formulářů, příloh a aktivních prvků; PNG bez metadat, 8 bitů, do 4 milionů pixelů. Soubory se vždy stahují jako příloha. Upload ještě nezveřejní dokument ani vazbu.</p><form class="stack" method="post" enctype="multipart/form-data" action="${base}/nahrat"><label>Doklad<input type="file" name="file" accept="application/pdf,image/png" required></label><button>Nahrát a ověřit</button></form><h3>Vlastní poslední nahrávání</h3><ul>${recent.results.map((u) => `<li><span class="document-text">${escape(u.name)}</span> – ${u.state === 'verified' ? 'Ověřeno, čeká na návrh vazby' : u.state === 'finalizing' ? 'Ověřuje se' : 'Nedokončeno'}${u.state === 'verified' ? `<form class="stack" method="post" action="${base}/navrh"><input type="hidden" name="kind" value="link_document"><input type="hidden" name="uploadId" value="${escape(u.id)}"><label>Pohyb (posledních 50; jiné ID lze zadat přes MCP)<select name="transactionId">${options}</select></label><button>Navrhnout vazbu</button></form>` : ''}</li>`).join('')}</ul></section><section class="card"><h2>Očekávaný doklad</h2><p>Pouze výslovně označené pohyby se objeví mezi chybějícími doklady.</p><form class="stack" method="post" action="${base}/navrh"><input type="hidden" name="kind" value="expect_document"><label>Pohyb<select name="transactionId">${options}</select></label><label>Očekávání<select name="expected"><option value="1">Doklad je očekáván</option><option value="0">Doklad není očekáván</option></select></label><label>Poznámka<input name="note" maxlength="1000"></label><button>Navrhnout očekávání</button></form></section>`;
     }
     return c.html(
-      page(
+      await tenantPage(
+        c,
         'Doklady',
         `<div class="documents"><h1>Doklady</h1><p>Jen schválené aktivní přílohy. Odebrání vazby ponechá originál pro audit a vrácení. Krátký odkaz vyžaduje současný přístup a přihlášení stejného uživatele.</p>${scope.can('transactions', 'read') ? `<p><a href="${base}/chybejici">Očekávané a chybějící doklady</a></p>` : ''}${owner ? `<p><a href="/t/${encodeURIComponent(scope.tenantId)}/zmeny">Schvalované změny</a></p>` : ''}<form class="filters"><label>Název <input type="search" name="search" maxlength="100" value="${escape(args.search ?? '')}"></label><button>Hledat</button></form><p class="muted">Širokou tabulku lze posouvat vodorovně, také klávesnicí po zaměření.</p><div class="table-wrap" role="region" aria-label="Schválené přílohy" tabindex="0"><table class="document-list"><thead><tr><th>Doklad</th><th>Formát a velikost</th><th>Přístup a vazba</th></tr></thead><tbody>${rows || '<tr><td colspan="3">Žádné schválené přílohy.</td></tr>'}</tbody></table></div>${result.nextOffset !== null ? `<a href="${base}?${new URLSearchParams({ offset: String(result.nextOffset), search: args.search ?? '' })}">Další</a>` : ''}${result.offsetLimitReached ? '<p>Zúžte název a začněte od první stránky.</p>' : ''}${upload}</div>`,
-        userActions(c.get('user').email),
       ),
     );
   });
@@ -102,10 +102,10 @@ export function documentRoutes() {
     const r = await missingDocuments(scope, args),
       base = `/t/${encodeURIComponent(scope.tenantId)}/doklady`;
     return c.html(
-      page(
+      await tenantPage(
+        c,
         'Chybějící doklady',
         `<div class="documents"><h1>Očekávané doklady</h1><p>Výslovná očekávání, nikoli odhad z názvu nebo každá platba bez souboru. Vazba nepotvrzuje účetní správnost dokladu.</p><p><a href="${base}">← Doklady</a></p><form class="filters"><label>Od <input type="date" name="from" value="${escape(args.from ?? '')}"></label><label>Do <input type="date" name="to" value="${escape(args.to ?? '')}"></label><label class="check"><input type="checkbox" name="vse" value="1" ${args.missingOnly ? '' : 'checked'}><span>I doložené</span></label><button>Filtrovat</button></form><p class="muted">Tabulku lze posouvat vodorovně, také klávesnicí po zaměření.</p><div class="table-wrap" role="region" aria-label="Očekávané doklady" tabindex="0"><table class="document-missing"><thead><tr><th>Pohyb</th><th>Částka</th><th>Očekávání</th><th>Stav</th></tr></thead><tbody>${r.items.map((t) => `<tr><td class="document-text">${scrollText([String(t.bookedAt), String(t.accountName ?? ''), String(t.counterpartyName ?? '')].join('\n'), 'Podklady pohybu')}</td><td class="num">${escape(formatMinorAmount(t.amountMinor as number, String(t.currency)))}</td><td class="document-text">${scrollText(String(t.note), 'Poznámka k očekávání')}</td><td>${t.documentCount ? 'Doloženo' : 'Doklad chybí'}</td></tr>`).join('') || '<tr><td colspan="4">Žádné odpovídající očekávání.</td></tr>'}</tbody></table></div>${r.nextOffset !== null ? `<a href="?${new URLSearchParams({ ...Object.fromEntries(Object.entries(c.req.query()).filter(([k]) => k !== 'offset')), offset: String(r.nextOffset) })}">Další</a>` : ''}${r.offsetLimitReached ? '<p>Zúžte období nebo účet a začněte znovu.</p>' : ''}</div>`,
-        userActions(c.get('user').email),
       ),
     );
   });
@@ -196,10 +196,10 @@ export function documentRoutes() {
     if (!id) throw new ToolError('Doklad není dostupný.');
     const grant = await createGrant(c.get('tenant'), { userId: c.get('user').id }, id);
     return c.html(
-      page(
+      await tenantPage(
+        c,
         'Přístup k dokladu',
         `<div class="documents"><h1>Přístup k dokladu</h1><p>Odkaz platí 5 minut a pouze pro přihlášeného uživatele s aktuálním oprávněním. Originál se stáhne jako příloha; v aplikaci se nespouští.</p><p><a href="${escape(grant.downloadUrl)}">Stáhnout originál</a></p><p>Platnost do <time datetime="${escape(grant.expiresAt)}">${escape(formatDocumentExpiry(grant.expiresAt))}</time> (čas v Praze).</p></div>`,
-        userActions(c.get('user').email),
       ),
     );
   });

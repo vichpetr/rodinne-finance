@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { getSessionUser } from '../auth';
 import { base64url, randomToken, sha256, timingSafeEqual } from '../crypto';
-import { escape, formatDateTime, page, userActions } from '../layout';
+import { escape, formatDateTime, page, userActions, tenantPage } from '../layout';
 import { listMemberships, TenantScope } from '../tenancy';
 import type { AppEnv } from '../types';
 import { generateBackupKeyPair, type BackupKeyPair } from './backup-format';
@@ -167,7 +167,8 @@ export function driveRoutes() {
         '</div>'
       : '';
     return c.html(
-      page(
+      await tenantPage(
+        c,
         'Záloha na Google Disk',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
           `<h1>Záloha na Google Disk</h1>${notice}` +
@@ -178,7 +179,6 @@ export function driveRoutes() {
           `<p class="muted">Jednou za ${INTERVAL_DAYS} dní aplikace nahraje šifrovanou zálohu dat jen této rodiny do složky „${escape(FOLDER_NAME)}“ ` +
           `na Disku vlastníka, který ho připojil. Aplikace vidí jen soubory, které sama vytvořila; ponechává posledních ${KEEP_BACKUPS} záloh. ` +
           'Originály dokladů a výpisů (PDF) v záloze nejsou.</p>',
-        userActions(c.get('user').email),
       ),
     );
   });

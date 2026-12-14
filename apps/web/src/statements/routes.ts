@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { escape, formatDate, formatDateTime, page, userActions } from '../layout';
+import { escape, formatDate, formatDateTime, tenantPage } from '../layout';
 import {
   filterForm,
   likePattern,
@@ -251,11 +251,11 @@ export function statementRoutes() {
           .join('')}</tbody></table></div>`
       : '<p class="muted">Žádné výpisy.</p>';
     return c.html(
-      page(
+      await tenantPage(
+        c,
         'Výpisy',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
           `<h1>Výpisy</h1>${notice}${form}${retry}${filters}${table}${pages}`,
-        userActions(c.get('user').email),
         `<script src="${UPLOAD_JS_URL}" defer></script>`,
       ),
     );
