@@ -1,4 +1,4 @@
-# Rozložení a společné prvky UI (RFIN-55, RFIN-56, RFIN-57, RFIN-58)
+# Rozložení a společné prvky UI (RFIN-55, RFIN-56, RFIN-57, RFIN-58, RFIN-59)
 
 Stránky pod `/t/:tenantId/` vykresluje `tenantPage` (`apps/web/src/layout.ts`): horní lišta s přepínačem
 domácnosti, levé menu, drobečková navigace „Domácnost / Skupina / Stránka“ a obsah. Přihlášení, výběr
@@ -126,3 +126,29 @@ pravidla (`enabled = 1`) v pořadí klasifikace (`priority`, `created_at`, `id`)
   zmizí.
 - Po uložení i smazání nabídne hláška „Vrátit“ (`POST /zmeny/:id/vratit` se `zpet=pravidla`, návrat jen na pevnou
   cestu stránky Pravidla). Sady jsou i v historii Ke schválení jako „Návrh z aplikace“.
+
+## Přehled domácnosti, Výpisy a E-maily (RFIN-59)
+
+`/t/:tenantId/` (`apps/web/src/overview.ts`) je jen ke čtení a nic nezapisuje.
+
+- **Dlaždice**: sledované účty, pohyby, bez kategorie (odkaz na `/pohyby?kategorie=bez`), poslední pohyb.
+- **Vyžaduje pozornost** bere počty z `loadBadges` (stejný dotaz jako odznaky menu a ikona Ke schválení v horní
+  liště, `pending` = `pendingChanges` + `pendingRules`), takže ke schválení i e-maily od nepovoleného odesílatele
+  (posledních 30 dní) vidí jen vlastník. Výpisy s chybou (`failed`, odkaz `/vypisy?stav=failed`) a výpisy čekající na
+  účet (`needs_review` s chybou „Účet … není v této rodině evidovaný“, odkaz `/vypisy?stav=needs_review`) vidí každý
+  s `transactions:read`. E-maily vedou na `/emaily?stav=sender_not_allowed` a ukazují se jen s `transactions:write`
+  (stejně jako položka menu). Bez položek blok napíše, že nic nečeká.
+- **Aktuální měsíc** (pražský čas): příjmy, výdaje a bilance celé domácnosti z `monthTotals` v `reports.ts`, tedy
+  stejný dotaz a formát jako dlaždice Finančního přehledu (Kč na haléře, „známý mezisoučet“ při chybějícím přepočtu).
+  Když částky nejde bezpečně vyčíslit, ukáže se upozornění místo čísel. Pod tím tři poslední nahrané výpisy (odkaz
+  `/vypisy?id=`).
+- Host bez `transactions:read` se dál přesměruje na Doklady nebo Investice; host bez obou modulů dostane místo 403
+  stránku s upozorněním, že jeho přístup nezahrnuje žádný přehled (bez jakýchkoli bankovních dat).
+- **Výpisy** (`/vypisy`) jsou jen nahrané výpisy: nahrávání, filtry, stránkování, Zpracovat znovu, Schválit účet a
+  nahrát, odkaz na E-maily.
+- **E-maily** (`/emaily`, `apps/web/src/statements/email-routes.ts`, jen `transactions:write`): adresa domácnosti
+  a kratší adresa s tlačítkem Kopírovat (`data-copy`, tlačítko odkryje až `/assets/ui.js`, bez JS jde adresu
+  označit), nová adresa za potvrzením, přijaté e-maily s filtry a Povolit a nahrát, povolení odesílatelé a hesla
+  k zamčeným PDF. POST endpointy jsou stejné, jen pod `/emaily/…`.
+- Staré adresy `/vypisy/email…` přesměrují: GET 303 na stejnou cestu pod `/emaily` včetně dotazu, ostatní metody 307
+  (formulář ze staré otevřené stránky se pošle znovu na novou adresu se stejným tělem, oprávnění ověří cílová routa).

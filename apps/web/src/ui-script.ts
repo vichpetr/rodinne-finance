@@ -16,7 +16,7 @@ const svg = (d: string) =>
 
 /**
  * Společné chování stránek: hlášky (toasty), nápověda za ikonou „i“, zavírání potvrzovacích
- * panelů a automatické ukládání formulářů `data-autosave-form` přes fetch (bez JS běžný POST).
+ * panelů, kopírování `data-copy` do schránky a automatické ukládání formulářů `data-autosave-form` přes fetch (bez JS běžný POST).
  */
 export const UI_JS = `(() => {
   const toastTimer = ${TOAST_TIMER};
@@ -98,6 +98,13 @@ export const UI_JS = `(() => {
     const confirmOpen = document.querySelector('details.confirm[open]');
     if (confirmOpen) { confirmOpen.open = false; confirmOpen.querySelector('summary').focus(); }
   });
+
+  if (navigator.clipboard) for (const btn of document.querySelectorAll('[data-copy]')) {
+    btn.hidden = false;
+    btn.addEventListener('click', () => navigator.clipboard.writeText(btn.dataset.copy).then(
+      () => toast('success', 'Zkopírováno do schránky.'),
+      () => toast('error', 'Kopírování se nepovedlo. Označte text a zkopírujte ho ručně.')));
+  }
 
   const forms = [];
   for (const form of document.querySelectorAll('form[data-autosave-form]')) {

@@ -233,7 +233,7 @@ describe('levé menu', () => {
       '/t/t1/kategorie',
       '/t/t1/doklady',
       '/t/t1/vypisy',
-      '/t/t1/vypisy/email',
+      '/t/t1/emaily',
       '/t/t1/ucty',
       '/t/t1/ke-schvaleni',
       '/t/t1/domacnost',
@@ -260,7 +260,7 @@ describe('levé menu', () => {
     const html = await (await get('/t/t1/', 'member')).text();
     const hrefs = links(html);
     expect(hrefs).toContain('/t/t1/pohyby');
-    for (const path of ['/t/t1/kategorie', '/t/t1/zmeny', '/t/t1/zaloha', '/t/t1/vypisy/email'])
+    for (const path of ['/t/t1/kategorie', '/t/t1/zmeny', '/t/t1/zaloha', '/t/t1/emaily'])
       expect(hrefs).not.toContain(path);
     expect(sidebar(html)).toContain('nav-badge');
     expect(sidebar(html)).not.toContain('čeká na schválení');
@@ -283,12 +283,10 @@ describe('levé menu', () => {
   });
 
   it('zvýrazní aktivní položku podle nejdelší shody cesty a doplní drobečky', async () => {
-    const email = await (await get('/t/t1/vypisy/email', 'owner')).text();
+    const email = await (await get('/t/t1/emaily', 'owner')).text();
     const current = [...sidebar(email).matchAll(/aria-current="page"/g)];
     expect(current).toHaveLength(1);
-    expect(email).toMatch(
-      /class="nav-item active" href="\/t\/t1\/vypisy\/email" aria-current="page"/,
-    );
+    expect(email).toMatch(/class="nav-item active" href="\/t\/t1\/emaily" aria-current="page"/);
     expect(email).toContain('class="crumbs"');
     expect(email).toMatch(
       /Rodina Alfa<\/a> <span class="sep" aria-hidden="true">\/<\/span> Transakce/,

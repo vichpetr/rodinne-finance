@@ -68,7 +68,15 @@ export function userActions(email: string): string {
   );
 }
 
-type Badges = { unclassified: number; failed: number; pending: number; blocked: number };
+export type Badges = {
+  unclassified: number;
+  failed: number;
+  /** Součet `pendingChanges` a `pendingRules`; nenulový jen pro vlastníka. */
+  pending: number;
+  pendingChanges: number;
+  pendingRules: number;
+  blocked: number;
+};
 
 type NavItem = {
   label: string;
@@ -126,7 +134,7 @@ const NAV: { label: string; items: NavItem[] }[] = [
       {
         label: 'E-maily',
         icon: 'emails',
-        href: '/vypisy/email',
+        href: '/emaily',
         show: (t) => t.can('transactions', 'write'),
         badge: { key: 'blocked', label: 'čeká na povolení odesílatele' },
       },
@@ -197,10 +205,11 @@ function avatar(m: Membership, large = false): string {
 
 const tenantBase = (tenantId: string) => `/t/${encodeURIComponent(tenantId)}`;
 
-async function loadBadges(tenant: TenantScope): Promise<Badges | null> {
+/** Počty pro odznaky menu a blok „Vyžaduje pozornost“ na přehledu domácnosti. */
+export async function loadBadges(tenant: TenantScope): Promise<Badges | null> {
   if (!tenant.can('transactions', 'read')) return null;
   const isOwner = owner(tenant) ? 1 : 0;
-  return tenant
+  const row = await tenant
     .prepare(
       `SELECT
          (SELECT COUNT(*) FROM transactions WHERE tenant_id = ?1 AND category_id IS NULL) AS unclassified,
@@ -208,8 +217,10 @@ async function loadBadges(tenant: TenantScope): Promise<Badges | null> {
          CASE WHEN ?2 = 1 THEN
            (SELECT COUNT(*) FROM change_sets WHERE tenant_id = ?1 AND status = 'proposed'
               AND source IN ('mcp', 'ui') AND json_extract(review, '$.policy') IN (SELECT value FROM json_each(?3)))
-           + (SELECT COUNT(*) FROM rule_suggestions WHERE tenant_id = ?1 AND status = 'pending')
-         ELSE 0 END AS pending,
+         ELSE 0 END AS pendingChanges,
+         CASE WHEN ?2 = 1 THEN
+           (SELECT COUNT(*) FROM rule_suggestions WHERE tenant_id = ?1 AND status = 'pending')
+         ELSE 0 END AS pendingRules,
          CASE WHEN ?2 = 1 THEN
            (SELECT COUNT(*) FROM inbound_emails WHERE tenant_id = ?1 AND status = 'sender_not_allowed'
               AND received_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 days'))
@@ -217,7 +228,8 @@ async function loadBadges(tenant: TenantScope): Promise<Badges | null> {
       isOwner,
       JSON.stringify(Object.keys(CHANGE_POLICIES)),
     )
-    .first<Badges>();
+    .first<Omit<Badges, 'pending'>>();
+  return row ? { ...row, pending: row.pendingChanges + row.pendingRules } : null;
 }
 
 /** Bezpečný návrat po uložení výchozí domácnosti: jen cesta uvnitř téže domácnosti. */
@@ -257,7 +269,7 @@ export async function tenantPage(
   c: Context<AppEnv>,
   title: string,
   body: string,
-  options: string | { head?: string; toasts?: Toast[] } = {},
+  options: string | { head?: string; toasts?: Toast[]; badges?: Badges | null } = {},
 ): Promise<string> {
   const opts = typeof options === 'string' ? { head: options } : options;
   const head = opts.head ?? '';
@@ -268,7 +280,7 @@ export async function tenantPage(
   const rest = tenantSubpath(c.req.path);
   const active = activeItem(rest);
   const collapsed = getCookie(c, MENU_COOKIE) === 'collapsed';
-  const badges = await loadBadges(tenant);
+  const badges = opts.badges !== undefined ? opts.badges : await loadBadges(tenant);
   const flash = readFlash(c);
   const toasts = [...(opts.toasts ?? [])];
   if (flash.payload && !flash.claimed) toasts.push(toastOf(flash.payload));
