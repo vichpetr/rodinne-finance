@@ -133,7 +133,7 @@ export const proposalSchema = fromJsonSchema<ProposalInput>(
   ),
 );
 
-function ownData(value: unknown): boolean {
+export function ownData(value: unknown): boolean {
   if (Array.isArray(value)) return value.every(ownData);
   if (value === null || typeof value !== 'object') return true;
   if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)

@@ -19,7 +19,7 @@ const preview = readTool<PageInput & { changeSetId: string }>(
 );
 const list = readTool<PageInput & { status?: string }>(
   'list_change_sets',
-  'Schvalované sady klasifikace, ručních pravidel a dokladů. Pouze aktuální vlastník, žádné nepodporované importy nebo starší sady bez bezpečného náhledu.',
+  'Schvalované sady klasifikace, ručních pravidel, dokladů a investiční evidence. Pouze aktuální vlastník, žádné nepodporované importy nebo starší sady bez bezpečného náhledu.',
   'transactions',
   {
     ...pageProperties,

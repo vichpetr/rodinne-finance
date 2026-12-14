@@ -220,6 +220,21 @@ table.bars .bar-col { width: 30%; min-width: 80px; }
 @media (max-width: 640px) { .save-toasts { position: sticky; bottom: 0; top: auto; margin: .75rem 0 0 auto; max-height: 30vh; } }
 
 
+.investment-evidence { min-width: 0; overflow-wrap: anywhere; }
+.investment-evidence .table-wrap { max-width: 100%; }
+.investment-evidence td, .investment-evidence th { min-width: 12rem; max-width: 24rem; }
+.investment-cell { width: 16rem; max-height: 12rem; overflow: auto; overflow-wrap: anywhere; }
+
+.investment-change { min-width: 0; overflow-wrap: anywhere; }
+.investment-review-scroll { max-width: 100%; overflow-x: auto; }
+.investment-review-scroll table { min-width: 58rem; }
+.investment-review-scroll th:first-child { width: 14rem; min-width: 14rem; }
+.investment-review-scroll td { min-width: 22rem; max-width: 28rem; vertical-align: top; }
+.investment-change dl { margin: 0; }
+.investment-change dd { margin: 0 0 .75rem; }
+.investment-change dt { font-weight: 600; }
+.investment-change ol { margin: 0; padding-left: 1.25rem; }
+
 `;
 
 /** Krátký otisk obsahu do adresy souboru, aby prohlížeč po nasazení nebral starou verzi z mezipaměti. */

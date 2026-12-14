@@ -1,3 +1,4 @@
+import { listValuations, listValuationHoldings } from '../../src/mcp/read-investments';
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../../src/app';
@@ -613,4 +614,82 @@ describe('schválení chybějícího účtu z výpisu', () => {
     expect(html).not.toContain('name="vypis"');
     expect(html).toContain('Přidat účet');
   });
+});
+
+it('přestaví naplněné staré ocenění bez ztráty dat/holdings a následně zachová PDF import i legacy MCP čtení', async () => {
+  await env.DB.prepare('DROP VIEW investment_bank_legs').run();
+  for (const table of [
+    'investment_flows',
+    'investment_mapping_rules',
+    'investment_plans',
+    'valuation_holdings',
+    'valuations',
+    'investment_products',
+  ])
+    await env.DB.prepare(`DROP TABLE ${table}`).run();
+  for (const name of ['0009_valuations.sql', '0010_valuations_by_currency.sql']) {
+    const m = env.TEST_MIGRATIONS.find((m) => m.name === name)!;
+    await env.DB.batch(m.queries.map((q) => env.DB.prepare(q)));
+  }
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO statements(id,tenant_id,account_id,r2_key,sha256,source,status) VALUES('old-statement','t1','amu','synthetic','synthetic','upload','imported')",
+    ),
+    env.DB.prepare(
+      "INSERT INTO valuations(id,tenant_id,account_id,as_of,value,currency,cash,costs,source,statement_id,change_set_id,created_at) VALUES('czk','t1','amu','2025-01-31',12345,'CZK',0,NULL,'statement','old-statement','old-set','2025-02-01'),('usd','t1','amu','2025-01-31',6789,'USD',NULL,0,'statement','old-statement',NULL,'2025-02-01')",
+    ),
+    env.DB.prepare(
+      "INSERT INTO valuation_holdings(tenant_id,valuation_id,position,name,isin,units,price,price_date,value) VALUES('t1','czk',0,'Testovací fond','CZ0000000001','1 234,560000','0,100000000000000001','2025-01-30',12345),('t1','usd',0,'Jiný fond',NULL,NULL,'','2025-01-31',6789)",
+    ),
+  ]);
+  const columns =
+    'id,tenant_id,account_id,as_of,value,currency,cash,costs,source,statement_id,change_set_id,created_at';
+  const before = (await env.DB.prepare(`SELECT ${columns} FROM valuations ORDER BY id`).all())
+    .results;
+  const holdings = (
+    await env.DB.prepare('SELECT * FROM valuation_holdings ORDER BY valuation_id').all()
+  ).results;
+  const migration = env.TEST_MIGRATIONS.find((m) => m.name === '0019_investment_evidence.sql')!;
+  await env.DB.batch(migration.queries.map((q) => env.DB.prepare(q)));
+  expect(
+    (await env.DB.prepare(`SELECT ${columns} FROM valuations ORDER BY id`).all()).results,
+  ).toEqual(before);
+  expect(
+    (await env.DB.prepare('SELECT * FROM valuation_holdings ORDER BY valuation_id').all()).results,
+  ).toEqual(holdings);
+  expect((await env.DB.prepare('PRAGMA foreign_key_check').all()).results).toEqual([]);
+  await expect(
+    env.DB.prepare(
+      "INSERT INTO valuations(id,tenant_id,account_id,as_of,value,currency,source) VALUES('null','t1','amu','2025-02-01',NULL,'CZK','mcp')",
+    ).run(),
+  ).rejects.toThrow();
+  const tenant = new TenantScope(env.DB, {
+    tenantId: 't1',
+    tenantName: 'Test',
+    role: 'owner',
+    modules: null,
+  });
+  const result = await importStatement(
+    tenant,
+    env.FILES,
+    {
+      data: minimalPdf([{ x: 1, y: 1, text: 'synthetic' }]),
+      filename: 'amundi.pdf',
+      source: 'upload',
+      userId: 'owner',
+    },
+    async () => amundi,
+  );
+  expect(result.status).toBe('imported');
+  const context = { tenant, userId: 'owner', connectionId: 'test' };
+  const valuations = (await listValuations.run({}, context)) as { items: unknown[] };
+  expect(valuations.items).toHaveLength(4);
+  const oldHoldings = (await listValuationHoldings.run({ valuationId: 'czk' }, context)) as {
+    items: { units: string; price: string }[];
+  };
+  expect(oldHoldings.items[0]).toMatchObject({
+    units: '1 234,560000',
+    price: '0,100000000000000001',
+  });
+  expect((await env.DB.prepare('PRAGMA foreign_key_check').all()).results).toEqual([]);
 });

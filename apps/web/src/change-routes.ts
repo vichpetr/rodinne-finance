@@ -1,3 +1,4 @@
+import { investmentMoney } from './investments/money';
 import { Hono } from 'hono';
 import {
   decideApproved,
@@ -27,6 +28,49 @@ const LABELS: Record<string, string> = {
   sha256: 'SHA-256 originálu',
   size: 'Velikost (bajty)',
   mime: 'Detekovaný formát',
+  insurance_evidence: 'Doklad rozpisu pojistného',
+  allInvestment: 'Celá platba je doložená investiční složka',
+  planId: 'Potvrzený plán',
+  counterAmountMinor: 'Částka cílového produktu',
+  counterCurrency: 'Měna cílového produktu',
+  product_id: 'Produkt',
+  productId: 'Produkt',
+  counterProductId: 'Cílový produkt',
+  platform: 'Platforma',
+  asset_type: 'Typ aktiva',
+  currency: 'Měna',
+  account_id: 'Účet',
+  as_of: 'Datum ocenění',
+  value: 'Hodnota',
+  state: 'Stav údaje',
+  source_ref: 'Zdrojový důkaz',
+  source_date: 'Datum zdroje',
+  verification: 'Ověření',
+  verified_on: 'Datum ověření',
+  quantity: 'Přesné množství',
+  price: 'Přesná cena za jednotku',
+  price_currency: 'Měna ceny za jednotku',
+  unit: 'Jednotka',
+  selected: 'Vybraný snímek',
+  occurred_at: 'Datum toku',
+  amount: 'Nativní rozpočet platby',
+  allocations: 'Doložený rozpis',
+  amountMinor: 'Částka produktu',
+  bankAmountMinor: 'Částka bankovního rozpočtu',
+  pair_transaction_id: 'Druhá strana převodu',
+  evidence_state: 'Úplnost důkazu',
+  fx_evidence: 'FX důkaz',
+  fxSourceRef: 'Zdroj FX',
+  fxSourceDate: 'Datum FX',
+  sourceRef: 'Zdroj',
+  sourceDate: 'Datum zdroje',
+  starts_on: 'Platnost od',
+  ends_on: 'Platnost do',
+  valid_from: 'Platnost od',
+  valid_to: 'Platnost do',
+  closed_at: 'Uzavřeno k datu',
+  aliases: 'Historické názvy',
+  isin: 'ISIN',
   category_id: 'Kategorie',
   categoryId: 'Kategorie',
   person_id: 'Osoba',
@@ -56,6 +100,35 @@ const LABELS: Record<string, string> = {
   amountMax: 'Částka do (nejmenší jednotky měny pohybu)',
 };
 const VALUES: Record<string, string> = {
+  principal_deposit: 'Vklad vlastní jistiny',
+  principal_withdrawal: 'Výběr jistiny',
+  dividend: 'Vyplacená dividenda',
+  interest: 'Vyplacený úrok',
+  coupon: 'Vyplacený kupón',
+  reinvestment: 'Reinvestice',
+  third_party: 'Příspěvek třetí strany',
+  fee: 'Poplatek',
+  tax: 'Daň',
+  insurance_risk: 'Riziková složka pojistného',
+  purchase_within_account: 'Nákup uvnitř účtu',
+  unresolved: 'Nevyřešeno',
+  valid: 'Platný údaj',
+  missing: 'Chybějící údaj',
+  invalid: 'Poškozený údaj',
+  closed: 'Uzavření',
+  verified: 'Ověřeno',
+  unverified: 'Neověřeno',
+  disputed: 'Sporné',
+  complete: 'Úplný rozpis',
+  incomplete: 'Neúplný rozpis',
+  fund: 'Fond',
+  stock: 'Akcie',
+  bond: 'Dluhopis',
+  metal: 'Kov',
+  savings: 'Spoření',
+  insurance: 'Pojištění',
+  receivable: 'Pohledávka',
+  other: 'Jiné',
   income: 'Příjem',
   expense: 'Výdaj',
   investment: 'Investice',
@@ -89,7 +162,30 @@ export function formatMinorAmount(amount: number, currency: string): string {
 }
 const changePage = (title: string, body: string, actions: string) =>
   page(title, `<div class="change-preview">${body}</div>`, actions);
-function renderValue(key: string, value: unknown, refs: Preview['references']): string {
+function renderValue(
+  key: string,
+  value: unknown,
+  refs: Preview['references'],
+  currency?: string,
+  bankCurrency = currency,
+): string {
+  if (
+    typeof value === 'number' &&
+    [
+      'amount',
+      'value',
+      'cash',
+      'costs',
+      'amountMinor',
+      'bankAmountMinor',
+      'counterAmountMinor',
+    ].includes(key) &&
+    currency
+  )
+    return escape(
+      investmentMoney(value, key === 'bankAmountMinor' ? (bankCurrency ?? currency) : currency),
+    );
+  if (key === 'kind' && value === 'internal_transfer') return 'Převod mezi produkty';
   if (value === null)
     return escape(
       key === 'person_id' || key === 'personId'
@@ -98,30 +194,46 @@ function renderValue(key: string, value: unknown, refs: Preview['references']): 
           ? 'Bez kategorie'
           : 'Nenastaveno',
     );
-  if (['enabled', 'learned', 'active', 'expected'].includes(key)) return value ? 'Ano' : 'Ne';
+  if (['enabled', 'learned', 'active', 'expected', 'allInvestment'].includes(key))
+    return value ? 'Ano' : 'Ne';
   const entity =
     key === 'document_id'
       ? 'documents'
-      : key === 'category_id' || key === 'categoryId'
-        ? 'categories'
-        : key === 'person_id' || key === 'personId'
-          ? 'persons'
-          : key === 'accountId'
-            ? 'accounts'
-            : null;
+      : key === 'product_id' || key === 'productId' || key === 'counterProductId'
+        ? 'investment_products'
+        : key === 'category_id' || key === 'categoryId'
+          ? 'categories'
+          : key === 'person_id' || key === 'personId'
+            ? 'persons'
+            : key === 'accountId'
+              ? 'accounts'
+              : null;
   if (entity) {
     const ref = refs.find((r) => r.entity === entity && r.id === value);
     return escape(ref ? String(ref.name) : `ID ${String(value)}`);
   }
+  if (Array.isArray(value))
+    return `<ol>${value.map((item, i) => `<li><strong>${key === 'allocations' ? 'Složka' : key === 'insurance_evidence' ? 'Doklad' : 'Položka'} ${i + 1}</strong>${renderValue('', item, refs, currency, bankCurrency)}</li>`).join('')}</ol>`;
   if (value && typeof value === 'object')
     return `<dl>${Object.entries(value)
       .map(
-        ([field, v]) => `<dt>${escape(label(field))}</dt><dd>${renderValue(field, v, refs)}</dd>`,
+        ([field, v]) =>
+          `<dt>${escape(label(field))}</dt><dd>${renderValue(field, v, refs, field === 'counterAmountMinor' && typeof (value as Record<string, unknown>).counterCurrency === 'string' ? String((value as Record<string, unknown>).counterCurrency) : typeof (value as Record<string, unknown>).currency === 'string' ? String((value as Record<string, unknown>).currency) : currency, bankCurrency)}</dd>`,
       )
       .join('')}</dl>`;
   return escape(
     typeof value === 'string' &&
-      ['type', 'recurrence', 'direction', 'classified_by'].includes(key) &&
+      [
+        'type',
+        'recurrence',
+        'direction',
+        'classified_by',
+        'kind',
+        'asset_type',
+        'state',
+        'verification',
+        'evidence_state',
+      ].includes(key) &&
       Object.hasOwn(VALUES, value)
       ? VALUES[value]!
       : String(value),
@@ -133,17 +245,28 @@ function operationCard(
   result: Preview,
 ): string {
   const isDocument = op.entity.startsWith('document');
+  const investment = op.entity.startsWith('investment_') || op.entity === 'valuations';
   const title = isDocument
     ? ({
         documents: 'Ověřený originál dokladu',
         document_links: 'Vazba dokladu na pohyb',
         document_expectations: 'Očekávání dokladu',
       }[op.entity] ?? 'Doklad')
-    : op.entity === 'transactions'
-      ? 'Zařazení pohybu'
-      : op.action === 'insert'
-        ? 'Nové ruční pravidlo'
-        : 'Úprava ručního pravidla';
+    : investment
+      ? (
+          {
+            investment_products: 'Investiční produkt',
+            valuations: 'Produktový snímek',
+            investment_flows: 'Doložený tok a rozpis',
+            investment_plans: 'Očekávaný plán',
+            investment_mapping_rules: 'Přesné mapovací pravidlo',
+          } as Record<string, string>
+        )[op.entity]!
+      : op.entity === 'transactions'
+        ? 'Zařazení pohybu'
+        : op.action === 'insert'
+          ? 'Nové ruční pravidlo'
+          : 'Úprava ručního pravidla';
   const context = op.context;
   const account = result.references.find(
     (r) => r.entity === 'accounts' && r.id === context.account_id,
@@ -157,19 +280,19 @@ function operationCard(
     ? `<p>${escape(String(context.name ?? op.after?.name ?? 'Doklad nebo explicitní očekávání'))}</p>${bank ? `<p>Pohyb ${escape(String(bank.booked_at))}, ${escape(formatMinorAmount(bank.amount as number, String(bank.currency)))}; účet ${escape(String(bankAccount?.name ?? ''))}; protistrana ${escape(String(bank.counterparty_name ?? 'neuvedena'))}, ${escape(String(bank.counterparty_account ?? ''))}; variabilní symbol ${escape(String(bank.vs ?? 'neuveden'))}.</p>` : ''}`
     : op.entity === 'transactions'
       ? `<p>Datum zaúčtování: ${escape(String(context.booked_at))}; účet: ${escape(String(account?.name ?? context.account_id))}.</p><p>Částka: <strong>${escape(formatMinorAmount(context.amount as number, String(context.currency)))}</strong>; protistrana: ${escape(String(context.counterparty_name ?? 'neuvedena'))}.</p>`
-      : `<p>${escape(String(context.name ?? op.after?.name ?? 'Nové pravidlo'))}</p>`;
+      : `<p>${escape(String(context.name ?? op.after?.name ?? title))}</p>`;
   const keys = [...new Set([...Object.keys(op.before ?? {}), ...Object.keys(op.after ?? {})])];
   const rows = keys
-    .filter((key) => key !== 'id' && key !== 'learned')
+    .filter((key) => !['id', 'learned', 'source_key', 'resolved_sources'].includes(key))
     .map((key) => {
       const cell = (value: string, side: string) =>
         isDocument
           ? `<div class="document-cell-content" role="region" aria-label="${escape(side + ': ' + label(key))}" tabindex="0">${value}</div>`
           : value;
-      return `<tr><th>${escape(label(key))}</th><td>${cell(op.before === null ? 'Záznam dosud neexistuje' : renderValue(key, op.before[key], result.references), 'Před')}</td><td>${cell(op.after === null ? 'Záznam se odstraní' : renderValue(key, op.after[key], result.references), 'Po')}</td></tr>`;
+      return `<tr><th>${escape(label(key))}</th><td>${cell(op.before === null ? 'Záznam dosud neexistuje' : renderValue(key, op.before[key], result.references, String(op.before?.currency ?? context.currency ?? '')), 'Před')}</td><td>${cell(op.after === null ? 'Záznam se odstraní' : renderValue(key, op.after[key], result.references, String(op.after?.currency ?? context.currency ?? '')), 'Po')}</td></tr>`;
     })
     .join('');
-  return `<section class="card"><h2>${index}. ${title}</h2>${heading}<p class="muted">Tabulku lze posouvat vodorovně, také klávesnicí po zaměření.</p><div class="table-wrap ${isDocument ? 'document-review' : ''}" role="region" aria-label="Před a po" tabindex="0"><table><thead><tr><th>Pole</th><th>Před</th><th>Po</th></tr></thead><tbody>${rows}</tbody></table></div><details><summary>Technický náhled a identifikátor</summary>${json(op)}</details></section>`;
+  return `<section class="card${investment ? ' investment-change' : ''}"><h2>${index}. ${title}</h2>${heading}<p class="muted">Tabulku lze posouvat vodorovně, také klávesnicí po zaměření.</p><div class="table-wrap${isDocument ? ' document-review' : ''}${investment ? ' investment-review-scroll' : ''}" role="region" aria-label="Před a po" tabindex="0"><table><thead><tr><th>Pole</th><th>Před</th><th>Po</th></tr></thead><tbody>${rows}</tbody></table></div><details><summary>Technický náhled a identifikátor</summary>${json(op)}</details></section>`;
 }
 export function changeRoutes() {
   const app = new Hono<AppEnv>();
@@ -201,6 +324,9 @@ export function changeRoutes() {
       if (error instanceof ToolError) return c.text(error.message, 404);
       throw error;
     }
+    const bankContext = result.bankReferences.length
+      ? `<section class="card investment-change"><h2>Zmrazené bankovní podklady k této sadě</h2><p>Účet, datum, částka a protistrana byly zachycené při návrhu; při změně podkladu se schválení odmítne.</p>${result.bankReferences.map((bank) => `<div class="card"><p><strong>${escape(String(bank.accountName))}</strong> · ${escape(String(bank.bookedAt))} · <strong>${escape(investmentMoney(bank.amountMinor as number, String(bank.currency)))}</strong></p><p>Protistrana: ${escape(String(bank.counterpartyName ?? 'Název neuveden'))}; protiúčet: ${escape(String(bank.counterpartyAccount ?? 'Neuveden'))}; variabilní symbol: ${escape(String(bank.vs ?? 'Neuveden'))}.</p><details><summary>Identifikace bankovního pohybu</summary><p>${escape(bank.transactionId)}${bank.bankReference ? ` · bankovní reference ${escape(String(bank.bankReference))}` : ''}</p></details></div>`).join('')}</section>`
+      : '';
     const base = `/t/${encodeURIComponent(tenant.tenantId)}/zmeny/${encodeURIComponent(id)}`;
     const form = (action: string, text: string) =>
       `<form method="post" action="${base}/${action}"><button type="submit">${text}</button></form>`;
@@ -213,7 +339,7 @@ export function changeRoutes() {
     return c.html(
       changePage(
         'Náhled změn',
-        `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/zmeny">← Schvalované změny</a></p><h1>Náhled konkrétní sady</h1><p>${escape(result.id)} – ${escape(STATES[result.status] ?? result.status)}</p><p>Důvod: ${escape(result.reason ?? '')}</p><p>Autor: ${escape(result.authorUserId ?? 'neznámý')}; vytvořeno ${escape(result.createdAt)}; operací ${result.operationCount}.</p><p>Změny níže jsou neměnné. Při změně kontextu se schválení odmítne. U klasifikačních oprav patří případné učení do stejné auditované a vratné sady. Odebrání dokumentové vazby zachová originál; vrácení vazby neoživí staré přístupové odkazy.</p>${result.operations.items.map((op, index) => operationCard(op, start + index + 1, result)).join('')}${result.referencesTruncated ? '<p>Část názvů odkazovaných záznamů není na této stránce zobrazena.</p>' : ''}${result.operations.nextOffset !== null ? `<a href="${base}?offset=${result.operations.nextOffset}">Další operace</a>` : ''}<p>Auditních záznamů: ${result.auditCount}. <a href="${base}/audit">Zobrazit audit</a></p>${actions}`,
+        `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/zmeny">← Schvalované změny</a></p><h1>Náhled konkrétní sady</h1><p>${escape(result.id)} – ${escape(STATES[result.status] ?? result.status)}</p><p>Důvod: ${escape(result.reason ?? '')}</p><p>Autor: ${escape(result.authorUserId ?? 'neznámý')}; vytvořeno ${escape(result.createdAt)}; operací ${result.operationCount}.</p><p>Změny níže jsou neměnné. Při změně kontextu se schválení odmítne. Politika sady: ${result.module === 'investments' ? 'investiční evidence; změna hodnoty není výnos' : result.module === 'documents' ? 'doklady; odebrání vazby zachová originál a vrácení vazby neoživí staré přístupové odkazy' : 'klasifikace; potvrzené opravy se učí ve stejné auditované sadě'}.</p>${bankContext}${result.operations.items.map((op, index) => operationCard(op, start + index + 1, result)).join('')}${result.referencesTruncated ? '<p>Část názvů odkazovaných záznamů není na této stránce zobrazena.</p>' : ''}${result.operations.nextOffset !== null ? `<a href="${base}?offset=${result.operations.nextOffset}">Další operace</a>` : ''}<p>Auditních záznamů: ${result.auditCount}. <a href="${base}/audit">Zobrazit audit</a></p>${actions}`,
         userActions(c.get('user').email),
       ),
     );
