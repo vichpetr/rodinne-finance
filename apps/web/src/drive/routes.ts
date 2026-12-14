@@ -24,6 +24,8 @@ import {
   FOLDER_NAME,
 } from './google-api';
 
+const GOOGLE_CONSENT_ORIGIN = 'https://accounts.google.com';
+
 const DRIVE_COOKIE = 'drive_connect';
 const cookieOptions = {
   path: '/',
@@ -153,6 +155,8 @@ export function driveRoutes() {
       .map(([, v]) => `<p class="notice">${escape(v)}</p>`)
       .join('');
     const error = c.req.query('chyba');
+    // Formulář „Připojit Google Disk“ končí přesměrováním na Google a form-action platí i pro ně.
+    if (configured) c.set('formAction', GOOGLE_CONSENT_ORIGIN);
     const keyInfo = state
       ? `<h2>Šifrovací klíč</h2><div class="card"><p>Zálohy se šifrují veřejným klíčem s otiskem <code>${escape(state.key_fingerprint)}</code> ` +
         `(vytvořen ${escape(formatDateTime(state.key_created_at))}). Soukromý klíč má jen vlastník, aplikace ho neuchovává.</p>` +
@@ -188,7 +192,7 @@ export function driveRoutes() {
       ...cookieOptions,
       maxAge: 600,
     });
-    const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+    const url = new URL('/o/oauth2/v2/auth', GOOGLE_CONSENT_ORIGIN);
     url.search = new URLSearchParams({
       client_id: c.env.GOOGLE_CLIENT_ID!,
       redirect_uri: new URL('/auth/callback', c.req.url).toString(),

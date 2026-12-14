@@ -570,7 +570,16 @@ describe('drive page and OAuth', () => {
     const html = await res.text();
     expect(html).toContain('Záloha na Disk není na serveru nastavená');
     expect(html).not.toContain('/zaloha/pripojit');
+    expect(res.headers.get('content-security-policy')).toMatch(/form-action 'self'(;|$)/);
     expect((await request('/t/t1/zaloha/pripojit', { method: 'POST', bindings })).status).toBe(503);
+  });
+
+  it('lets the connect form redirect to the Google consent', async () => {
+    const res = await request('/t/t1/zaloha');
+    expect(await res.text()).toContain('/zaloha/pripojit');
+    expect(res.headers.get('content-security-policy')).toMatch(
+      /form-action 'self' https:\/\/accounts\.google\.com(;|$)/,
+    );
   });
 
   it('starts the Drive consent with PKCE, offline access and only drive.file', async () => {
