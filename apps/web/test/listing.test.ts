@@ -124,9 +124,9 @@ describe('přijaté e-maily', () => {
         .run();
     }
     const subjects = (html: string) => [...html.matchAll(/Předmět (e\d)/g)].map((m) => m[1]);
-    expect(subjects(await get('/t/t1/vypisy/email'))).toEqual(['e2', 'e4', 'e3', 'e1']);
-    expect(subjects(await get('/t/t1/vypisy/email?stav=nezpracovane'))).toEqual(['e2', 'e4']);
-    expect(subjects(await get('/t/t1/vypisy/email?hledat=e3'))).toEqual(['e3']);
-    expect(subjects(await get('/t/t1/vypisy/email?od=nikdo'))).toEqual([]);
+    expect(subjects(await get('/t/t1/emaily'))).toEqual(['e2', 'e4', 'e3', 'e1']);
+    expect(subjects(await get('/t/t1/emaily?stav=nezpracovane'))).toEqual(['e2', 'e4']);
+    expect(subjects(await get('/t/t1/emaily?hledat=e3'))).toEqual(['e3']);
+    expect(subjects(await get('/t/t1/emaily?od=nikdo'))).toEqual([]);
   });
 });

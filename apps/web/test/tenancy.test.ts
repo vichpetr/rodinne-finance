@@ -94,7 +94,7 @@ describe('tenant routes', () => {
   it('shows own family data', async () => {
     const res = await get('/t/t1/', await sessionFor('owner'));
     expect(res.status).toBe(200);
-    expect(await res.text()).toMatch(/Sledované účty<\/th><td class="num">2</);
+    expect(await res.text()).toMatch(/Sledované účty<\/div><div class="hero">2</);
   });
 
   it('hides foreign and unknown families as 404', async () => {
@@ -104,7 +104,12 @@ describe('tenant routes', () => {
   });
 
   it('forbids modules a guest cannot see', async () => {
-    const res = await get('/t/t1/', await sessionFor('guest'));
-    expect(res.status).toBe(403);
+    const cookie = await sessionFor('guest');
+    const res = await get('/t/t1/', cookie);
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('nezahrnuje žádnou stránku s přehledem');
+    expect(html).not.toContain('Sledované účty');
+    expect((await get('/t/t1/pohyby', cookie)).status).toBe(403);
   });
 });

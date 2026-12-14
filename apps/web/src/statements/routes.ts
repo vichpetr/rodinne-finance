@@ -14,7 +14,6 @@ import {
 } from '../listing';
 import type { AppEnv } from '../types';
 import { UPLOAD_BATCH_FILES, UPLOAD_JS_URL } from '../upload-script';
-import { emailSettingsRoutes } from './email-routes';
 import {
   type ImportResult,
   importStatement,
@@ -199,7 +198,7 @@ export function statementRoutes() {
            ${button('Nahrát', { icon: 'upload' })}
          </form>
          <p class="muted">Větší výběr se nahraje po dávkách po ${MAX_UPLOAD_FILES} souborech. PDF – podporované banky: ${Object.values(BANKS).join(', ')}. ${infoTip('csv', 'CSV: Air Bank (původní název airbank_čísloúčtu_…), Raiffeisenbank a ČSOB. XLSX: George. CSV a XLSX exporty neobsahují zůstatky, proto u nich nelze ověřit úplnost podle zůstatku. Air Bank a RB CSV s nenulovým poplatkem použij ve formátu PDF.', 'Podporované CSV a XLSX')}</p>
-         <p><a href="/t/${encodeURIComponent(tenant.tenantId)}/vypisy/email">Příjem výpisů e-mailem</a></p></div>`
+         <p class="muted">Výpisy můžete do aplikace posílat i e-mailem, adresu najdete v sekci <a href="/t/${encodeURIComponent(tenant.tenantId)}/emaily">E-maily</a>.</p></div>`
       : '';
     const unfinished = unfinishedCount?.n ?? 0;
     const retry =
@@ -236,8 +235,7 @@ export function statementRoutes() {
       await tenantPage(
         c,
         'Výpisy',
-        `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
-          `<h1>Výpisy</h1>${form}${retry}${filters}${table}${pages}`,
+        `<h1>Výpisy</h1>${form}${retry}${filters}${table}${pages}`,
         `<script src="${UPLOAD_JS_URL}" defer></script>`,
       ),
     );
@@ -300,7 +298,16 @@ export function statementRoutes() {
     return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy`, 303);
   });
 
-  app.route('/email', emailSettingsRoutes());
+  // Příjem e-mailem se přestěhoval na /emaily (RFIN-59): GET přesměruje s dotazem, POST ze starého
+  // otevřeného formuláře zachová metodu i tělo (307), oprávnění ověří cílová routa.
+  const moved = (c: Context<AppEnv>) => {
+    const url = new URL(c.req.url);
+    const rest = url.pathname.replace(/^\/t\/[^/]+\/vypisy\/email/, '');
+    const target = `/t/${encodeURIComponent(c.get('tenant').tenantId)}/emaily${rest}${url.search}`;
+    return c.redirect(target, ['GET', 'HEAD'].includes(c.req.method) ? 303 : 307);
+  };
+  app.all('/email', moved);
+  app.all('/email/*', moved);
 
   return app;
 }

@@ -5,6 +5,7 @@ import { filterForm, selectField, Where } from './listing';
 import { PERSON_SQL } from './transactions';
 import { aggregateColumns, KINDS } from './financial-summary';
 import { RECONCILIATION_SQL } from './statements/reconciliation';
+import type { TenantScope } from './tenancy';
 import type { AppEnv } from './types';
 
 const MONTH_NAMES = [
@@ -248,6 +249,63 @@ function categoryTable(
   return `<div class="table-wrap"><table class="bars"><thead><tr><th class="report-label">Kategorie</th><th class="num">Celkem</th><th class="num">Měsíčně</th><th class="num">Podíl</th><th class="num">Pohyby</th><th>Úplnost</th><th class="bar-col"><span class="sr-only">Graf</span></th></tr></thead><tbody>${rows.map((r) => `<tr><td class="report-label"><a class="report-name" href="${escape(link(r.group_id))}">${escape(r.name ?? 'Bez kategorie')}</a></td><td class="num">${escape(valueText(r, kind, sign))}</td><td class="num">${escape(czk(averageMinor(known(r, kind) * sign, months)))}${missing(r) ? ' (známý mezisoučet)' : ''}</td><td class="num">${escape(!missing(total) && known(total, kind) !== 0 ? percent(known(r, kind), known(total, kind)) : '–')}</td><td class="num">${r.count}</td><td>${rowQuality(r)}</td><td class="bar-col"><span class="hbar ${kind === 'expense' ? 's-expense' : 's-income'}" style="width:${((Math.abs(known(r, kind)) / max) * 100).toFixed(1)}%"></span></td></tr>`).join('')}</tbody></table></div>`;
 }
 
+const COLUMNS = `${aggregateColumns()},
+  coalesce(sum(CASE WHEN t.category_id IS NULL THEN 1 ELSE 0 END), 0) AS uncategorized,
+  coalesce(sum(CASE WHEN t.amount != cast(t.amount AS INTEGER) OR abs(t.amount) > 9007199254740991 OR
+    (t.amount_czk IS NOT NULL AND (t.amount_czk != cast(t.amount_czk AS INTEGER) OR abs(t.amount_czk) > 9007199254740991)) THEN 1 ELSE 0 END), 0) AS unsafe`;
+
+function withPeriod(w: Where, start?: string, end?: string): Where {
+  if (start) w.add((p) => `t.booked_at >= ${p}`, `${start}-01`);
+  if (end) w.add((p) => `substr(t.booked_at, 1, 10) <= ${p}`, lastDay(end));
+  return w;
+}
+
+function summaryStatement(
+  tenant: TenantScope,
+  w: Where,
+  group = '',
+  join = '',
+  extra = '',
+  suffix = '',
+): D1PreparedStatement {
+  return tenant.prepare(
+    `WITH filtered AS MATERIALIZED (
+      SELECT t.*, ${PERSON_SQL} AS effective_person_id, (${RECONCILIATION_SQL}) AS reconciliation_state
+      FROM transactions t WHERE t.tenant_id = ?1${w.sql()}
+    ) SELECT ${group ? `${group} AS group_id,` : ''} ${COLUMNS}${extra} FROM filtered t ${join}${group ? ` GROUP BY ${group}` : ''}${suffix}`,
+    ...w.params,
+  );
+}
+
+export interface MonthTotals {
+  count: number;
+  income: string;
+  expense: string;
+  balance: string;
+}
+
+/**
+ * Příjmy, výdaje a bilance celé domácnosti za jeden měsíc stejným výpočtem jako Přehledy.
+ * Null, když částky nejde bezpečně vyčíslit v celých haléřích.
+ */
+export async function monthTotals(tenant: TenantScope, month: string): Promise<MonthTotals | null> {
+  try {
+    const row = await summaryStatement(
+      tenant,
+      withPeriod(new Where(), month, month),
+    ).first<Summary>();
+    if (!row || row.unsafe) return null;
+    return {
+      count: n(row, 'count'),
+      income: valueText(row, 'income'),
+      expense: valueText(row, 'expense', -1),
+      balance: balanceText(row),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function reportRoutes() {
   const app = new Hono<AppEnv>();
   app.get('/', async (c) => {
@@ -283,22 +341,10 @@ export function reportRoutes() {
       if (filter.ucet) w.add((p) => `t.account_id = ${p}`, filter.ucet);
       if (filter.osoba === 'bez') w.raw(`${PERSON_SQL} IS NULL`);
       else if (filter.osoba) w.add((p) => `${PERSON_SQL} = ${p}`, filter.osoba);
-      if (start) w.add((p) => `t.booked_at >= ${p}`, `${start}-01`);
-      if (end) w.add((p) => `substr(t.booked_at, 1, 10) <= ${p}`, lastDay(end));
-      return w;
+      return withPeriod(w, start, end);
     };
-    const columns = `${aggregateColumns()},
-      coalesce(sum(CASE WHEN t.category_id IS NULL THEN 1 ELSE 0 END), 0) AS uncategorized,
-      coalesce(sum(CASE WHEN t.amount != cast(t.amount AS INTEGER) OR abs(t.amount) > 9007199254740991 OR
-        (t.amount_czk IS NOT NULL AND (t.amount_czk != cast(t.amount_czk AS INTEGER) OR abs(t.amount_czk) > 9007199254740991)) THEN 1 ELSE 0 END), 0) AS unsafe`;
     const query = (w: Where, group = '', join = '', extra = '', suffix = '') =>
-      tenant.prepare(
-        `WITH filtered AS MATERIALIZED (
-      SELECT t.*, ${PERSON_SQL} AS effective_person_id, (${RECONCILIATION_SQL}) AS reconciliation_state
-      FROM transactions t WHERE t.tenant_id = ?1${w.sql()}
-    ) SELECT ${group ? `${group} AS group_id,` : ''} ${columns}${extra} FROM filtered t ${join}${group ? ` GROUP BY ${group}` : ''}${suffix}`,
-        ...w.params,
-      );
+      summaryStatement(tenant, w, group, join, extra, suffix);
     const selected = scope(from, to);
     const categoryQuery = (kind: string) => {
       const w = scope(from, to);

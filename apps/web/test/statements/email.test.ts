@@ -137,7 +137,7 @@ describe('receiveEmail', () => {
       .run();
     const sessionCookie = `__Host-session=${token}`;
     const response = await app.request(
-      `${BASE}/t/t1/vypisy/email/prijate/${row!.id}/povolit`,
+      `${BASE}/t/t1/emaily/prijate/${row!.id}/povolit`,
       {
         method: 'POST',
         headers: {
@@ -276,11 +276,11 @@ describe('approving a sender afterwards', () => {
       .bind(await sha256Hex(token))
       .run();
     const cookie = `__Host-session=${token}`;
-    const page = await app.request(`${BASE}/t/t1/vypisy/email`, { headers: { cookie } }, env);
+    const page = await app.request(`${BASE}/t/t1/emaily`, { headers: { cookie } }, env);
     expect(await page.text()).toContain('Povolit vypisy@banka.example a nahrát');
 
     const res = await app.request(
-      `${BASE}/t/t1/vypisy/email/prijate/${row!.id}/povolit`,
+      `${BASE}/t/t1/emaily/prijate/${row!.id}/povolit`,
       { method: 'POST', headers: { cookie, origin: BASE } },
       env,
     );
@@ -303,7 +303,7 @@ describe('approving a sender afterwards', () => {
     expect((await env.FILES.list({ prefix })).objects).toHaveLength(0);
 
     const again = await app.request(
-      `${BASE}/t/t1/vypisy/email/prijate/${row!.id}/povolit`,
+      `${BASE}/t/t1/emaily/prijate/${row!.id}/povolit`,
       { method: 'POST', headers: { cookie, origin: BASE } },
       env,
     );
@@ -391,23 +391,15 @@ describe('email settings page', () => {
 
   it('shows the address to owners only and lets them regenerate it and manage senders', async () => {
     const owner = await cookie('owner');
-    const page = await app.request(
-      `${BASE}/t/t1/vypisy/email`,
-      { headers: { cookie: owner } },
-      env,
-    );
+    const page = await app.request(`${BASE}/t/t1/emaily`, { headers: { cookie: owner } }, env);
     expect(await page.text()).toContain(`vypisy+vsecret@${DOMAIN}`);
     await env.DB.prepare(
       "UPDATE email_inboxes SET short_local_part = 'rfkratky' WHERE tenant_id = 't1'",
     ).run();
-    const withShort = await app.request(
-      `${BASE}/t/t1/vypisy/email`,
-      { headers: { cookie: owner } },
-      env,
-    );
+    const withShort = await app.request(`${BASE}/t/t1/emaily`, { headers: { cookie: owner } }, env);
     expect(await withShort.text()).toContain(`rfkratky@${DOMAIN}`);
     const member = await app.request(
-      `${BASE}/t/t1/vypisy/email`,
+      `${BASE}/t/t1/emaily`,
       { headers: { cookie: await cookie('member') } },
       env,
     );
@@ -415,7 +407,7 @@ describe('email settings page', () => {
 
     const post = (path: string, body?: Record<string, string>) =>
       app.request(
-        `${BASE}/t/t1/vypisy/email${path}`,
+        `${BASE}/t/t1/emaily${path}`,
         {
           method: 'POST',
           body: new URLSearchParams(body ?? {}),
@@ -470,7 +462,7 @@ describe('email settings page', () => {
     const owner = await cookie('owner');
     const post = (path: string, body: Record<string, string>, who = owner) =>
       app.request(
-        `${BASE}/t/t1/vypisy/email${path}`,
+        `${BASE}/t/t1/emaily${path}`,
         {
           method: 'POST',
           body: new URLSearchParams(body),
@@ -488,7 +480,7 @@ describe('email settings page', () => {
 
     const saved = await post('/hesla', { label: 'Banka výpisy', password: LOCKED_PDF_PASSWORD });
     expect(saved.status).toBe(303);
-    expect(saved.headers.get('location')).toBe('/t/t1/vypisy/email');
+    expect(saved.headers.get('location')).toBe('/t/t1/emaily');
     expect(flashOf(saved)).toMatchObject({ k: 'password_saved', n: { zamcenych: 1, otevreno: 1 } });
     const row = await env.DB.prepare('SELECT id, ciphertext FROM pdf_passwords').first<{
       id: string;
@@ -499,7 +491,7 @@ describe('email settings page', () => {
     expect(statement).toEqual({ status: 'failed', error: 'Nepodařilo se poznat banku výpisu' });
 
     const page = await (
-      await app.request(`${BASE}/t/t1/vypisy/email`, { headers: { cookie: owner } }, env)
+      await app.request(`${BASE}/t/t1/emaily`, { headers: { cookie: owner } }, env)
     ).text();
     expect(page).toContain('Banka výpisy');
     expect(page).not.toContain(LOCKED_PDF_PASSWORD);
@@ -526,7 +518,7 @@ describe('email settings page', () => {
     await env.DB.prepare('DELETE FROM email_senders').run();
     const owner = await cookie('owner');
     await app.request(
-      `${BASE}/t/t1/vypisy/email/adresa`,
+      `${BASE}/t/t1/emaily/adresa`,
       { method: 'POST', headers: { cookie: owner, origin: BASE } },
       env,
     );
@@ -675,11 +667,11 @@ describe('Air Bank payment alerts', () => {
   it('reprocesses saved text with an audit trail and is safe to repeat', async () => {
     await oldEmail('old');
     const cookie = await cookieFor();
-    const page = await app.request(`${BASE}/t/t1/vypisy/email`, { headers: { cookie } }, env);
+    const page = await app.request(`${BASE}/t/t1/emaily`, { headers: { cookie } }, env);
     expect(await page.text()).toContain('/prijate/old/zpracovat');
     for (let i = 0; i < 2; i++) {
       const response = await app.request(
-        `${BASE}/t/t1/vypisy/email/prijate/old/zpracovat`,
+        `${BASE}/t/t1/emaily/prijate/old/zpracovat`,
         { method: 'POST', headers: { cookie, origin: BASE } },
         env,
       );
@@ -710,7 +702,7 @@ describe('Air Bank payment alerts', () => {
       ['t2', owner, 404],
     ] as const) {
       const response = await app.request(
-        `${BASE}/t/${tenant}/vypisy/email/prijate/old/zpracovat`,
+        `${BASE}/t/${tenant}/emaily/prijate/old/zpracovat`,
         { method: 'POST', headers: { cookie, origin: BASE } },
         env,
       );
@@ -718,7 +710,7 @@ describe('Air Bank payment alerts', () => {
     }
     await env.DB.prepare('DELETE FROM email_senders').run();
     const removed = await app.request(
-      `${BASE}/t/t1/vypisy/email/prijate/old/zpracovat`,
+      `${BASE}/t/t1/emaily/prijate/old/zpracovat`,
       { method: 'POST', headers: { cookie: owner, origin: BASE } },
       env,
     );
@@ -730,7 +722,7 @@ describe('Air Bank payment alerts', () => {
     await oldEmail('balance', 'Váš aktuální zůstatek v Air Bank.');
     const cookie = await cookieFor();
     const response = await app.request(
-      `${BASE}/t/t1/vypisy/email/prijate/balance/zpracovat`,
+      `${BASE}/t/t1/emaily/prijate/balance/zpracovat`,
       { method: 'POST', headers: { cookie, origin: BASE } },
       env,
     );
@@ -931,13 +923,13 @@ describe('ČSOB order notifications', () => {
       .run();
     const cookie = `__Host-session=${token}`;
     const response = await app.request(
-      `${BASE}/t/t1/vypisy/email/prijate/old-csob/zpracovat`,
+      `${BASE}/t/t1/emaily/prijate/old-csob/zpracovat`,
       { method: 'POST', headers: { cookie, origin: BASE } },
       env,
     );
     expect(response.status).toBe(303);
     const tx = await env.DB.prepare('SELECT id FROM transactions').first<{ id: string }>();
-    const page = await app.request(`${BASE}/t/t1/vypisy/email`, { headers: { cookie } }, env);
+    const page = await app.request(`${BASE}/t/t1/emaily`, { headers: { cookie } }, env);
     expect(await page.text()).toContain(`/t/t1/pohyby?id=${tx!.id}`);
     const movement = await app.request(
       `${BASE}/t/t1/pohyby?id=${tx!.id}`,
@@ -962,7 +954,7 @@ describe('current email attachment results', () => {
   }
   async function page(query = '') {
     const response = await app.request(
-      `${BASE}/t/t1/vypisy/email${query}`,
+      `${BASE}/t/t1/emaily${query}`,
       { headers: { cookie: await cookieFor() } },
       env,
     );

@@ -8,6 +8,7 @@ import { ruleRoutes } from './rule-routes';
 import { approvalRoutes } from './approval-routes';
 import { accountRoutes } from './accounts';
 import { householdRoutes } from './household';
+import { householdOverview } from './overview';
 import { reportRoutes } from './reports';
 import { transactionRoutes } from './transactions';
 import { Hono } from 'hono';
@@ -16,6 +17,7 @@ import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
 import { rateLimit } from './rate-limit';
 import { statementRoutes } from './statements/routes';
+import { emailSettingsRoutes } from './statements/email-routes';
 import { connectionRoutes } from './mcp/connection-routes';
 import { consentRoutes } from './mcp/consent';
 import { CSS } from './styles';
@@ -26,16 +28,7 @@ import { UI_JS } from './ui-script';
 import { wantsJson } from './flash';
 import { authRoutes, requireUser } from './auth';
 import { google, type IdentityProvider } from './google';
-import {
-  avatarColor,
-  escape,
-  formatDate,
-  page,
-  returnPath,
-  tenantInitials,
-  tenantPage,
-  userActions,
-} from './layout';
+import { avatarColor, escape, page, returnPath, tenantInitials, userActions } from './layout';
 import { listMemberships, requireTenant, TenantAccessError } from './tenancy';
 import type { AppEnv } from './types';
 
@@ -217,42 +210,7 @@ export function createApp(provider: IdentityProvider = google) {
   });
   app.use('/t/:tenantId/*', requireTenant);
 
-  app.get('/t/:tenantId/', async (c) => {
-    const tenant = c.get('tenant');
-    if (!tenant.can('transactions', 'read') && tenant.can('documents', 'read'))
-      return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/doklady`);
-    if (!tenant.can('transactions', 'read') && tenant.can('investments', 'read'))
-      return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/investice`, 303);
-    tenant.require('transactions', 'read');
-    const stats = await tenant
-      .prepare(
-        `SELECT
-           (SELECT COUNT(*) FROM accounts WHERE tenant_id = ?1 AND tracked = 1) AS accounts,
-           (SELECT COUNT(*) FROM transactions WHERE tenant_id = ?1) AS transactions,
-           (SELECT MAX(booked_at) FROM transactions WHERE tenant_id = ?1) AS last_booked,
-           (SELECT COUNT(*) FROM transactions WHERE tenant_id = ?1 AND category_id IS NULL) AS unclassified`,
-      )
-      .first<{
-        accounts: number;
-        transactions: number;
-        last_booked: string | null;
-        unclassified: number;
-      }>();
-    const n = (v: number | undefined) => (v ?? 0).toLocaleString('cs-CZ');
-    return c.html(
-      await tenantPage(
-        c,
-        tenant.membership.tenantName,
-        `<h1>${escape(tenant.membership.tenantName)}</h1>` +
-          '<div class="table-wrap"><table><tbody>' +
-          `<tr><th>Sledované účty</th><td class="num">${n(stats?.accounts)}</td></tr>` +
-          `<tr><th>Pohyby</th><td class="num">${n(stats?.transactions)}</td></tr>` +
-          `<tr><th>Bez kategorie</th><td class="num">${n(stats?.unclassified)}</td></tr>` +
-          `<tr><th>Poslední pohyb</th><td class="num">${escape(stats?.last_booked ? formatDate(stats.last_booked) : '–')}</td></tr>` +
-          '</tbody></table></div>',
-      ),
-    );
-  });
+  app.get('/t/:tenantId/', householdOverview);
 
   app.route('/t/:tenantId/kategorie', catalogRoutes());
   app.route('/t/:tenantId/doklady', documentRoutes());
@@ -260,6 +218,7 @@ export function createApp(provider: IdentityProvider = google) {
   app.route('/t/:tenantId/ke-schvaleni', approvalRoutes());
   app.route('/t/:tenantId/zmeny', changeRoutes());
   app.route('/t/:tenantId/vypisy', statementRoutes());
+  app.route('/t/:tenantId/emaily', emailSettingsRoutes());
   app.route('/t/:tenantId/ucty', accountRoutes());
   app.route('/t/:tenantId/pravidla', learningRoutes());
   app.route('/t/:tenantId/pravidla', ruleRoutes());

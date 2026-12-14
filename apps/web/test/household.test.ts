@@ -155,7 +155,9 @@ describe('domácnost', () => {
       modules: '["subscriptions"]',
     });
     const guestView = await get('/t/t1/', 'other');
-    expect(guestView.status).toBe(403);
+    expect(guestView.status).toBe(200);
+    expect(await guestView.text()).not.toContain('Sledované účty');
+    expect((await get('/t/t1/pohyby', 'other')).status).toBe(403);
   });
 
   it('nedovolí odebrat ani snížit posledního vlastníka', async () => {
