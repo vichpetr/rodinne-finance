@@ -62,11 +62,13 @@ export class TenantScope {
   }
 }
 
+/** Členství v nearchivovaných domácnostech; archivovaná se nikde nenabízí ani neotevře (RFIN-60). */
 export async function listMemberships(db: D1Database, userId: string): Promise<Membership[]> {
   const rows = await db
     .prepare(
       `SELECT m.tenant_id, t.name, m.role, m.modules FROM memberships m
-       JOIN tenants t ON t.id = m.tenant_id WHERE m.user_id = ?1 ORDER BY t.name`,
+       JOIN tenants t ON t.id = m.tenant_id WHERE m.user_id = ?1 AND t.archived_at IS NULL
+       ORDER BY t.name`,
     )
     .bind(userId)
     .all<{ tenant_id: string; name: string; role: Role; modules: string | null }>();
@@ -85,7 +87,7 @@ export function parseModules(value: string | null): Module[] | null {
   return parsed.filter((m): m is Module => (MODULES as readonly string[]).includes(m));
 }
 
-/** Pro cesty /t/:tenantId/*. Cizí nebo neexistující rodina vrací 404, aby neprozradila, že existuje. */
+/** Pro cesty /t/:tenantId/*. Cizí, archivovaná nebo neexistující rodina vrací 404, aby neprozradila, že existuje. */
 export const requireTenant: MiddlewareHandler<AppEnv> = async (c, next) => {
   const tenantId = c.req.param('tenantId');
   const memberships = await listMemberships(c.env.DB, c.get('user').id);

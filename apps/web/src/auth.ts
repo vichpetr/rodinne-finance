@@ -28,6 +28,8 @@ export type User = {
   email: string;
   name: string | null;
   defaultTenantId: string | null;
+  /** Globální správce aplikace (RFIN-60); čte se z D1 při každém požadavku. */
+  isAppAdmin: boolean;
 };
 
 export function authRoutes(provider: IdentityProvider) {
@@ -148,15 +150,16 @@ export function rememberReturnTo(c: Context<AppEnv>, target: string): boolean {
 
 export async function getSessionUser(c: Context<AppEnv>): Promise<User | null> {
   const token = getCookie(c, SESSION_COOKIE, 'host');
-  const user = token
+  const row = token
     ? await c.env.DB.prepare(
-        `SELECT u.id, u.email, u.name, u.default_tenant_id AS defaultTenantId FROM sessions s JOIN users u ON u.id = s.user_id
+        `SELECT u.id, u.email, u.name, u.default_tenant_id AS defaultTenantId, u.is_app_admin AS isAppAdmin
+         FROM sessions s JOIN users u ON u.id = s.user_id
          WHERE s.id = ?1 AND s.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now') AND u.disabled = 0`,
       )
         .bind(await sha256Hex(token))
-        .first<User>()
+        .first<Omit<User, 'isAppAdmin'> & { isAppAdmin: number }>()
     : null;
-  return user;
+  return row ? { ...row, isAppAdmin: row.isAppAdmin === 1 } : null;
 }
 
 export const requireUser: MiddlewareHandler<AppEnv> = async (c, next) => {

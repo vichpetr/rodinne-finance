@@ -36,7 +36,7 @@ interface MemberRow {
   modules: string | null;
 }
 
-function audit(
+export function audit(
   tenant: TenantScope,
   userId: string,
   entity: string,

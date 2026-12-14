@@ -264,6 +264,12 @@ body.app { min-height: 100vh; display: flex; flex-direction: column; }
 .chip-claude { background: var(--chip-claude-bg); color: var(--chip-claude-text); }
 .chip-app { background: var(--btn-secondary-bg); color: var(--text); }
 .rules-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.admin { max-width: 1100px; margin: 0 auto; }
+.admin-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
+.admin-head h1 { margin: 0; }
+form.stack { display: grid; gap: 12px; max-width: 520px; }
+form.stack label { display: grid; gap: 4px; }
+.switcher-admin { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--border); }
 .rules-head h1 { margin: 0; }
 .pending-bar { display: flex; gap: 10px; align-items: center; background: var(--warn-bg); border: 1px solid var(--warn-border); color: var(--warn-text); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; text-decoration: none; font-weight: 600; }
 .pending-bar .grow { flex: 1; }

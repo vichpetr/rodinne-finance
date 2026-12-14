@@ -3,10 +3,10 @@ import { pairInternalTransfers } from './pairing';
 import { TenantScope } from './tenancy';
 import type { Bindings } from './types';
 
-/** Systémový přístup ke každé rodině; zápisy jdou dál přes sady změn se zdrojem `system`. */
+/** Systémový přístup ke každé nearchivované rodině; zápisy jdou dál přes sady změn se zdrojem `system`. */
 async function systemScopes(db: D1Database): Promise<TenantScope[]> {
   const tenants = await db
-    .prepare('SELECT id, name FROM tenants ORDER BY id')
+    .prepare('SELECT id, name FROM tenants WHERE archived_at IS NULL ORDER BY id')
     .all<{ id: string; name: string }>();
   return tenants.results.map(
     (t) =>

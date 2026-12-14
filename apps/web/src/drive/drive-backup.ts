@@ -245,7 +245,7 @@ export async function runDriveBackups(
   const cutoff = new Date(now.getTime() - INTERVAL_DAYS * 86_400_000 + 3_600_000).toISOString();
   const due = await env.DB.prepare(
     `SELECT d.tenant_id, t.name FROM drive_backups d JOIN tenants t ON t.id = d.tenant_id
-     WHERE d.refresh_token_enc IS NOT NULL AND (d.last_success_at IS NULL OR d.last_success_at < ?1)
+     WHERE d.refresh_token_enc IS NOT NULL AND t.archived_at IS NULL AND (d.last_success_at IS NULL OR d.last_success_at < ?1)
      ORDER BY d.tenant_id`,
   )
     .bind(cutoff)

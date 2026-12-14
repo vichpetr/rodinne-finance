@@ -1,4 +1,4 @@
-# Rozložení a společné prvky UI (RFIN-55, RFIN-56, RFIN-57, RFIN-58, RFIN-59)
+# Rozložení a společné prvky UI (RFIN-55, RFIN-56, RFIN-57, RFIN-58, RFIN-59, RFIN-60)
 
 Stránky pod `/t/:tenantId/` vykresluje `tenantPage` (`apps/web/src/layout.ts`): horní lišta s přepínačem
 domácnosti, levé menu, drobečková navigace „Domácnost / Skupina / Stránka“ a obsah. Přihlášení, výběr
@@ -152,3 +152,32 @@ pravidla (`enabled = 1`) v pořadí klasifikace (`priority`, `created_at`, `id`)
   k zamčeným PDF. POST endpointy jsou stejné, jen pod `/emaily/…`.
 - Staré adresy `/vypisy/email…` přesměrují: GET 303 na stejnou cestu pod `/emaily` včetně dotazu, ostatní metody 307
   (formulář ze staré otevřené stránky se pošle znovu na novou adresu se stejným tělem, oprávnění ověří cílová routa).
+
+## Správa domácností a správce aplikace (RFIN-60)
+
+`/sprava/domacnosti` (`apps/web/src/admin.ts`) je mimo rodinu, používá jednoduchý `page` s vlastní oblastí hlášek
+(flash s rozsahem `ADMIN_FLASH_SCOPE`, na stránkách rodiny se neukáže).
+
+- **Přístup** má jen globální správce aplikace: `users.is_app_admin = 1` (migrace 0024), nastavuje se jen přímo v D1,
+  nikdy z aplikace. Příznak se čte s relací při každém požadavku (`getSessionUser`, zakázaný uživatel relaci nemá);
+  nesprávce dostane na všech cestách `/sprava/*` (GET i POST) 404, aby nepoznal, že stránka existuje. POST hlídá
+  `csrf()` (Origin) jako ostatní formuláře.
+- **Seznam**: název, vlastníci (e-maily), počet členů a nezavřených účtů, Upravit, Archivovat (`confirmAction`,
+  `potvrzeno=1`) nebo u archivované Obnovit. Správce tu nevidí data rodiny (pohyby, účty, osoby); do rodiny se dostane
+  jen tehdy, je-li sám jejím členem. Počty účtů se čtou přes `TenantScope.prepare` dotčené rodiny jednou dávkou.
+- **Nová domácnost**: název a vlastník z uživatelů s povoleným přihlášením (`users`, `disabled = 0`). V jedné D1
+  dávce vznikne `tenants`, vlastnické `memberships` a dva řádky `audit_log`. Správce se členem nestává.
+- **Detail**: přejmenování, nastavení vlastníka a seznam uživatelů s přístupem (jen e-mail a role). Nastavení
+  vlastníka vybraného uživatele přidá jako vlastníka (nebo povýší jeho členství, moduly hosta zmizí) a všechny
+  dosavadní vlastníky změní na členy, vše v jedné dávce s auditem. Dosavadní vlastník tím ztratí zápisy přes MCP
+  a jeho připojení Google Disku přestane zálohovat (stejně jako při změně role vlastníkem). Členy a přístupy dál
+  spravuje vlastník na stránce Domácnost / Členové a přístupy.
+- **Audit**: každá změna je řádek `audit_log` dotčené rodiny (`source = 'ui'`, `user_id` správce, entita `tenants`
+  nebo `memberships`, před/po) – stejně jako přejmenování a přístupy na stránce Domácnost, bez sady změn.
+- **Archivace** nastaví `tenants.archived_at`, nic nemaže. Archivovaná domácnost se nenabízí v přepínači ani výběru
+  (`/?vyber=1`), uložená výchozí domácnost na ni se ignoruje (sloupec zůstává, po obnovení platí znovu) a
+  `/t/:id/…` vrací všem 404 (`listMemberships` ji vynechá, takže i `requireTenant`, souhlas MCP a výchozí domácnost).
+  Stávající MCP připojení se při každém požadavku odmítnou (`loadConnection`), nezrušují se. Týdenní záloha na Disk,
+  noční údržba a přepočet kurzů ji přeskočí a e-maily na její adresu pro výpisy se odmítnou jako neznámá adresa.
+  Noční export celé D1 do R2 ji dál obsahuje. Obnovení vrací `archived_at` na NULL (auditováno).
+- Odkaz „Správa domácností“ je v přepínači domácnosti a na stránce výběru / bez domácnosti jen pro správce.

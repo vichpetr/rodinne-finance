@@ -13,7 +13,7 @@ export const connectionCutoff = () =>
 export const mayConnect = ({ role, modules }: { role: Role; modules: unknown[] | null }) =>
   role !== 'guest' || Boolean(modules?.length);
 
-/** Aktuální stav z D1; null = zrušené nebo prošlé připojení, zakázaný uživatel, host bez modulů. */
+/** Aktuální stav z D1; null = zrušené nebo prošlé připojení, zakázaný uživatel, host bez modulů, archivovaná rodina. */
 export async function loadConnection(db: D1Database, props: McpProps): Promise<TenantScope | null> {
   const row = await db
     .prepare(
@@ -22,7 +22,7 @@ export async function loadConnection(db: D1Database, props: McpProps): Promise<T
        JOIN memberships m ON m.tenant_id = c.tenant_id AND m.user_id = c.user_id
        JOIN tenants t ON t.id = c.tenant_id
        WHERE c.tenant_id = ?1 AND c.id = ?2 AND c.user_id = ?3 AND c.revoked_at IS NULL
-         AND c.created_at > ?4 AND u.disabled = 0`,
+         AND c.created_at > ?4 AND u.disabled = 0 AND t.archived_at IS NULL`,
     )
     .bind(props.tenantId, props.connectionId, props.userId, connectionCutoff())
     .first<{ role: Role; modules: string | null; name: string }>();

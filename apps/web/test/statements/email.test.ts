@@ -221,6 +221,23 @@ describe('receiveEmail', () => {
     expect(n!.n).toBe(0);
   });
 
+  it('rejects mail for an archived family', async () => {
+    await env.DB.prepare(
+      "UPDATE tenants SET archived_at = '2026-12-01T00:00:00.000Z' WHERE id = 't1'",
+    ).run();
+    const { msg, rejected } = message(
+      `vypisy+vsecret@${DOMAIN}`,
+      'jan@example.com',
+      mime({ from: 'Banka <vypisy@banka.example>', subject: 'Výpis', pdf: PDF }),
+    );
+    await receiveEmail(msg, env, extract);
+    expect(rejected).toHaveLength(1);
+    const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM inbound_emails').first<{
+      n: number;
+    }>();
+    expect(n!.n).toBe(0);
+  });
+
   it('accepts the shorter address without a plus sign', async () => {
     await env.DB.prepare(
       "UPDATE email_inboxes SET short_local_part = 'rfkratky' WHERE tenant_id = 't1'",
