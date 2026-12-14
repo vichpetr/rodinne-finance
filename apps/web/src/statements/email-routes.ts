@@ -8,6 +8,7 @@ import {
   normalizeAddress,
   normalizePattern,
   quarantinePrefix,
+  senderAllowed,
 } from '../email';
 import { escape, page, userActions, formatDate, formatDateTime } from '../layout';
 import {
@@ -21,6 +22,7 @@ import {
   Where,
 } from '../listing';
 import { retryLockedStatements } from './import';
+import { parseAlert } from './alerts';
 import { encryptPassword, listPasswords } from './passwords';
 import type { TenantScope } from '../tenancy';
 import type { AppEnv } from '../types';
@@ -208,6 +210,11 @@ export function emailSettingsRoutes() {
                 ? `<form method="post" action="${base}/prijate/${encodeURIComponent(r.id)}/povolit">` +
                   `<button type="submit">Povolit ${escape(normalizeAddress(r.header_from ?? r.envelope_from) ?? '')} a nahrát</button></form>`
                 : '') +
+              (r.attachments === 0 &&
+              ['no_pdf', 'processed'].includes(r.status) &&
+              parseAlert(r.snippet)
+                ? `<form method="post" action="${base}/prijate/${encodeURIComponent(r.id)}/zpracovat"><button class="secondary" type="submit">Zpracovat oznámení</button></form>`
+                : '') +
               '</td></tr>',
           )
           .join('')}</tbody></table></div>`
@@ -245,6 +252,58 @@ export function emailSettingsRoutes() {
         userActions(c.get('user').email),
       ),
     );
+  });
+
+  app.post('/prijate/:emailId/zpracovat', async (c) => {
+    const tenant = c.get('tenant');
+    const user = c.get('user');
+    const emailId = c.req.param('emailId');
+    const row = await tenant
+      .prepare(
+        `SELECT envelope_from, header_from, snippet, status, result FROM inbound_emails
+       WHERE tenant_id = ?1 AND id = ?2 AND attachments = 0 AND status IN ('no_pdf', 'processed')`,
+        emailId,
+      )
+      .first<{
+        envelope_from: string;
+        header_from: string | null;
+        snippet: string | null;
+        status: string;
+        result: string | null;
+      }>();
+    if (!row) return c.notFound();
+    const senders = await tenant
+      .prepare('SELECT pattern FROM email_senders WHERE tenant_id = ?1')
+      .all<{ pattern: string }>();
+    if (
+      !senderAllowed(
+        senders.results.map((s) => s.pattern),
+        [row.envelope_from, row.header_from],
+      )
+    ) {
+      return c.text('Odesílatel není povolený', 400);
+    }
+    const alert = await importAlertText(tenant, row.snippet, user.id);
+    if (!alert) return c.text('Text zprávy není podporované platební oznámení', 400);
+    const after = { status: 'processed', result: JSON.stringify([alert]) };
+    await tenant.batch([
+      tenant.prepare(
+        `UPDATE inbound_emails SET status = ?3, result = ?4 WHERE tenant_id = ?1 AND id = ?2`,
+        emailId,
+        after.status,
+        after.result,
+      ),
+      audit(
+        tenant,
+        user.id,
+        'inbound_emails',
+        emailId,
+        'update',
+        { status: row.status, result: row.result },
+        after,
+      ),
+    ]);
+    return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy/email#prijate`, 303);
   });
 
   app.post('/prijate/:emailId/povolit', async (c) => {

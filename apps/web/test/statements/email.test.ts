@@ -13,8 +13,8 @@ import {
   receiveEmail,
   senderAllowed,
 } from '../../src/email';
-import { airbank, csasIncoming } from './fixtures';
-import { LOCKED_PDF_PASSWORD, lockedPdf, minimalPdf } from './helpers';
+import { airbank, airbankCardAlert, csasIncoming } from './fixtures';
+import { L, LOCKED_PDF_PASSWORD, lockedPdf, minimalPdf } from './helpers';
 
 const BASE = 'https://finance.example';
 const DOMAIN = env.EMAIL_DOMAIN!;
@@ -511,5 +511,212 @@ describe('email settings page', () => {
     );
     const senders = await env.DB.prepare('SELECT pattern FROM email_senders').all();
     expect(senders.results).toEqual([{ pattern: 'jan.novak@example.com' }]);
+  });
+});
+
+describe('Air Bank payment alerts', () => {
+  beforeEach(async () => {
+    await env.DB.prepare("UPDATE accounts SET bank_code = '3030' WHERE id = 'a1'").run();
+  });
+
+  async function send(text = airbankCardAlert) {
+    const { msg } = message(
+      `vypisy+vsecret@${DOMAIN}`,
+      'jan@example.com',
+      mime({
+        from: 'jan@example.com',
+        subject: 'Snížení zůstatku',
+        text,
+      }),
+    );
+    await receiveEmail(msg, env, extract);
+  }
+
+  async function oldEmail(id: string, snippet = airbankCardAlert) {
+    await env.DB.prepare(
+      `INSERT INTO inbound_emails
+      (tenant_id, id, envelope_from, header_from, status, attachments, snippet)
+      VALUES ('t1', ?1, 'jan@example.com', 'jan@example.com', 'no_pdf', 0, ?2)`,
+    )
+      .bind(id, snippet)
+      .run();
+  }
+
+  async function cookieFor(userId = 'owner') {
+    const token = crypto.randomUUID();
+    await env.DB.prepare(
+      "INSERT INTO sessions (id, user_id, expires_at) VALUES (?1, ?2, '2999-01-01T00:00:00.000Z')",
+    )
+      .bind(await sha256Hex(token), userId)
+      .run();
+    return `__Host-session=${token}`;
+  }
+
+  async function monthlyStatement() {
+    const scope = new TenantScope(env.DB, (await listMemberships(env.DB, 'owner'))[0]!);
+    return importStatement(
+      scope,
+      env.FILES,
+      { data: PDF, filename: null, source: 'upload', userId: 'owner' },
+      async () =>
+        airbank.map((line) =>
+          L(
+            line.page,
+            line.y,
+            ...line.cells.map(
+              (cell) => [cell.x, cell.text.replace('9901', '3030')] as [number, string],
+            ),
+          ),
+        ),
+    );
+  }
+
+  it('imports pending card payments, skips repeats and keeps distinct bank references', async () => {
+    await send();
+    await send();
+    await send(airbankCardAlert.replace('900000000001', '900000000002'));
+    const rows = await env.DB.prepare(
+      'SELECT amount, bank_tx_id, kind FROM transactions ORDER BY bank_tx_id',
+    ).all();
+    expect(rows.results).toEqual([
+      { amount: -12345, bank_tx_id: '900000000001', kind: 'Platba kartou (nezaúčtováno)' },
+      { amount: -12345, bank_tx_id: '900000000002', kind: 'Platba kartou (nezaúčtováno)' },
+    ]);
+    const emails = await env.DB.prepare(
+      'SELECT status, result FROM inbound_emails ORDER BY rowid',
+    ).all<{ status: string; result: string }>();
+    expect(emails.results.map((r) => [r.status, JSON.parse(r.result)[0].status])).toEqual([
+      ['processed', 'imported'],
+      ['processed', 'duplicate'],
+      ['processed', 'imported'],
+    ]);
+  });
+
+  it('completes a card alert from a monthly statement without a duplicate', async () => {
+    await send(
+      airbankCardAlert
+        .replaceAll('123,45', '1 300,00')
+        .replaceAll('7.11.2026', '6.11.2026')
+        .replace('900000000001', '100000000002'),
+    );
+    const before = await env.DB.prepare('SELECT id FROM transactions').first<{ id: string }>();
+    const result = await monthlyStatement();
+    expect(result).toMatchObject({ status: 'imported', imported: 2, skipped: 1 });
+    const after = await env.DB.prepare(
+      'SELECT id, statement_id, kind FROM transactions WHERE amount = -130000',
+    ).first();
+    expect(after).toMatchObject({
+      id: before!.id,
+      statement_id: result.statementId,
+      kind: 'Trvalý příkaz',
+    });
+    expect((await env.DB.prepare('SELECT count(*) AS n FROM transactions').first())!.n).toBe(3);
+    await send(
+      airbankCardAlert
+        .replaceAll('123,45', '1 300,00')
+        .replaceAll('7.11.2026', '6.11.2026')
+        .replace('900000000001', '100000000002'),
+    );
+    expect((await env.DB.prepare('SELECT count(*) AS n FROM transactions').first())!.n).toBe(3);
+  });
+
+  it('does not suppress a different payment when its amount and date match a statement', async () => {
+    expect(await monthlyStatement()).toMatchObject({ status: 'imported', imported: 3 });
+    const alert = airbankCardAlert
+      .replaceAll('123,45', '1 300,00')
+      .replaceAll('7.11.2026', '6.11.2026');
+    await send(alert.replace('900000000001', '100000000002'));
+    expect((await env.DB.prepare('SELECT count(*) AS n FROM transactions').first())!.n).toBe(3);
+    await send(alert);
+    expect((await env.DB.prepare('SELECT count(*) AS n FROM transactions').first())!.n).toBe(4);
+    const emails = await env.DB.prepare('SELECT result FROM inbound_emails ORDER BY rowid').all<{
+      result: string;
+    }>();
+    expect(emails.results.map((r) => JSON.parse(r.result)[0].status)).toEqual([
+      'duplicate',
+      'imported',
+    ]);
+  });
+
+  it('keeps an unmatched alert separate when a statement contains a different bank reference', async () => {
+    await send(
+      airbankCardAlert.replaceAll('123,45', '1 300,00').replaceAll('7.11.2026', '6.11.2026'),
+    );
+    expect(await monthlyStatement()).toMatchObject({ status: 'imported', imported: 3, skipped: 0 });
+    expect((await env.DB.prepare('SELECT count(*) AS n FROM transactions').first())!.n).toBe(4);
+    expect(
+      (await env.DB.prepare(
+        'SELECT count(*) AS n FROM transactions WHERE statement_id IS NULL',
+      ).first())!.n,
+    ).toBe(1);
+  });
+
+  it('reprocesses saved text with an audit trail and is safe to repeat', async () => {
+    await oldEmail('old');
+    const cookie = await cookieFor();
+    const page = await app.request(`${BASE}/t/t1/vypisy/email`, { headers: { cookie } }, env);
+    expect(await page.text()).toContain('/prijate/old/zpracovat');
+    for (let i = 0; i < 2; i++) {
+      const response = await app.request(
+        `${BASE}/t/t1/vypisy/email/prijate/old/zpracovat`,
+        { method: 'POST', headers: { cookie, origin: BASE } },
+        env,
+      );
+      expect(response.status).toBe(303);
+    }
+    expect((await env.DB.prepare('SELECT count(*) AS n FROM transactions').first())!.n).toBe(1);
+    const row = await env.DB.prepare(
+      "SELECT status, result FROM inbound_emails WHERE id = 'old'",
+    ).first<{ status: string; result: string }>();
+    expect(row!.status).toBe('processed');
+    expect(JSON.parse(row!.result)[0].status).toBe('duplicate');
+    const audit = await env.DB.prepare(
+      "SELECT entity, user_id FROM audit_log WHERE entity = 'inbound_emails'",
+    ).all();
+    expect(audit.results).toHaveLength(2);
+    expect(audit.results[0]).toEqual({ entity: 'inbound_emails', user_id: 'owner' });
+  });
+
+  it('rejects members, another tenant and a removed sender without importing', async () => {
+    await oldEmail('old');
+    const member = await cookieFor('member');
+    const owner = await cookieFor();
+    await env.DB.prepare(
+      "INSERT INTO memberships (tenant_id, user_id, role) VALUES ('t2', 'owner', 'owner')",
+    ).run();
+    for (const [tenant, cookie, status] of [
+      ['t1', member, 403],
+      ['t2', owner, 404],
+    ] as const) {
+      const response = await app.request(
+        `${BASE}/t/${tenant}/vypisy/email/prijate/old/zpracovat`,
+        { method: 'POST', headers: { cookie, origin: BASE } },
+        env,
+      );
+      expect(response.status).toBe(status);
+    }
+    await env.DB.prepare('DELETE FROM email_senders').run();
+    const removed = await app.request(
+      `${BASE}/t/t1/vypisy/email/prijate/old/zpracovat`,
+      { method: 'POST', headers: { cookie: owner, origin: BASE } },
+      env,
+    );
+    expect(removed.status).toBe(400);
+    expect((await env.DB.prepare('SELECT count(*) AS n FROM transactions').first())!.n).toBe(0);
+  });
+
+  it('leaves unsupported balance messages unchanged', async () => {
+    await oldEmail('balance', 'Váš aktuální zůstatek v Air Bank.');
+    const cookie = await cookieFor();
+    const response = await app.request(
+      `${BASE}/t/t1/vypisy/email/prijate/balance/zpracovat`,
+      { method: 'POST', headers: { cookie, origin: BASE } },
+      env,
+    );
+    expect(response.status).toBe(400);
+    expect(
+      (await env.DB.prepare("SELECT status FROM inbound_emails WHERE id = 'balance'").first())!
+        .status,
+    ).toBe('no_pdf');
   });
 });

@@ -446,23 +446,27 @@ export async function importAlert(
     };
   }
   const tx = alert.transaction;
-  const key = [
-    `${ALERT_PREFIX}${account.id}`,
-    tx.bookedAt,
-    tx.amount,
-    tx.counterpartyAccount ?? '',
-    tx.vs ?? '',
-    tx.message ?? '',
-  ].join(':');
+  const key = tx.bankTxId
+    ? `${ALERT_PREFIX}${account.id}:${tx.bankTxId}`
+    : [
+        `${ALERT_PREFIX}${account.id}`,
+        tx.bookedAt,
+        tx.amount,
+        tx.counterpartyAccount ?? '',
+        tx.vs ?? '',
+        tx.message ?? '',
+      ].join(':');
   const rows = await scope
     .prepare(
-      `SELECT id, booked_at, amount, dedup_key, statement_id FROM transactions
+      `SELECT id, booked_at, amount, dedup_key, statement_id, bank_tx_id FROM transactions
        WHERE tenant_id = ?1 AND account_id = ?2 AND booked_at BETWEEN ?3 AND ?4
-         AND (dedup_key NOT LIKE 'alert:%' OR dedup_key = ?5)`,
+         AND (dedup_key NOT LIKE 'alert:%' OR dedup_key = ?5)
+         AND (?6 IS NULL OR bank_tx_id IS NULL OR bank_tx_id = ?6)`,
       account.id,
       addDays(tx.bookedAt, -DATE_TOLERANCE_DAYS),
       addDays(tx.bookedAt, DATE_TOLERANCE_DAYS),
       key,
+      tx.bankTxId,
     )
     .all<ExistingRow>();
   if (alreadyRecorded(rows.results, [tx]).size > 0) {
@@ -481,8 +485,8 @@ export async function importAlert(
     ),
     scope.prepare(
       `INSERT INTO transactions (tenant_id, id, account_id, dedup_key, booked_at, amount, currency,
-         counterparty_name, counterparty_account, vs, ks, ss, message, raw)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+         counterparty_name, counterparty_account, vs, ks, ss, message, raw, bank_tx_id, kind)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
        ON CONFLICT (tenant_id, dedup_key) DO NOTHING`,
       txId,
       account.id,
@@ -497,6 +501,8 @@ export async function importAlert(
       tx.ss,
       tx.message,
       JSON.stringify(tx),
+      tx.bankTxId,
+      tx.kind,
     ),
     scope.prepare(
       `INSERT INTO audit_log (tenant_id, change_set_id, user_id, source, entity, entity_id, action, after)
@@ -547,6 +553,7 @@ interface ExistingRow {
   amount: number;
   dedup_key: string;
   statement_id: string | null;
+  bank_tx_id: string | null;
 }
 
 async function newTransactions(
@@ -568,7 +575,7 @@ async function newTransactions(
       : dates[dates.length - 1]!;
   const rows = await scope
     .prepare(
-      `SELECT id, booked_at, amount, dedup_key, statement_id FROM transactions
+      `SELECT id, booked_at, amount, dedup_key, statement_id, bank_tx_id FROM transactions
        WHERE tenant_id = ?1 AND account_id = ?2 AND booked_at BETWEEN ?3 AND ?4
          AND (statement_id IS NULL OR booked_at BETWEEN ?5 AND ?6)`,
       accountId,
@@ -602,7 +609,7 @@ async function newTransactions(
  * pak stejná částka ve stejný den, nakonec nejbližší datum do 3 dnů od zaúčtování nebo valuty.
  */
 export function alreadyRecorded<
-  R extends { booked_at: string; amount: number; dedup_key?: string },
+  R extends { booked_at: string; amount: number; dedup_key?: string; bank_tx_id?: string | null },
 >(existing: R[], transactions: ParsedTransaction[]): Map<ParsedTransaction, R> {
   const pool = existing.map((row) => ({ row, used: false }));
   const distance = (row: R, tx: ParsedTransaction) =>
@@ -620,7 +627,16 @@ export function alreadyRecorded<
     for (const tx of transactions) {
       if (matched.has(tx)) continue;
       const best = pool
-        .filter((e) => !e.used && e.row.amount === tx.amount && pass(e.row, tx))
+        .filter(
+          (e) =>
+            !e.used &&
+            e.row.amount === tx.amount &&
+            pass(e.row, tx) &&
+            (!e.row.dedup_key?.startsWith(ALERT_PREFIX) ||
+              !e.row.bank_tx_id ||
+              !tx.bankTxId ||
+              e.row.bank_tx_id === tx.bankTxId),
+        )
         .sort((a, b) => distance(a.row, tx) - distance(b.row, tx))[0];
       if (best) {
         best.used = true;
