@@ -31,7 +31,7 @@ UI má samostatný multipart POST se skutečným stream limitem 10 MiB + 16 KiB 
 - `unlink_document {linkId}`: deaktivuje konkrétní vazbu; nesmaže originál ani bankovní pohyb.
 - `expect_document {transactionId,expected,note}`: explicitní očekávání a poznámka do 1000 znaků. Není to automatické pravidlo podle názvu obchodníka ani příznak každé platby bez souboru.
 
-Konkrétní neměnné před/po ukáže `get_change_set` nebo `/t/:tenantId/zmeny`. Vlastník vidí původní escapovaný název dokladu, skutečný typ/hash/velikost, datum/částku/měnu a zmrazený účet/protistranu/VS pohybu. MCP náhled zůstává maskovaný. Změněný kontext, zdroj, role či konkurenční sada odmítnou apply včetně auditu jako celek. Potvrzení používá existující apply_changes nebo výslovné SSR tlačítko; OAuth souhlas ani upload není schválení.
+Konkrétní neměnné před/po ukáže `get_change_set` nebo náhled `/t/:tenantId/zmeny/:id` (seznam na `/t/:tenantId/ke-schvaleni`). Vlastník vidí původní escapovaný název dokladu, skutečný typ/hash/velikost, datum/částku/měnu a zmrazený účet/protistranu/VS pohybu. MCP náhled zůstává maskovaný. Změněný kontext, zdroj, role či konkurenční sada odmítnou apply včetně auditu jako celek. Potvrzení používá existující apply_changes nebo výslovné SSR tlačítko; OAuth souhlas ani upload není schválení.
 
 Unlink revokuje vydané přístupové granty fyzickým smazáním v témže D1 batchi. Undo obnoví vazbu, ale **neobnoví staré granty**; lze vydat nový. Vrácení prvního publish odstraní metadata/vazbu a ponechá originál v R2. Pokud dokument používá pozdější druhá vazba, první undo se odmítne jako skutečná závislost. Referenční snapshoty pro undo nezahrnují entity, které sama sada mění; jejich aktuální stav chrání auditní/current-row CAS. Libovolný importní undo se nezpřístupňuje.
 

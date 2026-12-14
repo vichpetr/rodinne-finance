@@ -1,3 +1,4 @@
+import { approvalReturn, approvalsHref } from './approval-routes';
 import { investmentMoney } from './investments/money';
 import { claimFlash, setFlash, toastOf, type Toast } from './flash';
 import type { IconName } from './icons';
@@ -6,7 +7,6 @@ import { Hono, type Context } from 'hono';
 import {
   decideApproved,
   getApprovedPreview,
-  listApprovedSets,
   loadApprovedSet,
   requireOwner,
 } from './mcp/approved-changes';
@@ -325,17 +325,16 @@ export function changeRoutes() {
     requireOwner(c.get('tenant'));
     await next();
   });
-  app.get('/', async (c) => {
-    const tenant = c.get('tenant');
-    const start = offset(c.req.query('offset'));
-    const base = `/t/${encodeURIComponent(tenant.tenantId)}/zmeny`;
-    const result = await listApprovedSets(tenant, { limit: 25, offset: start });
-    return c.html(
-      await changePage(
-        c,
-        'Schvalované změny',
-        `<h1>Schvalované změny</h1><p>Návrh nemění data ani učení. Potvrďte až po kontrole konkrétního náhledu.</p><ul>${result.items.map((row) => `<li><a href="${escape(row.previewUrl)}">${escape(row.description ?? row.id)}</a> – ${escape(STATES[row.status] ?? row.status)}</li>`).join('')}</ul>${result.nextOffset !== null ? `<a href="${base}?offset=${result.nextOffset}">Další</a>` : ''}`,
+  // Seznam sad je od RFIN-57 na stránce Ke schválení; starý odkaz zachová záložku podle stavu.
+  app.get('/', (c) => {
+    const stav = c.req.query('stav');
+    return c.redirect(
+      approvalsHref(
+        c.get('tenant').tenantId,
+        stav && stav !== 'proposed' && Object.hasOwn(STATES, stav) ? 'historie' : 'ceka',
+        'claude',
       ),
+      303,
     );
   });
   app.get('/:id', async (c) => {
@@ -370,7 +369,7 @@ export function changeRoutes() {
       await changePage(
         c,
         'Náhled změn',
-        `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/zmeny">← Schvalované změny</a></p><h1>Náhled konkrétní sady</h1><p>${escape(result.id)} – ${escape(STATES[result.status] ?? result.status)}</p><p>Důvod: ${escape(result.reason ?? '')}</p><p>Autor: ${escape(result.authorUserId ?? 'neznámý')}; vytvořeno ${escape(result.createdAt)}; operací ${result.operationCount}.</p><p>Změny níže jsou neměnné. Při změně kontextu se schválení odmítne. Politika sady: ${result.module === 'investments' ? 'investiční evidence; změna hodnoty není výnos' : result.module === 'documents' ? 'doklady; odebrání vazby zachová originál a vrácení vazby neoživí staré přístupové odkazy' : 'klasifikace; potvrzené opravy se učí ve stejné auditované sadě'}.</p>${bankContext}${candidates}${result.operations.items.map((op, index) => operationCard(op, start + index + 1, result)).join('')}${result.referencesTruncated ? '<p>Část názvů odkazovaných záznamů není na této stránce zobrazena.</p>' : ''}${result.operations.nextOffset !== null ? `<a href="${base}?offset=${result.operations.nextOffset}">Další operace</a>` : ''}<p>Auditních záznamů: ${result.auditCount}. <a href="${base}/audit">Zobrazit audit</a></p>${actions}`,
+        `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/ke-schvaleni">← Ke schválení</a></p><h1>Náhled konkrétní sady</h1><p>${escape(result.id)} – ${escape(STATES[result.status] ?? result.status)}</p><p>Důvod: ${escape(result.reason ?? '')}</p><p>Autor: ${escape(result.authorUserId ?? 'neznámý')}; vytvořeno ${escape(result.createdAt)}; operací ${result.operationCount}.</p><p>Změny níže jsou neměnné. Při změně kontextu se schválení odmítne. Politika sady: ${result.module === 'investments' ? 'investiční evidence; změna hodnoty není výnos' : result.module === 'documents' ? 'doklady; odebrání vazby zachová originál a vrácení vazby neoživí staré přístupové odkazy' : 'klasifikace; potvrzené opravy se učí ve stejné auditované sadě'}.</p>${bankContext}${candidates}${result.operations.items.map((op, index) => operationCard(op, start + index + 1, result)).join('')}${result.referencesTruncated ? '<p>Část názvů odkazovaných záznamů není na této stránce zobrazena.</p>' : ''}${result.operations.nextOffset !== null ? `<a href="${base}?offset=${result.operations.nextOffset}">Další operace</a>` : ''}<p>Auditních záznamů: ${result.auditCount}. <a href="${base}/audit">Zobrazit audit</a></p>${actions}`,
       ),
     );
   });
@@ -433,6 +432,7 @@ export function changeRoutes() {
         .then((r) => r.previewUrl)
         .catch(() => own);
       if (full !== own) return c.redirect(full, 303);
+      const back = approvalReturn(tenant.tenantId, await c.req.parseBody());
       try {
         const decision = await decideApproved(
           tenant,
@@ -459,7 +459,7 @@ export function changeRoutes() {
             : 'change_reverted',
         { id: c.req.param('id') },
       );
-      return c.redirect(own, 303);
+      return c.redirect(back ?? own, 303);
     });
   return app;
 }

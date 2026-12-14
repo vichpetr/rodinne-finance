@@ -125,6 +125,7 @@ export const CSS = `
   --error-bg: #fdecea; --error-border: #eba9a4; --error-text: #7c1d17;
   --tip-bg: #1d2330;
   --tip-text: #f6f7f9;
+  --chip-claude-bg: #efe9fb; --chip-claude-text: #46306e;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -160,6 +161,7 @@ export const CSS = `
     --error-bg: #3a1b1b; --error-border: #7a2f2b; --error-text: #f6c4c0;
     --tip-bg: #e6e8ee;
     --tip-text: #12151b;
+    --chip-claude-bg: #2a2140; --chip-claude-text: #d7c8f5;
   }
 }
 * { box-sizing: border-box; }
@@ -242,6 +244,25 @@ body.app { min-height: 100vh; display: flex; flex-direction: column; }
 .nav-soon { font-size: 0.7rem; border: 1px solid var(--border); border-radius: 999px; padding: 0 6px; }
 .nav-badge { background: var(--badge-bg); color: var(--badge-text); font-size: 0.75rem; font-weight: 700; border-radius: 9px; padding: 0 7px; min-width: 20px; text-align: center; }
 .scrim { display: none; }
+.topbar-inbox { position: relative; color: var(--text); }
+.topbar-inbox .nav-badge { position: absolute; top: 2px; right: 0; font-size: 0.68rem; padding: 0 5px; min-width: 18px; line-height: 18px; }
+.approvals-bar { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center; margin: 12px 0; }
+.seg-tabs { display: flex; gap: 4px; background: var(--surface); border: 1px solid var(--border); padding: 4px; border-radius: 10px; }
+.seg-tabs a { padding: 6px 14px; border-radius: 7px; color: var(--muted); text-decoration: none; font-weight: 600; min-height: 32px; display: inline-flex; align-items: center; }
+.seg-tabs a[aria-current] { background: var(--nav-active-bg); color: var(--nav-active-text); }
+.chip-filter { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip-filter a { border: 1px solid var(--border); border-radius: 999px; padding: 4px 12px; color: var(--text); text-decoration: none; font-size: 0.9rem; min-height: 32px; display: inline-flex; align-items: center; gap: 4px; }
+.chip-filter a[aria-current] { background: var(--nav-active-bg); border-color: var(--accent); color: var(--nav-active-text); font-weight: 600; }
+.approval-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.approval-item { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.approval-body { flex: 1 1 380px; min-width: 0; }
+.approval-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 4px; font-size: 0.8rem; color: var(--muted); }
+.approval-title { font-weight: 600; overflow-wrap: anywhere; }
+.approval-detail { font-size: 0.85rem; color: var(--muted); }
+.chip { border-radius: 999px; padding: 1px 10px; font-size: 0.75rem; font-weight: 600; }
+.chip-rule { background: var(--info-bg); color: var(--info-text); }
+.chip-claude { background: var(--chip-claude-bg); color: var(--chip-claude-text); }
+.chip-app { background: var(--btn-secondary-bg); color: var(--text); }
 body.app main { flex: 1; min-width: 0; max-width: none; margin: 0; padding: 22px 32px 80px; }
 body.app main > * { max-width: 1400px; }
 .crumbs { font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; }

@@ -182,8 +182,8 @@ za důkaz lidského rozhodnutí.
    pouze podporované schvalované MCP sady, nikoli libovolné importy či historii bez důkazu.
 3. Klient MUSÍ před `apply_changes {changeSetId}` ukázat náhled a získat výslovný souhlas
    uživatele s touto konkrétní sadou. Nikdy automaticky po návrhu ani v rámci OAuth souhlasu.
-   Alternativou je české SSR rozhraní `/t/:tenantId/zmeny`: vlastník má seznam, konkrétní
-   náhled před→po s částkou/měnou a názvy, výslovné potvrzení/odmítnutí a audit. Stránka
+   Alternativou je české SSR rozhraní: vlastník má seznam na `/t/:tenantId/ke-schvaleni`, konkrétní
+   náhled před→po (`/t/:tenantId/zmeny/:id`) s částkou/měnou a názvy, výslovné potvrzení/odmítnutí a audit. Stránka
    zobrazuje 25 operací; technický JSON je až doplňující detail. Původní čísla smí vidět jen
    přihlášený vlastník v aplikaci, MCP vrací maskovaný display-only výstup.
 4. `reject_changes {changeSetId}` odmítne stále navrženou sadu. `revert_changes {changeSetId}`

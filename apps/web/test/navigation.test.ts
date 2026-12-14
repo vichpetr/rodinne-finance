@@ -231,12 +231,11 @@ describe('levé menu', () => {
       '/t/t1/investice',
       '/t/t1/pohyby',
       '/t/t1/kategorie',
-      '/t/t1/pravidla/navrhy',
       '/t/t1/doklady',
       '/t/t1/vypisy',
       '/t/t1/vypisy/email',
       '/t/t1/ucty',
-      '/t/t1/zmeny',
+      '/t/t1/ke-schvaleni',
       '/t/t1/domacnost',
       '/t/t1/pripojeni',
       '/t/t1/zaloha',
@@ -251,6 +250,9 @@ describe('levé menu', () => {
       /Výpisy<\/span><span class="nav-badge">[^]*?1<span class="sr-only"> s chybou/,
     );
     expect(sidebar(html)).toMatch(/Ke schválení<\/span><span class="nav-badge">[^]*?1<span/);
+    expect(html).toMatch(
+      /<a class="icon-btn topbar-inbox" href="\/t\/t1\/ke-schvaleni" aria-label="Ke schválení: 1 čeká na schválení"[^]*?<span class="nav-badge" aria-hidden="true">1<\/span>/,
+    );
     for (const href of hrefs) expect((await get(href, 'owner')).status, href).toBe(200);
   });
 
@@ -262,6 +264,8 @@ describe('levé menu', () => {
       expect(hrefs).not.toContain(path);
     expect(sidebar(html)).toContain('nav-badge');
     expect(sidebar(html)).not.toContain('čeká na schválení');
+    expect(hrefs).toContain('/t/t1/ke-schvaleni');
+    expect(html).toContain('aria-label="Ke schválení" title="Ke schválení"');
     for (const href of hrefs) expect((await get(href, 'member')).status, href).toBe(200);
   });
 
@@ -274,6 +278,7 @@ describe('levé menu', () => {
     expect(sidebar(html)).not.toContain('Předplatná');
     expect(sidebar(html)).not.toContain('Pohyby');
     expect(html).not.toContain('href="/t/t1/"');
+    expect(html).not.toContain('topbar-inbox');
     for (const href of links(html)) expect((await get(href, 'guest')).status, href).toBe(200);
   });
 
@@ -289,8 +294,11 @@ describe('levé menu', () => {
       /Rodina Alfa<\/a> <span class="sep" aria-hidden="true">\/<\/span> Transakce/,
     );
 
-    const rules = await (await get('/t/t1/pravidla/navrhy', 'owner')).text();
-    expect(rules).toMatch(/class="nav-item active" href="\/t\/t1\/pravidla\/navrhy"/);
+    const inbox = await (await get('/t/t1/ke-schvaleni', 'owner')).text();
+    expect(inbox).toMatch(/class="nav-item active" href="\/t\/t1\/ke-schvaleni"/);
+    expect(inbox).toMatch(
+      /Domácnost <span class="sep" aria-hidden="true">\/<\/span> <span aria-current="page">Ke schválení/,
+    );
 
     const home = await (await get('/t/t1/', 'owner')).text();
     expect(home).toMatch(/class="nav-item active" href="\/t\/t1\/"/);

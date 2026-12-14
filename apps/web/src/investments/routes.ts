@@ -101,7 +101,7 @@ export function investmentRoutes() {
       await tenantPage(
         c,
         'Investice',
-        `<div class="investment-evidence"><h1>Investice – evidence ${infoTip('investice', 'Produkty, doložené toky a přesné snímky. Hodnota účtu a jeho pozice se nesčítají. Různé měny ani nesoučasná ocenění netvoří jednu aktuální hodnotu portfolia.', 'Co evidence obsahuje')}</h1><p>Změna hodnoty není výnos. Úplnost historie není potvrzena; neověřené a neúplné záznamy jsou oddělené od doložených částek. Zápisy se navrhují přes MCP ${tenant.membership.role === 'owner' ? `a potvrzují ve <a href="/t/${encodeURIComponent(tenant.tenantId)}/zmeny">schvalovaných změnách</a>` : 'a potvrzuje je pouze vlastník'}.</p>
+        `<div class="investment-evidence"><h1>Investice – evidence ${infoTip('investice', 'Produkty, doložené toky a přesné snímky. Hodnota účtu a jeho pozice se nesčítají. Různé měny ani nesoučasná ocenění netvoří jednu aktuální hodnotu portfolia.', 'Co evidence obsahuje')}</h1><p>Změna hodnoty není výnos. Úplnost historie není potvrzena; neověřené a neúplné záznamy jsou oddělené od doložených částek. Zápisy se navrhují přes MCP ${tenant.membership.role === 'owner' ? `a potvrzují na stránce <a href="/t/${encodeURIComponent(tenant.tenantId)}/ke-schvaleni">Ke schválení</a>` : 'a potvrzuje je pouze vlastník'}.</p>
   <h2>Produkty</h2>${table(
     ['Produkt / platforma', 'Osoba / typ', 'Měna / účet', 'Stav'],
     p.items.map(

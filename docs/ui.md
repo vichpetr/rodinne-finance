@@ -1,4 +1,4 @@
-# Rozložení a společné prvky UI (RFIN-55, RFIN-56)
+# Rozložení a společné prvky UI (RFIN-55, RFIN-56, RFIN-57)
 
 Stránky pod `/t/:tenantId/` vykresluje `tenantPage` (`apps/web/src/layout.ts`): horní lišta s přepínačem
 domácnosti, levé menu, drobečková navigace „Domácnost / Skupina / Stránka“ a obsah. Přihlášení, výběr
@@ -6,10 +6,12 @@ domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají je
 
 - **Menu** (`NAV` v `layout.ts`) má skupiny Přehledy, Transakce a Domácnost. Viditelnost položky kopíruje
   kontrolu přístupu její routy (role, moduly hosta), takže menu nikdy nevede na 403. Položky bez stránky
-  (Předplatná, Rozpočet) jsou neaktivní „připravujeme“. Aktivní položka je nejdelší shoda prefixu cesty.
+  (Předplatná, Rozpočet, Pravidla) jsou neaktivní „připravujeme“. Aktivní položka je nejdelší shoda prefixu cesty
+  (`also` přidává další prefixy, např. detail sady `/zmeny/:id` patří pod Ke schválení).
 - **Odznaky** počítá jeden dotaz přes `TenantScope.prepare`, jen při `transactions:read`: pohyby bez kategorie,
   výpisy ve stavu `failed`; vlastníkovi navíc čekající sady změn (`proposed` s politikou z `CHANGE_POLICIES`)
-  - čekající návrhy pravidel a e-maily od nepovoleného odesílatele za posledních 30 dní.
+  - čekající návrhy pravidel a e-maily od nepovoleného odesílatele za posledních 30 dní. Odznak Ke schválení (v menu
+    i ikona v horní liště) tak počítá jen položky, o kterých může rozhodnout přihlášený uživatel.
 - **Sbalení na ikony**: cookie `rf_menu=collapsed` nastavuje skript `/assets/nav.js`; server ji čte, takže se
   stránka vykreslí správně i bez JS. Bez cookie je menu rozbalené. Na úzké obrazovce (≤ 900 px) je menu
   výsuvný panel ovládaný checkboxem (funguje bez JS). Skupiny jsou `<details>`.
@@ -32,7 +34,7 @@ domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají je
   id sady změn, chybový text služby nastavený serverem a nejvýš 5 názvů souborů, vše se escapuje.
   Adresa hlášku nevybírá vůbec (dřívější `?ulozeno`, `?hotovo`, `?chyba=…` apod. zmizely), takže odkazem nejde
   podvrhnout ani text, ani zprávu z katalogu. Cookie nese id domácnosti a jinde se nezobrazí.
-- Stránka, která potřebuje víc než text (např. Kategorie a Schvalované změny s odkazem „Vrátit“ na existující
+- Stránka, která potřebuje víc než text (např. Kategorie, náhled sady a Ke schválení s odkazem „Vrátit“ na existující
   undo), si hlášku převezme `claimFlash` a předá ji do `tenantPage(c, title, body, { toasts })`.
 - Dávkové nahrávání výpisů posílá dávky s `Accept: application/json` a `X-Upload-Batch`; server počty dávek
   sčítá do jedné flash hlášky a skript pak stránku jen znovu načte.
@@ -56,7 +58,7 @@ domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají je
 
 `infoTip` je `<button>` s `aria-describedby` na `role="tooltip"`. Bez JavaScriptu se ukáže najetím nebo fokusem,
 skript (`/assets/ui.js`) přidá klepnutí (mobil), `aria-expanded` a Escape. Do nápovědy patří dlouhé vysvětlující
-odstavce (Doklady, Návrhy pravidel, Investice, Záloha, Pohyby, Osoby, CSV formáty…); bezpečnostně důležitá
+odstavce (Doklady, Ke schválení, Investice, Záloha, Pohyby, Osoby, CSV formáty…); bezpečnostně důležitá
 upozornění (soukromý klíč se ukáže jen jednou, místní aplikace u souhlasu MCP, hesla se už nezobrazí) zůstávají
 viditelně v textu.
 
@@ -72,3 +74,25 @@ viditelně v textu.
 - U účtu se číslo, kód banky, IBAN a měna (mění párování výpisů a převodů) automaticky neukládají
   (`data-autosave-manual`): po jejich změně se autosave formuláře zastaví a uloží se tlačítkem.
 - Nové záznamy se dál zakládají zeleným tlačítkem.
+
+## Ke schválení (RFIN-57)
+
+`/t/:tenantId/ke-schvaleni` (`apps/web/src/approval-routes.ts`) spojuje dřívější seznamy Schvalované změny
+(`/zmeny`) a Návrhy pravidel (`/pravidla/navrhy`). Stránka jen čte; každé rozhodnutí míří na stávající POST endpoint
+a jeho logiku (`/zmeny/:id/potvrdit|odmitnout|vratit`, `/pravidla/navrhy/:id/potvrdit|odmitnout`).
+
+- Záložky `?zalozka=historie` (jinak „Čeká na vás“), filtr `?typ=claude` (sady změn) / `?typ=pravidla` (návrhy pravidel
+  z oprav), stránkování `?strana=`. Oba zdroje se čtou jedním dotazem `UNION ALL` přes `TenantScope.prepare` a řadí
+  podle `created_at`.
+- Výběr sad je stejný jako dřív na `/zmeny` (`source` mcp/ui, politika z `CHANGE_POLICIES`), návrhů stejný jako na
+  `/pravidla/navrhy`. Čekající = `proposed` / `pending`, historie = ostatní stavy.
+- Oprávnění kopíruje původní stránky: stránku otevře jen `transactions:read` (host bez něj dostane 403 a v menu ji
+  nevidí). Sady změn vidí a rozhoduje jen vlastník; člen a host s modulem transakcí vidí jen návrhy pravidel bez
+  akcí. Katalogové sady mají v seznamu jen Náhled, potvrdit, odmítnout i vrátit je lze jen v úplném katalogovém
+  náhledu.
+- Formuláře nesou skryté `zpet` (`ceka`/`historie`) a `typ`; server z nich sestaví návrat jen z pevných hodnot, takže
+  formulářem nejde podstrčit jinou adresu. Bez `zpet` se po rozhodnutí sady vrací na její detail jako dřív. Po
+  potvrzení sady nabídne hláška „Vrátit“ (stávající undo).
+- `GET /zmeny` přesměruje (303) na `?typ=claude` (s `?stav=applied|rejected|reverted` na historii), `GET
+/pravidla/navrhy` na `?typ=pravidla`. Detail sady `/zmeny/:id`, jeho audit a POST endpointy zůstávají; odkaz zpět
+  z detailu vede na Ke schválení.
