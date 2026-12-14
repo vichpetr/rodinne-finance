@@ -48,8 +48,48 @@ function parseCsasAlert(text: string): ParsedAlert | null {
   return { bank: 'csas', accountNumber, transaction: tx };
 }
 
+function parseAirBankAlert(text: string): ParsedAlert | null {
+  const summary =
+    /zůstatek na účtu [^\n]+ číslo ((?:\d{1,6}\s*-\s*)?\d{2,10}\s*\/\s*3030) se snížil o částku/.exec(
+      text,
+    );
+  const accountNumber = account(summary?.[1]);
+  const card = /^Platba kartou \(nezaúčtováno\) v (.+)$/m.exec(text);
+  const f = fields(text);
+  const amountText = f.get('Částka');
+  const amount = amountText ? parseMoney(amountText) : null;
+  const currency = amountText ? currencyOf(amountText) : null;
+  const date = f.get('Datum provedení');
+  const bankTxId = f.get('Kód transakce');
+  if (
+    !accountNumber ||
+    !card ||
+    amount === null ||
+    amount <= 0 ||
+    !currency ||
+    !date ||
+    !/^\d{1,2}\.\s*\d{1,2}\.\s*\d{4}$/.test(date) ||
+    !bankTxId ||
+    !/^\d+$/.test(bankTxId)
+  )
+    return null;
+  const bookedAt = parseDate(date);
+  const parsedDate = new Date(`${bookedAt}T00:00:00Z`);
+  if (!Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== bookedAt)
+    return null;
+
+  const tx = emptyTx();
+  tx.bookedAt = bookedAt;
+  tx.amount = -amount;
+  tx.currency = currency;
+  tx.counterpartyName = card[1]!.trim();
+  tx.kind = 'Platba kartou (nezaúčtováno)';
+  tx.bankTxId = bankTxId;
+  return { bank: 'airbank', accountNumber, transaction: tx };
+}
+
 export function parseAlert(text: string | null): ParsedAlert | null {
   if (!text) return null;
   if (/Česká spořitelna/.test(text)) return parseCsasAlert(text);
-  return null;
+  return parseAirBankAlert(text);
 }

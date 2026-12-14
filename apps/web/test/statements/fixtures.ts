@@ -871,3 +871,17 @@ export const mintos = [
   ),
   L(6, 838, [30, 'Total'], [210, 'EUR'], [302, '292'], [392, '1,200.50'], [463, '1,190.00']),
 ];
+
+export const airbankCardAlert = `Dobrý den,
+
+zůstatek na účtu Běžný účet CZK číslo 000000-1111111111/3030 se snížil o částku 123,45 CZK. Dostupný zůstatek k 7.11.2026 v 09:00 je 876,55 CZK.
+
+Pro úplnost uvádíme detaily této úhrady:
+
+Platba kartou (nezaúčtováno) v TESTOVACI OBCHOD, Brno 1, 000
+Částka: 123,45 CZK
+Karta: 400000******0001
+Datum provedení: 7.11.2026
+Kód transakce: 900000000001
+
+Vaše Air Bank`;
