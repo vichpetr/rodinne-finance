@@ -125,6 +125,7 @@ export function statementRoutes() {
     tenant.require('transactions', 'read');
     const base = `/t/${encodeURIComponent(tenant.tenantId)}/vypisy`;
     const filter = {
+      id: c.req.query('id') ?? '',
       stav: c.req.query('stav') ?? '',
       banka: c.req.query('banka') ?? '',
       ucet: c.req.query('ucet') ?? '',
@@ -132,6 +133,7 @@ export function statementRoutes() {
     };
     const pageNo = pageNumber(c.req.query('strana'));
     const where = new Where();
+    if (filter.id) where.add((p) => `s.id = ${p}`, filter.id);
     if (filter.stav === UNFINISHED) where.raw("s.status <> 'imported'");
     else if (filter.stav) where.add((p) => `s.status = ${p}`, filter.stav);
     if (filter.banka) where.add((p) => `s.bank = ${p}`, filter.banka);
@@ -219,7 +221,7 @@ export function statementRoutes() {
       ? `<div class="table-wrap"><table><thead><tr><th>Nahráno</th><th>Soubor</th><th>Banka</th><th>Účet</th><th>Období</th><th>Stav</th><th class="num">Nové / ve výpisu</th></tr></thead><tbody>${rows.results
           .map(
             (r) =>
-              `<tr><td class="nowrap">${escape(formatDateTime(r.received_at))}</td><td class="wrap">${escape(r.filename ?? '')}</td>` +
+              `<tr id="${escape(r.id)}"><td class="nowrap">${escape(formatDateTime(r.received_at))}</td><td class="wrap">${escape(r.filename ?? '')}</td>` +
               `<td>${escape(BANKS[r.bank ?? ''] ?? r.bank ?? '')}</td><td>${escape(r.account_name ?? '')}</td>` +
               `<td class="nowrap">${escape(
                 [r.period_from, r.period_to]

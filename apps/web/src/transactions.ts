@@ -1,5 +1,10 @@
 import { Hono } from 'hono';
 import { applyChanges } from './changes';
+import {
+  COVERING_STATEMENT_SQL,
+  RECONCILIATION_SQL,
+  RECONCILIATION_LABELS,
+} from './statements/reconciliation';
 import { escape, formatDate, page, userActions } from './layout';
 import {
   filterForm,
@@ -45,6 +50,10 @@ interface TxRow {
   person_id: string | null;
   owner_person_id: string | null;
   account_name: string;
+  account_id: string;
+  statement_id: string | null;
+  covering_statement_id: string | null;
+  reconciliation_state: string;
 }
 
 export interface CategoryOption {
@@ -105,6 +114,8 @@ export function transactionRoutes() {
     const base = `/t/${encodeURIComponent(tenant.tenantId)}/pohyby`;
     const q = (name: string) => (c.req.query(name) ?? '').trim();
     const filter = {
+      id: q('id'),
+      kontrola: q('kontrola'),
       ucet: q('ucet'),
       kategorie: q('kategorie'),
       osoba: q('osoba'),
@@ -115,6 +126,9 @@ export function transactionRoutes() {
     };
     const pageNo = pageNumber(c.req.query('strana'));
     const where = new Where();
+    if (filter.id) where.add((p) => `t.id = ${p}`, filter.id);
+    if (Object.hasOwn(RECONCILIATION_LABELS, filter.kontrola))
+      where.add((p) => `(${RECONCILIATION_SQL}) = ${p}`, filter.kontrola);
     if (filter.ucet) where.add((p) => `t.account_id = ${p}`, filter.ucet);
     if (filter.kategorie === NONE) where.raw('t.category_id IS NULL');
     else if (filter.kategorie) where.add((p) => `t.category_id = ${p}`, filter.kategorie);
@@ -138,7 +152,8 @@ export function transactionRoutes() {
         .prepare(
           `SELECT t.id, t.booked_at, t.amount, t.currency, t.amount_czk, t.counterparty_name, t.counterparty_account,
              t.message, t.vs, t.kind, t.category_id, t.classified_by, t.person_id,
-             a.owner_person_id, a.name AS account_name
+             a.owner_person_id, a.name AS account_name, t.account_id, t.statement_id,
+             ${COVERING_STATEMENT_SQL} AS covering_statement_id, (${RECONCILIATION_SQL}) AS reconciliation_state
            FROM transactions t JOIN accounts a ON a.tenant_id = t.tenant_id AND a.id = t.account_id
            WHERE t.tenant_id = ?1${where.sql()}
            ORDER BY t.booked_at DESC, t.id
@@ -199,11 +214,21 @@ export function transactionRoutes() {
           <button class="secondary" type="submit">Uložit</button></form>${byNote}`;
     };
 
+    const reconciliation = (t: TxRow) => {
+      const label = RECONCILIATION_LABELS[t.reconciliation_state];
+      if (!label) return '';
+      const statementId = t.statement_id ?? t.covering_statement_id;
+      const link = statementId
+        ? `<div><a href="/t/${encodeURIComponent(tenant.tenantId)}/vypisy?id=${encodeURIComponent(statementId)}">Zobrazit výpis</a></div>`
+        : '';
+      return `<div class="${t.reconciliation_state === 'missing' ? 'error-text' : 'muted'}">${escape(label)}</div>${link}`;
+    };
+
     const table = rows.results.length
       ? `<div class="table-wrap"><table><thead><tr><th>Datum</th><th>Účet</th><th>Protistrana</th><th>Zpráva</th><th class="num">Částka</th><th>Kategorie a osoba</th></tr></thead><tbody>${rows.results
           .map(
             (t) =>
-              `<tr id="${escape(t.id)}"><td class="nowrap">${escape(formatDate(t.booked_at))}</td><td>${escape(t.account_name)}</td>` +
+              `<tr id="${escape(t.id)}"><td class="nowrap">${escape(formatDate(t.booked_at))}${reconciliation(t)}</td><td>${escape(t.account_name)}</td>` +
               `<td class="wrap">${escape(t.counterparty_name ?? '')}${t.counterparty_account ? `<div class="muted">${escape(t.counterparty_account)}</div>` : ''}</td>` +
               `<td class="wrap">${escape(t.message ?? '')}${t.vs ? `<div class="muted">VS ${escape(t.vs)}</div>` : ''}${t.kind ? `<div class="muted">${escape(t.kind)}</div>` : ''}</td>` +
               `<td class="num ${t.amount < 0 ? 'neg' : 'pos'}">${escape(formatAmount(t.amount, t.currency))}${t.currency !== 'CZK' && t.amount_czk !== null ? `<div class="muted">≈ ${escape(formatAmount(t.amount_czk))}</div>` : ''}</td>` +
@@ -215,6 +240,12 @@ export function transactionRoutes() {
     const filters = filterForm(
       base,
       [
+        selectField(
+          'kontrola',
+          'Kontrola výpisu',
+          Object.entries(RECONCILIATION_LABELS),
+          filter.kontrola,
+        ),
         selectField(
           'ucet',
           'Účet',
@@ -248,6 +279,7 @@ export function transactionRoutes() {
         `<label>Od <input type="date" name="od" value="${escape(filter.od)}"></label>`,
         `<label>Do <input type="date" name="do" value="${escape(filter.do)}"></label>`,
         textField('hledat', 'Hledat', filter.hledat),
+        ...(filter.id ? [`<input type="hidden" name="id" value="${escape(filter.id)}">`] : []),
       ],
       Object.values(filter).some((v) => v !== ''),
     );
@@ -262,7 +294,7 @@ export function transactionRoutes() {
         'Pohyby',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
           `<h1>Pohyby</h1><p><a href="/t/${encodeURIComponent(tenant.tenantId)}/pravidla/navrhy">Návrhy pravidel z oprav</a></p>${saved}${filters}${summary}${table}${pager(base, filter, pageNo, totals?.n ?? 0)}` +
-          '<p class="muted">Údaje pohybů pocházejí z výpisů a nejdou měnit. Upravit jde jen kategorie a osoba (bez nastavení platí vlastník účtu).</p>',
+          '<p class="muted">Pohyby čekající na výpis jsou předběžné a jsou zahrnuté do součtů. Nespárované pohyby už pokrývá výpis se zkontrolovanými zůstatky, včetně třídenní tolerance data. Upravit jde jen kategorie a osoba (bez nastavení platí vlastník účtu).</p>',
         userActions(c.get('user').email),
       ),
     );

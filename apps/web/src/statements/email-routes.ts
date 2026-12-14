@@ -80,7 +80,7 @@ function audit(
   );
 }
 
-function describeResult(json: string | null): string {
+function describeResult(json: string | null, tenantId: string): string {
   if (!json) return '';
   const items = JSON.parse(json) as AttachmentResult[];
   return items
@@ -90,6 +90,9 @@ function describeResult(json: string | null): string {
         (r.status === 'imported' ? ` (${r.imported} nových, ${r.skipped} už evidovaných)` : '') +
         (r.message && r.status !== 'imported'
           ? ` <span class="error-text">${escape(r.message)}</span>`
+          : '') +
+        (r.transactionId
+          ? ` <a href="/t/${encodeURIComponent(tenantId)}/pohyby?id=${encodeURIComponent(r.transactionId)}">Zobrazit pohyb</a>`
           : '') +
         '</div>',
     )
@@ -205,7 +208,7 @@ export function emailSettingsRoutes() {
               `<tr><td class="nowrap">${escape(formatDateTime(r.received_at))}</td>` +
               `<td>${escape(r.header_from ?? r.envelope_from)}</td>` +
               `<td>${escape(r.subject ?? '')}${r.snippet ? `<details><summary>Text zprávy</summary><p class="muted message-text">${escape(r.snippet)}</p></details>` : ''}</td>` +
-              `<td><span class="badge ${escape(r.status)}">${escape(STATUS[r.status] ?? r.status)}</span>${describeResult(r.result)}` +
+              `<td><span class="badge ${escape(r.status)}">${escape(STATUS[r.status] ?? r.status)}</span>${describeResult(r.result, tenant.tenantId)}` +
               (r.status === 'sender_not_allowed'
                 ? `<form method="post" action="${base}/prijate/${encodeURIComponent(r.id)}/povolit">` +
                   `<button type="submit">Povolit ${escape(normalizeAddress(r.header_from ?? r.envelope_from) ?? '')} a nahrát</button></form>`

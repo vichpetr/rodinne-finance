@@ -88,8 +88,58 @@ function parseAirBankAlert(text: string): ParsedAlert | null {
   return { bank: 'airbank', accountNumber, transaction: tx };
 }
 
+function parseCsobAlert(text: string): ParsedAlert | null {
+  if (
+    !/Vaše ČSOB/.test(text) ||
+    !/jsme přijali následující příkaz/.test(text) ||
+    !/Parametry příkazu/.test(text)
+  )
+    return null;
+  const values = new Map<string, string>();
+  const labels =
+    /^(Typ příkazu|Účet protistrany|Účet|Částka|Datum splatnosti|Variabilní symbol|Konstantní symbol|Specifický symbol|Zpráva pro příjemce)\s*:?\s+(.+)$/;
+  for (const line of text.split('\n')) {
+    const match = labels.exec(line.trim().replace(/\*/g, ''));
+    if (match && !values.has(match[1]!)) values.set(match[1]!, match[2]!.trim());
+  }
+  const kind = values.get('Typ příkazu');
+  const accountNumber = account(values.get('Účet'));
+  const counterpartyAccount = account(values.get('Účet protistrany'));
+  const amountText = values.get('Částka');
+  const amount = amountText ? parseMoney(amountText) : null;
+  const currency = amountText ? currencyOf(amountText) : null;
+  const date = values.get('Datum splatnosti');
+  if (
+    !kind ||
+    !/^(Okamžitý|Jednorázový) příkaz k úhradě$/.test(kind) ||
+    !accountNumber?.endsWith('/0300') ||
+    !counterpartyAccount ||
+    amount === null ||
+    amount >= 0 ||
+    !currency ||
+    !date ||
+    !/^\d{1,2}\.\s*\d{1,2}\.\s*\d{4}$/.test(date)
+  )
+    return null;
+  const bookedAt = parseDate(date);
+  const parsedDate = new Date(`${bookedAt}T00:00:00Z`);
+  if (!Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== bookedAt)
+    return null;
+  const tx = emptyTx();
+  tx.bookedAt = bookedAt;
+  tx.amount = amount;
+  tx.currency = currency;
+  tx.counterpartyAccount = counterpartyAccount;
+  tx.vs = symbol(values.get('Variabilní symbol'));
+  tx.ks = symbol(values.get('Konstantní symbol'));
+  tx.ss = symbol(values.get('Specifický symbol'));
+  tx.message = values.get('Zpráva pro příjemce') ?? null;
+  tx.kind = 'Přijatý příkaz ČSOB – čeká na výpis';
+  return { bank: 'csob', accountNumber, transaction: tx };
+}
+
 export function parseAlert(text: string | null): ParsedAlert | null {
   if (!text) return null;
   if (/Česká spořitelna/.test(text)) return parseCsasAlert(text);
-  return parseAirBankAlert(text);
+  return parseAirBankAlert(text) ?? parseCsobAlert(text);
 }

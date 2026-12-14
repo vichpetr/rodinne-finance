@@ -13,7 +13,7 @@ import {
   receiveEmail,
   senderAllowed,
 } from '../../src/email';
-import { airbank, airbankCardAlert, csasIncoming } from './fixtures';
+import { airbank, airbankCardAlert, csasIncoming, csob, csobOrderAlert } from './fixtures';
 import { L, LOCKED_PDF_PASSWORD, lockedPdf, minimalPdf } from './helpers';
 
 const BASE = 'https://finance.example';
@@ -718,5 +718,213 @@ describe('Air Bank payment alerts', () => {
       (await env.DB.prepare("SELECT status FROM inbound_emails WHERE id = 'balance'").first())!
         .status,
     ).toBe('no_pdf');
+  });
+});
+
+describe('ČSOB order notifications', () => {
+  beforeEach(async () => {
+    await env.DB.prepare("UPDATE accounts SET bank_code = '0300' WHERE id = 'a1'").run();
+  });
+
+  async function send() {
+    const { msg } = message(
+      `vypisy+vsecret@${DOMAIN}`,
+      'jan@example.com',
+      mime({
+        from: 'jan@example.com',
+        subject: 'Fwd: Moje info',
+        text: csobOrderAlert,
+      }),
+    );
+    await receiveEmail(msg, env);
+  }
+
+  async function statement() {
+    const scope = new TenantScope(env.DB, (await listMemberships(env.DB, 'owner'))[0]!);
+    return importStatement(
+      scope,
+      env.FILES,
+      { data: PDF, filename: 'csob.pdf', source: 'upload', userId: 'owner' },
+      async () =>
+        csob.map((line) =>
+          L(
+            line.page,
+            line.y,
+            ...line.cells.map(
+              (cell) =>
+                [
+                  cell.x,
+                  cell.text
+                    .replace('000000-1111111111/9901', '000000-1111111111/0300')
+                    .replace('1066120953', '4321'),
+                ] as [number, string],
+            ),
+          ),
+        ),
+    );
+  }
+
+  it.each(['notification-first', 'statement-first'])(
+    'matches and remains idempotent: %s',
+    async (order) => {
+      let statementId: string;
+      let initialId: string | null = null;
+      if (order === 'notification-first') {
+        await send();
+        const tx = await env.DB.prepare('SELECT id, kind FROM transactions').first<{
+          id: string;
+          kind: string;
+        }>();
+        initialId = tx!.id;
+        expect(tx!.kind).toContain('čeká na výpis');
+        await env.DB.batch([
+          env.DB.prepare(
+            "INSERT INTO categories (id, tenant_id, name, kind) VALUES ('manual', 't1', 'Test', 'expense')",
+          ),
+          env.DB.prepare(
+            "INSERT INTO persons (id, tenant_id, name) VALUES ('chosen', 't1', 'Osoba Test')",
+          ),
+          env.DB.prepare(
+            "UPDATE transactions SET category_id = 'manual', person_id = 'chosen', classified_by = 'user'",
+          ),
+        ]);
+        const result = await statement();
+        statementId = result.statementId;
+        expect(result).toMatchObject({ status: 'imported', imported: 3, skipped: 1 });
+      } else {
+        const result = await statement();
+        statementId = result.statementId;
+        expect(result).toMatchObject({ status: 'imported', imported: 4, skipped: 0 });
+      }
+      await send();
+      await send();
+      const tx = await env.DB.prepare(
+        'SELECT id, statement_id, bank_tx_id, kind, category_id, person_id FROM transactions WHERE amount = -25000',
+      ).first();
+      expect(tx).toMatchObject({
+        statement_id: statementId,
+        bank_tx_id: '103',
+        kind: 'Odchozí úhrada okamžitá',
+      });
+      if (initialId)
+        expect(tx).toMatchObject({ id: initialId, category_id: 'manual', person_id: 'chosen' });
+      expect((await env.DB.prepare('SELECT count(*) AS n FROM transactions').first())!.n).toBe(4);
+      const email = await env.DB.prepare(
+        'SELECT result FROM inbound_emails ORDER BY rowid DESC LIMIT 1',
+      ).first<{ result: string }>();
+      expect(JSON.parse(email!.result)[0]).toMatchObject({
+        status: 'duplicate',
+        transactionId: tx!.id,
+      });
+    },
+  );
+
+  it('finds an already booked movement using its value date despite a longer booking delay', async () => {
+    const scope = new TenantScope(env.DB, (await listMemberships(env.DB, 'owner'))[0]!);
+    expect(
+      await importStatement(
+        scope,
+        env.FILES,
+        { data: PDF, filename: 'csob.pdf', source: 'upload', userId: 'owner' },
+        async () =>
+          csob.map((line) =>
+            L(
+              line.page,
+              line.y,
+              ...line.cells.map(
+                (cell) =>
+                  [
+                    cell.x,
+                    cell.text
+                      .replace('000000-1111111111/9901', '000000-1111111111/0300')
+                      .replace('1066120953', '4321')
+                      .replace(line.page === 2 && line.y === 666 ? '16.11.' : '\u0000', '25.11.')
+                      .replace(line.page === 2 && line.y === 657 ? '17.11.' : '\u0000', '16.11.'),
+                  ] as [number, string],
+              ),
+            ),
+          ),
+      ),
+    ).toMatchObject({ status: 'imported', imported: 4 });
+    await send();
+    expect((await env.DB.prepare('SELECT count(*) AS n FROM transactions').first())!.n).toBe(4);
+    const email = await env.DB.prepare('SELECT result FROM inbound_emails').first<{
+      result: string;
+    }>();
+    expect(JSON.parse(email!.result)[0].status).toBe('duplicate');
+  });
+
+  it('keeps the original association when replaying after another matching candidate appears', async () => {
+    await statement();
+    await send();
+    const original = await env.DB.prepare(
+      'SELECT id FROM transactions WHERE amount = -25000',
+    ).first<{ id: string }>();
+    await env.DB.prepare(
+      `INSERT INTO transactions
+      (id, tenant_id, account_id, statement_id, bank_tx_id, dedup_key, booked_at, amount, currency, counterparty_account, vs, ks, ss)
+      SELECT 'another', tenant_id, account_id, statement_id, 'another-bank-id', 'another-key', booked_at, amount, currency, counterparty_account, vs, ks, ss
+      FROM transactions WHERE id = ?1`,
+    )
+      .bind(original!.id)
+      .run();
+    await send();
+    const emails = await env.DB.prepare('SELECT result FROM inbound_emails ORDER BY rowid').all<{
+      result: string;
+    }>();
+    expect(emails.results.map((r) => JSON.parse(r.result)[0])).toEqual([
+      expect.objectContaining({ status: 'duplicate', transactionId: original!.id }),
+      expect.objectContaining({ status: 'duplicate', transactionId: original!.id }),
+    ]);
+    expect((await env.DB.prepare('SELECT count(*) AS n FROM transactions').first())!.n).toBe(5);
+  });
+
+  it('returns the canonical movement and one insertion audit for concurrent duplicate deliveries', async () => {
+    await Promise.all([send(), send()]);
+    const tx = await env.DB.prepare('SELECT id FROM transactions').first<{ id: string }>();
+    const emails = await env.DB.prepare('SELECT result FROM inbound_emails').all<{
+      result: string;
+    }>();
+    const results = emails.results.map((r) => JSON.parse(r.result)[0]);
+    expect(results.map((r) => r.status).sort()).toEqual(['duplicate', 'imported']);
+    expect(results.map((r) => r.transactionId)).toEqual([tx!.id, tx!.id]);
+    expect((await env.DB.prepare('SELECT count(*) AS n FROM transactions').first())!.n).toBe(1);
+    const audit = await env.DB.prepare(
+      "SELECT entity_id FROM audit_log WHERE entity = 'transactions' AND action = 'insert'",
+    ).all();
+    expect(audit.results).toEqual([{ entity_id: tx!.id }]);
+  });
+
+  it('reprocesses an old forwarded order and exposes a link to its movement', async () => {
+    await env.DB.prepare(
+      `INSERT INTO inbound_emails (tenant_id, id, envelope_from, header_from, status, attachments, snippet)
+      VALUES ('t1', 'old-csob', 'jan@example.com', 'jan@example.com', 'no_pdf', 0, ?1)`,
+    )
+      .bind(csobOrderAlert)
+      .run();
+    const token = crypto.randomUUID();
+    await env.DB.prepare(
+      "INSERT INTO sessions (id, user_id, expires_at) VALUES (?1, 'owner', '2999-01-01T00:00:00.000Z')",
+    )
+      .bind(await sha256Hex(token))
+      .run();
+    const cookie = `__Host-session=${token}`;
+    const response = await app.request(
+      `${BASE}/t/t1/vypisy/email/prijate/old-csob/zpracovat`,
+      { method: 'POST', headers: { cookie, origin: BASE } },
+      env,
+    );
+    expect(response.status).toBe(303);
+    const tx = await env.DB.prepare('SELECT id FROM transactions').first<{ id: string }>();
+    const page = await app.request(`${BASE}/t/t1/vypisy/email`, { headers: { cookie } }, env);
+    expect(await page.text()).toContain(`/t/t1/pohyby?id=${tx!.id}`);
+    const movement = await app.request(
+      `${BASE}/t/t1/pohyby?id=${tx!.id}`,
+      { headers: { cookie } },
+      env,
+    );
+    const html = await movement.text();
+    expect(html).toContain('Čeká na výpis');
+    expect(html).toContain('Přijatý příkaz ČSOB');
   });
 });

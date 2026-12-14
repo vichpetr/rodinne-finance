@@ -12,6 +12,11 @@ import {
 } from './index';
 import type { Line } from './pdf';
 import type { ParsedAlert } from './alerts';
+import {
+  ALERT_DATE_TOLERANCE_DAYS,
+  matchAlertTransactions,
+  type AlertCandidate,
+} from './alert-matching';
 import { loadPasswords } from './passwords';
 import { parseTabularStatement, statementFormat } from './tabular';
 import type { ParsedStatement, ParsedTransaction } from './types';
@@ -345,6 +350,8 @@ export async function importStatement(
 export const ALERT_PREFIX = 'alert:';
 
 export interface AlertResult {
+  notificationKey: string | null;
+  transactionId: string | null;
   status: 'imported' | 'duplicate' | 'needs_review';
   imported: number;
   skipped: number;
@@ -439,6 +446,8 @@ export async function importAlert(
   const account = await findAccount(scope, alert.accountNumber);
   if (!account) {
     return {
+      notificationKey: null,
+      transactionId: null,
       status: 'needs_review',
       imported: 0,
       skipped: 0,
@@ -456,10 +465,50 @@ export async function importAlert(
         tx.vs ?? '',
         tx.message ?? '',
       ].join(':');
+  const previous =
+    (await scope
+      .prepare(
+        'SELECT id, amount, currency FROM transactions WHERE tenant_id = ?1 AND account_id = ?2 AND dedup_key = ?3',
+        account.id,
+        key,
+      )
+      .first<{ id: string; amount: number; currency: string }>()) ??
+    (await scope
+      .prepare(
+        `SELECT t.id, t.amount, t.currency FROM inbound_emails e
+       JOIN json_each(coalesce(e.result, '[]')) r
+       JOIN transactions t ON t.tenant_id = ?1 AND t.id = json_extract(r.value, '$.transactionId')
+       WHERE e.tenant_id = ?1 AND t.account_id = ?2 AND json_extract(r.value, '$.notificationKey') = ?3
+       ORDER BY e.received_at, e.id LIMIT 1`,
+        account.id,
+        key,
+      )
+      .first<{ id: string; amount: number; currency: string }>());
+  if (previous) {
+    if (previous.amount !== tx.amount || previous.currency !== tx.currency) {
+      return {
+        notificationKey: key,
+        transactionId: previous.id,
+        status: 'needs_review',
+        imported: 0,
+        skipped: 0,
+        message: 'Stejné oznámení už má jinou částku nebo měnu; zkontrolujte pohyb proti výpisu',
+      };
+    }
+    return {
+      notificationKey: key,
+      transactionId: previous.id,
+      status: 'duplicate',
+      imported: 0,
+      skipped: 1,
+      message: 'Pohyb už je evidovaný',
+    };
+  }
   const rows = await scope
     .prepare(
-      `SELECT id, booked_at, amount, dedup_key, statement_id, bank_tx_id FROM transactions
-       WHERE tenant_id = ?1 AND account_id = ?2 AND booked_at BETWEEN ?3 AND ?4
+      `SELECT id, booked_at, amount, dedup_key, statement_id, bank_tx_id, value_at, currency, counterparty_account, counterparty_name, vs, ks, ss FROM transactions
+       WHERE tenant_id = ?1 AND account_id = ?2
+         AND (booked_at BETWEEN ?3 AND ?4 OR value_at BETWEEN ?3 AND ?4 OR (?6 IS NOT NULL AND bank_tx_id = ?6))
          AND (dedup_key NOT LIKE 'alert:%' OR dedup_key = ?5)
          AND (?6 IS NULL OR bank_tx_id IS NULL OR bank_tx_id = ?6)`,
       account.id,
@@ -469,19 +518,30 @@ export async function importAlert(
       tx.bankTxId,
     )
     .all<ExistingRow>();
-  if (alreadyRecorded(rows.results, [tx]).size > 0) {
-    return { status: 'duplicate', imported: 0, skipped: 1, message: 'Pohyb už je evidovaný' };
+  const matched = matchAlertTransactions(rows.results, [tx]).get(tx);
+  if (matched) {
+    return {
+      notificationKey: key,
+      transactionId: matched.id,
+      status: 'duplicate',
+      imported: 0,
+      skipped: 1,
+      message: 'Pohyb už je evidovaný',
+    };
   }
 
   const changeSetId = crypto.randomUUID();
   const txId = crypto.randomUUID();
-  await scope.batch([
+  const results = await scope.batch([
     scope.prepare(
       `INSERT INTO change_sets (id, tenant_id, author_user_id, source, description, status, applied_at)
-       VALUES (?2, ?1, ?3, 'import', ?4, 'applied', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+       SELECT ?2, ?1, ?3, 'import', ?4, 'applied', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       WHERE NOT EXISTS (SELECT 1 FROM transactions WHERE tenant_id = ?1 AND account_id = ?5 AND dedup_key = ?6)`,
       changeSetId,
       userId,
       `Upozornění ${alert.bank} ${alert.accountNumber} ${tx.bookedAt}`,
+      account.id,
+      key,
     ),
     scope.prepare(
       `INSERT INTO transactions (tenant_id, id, account_id, dedup_key, booked_at, amount, currency,
@@ -506,7 +566,8 @@ export async function importAlert(
     ),
     scope.prepare(
       `INSERT INTO audit_log (tenant_id, change_set_id, user_id, source, entity, entity_id, action, after)
-       VALUES (?1, ?2, ?3, 'import', 'transactions', ?4, 'insert', ?5)`,
+       SELECT ?1, ?2, ?3, 'import', 'transactions', ?4, 'insert', ?5
+       WHERE EXISTS (SELECT 1 FROM transactions WHERE tenant_id = ?1 AND id = ?4)`,
       changeSetId,
       userId,
       txId,
@@ -518,9 +579,34 @@ export async function importAlert(
       }),
     ),
   ]);
+  if (results[1]!.meta.changes === 0) {
+    const stored = await scope
+      .prepare(
+        'SELECT id FROM transactions WHERE tenant_id = ?1 AND account_id = ?2 AND dedup_key = ?3',
+        account.id,
+        key,
+      )
+      .first<{ id: string }>();
+    if (!stored) throw new Error('Notification transaction is missing after deduplication');
+    return {
+      notificationKey: key,
+      transactionId: stored.id,
+      status: 'duplicate',
+      imported: 0,
+      skipped: 1,
+      message: 'Pohyb už je evidovaný',
+    };
+  }
   await classifyUnclassified(scope, userId);
   await pairInternalTransfers(scope, userId);
-  return { status: 'imported', imported: 1, skipped: 0, message: null };
+  return {
+    notificationKey: key,
+    transactionId: txId,
+    status: 'imported',
+    imported: 1,
+    skipped: 0,
+    message: null,
+  };
 }
 
 async function findAccount(scope: TenantScope, accountNumber: string): Promise<AccountRow | null> {
@@ -539,7 +625,7 @@ async function findAccount(scope: TenantScope, accountNumber: string): Promise<A
 }
 
 /** Kolik dní se může datum téhož pohybu lišit mezi zdroji (zaúčtování vs. provedení). */
-const DATE_TOLERANCE_DAYS = 3;
+const DATE_TOLERANCE_DAYS = ALERT_DATE_TOLERANCE_DAYS;
 
 /**
  * Pohyby, které v účtu ještě nejsou. Pohyb je už evidovaný, když účet obsahuje stejnou částku
@@ -547,7 +633,7 @@ const DATE_TOLERANCE_DAYS = 3;
  * (jiný zdroj může brát datum provedení místo zaúčtování). Kolem hranic období se hledají jen
  * pohyby, které nepatří jinému výpisu. Každý evidovaný pohyb se spáruje nejvýš s jedním z výpisu.
  */
-interface ExistingRow {
+interface ExistingRow extends AlertCandidate {
   id: string;
   booked_at: string;
   amount: number;
@@ -575,7 +661,7 @@ async function newTransactions(
       : dates[dates.length - 1]!;
   const rows = await scope
     .prepare(
-      `SELECT id, booked_at, amount, dedup_key, statement_id, bank_tx_id FROM transactions
+      `SELECT id, booked_at, amount, dedup_key, statement_id, bank_tx_id, value_at, currency, counterparty_account, counterparty_name, vs, ks, ss FROM transactions
        WHERE tenant_id = ?1 AND account_id = ?2 AND booked_at BETWEEN ?3 AND ?4
          AND (statement_id IS NULL OR booked_at BETWEEN ?5 AND ?6)`,
       accountId,
@@ -585,7 +671,15 @@ async function newTransactions(
       last,
     )
     .all<ExistingRow>();
-  const matched = alreadyRecorded(rows.results, parsed.transactions);
+  const matched = alreadyRecorded(
+    rows.results.filter((r) => !r.dedup_key.startsWith(ALERT_PREFIX)),
+    parsed.transactions,
+  );
+  const fromNotifications = matchAlertTransactions(
+    rows.results.filter((r) => r.dedup_key.startsWith(ALERT_PREFIX)),
+    parsed.transactions.filter((tx) => !matched.has(tx)),
+  );
+  for (const [tx, row] of fromNotifications) matched.set(tx, row);
   const fromAlerts: { tx: ParsedTransaction; row: ExistingRow }[] = [];
   const seen = new Map<string, number>();
   const out: { tx: ParsedTransaction; key: string }[] = [];
