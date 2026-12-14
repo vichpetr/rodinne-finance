@@ -448,22 +448,33 @@ describe('suggestion decisions and UI', () => {
     await applyChanges(scope, meta, [correction('x1')]);
     const row = (await suggestions())[0]!;
     const owner = await cookie();
-    const page = await app.request(
+    const old = await app.request(
       `${BASE}/t/t1/pravidla/navrhy`,
       { headers: { cookie: owner } },
       env,
     );
+    expect(old.status).toBe(303);
+    expect(old.headers.get('location')).toBe('/t/t1/ke-schvaleni?typ=pravidla');
+    const page = await app.request(
+      `${BASE}/t/t1/ke-schvaleni?typ=pravidla`,
+      { headers: { cookie: owner } },
+      env,
+    );
     const html = await page.text();
+    const confirmAction = `action="/t/t1/pravidla/navrhy/${row.id}/potvrdit"`;
     expect(html).toContain('Přesná protistrana');
     expect(html).toContain('Potraviny');
-    expect(html).toContain('Potvrdit pravidlo');
+    expect(html).toContain(confirmAction);
     const member = await cookie('member');
     const memberPage = await app.request(
-      `${BASE}/t/t1/pravidla/navrhy`,
+      `${BASE}/t/t1/ke-schvaleni`,
       { headers: { cookie: member } },
       env,
     );
-    expect(await memberPage.text()).not.toContain('Potvrdit pravidlo');
+    const memberHtml = await memberPage.text();
+    expect(memberHtml).toContain('Přesná protistrana');
+    expect(memberHtml).not.toContain(confirmAction);
+    expect(memberHtml).not.toContain('/odmitnout');
     const post = (who: string, tenant = 't1', origin = BASE) =>
       app.request(
         `${BASE}/t/${tenant}/pravidla/navrhy/${row.id}/potvrdit`,
@@ -475,12 +486,12 @@ describe('suggestion decisions and UI', () => {
     expect((await post(owner, 't1', 'https://attacker.example')).status).toBe(403);
     expect((await post(owner)).status).toBe(303);
     expect((await post(owner)).status).toBe(409);
-    const guestPage = await app.request(
-      `${BASE}/t/t1/pravidla/navrhy`,
-      { headers: { cookie: await cookie('guest') } },
-      env,
-    );
-    expect(guestPage.status).toBe(403);
+    const guest = await cookie('guest');
+    for (const path of ['/pravidla/navrhy', '/ke-schvaleni', '/ke-schvaleni?zalozka=historie'])
+      expect(
+        (await app.request(`${BASE}/t/t1${path}`, { headers: { cookie: guest } }, env)).status,
+        path,
+      ).toBe(403);
   });
   it('rejects a pending suggestion whose category was archived', async () => {
     const scope = await scopeFor();
@@ -651,7 +662,7 @@ describe('review regressions', () => {
     ).run();
     await applyChanges(await scopeFor(), meta, [correction('x1'), correction('x2')]);
     const response = await app.request(
-      `${BASE}/t/t1/pravidla/navrhy`,
+      `${BASE}/t/t1/ke-schvaleni`,
       { headers: { cookie: await cookie() } },
       env,
     );

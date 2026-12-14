@@ -4,6 +4,7 @@ import { driveRoutes } from './drive/routes';
 import { investmentRoutes } from './investments/routes';
 import { changeRoutes } from './change-routes';
 import { learningRoutes } from './learning-routes';
+import { approvalRoutes } from './approval-routes';
 import { accountRoutes } from './accounts';
 import { householdRoutes } from './household';
 import { reportRoutes } from './reports';
@@ -255,6 +256,7 @@ export function createApp(provider: IdentityProvider = google) {
   app.route('/t/:tenantId/kategorie', catalogRoutes());
   app.route('/t/:tenantId/doklady', documentRoutes());
   app.route('/t/:tenantId/investice', investmentRoutes());
+  app.route('/t/:tenantId/ke-schvaleni', approvalRoutes());
   app.route('/t/:tenantId/zmeny', changeRoutes());
   app.route('/t/:tenantId/vypisy', statementRoutes());
   app.route('/t/:tenantId/ucty', accountRoutes());

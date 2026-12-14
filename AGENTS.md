@@ -94,7 +94,7 @@ Jak s tím pracovat:
 
 - `propose_changes` ukládá jen neměnný konkrétní review s před/po a snapshoty; obchodní audit,
   opravy a učení nastanou až po výslovném potvrzení konkrétní sady přes MCP nebo vlastnické SSR
-  `/t/:tenantId/zmeny`. OAuth souhlas ani modelový boolean nejsou schválení změny.
+  (seznam `/t/:tenantId/ke-schvaleni`, náhled `/t/:tenantId/zmeny/:id`). OAuth souhlas ani modelový boolean nejsou schválení změny.
 - Whitelist politiky `mcp_classification_v1` je jen klasifikace pohybu a ruční pravidla, source/autor/provenance a interní
   learned/evidence se nepřijímají. Patche zachovají neuvedené podmínky na serveru. Nové/změněné
   regex pattern nejsou přes MCP povolené; stávající lze ponechat nebo odstranit.

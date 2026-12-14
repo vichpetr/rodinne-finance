@@ -77,6 +77,8 @@ type NavItem = {
   href?: string;
   /** Prefix, podle kterého je položka aktivní; výchozí je href. */
   match?: string;
+  /** Další prefixy, pod kterými je položka aktivní (např. detailní stránky na starší cestě). */
+  also?: string[];
   show: (t: TenantScope) => boolean;
   badge?: { key: keyof Badges; label: string };
 };
@@ -112,13 +114,7 @@ const NAV: { label: string; items: NavItem[] }[] = [
         badge: { key: 'unclassified', label: 'bez kategorie' },
       },
       { label: 'Kategorie', icon: 'cat', href: '/kategorie', show: owner },
-      {
-        label: 'Pravidla',
-        icon: 'rules',
-        href: '/pravidla/navrhy',
-        match: '/pravidla',
-        show: txRead,
-      },
+      { label: 'Pravidla', icon: 'rules', show: txRead },
       { label: 'Doklady', icon: 'docs', href: '/doklady', show: (t) => t.can('documents', 'read') },
       {
         label: 'Výpisy',
@@ -143,8 +139,9 @@ const NAV: { label: string; items: NavItem[] }[] = [
       {
         label: 'Ke schválení',
         icon: 'inbox',
-        href: '/zmeny',
-        show: owner,
+        href: '/ke-schvaleni',
+        also: ['/zmeny'],
+        show: txRead,
         badge: { key: 'pending', label: 'čeká na schválení' },
       },
       { label: 'Členové a přístupy', icon: 'members', href: '/domacnost', show: txRead },
@@ -165,15 +162,16 @@ function activeItem(rest: string): NavItem | undefined {
   let best: NavItem | undefined;
   let bestLength = -1;
   for (const group of NAV)
-    for (const item of group.items) {
-      const prefix = item.match ?? item.href;
-      if (!prefix) continue;
-      const hit = prefix === '/' ? rest === '/' : rest === prefix || rest.startsWith(`${prefix}/`);
-      if (hit && prefix.length > bestLength) {
-        best = item;
-        bestLength = prefix.length;
+    for (const item of group.items)
+      for (const prefix of [item.match ?? item.href, ...(item.also ?? [])]) {
+        if (!prefix) continue;
+        const hit =
+          prefix === '/' ? rest === '/' : rest === prefix || rest.startsWith(`${prefix}/`);
+        if (hit && prefix.length > bestLength) {
+          best = item;
+          bestLength = prefix.length;
+        }
       }
-    }
   return best;
 }
 
@@ -296,6 +294,11 @@ export async function tenantPage(
     return `<details class="nav-group" open><summary>${escape(group.label)}${icon('chevron', 12)}</summary><ul>${links}</ul></details>`;
   }).join('');
 
+  const pending = badges?.pending ?? 0;
+  const inbox = txRead(tenant)
+    ? `<a class="icon-btn topbar-inbox" href="${base}/ke-schvaleni" aria-label="Ke schválení${pending ? `: ${pending.toLocaleString('cs-CZ')} čeká na schválení` : ''}" title="Ke schválení">${icon('inbox', 20)}${pending ? `<span class="nav-badge" aria-hidden="true">${pending.toLocaleString('cs-CZ')}</span>` : ''}</a>`
+    : '';
+
   const home = txRead(tenant)
     ? `<a href="${base}/">${escape(tenant.membership.tenantName)}</a>`
     : escape(tenant.membership.tenantName);
@@ -342,7 +345,7 @@ export async function tenantPage(
           <a class="brand" href="/">Rodinné finance</a>
           ${raw(switcher(c, tenant, memberships))}
           <span class="spacer"></span>
-          ${raw(userActions(user.email))}
+          ${raw(inbox)} ${raw(userActions(user.email))}
         </header>
         <section class="toasts" aria-label="Oznámení" data-toasts>
           ${raw(toasts.map(renderToast).join(''))}

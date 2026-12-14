@@ -28,6 +28,7 @@ export const ICONS = {
   move: 'M5 4v9a3 3 0 003 3h11M15 12l4 4-4 4',
   refresh: 'M20 11a8 8 0 10-2.3 5.7M20 4v7h-7',
   undo: 'M9 14L4 9l5-5M4 9h11a5 5 0 010 10h-3',
+  eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 100-6 3 3 0 000 6z',
   save: 'M5 3h11l3 3v15H5zM8 3v5h7V3M8 21v-7h8v7',
   upload: 'M12 16V4M7 9l5-5 5 5M4 20h16',
   download: 'M12 4v12M7 11l5 5 5-5M4 20h16',

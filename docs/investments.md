@@ -1,6 +1,6 @@
 # Investiční evidence
 
-Web `/t/:tenantId/investice` je čtecí přehled produktů, snímků, doložených toků a potvrzených plánů. Vlastník navrhuje zápisy přes `propose_investment_changes` a schvaluje konkrétní neměnnou sadu přes `apply_changes` nebo `/t/:tenantId/zmeny`. Odmítnutí a vrácení používá stejný schvalovací engine jako klasifikace. OAuth souhlas, parametr modelu ani vytvoření návrhu nejsou schválení.
+Web `/t/:tenantId/investice` je čtecí přehled produktů, snímků, doložených toků a potvrzených plánů. Vlastník navrhuje zápisy přes `propose_investment_changes` a schvaluje konkrétní neměnnou sadu přes `apply_changes` nebo stránku `/t/:tenantId/ke-schvaleni` (náhled `/t/:tenantId/zmeny/:id`). Odmítnutí a vrácení používá stejný schvalovací engine jako klasifikace. OAuth souhlas, parametr modelu ani vytvoření návrhu nejsou schválení.
 
 ## Rozsah a jednotky
 
