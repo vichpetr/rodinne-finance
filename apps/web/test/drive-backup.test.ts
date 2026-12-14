@@ -506,6 +506,16 @@ describe('drive backup run', () => {
     );
   });
 
+  it('skips archived families', async () => {
+    await connect('t1');
+    await env.DB.prepare(
+      "UPDATE tenants SET archived_at = '2026-12-01T00:00:00.000Z' WHERE id = 't1'",
+    ).run();
+    expect(await runDriveBackups(env, google.fetcher, new Date('2026-12-14T01:30:00Z'))).toEqual(
+      {},
+    );
+  });
+
   it('records upload errors and keeps the connection', async () => {
     await connect('t1');
     google.failUploads = true;

@@ -8,6 +8,7 @@ import { ruleRoutes } from './rule-routes';
 import { approvalRoutes } from './approval-routes';
 import { accountRoutes } from './accounts';
 import { householdRoutes } from './household';
+import { adminRoutes } from './admin';
 import { householdOverview } from './overview';
 import { reportRoutes } from './reports';
 import { transactionRoutes } from './transactions';
@@ -28,7 +29,15 @@ import { UI_JS } from './ui-script';
 import { wantsJson } from './flash';
 import { authRoutes, requireUser } from './auth';
 import { google, type IdentityProvider } from './google';
-import { avatarColor, escape, page, returnPath, tenantInitials, userActions } from './layout';
+import {
+  adminLink,
+  avatarColor,
+  escape,
+  page,
+  returnPath,
+  tenantInitials,
+  userActions,
+} from './layout';
 import { listMemberships, requireTenant, TenantAccessError } from './tenancy';
 import type { AppEnv } from './types';
 
@@ -141,11 +150,12 @@ export function createApp(provider: IdentityProvider = google) {
     const user = c.get('user');
     const memberships = await listMemberships(c.env.DB, user.id);
     const choose = c.req.query('vyber') !== undefined;
+    const admin = user.isAppAdmin ? `<p>${adminLink('switcher-all')}</p>` : '';
     if (!memberships.length)
       return c.html(
         page(
           'Přehled',
-          '<h1>Rodiny</h1><p class="muted">Zatím nemáte přístup do žádné rodiny.</p>',
+          '<h1>Rodiny</h1><p class="muted">Zatím nemáte přístup do žádné rodiny.</p>' + admin,
           userActions(user.email),
         ),
       );
@@ -166,7 +176,7 @@ export function createApp(provider: IdentityProvider = google) {
         'Vyberte domácnost',
         '<div class="pick"><h1>Vyberte domácnost</h1><p class="muted">Máte přístup do více domácností. Domácnost můžete kdykoli přepnout v horní liště.</p>' +
           `<form method="post" action="/vychozi-domacnost"><ul class="pick-list">${options}</ul>` +
-          `<label class="check"><input type="checkbox" name="remember" value="1"${remembered ? ' checked' : ''}> Zapamatovat volbu a příště otevřít rovnou</label></form></div>`,
+          `<label class="check"><input type="checkbox" name="remember" value="1"${remembered ? ' checked' : ''}> Zapamatovat volbu a příště otevřít rovnou</label></form>${admin}</div>`,
         userActions(user.email),
       ),
     );
@@ -196,6 +206,8 @@ export function createApp(provider: IdentityProvider = google) {
     const back = form.get('back');
     return c.redirect(returnPath(tenantId, typeof back === 'string' ? back : undefined), 303);
   });
+
+  app.route('/sprava', adminRoutes());
 
   // Fetch z automatického ukládání a dávkového nahrávání: výslovná same-origin kontrola ještě před routou,
   // i když tělo není formulářový typ, který hlídá csrf().

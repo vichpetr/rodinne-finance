@@ -108,6 +108,11 @@ const MESSAGES = {
     kind: 'error' as const,
     text: p.s ?? 'Pravidlo se nepodařilo změnit.',
   }),
+  household_created: fixed('success', 'Domácnost je založená.'),
+  household_archived: fixed('info', 'Domácnost je archivovaná. Nikomu se nenabízí, data zůstala.'),
+  household_restored: fixed('success', 'Domácnost je obnovená.'),
+  owner_changed: fixed('success', 'Vlastník je změněný. Dosavadní vlastník zůstal jako člen.'),
+  owner_invalid: fixed('error', 'Vlastník musí být uživatel s povoleným přihlášením do aplikace.'),
   reprocessed: (p: FlashPayload) => ({
     kind: 'info' as const,
     text: `Zpracováno znovu: ${p.n?.souboru ?? 0} ${plural(p.n?.souboru ?? 0, 'výpis', 'výpisy', 'výpisů')}.`,
@@ -180,10 +185,16 @@ export function setFlash(
   setCookie(c, COOKIE, JSON.stringify(payload), { ...cookieOptions, maxAge: MAX_AGE });
 }
 
+/** Rozsah hlášek stránek Správa domácností mimo rodinu; id rodiny dvojtečku nemá. */
+export const ADMIN_FLASH_SCOPE = ':sprava';
+
 /** Hláška z předchozí dávky téhož nahrávání (bez spotřebování), aby šlo sečíst počty. */
-export function peekFlash(c: Context<AppEnv>): FlashPayload | null {
+export function peekFlash(
+  c: Context<AppEnv>,
+  scope: string = c.get('tenant').tenantId,
+): FlashPayload | null {
   const p = parseFlash(getCookie(c, COOKIE, 'host'));
-  return p && p.t === c.get('tenant').tenantId ? p : null;
+  return p && p.t === scope ? p : null;
 }
 
 type Memo = { payload: FlashPayload | null; claimed: boolean };
@@ -193,10 +204,10 @@ const memo = new WeakMap<Request, Memo>();
  * Přečte a smaže hlášku pro aktuální rodinu (jednou za požadavek). Hláška jiné rodiny
  * zůstává do vypršení, aby se neukázala na cizí stránce.
  */
-export function readFlash(c: Context<AppEnv>): Memo {
+export function readFlash(c: Context<AppEnv>, scope?: string): Memo {
   let m = memo.get(c.req.raw);
   if (!m) {
-    const payload = peekFlash(c);
+    const payload = peekFlash(c, scope);
     if (payload) deleteCookie(c, COOKIE, cookieOptions);
     m = { payload, claimed: false };
     memo.set(c.req.raw, m);

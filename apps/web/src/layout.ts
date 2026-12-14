@@ -68,6 +68,11 @@ export function userActions(email: string): string {
   );
 }
 
+/** Odkaz na Správu domácností; volající ho ukazuje jen správci aplikace. */
+export function adminLink(className: string): string {
+  return `<a class="${className}" href="/sprava/domacnosti">${icon('shield', 16)}Správa domácností</a>`;
+}
+
 export type Badges = {
   unclassified: number;
   failed: number;
@@ -260,6 +265,7 @@ function switcher(c: Context<AppEnv>, tenant: TenantScope, memberships: Membersh
     (others ? `<p class="switcher-head">Přepnout domácnost</p><ul>${others}</ul>` : '') +
     `<form class="switcher-default" method="post" action="/vychozi-domacnost"><input type="hidden" name="tenant" value="${escape(current.tenantId)}"><input type="hidden" name="back" value="${back}">${remember}</form>` +
     (others ? '<a class="switcher-all" href="/?vyber=1">Všechny domácnosti</a>' : '') +
+    (c.get('user').isAppAdmin ? adminLink('switcher-admin') : '') +
     '</div></details>'
   );
 }

@@ -180,7 +180,7 @@ export async function receiveEmail(
   // vypisy+<tajný kód>@… nebo kratší <kód>@… bez „+“
   const inbox = await env.DB.prepare(
     `SELECT e.tenant_id, t.name FROM email_inboxes e JOIN tenants t ON t.id = e.tenant_id
-     WHERE ${tag ? 'e.local_part' : 'e.short_local_part'} = ?1`,
+     WHERE ${tag ? 'e.local_part' : 'e.short_local_part'} = ?1 AND t.archived_at IS NULL`,
   )
     .bind(tag ?? local)
     .first<{ tenant_id: string; name: string }>();

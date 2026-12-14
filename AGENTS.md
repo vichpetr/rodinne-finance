@@ -106,6 +106,18 @@ Jak s tím pracovat:
   UI vlastník vidí původní hodnoty s escapováním a přesné částky včetně měny. Detaily jsou
   stránkované i pro 500 operací. Nepodporované importy se nenabízejí k obecnému undo.
 
+## Správce aplikace (RFIN-60)
+
+- Globální role `users.is_app_admin` se nastavuje jen přímo v D1 (konzole, Cloudflare MCP), nikdy z aplikace ani
+  migrací; reálné e-maily správců nepatří do repa. Ověřuje se na serveru u každého požadavku `/sprava/*`
+  (nesprávce i zakázaný uživatel nedostane nic, nesprávce 404).
+- Správce smí jen zakládat domácnosti, přejmenovat je, nastavit vlastníka a archivovat/obnovit (`/sprava/domacnosti`);
+  každá změna je v `audit_log` dotčené rodiny. Data rodiny (pohyby, účty, osoby, doklady…) tím nečte: do rodiny
+  vidí jen jako její člen. Členy a přístupy uvnitř domácnosti spravuje vlastník. Domácnost se nikdy nemaže.
+- Archivovaná domácnost (`tenants.archived_at`) se nikomu nenabízí ani neotevře (404), MCP připojení se odmítnou,
+  záloha na Disk, údržba a kurzy ji přeskočí a e-maily na její adresu se odmítnou. Nový kód, který vybírá rodiny
+  mimo `listMemberships` (crony, příjem pošty, MCP), musí archivované vynechat také. Detail v docs/ui.md.
+
 ## Doklady
 
 - PDF/PNG originály jsou tenantově oddělené neměnné objekty v existujícím privátním FILES, se skutečným SHA-256. Žádný nový secret ani PDF key reuse. Upload není publikace; documents metadata/vazby/očekávání vznikají jen schváleným auditem přes pevnou documents policy. Bankovní údaje se tím nemění.
