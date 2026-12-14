@@ -1,4 +1,13 @@
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
+import {
+  listAccounts,
+  listCategories,
+  listPersons,
+  listRules,
+  listRuleSuggestions,
+} from './read-catalog';
+import { listValuations, listValuationHoldings } from './read-investments';
+import { listTransactions, listUnclassified, summarizeTransactions } from './read-transactions';
 import type { AttemptLog } from './attempts';
 import { registerFamilyTool, type AnyFamilyTool, type McpPrincipal } from './tools';
 
@@ -7,7 +16,18 @@ export const MAX_MCP_BODY = 1024 * 1024;
 const silent = { debug() {}, info() {}, warn() {}, error() {} };
 
 /** Doménové nástroje serveru. */
-export const FAMILY_TOOLS: readonly AnyFamilyTool[] = [];
+export const FAMILY_TOOLS: readonly AnyFamilyTool[] = [
+  listTransactions,
+  listUnclassified,
+  summarizeTransactions,
+  listAccounts,
+  listPersons,
+  listCategories,
+  listRules,
+  listRuleSuggestions,
+  listValuations,
+  listValuationHoldings,
+];
 
 /** Nový server pro každý požadavek; mezi klienty se nic nesdílí. */
 export async function serveMcp(

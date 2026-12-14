@@ -10,8 +10,10 @@ import type { IdentityProvider } from '../src/google';
 import { HOURLY_REQUEST_LIMIT } from '../src/mcp/attempts';
 import { mcpConfig } from '../src/mcp/config';
 import { createGateway } from '../src/mcp/gateway';
-import { maskAccounts } from '../src/mcp/mask';
+import { maskAccounts, maskText } from '../src/mcp/mask';
+import { FAMILY_TOOLS } from '../src/mcp/server';
 import { ToolError, type AnyFamilyTool } from '../src/mcp/tools';
+import { TenantScope } from '../src/tenancy';
 import type { Bindings } from '../src/types';
 
 const BASE = 'https://app.test';
@@ -24,6 +26,7 @@ const IBAN = 'CZ00' + ' 0000'.repeat(4) + ' 9876';
 let writes = 0;
 const empty = fromJsonSchema<Record<string, never>>({ type: 'object' });
 const tools: AnyFamilyTool[] = [
+  ...FAMILY_TOOLS,
   {
     name: 'test_read',
     description: 'test',
@@ -328,7 +331,14 @@ beforeEach(async () => {
   writes = 0;
   await env.DB.batch(
     [
+      'DELETE FROM rule_suggestions',
+      'DELETE FROM valuation_holdings',
+      'DELETE FROM valuations',
+      'DELETE FROM transactions',
+      'DELETE FROM rules',
       'DELETE FROM accounts',
+      'DELETE FROM categories',
+      'DELETE FROM persons',
       'DELETE FROM mcp_consent_claims',
       'DELETE FROM tenants',
       'DELETE FROM sessions',
@@ -610,7 +620,7 @@ describe('tokens', () => {
 });
 
 describe('MCP transport', () => {
-  it('initializes and lists no domain tools from the deployed worker', async () => {
+  it('initializes and lists the registered read tools from the deployed worker', async () => {
     const { tokens } = await connect();
     const res = await exports.default.fetch(RESOURCE, {
       method: 'POST',
@@ -622,7 +632,7 @@ describe('MCP transport', () => {
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
     });
     expect(res.status).toBe(200);
-    expect(await res.text()).toContain('"tools":[]');
+    expect(await res.text()).toContain('"name":"list_transactions"');
     expect(worker.email).toBeTypeOf('function');
     expect(worker.scheduled).toBeTypeOf('function');
   });
@@ -633,6 +643,7 @@ describe('MCP transport', () => {
       const client = await mcpClient(tokens.access_token, mode);
       const { tools } = await client.listTools();
       expect(tools.map((t) => t.name)).toEqual([
+        ...FAMILY_TOOLS.map((t) => t.name),
         'test_read',
         'test_docs',
         'test_write',
@@ -1092,5 +1103,727 @@ describe('masking', () => {
       amount: -123456789,
     };
     expect(maskAccounts(value)).toEqual(value);
+  });
+});
+
+async function readData<T>(
+  token: string,
+  name: string,
+  args: Record<string, unknown> = {},
+): Promise<T> {
+  const result = await call(token, name, args);
+  expect(result.error, result.text).toBe(false);
+  return JSON.parse(result.text) as T;
+}
+type DataPage<T> = {
+  items: T[];
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+  nextOffset: number | null;
+};
+type ReadTx = {
+  id: string;
+  amountMinor: number;
+  amountCzkMinor: number | null;
+  categoryMissing: boolean;
+  typeMissing: boolean;
+  effectivePersonId: string;
+  message: string | null;
+};
+type Coverage = {
+  knownSubtotalMinor: number;
+  totalMinor: number | null;
+  count: number;
+  missingFxCount: number;
+  complete: boolean;
+};
+type Summary = {
+  totals: {
+    income: Coverage;
+    expense: Coverage;
+    investment: Coverage;
+    extraordinary: Coverage;
+    householdBalance: Coverage;
+    matchedTransactions: number;
+    excludedUntypedCount: number;
+    excludedTransferCount: number;
+  };
+  groups: DataPage<{ groupId: string | null; expense: Coverage }>;
+};
+async function readFixtures() {
+  await env.DB.batch(
+    [
+      "INSERT INTO persons (id, tenant_id, name) VALUES ('p-owner','t1','Osoba Alfa'), ('p-other','t1','Osoba Beta'), ('p-foreign','t2','Cizí osoba')",
+      "UPDATE accounts SET owner_person_id = 'p-owner' WHERE id = 'a1'",
+      "INSERT INTO accounts (id,tenant_id,name,kind,owner_person_id,number) VALUES ('ai','t1','Investiční účet','investment','p-other','000000-9999999999')",
+      "INSERT INTO categories (id,tenant_id,name,kind) VALUES ('ci','t1','Příjem','income'),('ce','t1','Výdaj','expense'),('cv','t1','Investice','investment'),('cf','t2','Cizí kategorie','expense')",
+      "INSERT INTO categories (id,tenant_id,parent_id,name,kind,archived) VALUES ('cc','t1','ce','Podkategorie','expense',0),('ca','t1',NULL,'Archiv','expense',1)",
+      "INSERT INTO rules (id,tenant_id,name,conditions,actions,priority) VALUES ('r-invalid','t1','Vadná data','{\"unexpected\":\"private-data\"}','{\"type\":\"expense\"}',200),('rf','t2','Cizí pravidlo','{\"keyword\":\"x\"}','{\"type\":\"expense\"}',1)",
+      "INSERT INTO valuations (id,tenant_id,account_id,as_of,value,currency,cash,costs,source) VALUES ('v-czk','t1','ai','2025-01-31',100000,'CZK',NULL,0,'statement'),('v-usd','t1','ai','2025-01-31',20000,'USD',0,NULL,'statement'),('v-manual','t1','ai','2025-01-31',120000,'CZK',0,0,'manual'),('v-foreign','t2','a2','2025-01-31',999999,'CZK',0,0,'manual')",
+      "INSERT INTO valuation_holdings (tenant_id,valuation_id,position,name,units,price,price_date,value) VALUES ('t1','v-czk',0,'Fond Alfa','0.123456789012345678900','100000.00000000000000001','2025-01-30',100000),('t1','v-usd',0,'Fond Beta',NULL,NULL,NULL,20000),('t2','v-foreign',0,'Cizí holding','1','9999',NULL,999999)",
+    ].map((sql) => env.DB.prepare(sql)),
+  );
+  await env.DB.prepare(
+    "INSERT INTO rules (id,tenant_id,name,conditions,actions,hits,priority,learned) VALUES ('r-good','t1',?1,?2,?3,7,10,1)",
+  )
+    .bind(
+      `Pravidlo ${ACCOUNT}`,
+      JSON.stringify({ counterpartyAccount: ACCOUNT, accountId: 'a1', keyword: ACCOUNT }),
+      JSON.stringify({ type: 'expense', personId: 'p-other' }),
+    )
+    .run();
+  await env.DB.prepare(
+    "INSERT INTO rule_suggestions (id,tenant_id,conditions,actions,evidence,confirmations) VALUES ('s1','t1',?1,?2,?3,1)",
+  )
+    .bind(
+      JSON.stringify({ counterpartyAccount: ACCOUNT }),
+      JSON.stringify({ type: 'expense' }),
+      JSON.stringify([{ transactionId: 'private-evidence', value: 'private-evidence' }]),
+    )
+    .run();
+  const txs: [
+    string,
+    string,
+    number,
+    string,
+    number | null,
+    string | null,
+    string | null,
+    string | null,
+    string | null,
+  ][] = [
+    ['tx01', '2025-01-15', 100000, 'CZK', null, 'income', 'ci', null, 'monthly'],
+    ['tx02', '2025-01-15', -12345, 'CZK', null, 'expense', 'ce', 'p-other', 'one_off'],
+    ['tx03', '2025-01-15', -200, 'EUR', -5000, 'expense', 'ce', null, 'monthly'],
+    ['tx04', '2025-01-15', -300, 'USD', null, 'expense', 'ce', null, null],
+    ['tx05', '2025-01-15', -700, 'CZK', null, 'investment', 'cv', null, null],
+    ['tx06', '2025-01-15', 800, 'CZK', null, 'extraordinary', 'ci', null, null],
+    ['tx07', '2025-01-15', -999, 'CZK', null, 'internal_transfer', null, null, null],
+    ['tx08', '2025-01-15', 1000, 'CZK', null, 'tenant_transfer', null, null, null],
+    ['tx09', '2025-01-15', 50, 'CZK', null, null, 'ce', null, null],
+    ['tx10', '2025-01-15', -100, 'CZK', null, 'expense', null, null, null],
+    ['tx11', '2025-02-01', 100, 'CZK', null, 'income', 'ci', null, null],
+  ];
+  await env.DB.batch(
+    txs.map(([id, date, amount, currency, czk, type, category, person, recurrence]) =>
+      env.DB.prepare(
+        `INSERT INTO transactions (id,tenant_id,account_id,dedup_key,booked_at,amount,currency,amount_czk,type,category_id,person_id,recurrence,message,raw,bank_tx_id) VALUES (?1,'t1','a1',?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'{"private":"raw-bank-payload"}','private-bank-id')`,
+      ).bind(
+        id,
+        date,
+        amount,
+        currency,
+        czk,
+        type,
+        category,
+        person,
+        recurrence,
+        id === 'tx02' ? `Nákup _100% ${ACCOUNT}` : null,
+      ),
+    ),
+  );
+  await env.DB.prepare(
+    "INSERT INTO transactions (id,tenant_id,account_id,dedup_key,booked_at,amount,type) VALUES ('tx-foreign','t2','a2','foreign','2025-01-15',999999,'income')",
+  ).run();
+}
+
+describe('registered family read tools over OAuth and real MCP transport', () => {
+  beforeEach(readFixtures);
+  it('paginates stable date/ID ties, keeps cents/nulls exact and never returns raw bank payload', async () => {
+    const { tokens } = await connect();
+    const first = await readData<DataPage<ReadTx>>(tokens.access_token, 'list_transactions', {
+      limit: 3,
+    });
+    expect(first.items.map((r) => r.id)).toEqual(['tx11', 'tx01', 'tx02']);
+    expect(first).toMatchObject({ hasMore: true, nextOffset: 3, limit: 3 });
+    const second = await readData<DataPage<ReadTx>>(tokens.access_token, 'list_transactions', {
+      limit: 3,
+      offset: first.nextOffset,
+    });
+    expect(second.items.map((r) => r.id)).toEqual(['tx03', 'tx04', 'tx05']);
+    expect(second.items[0]).toMatchObject({ amountMinor: -200, amountCzkMinor: -5000 });
+    expect(second.items[1]?.amountCzkMinor).toBeNull();
+    expect(first.items[2]).toMatchObject({ amountMinor: -12345, effectivePersonId: 'p-other' });
+    const output = JSON.stringify([first, second]);
+    for (const secret of [
+      ACCOUNT,
+      'raw-bank-payload',
+      'private-bank-id',
+      'tenant_id',
+      'tx-foreign',
+    ])
+      expect(output).not.toContain(secret);
+    expect(first.items[2]?.message).toContain('****7890/0000');
+  });
+  it('bounds large pages, preserves UUID filter IDs and marks bank-origin identifiers through the shared masker', async () => {
+    const uuid = '831d609a-4729-4c10-a937-e510f96cf0d0';
+    const bankId = ['000000', '3333333333'].join('-') + '/0000';
+    const ids = [
+      ...Array.from({ length: 105 }, (_, i) => `bulk-${String(i).padStart(3, '0')}`),
+      uuid,
+      bankId,
+    ];
+    await env.DB.batch(
+      ids.map((id) =>
+        env.DB.prepare(
+          "INSERT INTO transactions (id,tenant_id,account_id,dedup_key,booked_at,amount) VALUES (?1,'t1','a1',?1,'2025-04-01',0)",
+        ).bind(id),
+      ),
+    );
+    const { tokens } = await connect();
+    const first = await readData<DataPage<{ id: string }>>(
+      tokens.access_token,
+      'list_transactions',
+      { from: '2025-04-01', to: '2025-04-01', limit: 100 },
+    );
+    const second = await readData<DataPage<{ id: string }>>(
+      tokens.access_token,
+      'list_transactions',
+      { from: '2025-04-01', to: '2025-04-01', limit: 100, offset: 100 },
+    );
+    expect(first.items).toHaveLength(100);
+    expect(second.items).toHaveLength(7);
+    expect(second.hasMore).toBe(false);
+    const all = [...first.items, ...second.items].map((r) => r.id);
+    expect(new Set(all).size).toBe(107);
+    expect(all).toContain(uuid);
+    expect(all).toContain('****3333/0000');
+    expect(all).not.toContain(bankId);
+    await env.DB.prepare(
+      "UPDATE transactions SET counterparty_name=?1,counterparty_account=?1,message=?1,vs=?1 WHERE booked_at='2025-04-01'",
+    )
+      .bind('x'.repeat(1000))
+      .run();
+    const oversized = await call(tokens.access_token, 'list_transactions', {
+      from: '2025-04-01',
+      to: '2025-04-01',
+      limit: 100,
+    });
+    expect(oversized.error).toBe(true);
+    expect(oversized.text).toContain('256 KiB');
+    expect(
+      (
+        await call(tokens.access_token, 'list_transactions', {
+          from: '2025-04-01',
+          to: '2025-04-01',
+          limit: 1,
+        })
+      ).error,
+    ).toBe(false);
+  });
+  it('uses literal substring search for 60–100 characters without the D1 LIKE pattern limit', async () => {
+    const { tokens } = await connect();
+    const cases = [
+      'Ab'.repeat(30),
+      'x'.repeat(100),
+      'Žluťoučký kůň '.repeat(5),
+      'platba %_\\ konec',
+    ];
+    for (const search of cases) {
+      await env.DB.prepare("UPDATE transactions SET message=?1 WHERE id='tx10'")
+        .bind(`prefix ${search} suffix`)
+        .run();
+      const args = { from: '2025-01-01', to: '2025-01-31', search };
+      const tx = await readData<DataPage<ReadTx>>(tokens.access_token, 'list_transactions', args);
+      expect(tx.items.map((r) => r.id)).toEqual(['tx10']);
+      const unclassified = await readData<DataPage<ReadTx>>(
+        tokens.access_token,
+        'list_unclassified',
+        args,
+      );
+      expect(unclassified.items.map((r) => r.id)).toEqual(['tx10']);
+      const summary = await readData<Summary>(tokens.access_token, 'summarize_transactions', args);
+      expect(summary.totals.expense.totalMinor).toBe(-100);
+      expect(summary.totals.matchedTransactions).toBe(1);
+    }
+    await env.DB.prepare("UPDATE transactions SET message='ASCII Case' WHERE id='tx10'").run();
+    expect(
+      (
+        await readData<DataPage<ReadTx>>(tokens.access_token, 'list_transactions', {
+          search: 'ascii case',
+        })
+      ).items.map((r) => r.id),
+    ).toEqual(['tx10']);
+  });
+  it('masks recognizable sensitive spans before visible message/ID boundaries without losing ordinary text', async () => {
+    const { tokens } = await connect();
+    const normalized = ACCOUNT.replace(/^000000-/, '');
+    const samples = [normalized, IBAN, ['4111', '1111', '1111', '1111'].join(' ')];
+    for (const sample of samples) {
+      const message = 'x'.repeat(985) + ' ' + sample + ' ending';
+      const id = 'z'.repeat(144) + ' ' + sample;
+      await env.DB.prepare(
+        "UPDATE transactions SET id=?1,message=?2,counterparty_name=?2 WHERE booked_at='2025-02-01'",
+      )
+        .bind(id, message)
+        .run();
+      const data = await readData<DataPage<ReadTx & { counterpartyName: string }>>(
+        tokens.access_token,
+        'list_transactions',
+        { from: '2025-02-01', to: '2025-02-01' },
+      );
+      expect(data.items[0]?.message).toBe(maskText(message).slice(0, 1000));
+      expect(data.items[0]?.counterpartyName).toBe(maskText(message).slice(0, 1000));
+      expect(data.items[0]?.id).toBe(id.length > 160 ? null : maskText(id).slice(0, 160));
+      expect(data.items[0]?.message?.length).toBeLessThanOrEqual(1000);
+      expect(data.items[0]?.id?.length ?? 0).toBeLessThanOrEqual(160);
+      expect(JSON.stringify(data)).not.toContain(normalized.split('/')[0]);
+    }
+    const ordinary = 'a'.repeat(1064);
+    const ordinaryId = 'z'.repeat(225);
+    await env.DB.prepare("UPDATE transactions SET id=?1,message=?2 WHERE booked_at='2025-02-01'")
+      .bind(ordinaryId, ordinary)
+      .run();
+    const data = await readData<DataPage<ReadTx>>(tokens.access_token, 'list_transactions', {
+      from: '2025-02-01',
+      to: '2025-02-01',
+    });
+    expect(data.items[0]?.message).toBe('a'.repeat(1000));
+    expect(data.items[0]?.id).toBeNull();
+    expect((data.items[0] as unknown as { omittedFields: string[] }).omittedFields).toContain('id');
+  });
+  it('explicitly omits overlong text and IDs, including when earlier redactions would pull a partial account into view', async () => {
+    const { tokens } = await connect();
+    const prefix = (IBAN + ' ').repeat(30);
+    const message = prefix + 'x'.repeat(1054 - prefix.length) + ACCOUNT.replace(/^000000-/, '');
+    expect(message.length).toBeGreaterThan(1064);
+    await env.DB.prepare("UPDATE transactions SET message=?1 WHERE id='tx11'").bind(message).run();
+    const data = await readData<
+      DataPage<{ id: string; message: string | null; omittedFields: string[] }>
+    >(tokens.access_token, 'list_transactions', { from: '2025-02-01', to: '2025-02-01' });
+    expect(data.items[0]).toMatchObject({ id: 'tx11', message: null, omittedFields: ['message'] });
+    expect(JSON.stringify(data)).not.toContain(ACCOUNT.replace(/^000000-/, '').split('/')[0]);
+    const categoryId = 'c'.repeat(161);
+    await env.DB.prepare(
+      "INSERT INTO categories(id,tenant_id,name,kind) VALUES(?1,'t1','Dlouhé ID','expense')",
+    )
+      .bind(categoryId)
+      .run();
+    await env.DB.prepare("UPDATE transactions SET category_id=?1 WHERE id='tx11'")
+      .bind(categoryId)
+      .run();
+    const classified = await readData<
+      DataPage<{ categoryId: string | null; categoryMissing: boolean; omittedFields: string[] }>
+    >(tokens.access_token, 'list_transactions', { from: '2025-02-01', to: '2025-02-01' });
+    expect(classified.items[0]).toMatchObject({ categoryId: null, categoryMissing: false });
+    expect(classified.items[0]?.omittedFields).toContain('category_id');
+    const grouped = await readData<{
+      groups: DataPage<{ groupId: string | null; omittedFields: string[] }>;
+    }>(tokens.access_token, 'summarize_transactions', {
+      from: '2025-02-01',
+      to: '2025-02-01',
+      groupBy: 'category',
+    });
+    expect(grouped.groups.items[0]).toMatchObject({ groupId: null, omittedFields: ['group_id'] });
+    await env.DB.batch([
+      env.DB.prepare("UPDATE accounts SET name=?1 WHERE id='ai'").bind('x'.repeat(1065)),
+      env.DB.prepare("UPDATE categories SET name=?1 WHERE id='ce'").bind('x'.repeat(1065)),
+    ]);
+    const accounts = await readData<
+      DataPage<{ id: string; name: string | null; omittedFields: string[] }>
+    >(tokens.access_token, 'list_accounts');
+    expect(accounts.items.find((r) => r.id === 'ai')).toMatchObject({
+      name: null,
+      omittedFields: ['name'],
+    });
+    const categories = await readData<
+      DataPage<{ id: string; label: string | null; omittedFields: string[] }>
+    >(tokens.access_token, 'list_categories');
+    expect(categories.items.find((r) => r.id === 'cc')).toMatchObject({
+      label: null,
+      omittedFields: ['parent_name', 'label'],
+    });
+    const values = await readData<
+      DataPage<{ accountName: string | null; omittedFields: string[] }>
+    >(tokens.access_token, 'list_valuations');
+    expect(values.items[0]).toMatchObject({ accountName: null, omittedFields: ['account_name'] });
+  });
+  it('retains redaction context for lookup names, category labels, rule names and investment context', async () => {
+    const { tokens } = await connect();
+    const value = 'x'.repeat(985) + ' ' + ACCOUNT.replace(/^000000-/, '');
+    const expected = maskText(value).slice(0, 1000);
+    await env.DB.batch([
+      env.DB.prepare("UPDATE accounts SET name=?1 WHERE id='ai'").bind(value),
+      env.DB.prepare("UPDATE persons SET name=?1 WHERE id='p-other'").bind(value),
+      env.DB.prepare("UPDATE categories SET name=?1 WHERE id='ce'").bind(value),
+      env.DB.prepare("UPDATE rules SET name=?1 WHERE id='r-good'").bind(value),
+      env.DB.prepare("UPDATE valuation_holdings SET name=?1 WHERE valuation_id='v-czk'").bind(
+        value,
+      ),
+    ]);
+    for (const [tool, id] of [
+      ['list_accounts', 'ai'],
+      ['list_persons', 'p-other'],
+      ['list_categories', 'ce'],
+      ['list_rules', 'r-good'],
+    ]) {
+      const result = await readData<DataPage<{ id: string; name: string }>>(
+        tokens.access_token,
+        tool!,
+      );
+      expect(result.items.find((r) => r.id === id)?.name).toBe(expected);
+    }
+    const categories = await readData<DataPage<{ id: string; parent_name: string; label: string }>>(
+      tokens.access_token,
+      'list_categories',
+    );
+    expect(categories.items.find((r) => r.id === 'cc')?.parent_name).toBe(expected);
+    expect(categories.items.find((r) => r.id === 'cc')?.label).toBe(
+      maskText(`${value} › Podkategorie`).slice(0, 1000),
+    );
+    const valuations = await readData<DataPage<{ accountName: string; personName: string }>>(
+      tokens.access_token,
+      'list_valuations',
+    );
+    expect(valuations.items[0]).toMatchObject({ accountName: expected, personName: expected });
+    const holdings = await readData<
+      DataPage<{ name: string; accountName: string; personName: string }>
+    >(tokens.access_token, 'list_valuation_holdings', { valuationId: 'v-czk' });
+    expect(holdings.items[0]).toMatchObject({
+      name: expected,
+      accountName: expected,
+      personName: expected,
+    });
+  });
+  it('applies every transaction filter and distinguishes missing category from missing type', async () => {
+    const { tokens } = await connect();
+    const filtered = await readData<DataPage<ReadTx>>(tokens.access_token, 'list_transactions', {
+      from: '2025-01-01',
+      to: '2025-01-31',
+      accountId: 'a1',
+      personId: 'p-other',
+      categoryId: 'ce',
+      type: 'expense',
+      recurrence: 'one_off',
+      direction: 'out',
+      search: '_100%',
+    });
+    expect(filtered.items.map((r) => r.id)).toEqual(['tx02']);
+    const inherited = await readData<DataPage<ReadTx>>(tokens.access_token, 'list_transactions', {
+      personId: 'p-owner',
+      type: 'expense',
+    });
+    expect(inherited.items.map((r) => r.id)).toEqual(['tx03', 'tx04', 'tx10']);
+    const category = await readData<DataPage<ReadTx>>(tokens.access_token, 'list_unclassified');
+    expect(category.items.map((r) => r.id)).toEqual(['tx07', 'tx08', 'tx10']);
+    const type = await readData<DataPage<ReadTx>>(tokens.access_token, 'list_unclassified', {
+      missing: 'type',
+    });
+    expect(type.items.map((r) => r.id)).toEqual(['tx09']);
+    expect(type.items[0]).toMatchObject({ categoryMissing: false, typeMissing: true });
+    const either = await readData<DataPage<ReadTx>>(tokens.access_token, 'list_unclassified', {
+      missing: 'either',
+      limit: 2,
+    });
+    expect(either.items.map((r) => r.id)).toEqual(['tx07', 'tx08']);
+    expect(either.hasMore).toBe(true);
+    for (const args of [
+      { accountId: 'a2' },
+      { accountId: 'nonexistent' },
+      { personId: 'p-foreign' },
+      { categoryId: 'cf' },
+      { search: "' OR 1=1 --" },
+    ]) {
+      expect(
+        (await readData<DataPage<ReadTx>>(tokens.access_token, 'list_transactions', args)).items,
+      ).toEqual([]);
+    }
+  });
+  it('summarizes independent expected signed CZK values and exposes missing FX instead of a fabricated total', async () => {
+    const { tokens } = await connect();
+    const summary = await readData<Summary>(tokens.access_token, 'summarize_transactions', {
+      from: '2025-01-01',
+      to: '2025-01-31',
+    });
+    expect(summary.totals).toMatchObject({
+      income: { knownSubtotalMinor: 100000, totalMinor: 100000, count: 1, complete: true },
+      expense: {
+        knownSubtotalMinor: -17445,
+        totalMinor: null,
+        count: 4,
+        missingFxCount: 1,
+        complete: false,
+      },
+      investment: { totalMinor: -700 },
+      extraordinary: { totalMinor: 800 },
+      householdBalance: { knownSubtotalMinor: 82555, totalMinor: null, complete: false },
+      matchedTransactions: 10,
+      excludedUntypedCount: 1,
+      excludedTransferCount: 2,
+    });
+    const byPerson = await readData<Summary>(tokens.access_token, 'summarize_transactions', {
+      from: '2025-01-01',
+      to: '2025-01-31',
+      groupBy: 'person',
+      personId: 'p-other',
+    });
+    expect(byPerson.totals.expense.totalMinor).toBe(-12345);
+    expect(byPerson.groups.items[0]?.groupId).toBe('p-other');
+    const missingOnly = await readData<Summary>(tokens.access_token, 'summarize_transactions', {
+      from: '2025-01-01',
+      to: '2025-01-31',
+      type: 'expense',
+      search: 'no match',
+    });
+    expect(missingOnly.totals.expense).toMatchObject({ totalMinor: 0, count: 0, complete: true });
+    const unconverted = await readData<Summary>(tokens.access_token, 'summarize_transactions', {
+      from: '2025-01-01',
+      to: '2025-01-31',
+      type: 'expense',
+      categoryId: 'ce',
+      recurrence: 'monthly',
+    });
+    expect(unconverted.totals.expense.totalMinor).toBe(-5000);
+    const pages = await readData<Summary>(tokens.access_token, 'summarize_transactions', {
+      from: '2025-01-01',
+      to: '2025-02-01',
+      groupBy: 'month',
+      limit: 1,
+    });
+    expect(pages.groups).toMatchObject({ hasMore: true, nextOffset: 1 });
+    expect(pages.groups.items[0]?.groupId).toBe('2025-01');
+  });
+  it('fails safely for unsafe totals even when individual stored amounts are safe', async () => {
+    await env.DB.batch(
+      ['big1', 'big2'].map((id) =>
+        env.DB.prepare(
+          "INSERT INTO transactions (id,tenant_id,account_id,dedup_key,booked_at,amount,type) VALUES (?1,'t1','a1',?1,'2025-03-01',?2,'income')",
+        ).bind(id, Number.MAX_SAFE_INTEGER),
+      ),
+    );
+    const { tokens } = await connect();
+    const result = await call(tokens.access_token, 'summarize_transactions', {
+      from: '2025-03-01',
+      to: '2025-03-31',
+    });
+    expect(result.error).toBe(true);
+    expect(result.text).toContain('bezpečně reprezentovatelná');
+    expect(result.text).not.toContain('18014398509481982');
+  });
+  it('returns safe lookup IDs, category parent labels, archived filters and display-only rules without evidence', async () => {
+    const { tokens } = await connect();
+    const accounts = await readData<DataPage<{ id: string; number: string }>>(
+      tokens.access_token,
+      'list_accounts',
+    );
+    expect(accounts.items.map((r) => r.id)).toEqual(['ai', 'a1']);
+    expect(JSON.stringify(accounts)).not.toContain('000000-');
+    expect(
+      (await readData<DataPage<{ id: string }>>(tokens.access_token, 'list_persons')).items.map(
+        (r) => r.id,
+      ),
+    ).toEqual(['p-owner', 'p-other']);
+    const categories = await readData<DataPage<{ id: string; label: string }>>(
+      tokens.access_token,
+      'list_categories',
+    );
+    expect(categories.items.find((r) => r.id === 'cc')?.label).toBe('Výdaj › Podkategorie');
+    expect(categories.items.some((r) => r.id === 'ca')).toBe(false);
+    expect(
+      (
+        await readData<DataPage<{ id: string }>>(tokens.access_token, 'list_categories', {
+          archived: true,
+        })
+      ).items.map((r) => r.id),
+    ).toEqual(['ca']);
+    const rules = await readData<
+      DataPage<{ id: string; redacted: boolean; displayOnly: boolean; dataValid: boolean }>
+    >(tokens.access_token, 'list_rules');
+    expect(rules.items.map((r) => r.id)).toEqual(['r-good', 'r-invalid']);
+    expect(rules.items[0]).toMatchObject({ redacted: true, displayOnly: true, dataValid: true });
+    expect(
+      (rules.items[0] as unknown as { conditions: { counterpartyAccount: string } }).conditions
+        .counterpartyAccount,
+    ).toBe('****7890/0000');
+    expect(rules.items[1]?.dataValid).toBe(false);
+    expect(JSON.stringify(rules)).not.toContain('private-data');
+    expect(JSON.stringify(rules)).not.toContain(ACCOUNT);
+    const suggestions = await call(tokens.access_token, 'list_rule_suggestions');
+    expect(suggestions.error).toBe(false);
+    for (const value of ['evidence', 'origin_transaction', 'private-evidence', ACCOUNT])
+      expect(suggestions.text).not.toContain(value);
+  });
+  it('keeps valuation currencies/sources independent and holdings as components with exact decimal/null fields', async () => {
+    const { tokens } = await connect();
+    type Val = {
+      valuationId: string;
+      valueMinor: number;
+      cashMinor: number | null;
+      costsMinor: number | null;
+      currency: string;
+      asOf: string;
+      source: string;
+      holdingCount: number;
+    };
+    const values = await readData<DataPage<Val>>(tokens.access_token, 'list_valuations', {
+      accountId: 'ai',
+      personId: 'p-other',
+      from: '2025-01-31',
+      to: '2025-01-31',
+      source: 'statement',
+    });
+    expect(values.items).toHaveLength(2);
+    expect(values.items[0]).toMatchObject({
+      valuationId: 'v-czk',
+      valueMinor: 100000,
+      cashMinor: null,
+      costsMinor: 0,
+      currency: 'CZK',
+      asOf: '2025-01-31',
+      holdingCount: 1,
+    });
+    expect(values.items[1]).toMatchObject({
+      valuationId: 'v-usd',
+      cashMinor: 0,
+      costsMinor: null,
+      currency: 'USD',
+    });
+    const onlyCzk = await readData<DataPage<Val>>(tokens.access_token, 'list_valuations', {
+      currency: 'CZK',
+      limit: 1,
+    });
+    expect(onlyCzk).toMatchObject({ hasMore: true, nextOffset: 1 });
+    const holdings = await readData<
+      DataPage<{
+        units: string | null;
+        price: string | null;
+        valueMinor: number;
+        priceDate: string | null;
+      }>
+    >(tokens.access_token, 'list_valuation_holdings', { valuationId: 'v-czk' });
+    expect(holdings.items[0]).toMatchObject({
+      units: '0.123456789012345678900',
+      price: '100000.****0001',
+      sourceTextRedacted: { units: false, price: true },
+      sourceTextDisplayOnly: true,
+      valueMinor: 100000,
+      priceDate: '2025-01-30',
+    });
+    const unknown = await readData<DataPage<{ units: string | null; price: string | null }>>(
+      tokens.access_token,
+      'list_valuation_holdings',
+      { valuationId: 'v-usd' },
+    );
+    expect(unknown.items[0]).toMatchObject({ units: null, price: null });
+    for (const valuationId of ['v-foreign', 'nonexistent'])
+      expect(
+        (
+          await readData<DataPage<unknown>>(tokens.access_token, 'list_valuation_holdings', {
+            valuationId,
+          })
+        ).items,
+      ).toEqual([]);
+  });
+  it('preserves Czech and unsupported holding source text, with null, empty and redaction distinguished', async () => {
+    await env.DB.prepare(
+      "UPDATE valuation_holdings SET units = '1 234,560000', price = '9 876,543210' WHERE valuation_id = 'v-czk'",
+    ).run();
+    const { tokens } = await connect();
+    const result = await readData<
+      DataPage<{
+        units: string;
+        price: string;
+        sourceTextFormat: string;
+        sourceTextDisplayOnly: boolean;
+        sourceTextRedacted: { units: boolean; price: boolean };
+      }>
+    >(tokens.access_token, 'list_valuation_holdings', { valuationId: 'v-czk' });
+    expect(result.items[0]).toMatchObject({
+      units: '1 234,560000',
+      price: '9 876,543210',
+      sourceTextFormat: 'stored_parser_text_not_normalized',
+      sourceTextDisplayOnly: true,
+      sourceTextRedacted: { units: false, price: false },
+    });
+    await env.DB.prepare(
+      "UPDATE valuation_holdings SET units = '', price = 'EUR 1.234,56' WHERE valuation_id = 'v-czk'",
+    ).run();
+    const unknown = await readData<DataPage<{ units: string; price: string }>>(
+      tokens.access_token,
+      'list_valuation_holdings',
+      { valuationId: 'v-czk' },
+    );
+    expect(unknown.items[0]).toMatchObject({ units: '', price: 'EUR 1.234,56' });
+  });
+  it('enforces live role/module grants, isolates investment context and audits metadata without arguments/results', async () => {
+    await env.DB.prepare(
+      "UPDATE memberships SET modules='[\"investments\"]' WHERE user_id='guest'",
+    ).run();
+    const guest = await connect('guest');
+    const values = await call(guest.tokens.access_token, 'list_valuations');
+    expect(values.error).toBe(false);
+    expect(values.text).toContain('Osoba Beta');
+    for (const value of ['Osoba Alfa', 'Cizí osoba', 'Cizí účet', '000000-'])
+      expect(values.text).not.toContain(value);
+    const reads = vi.spyOn(TenantScope.prototype, 'prepare');
+    for (const name of [
+      'list_transactions',
+      'summarize_transactions',
+      'list_accounts',
+      'list_persons',
+      'list_categories',
+      'list_rules',
+      'list_rule_suggestions',
+    ])
+      expect((await call(guest.tokens.access_token, name)).error).toBe(true);
+    expect(
+      reads.mock.calls.filter(([sql]) =>
+        /FROM (?:transactions|accounts|persons|categories|rules|rule_suggestions)\b/.test(sql),
+      ),
+    ).toHaveLength(0);
+    reads.mockRestore();
+    await env.DB.prepare(
+      "UPDATE memberships SET modules='[\"transactions\"]' WHERE user_id='guest'",
+    ).run();
+    expect((await call(guest.tokens.access_token, 'list_transactions')).error).toBe(false);
+    expect((await call(guest.tokens.access_token, 'list_valuations')).error).toBe(true);
+    const member = await connect('member');
+    expect((await call(member.tokens.access_token, 'list_valuations')).error).toBe(false);
+    expect((await call(member.tokens.access_token, 'test_write')).error).toBe(true);
+    await env.DB.prepare(
+      "UPDATE memberships SET role='guest',modules='[\"documents\"]' WHERE user_id='member'",
+    ).run();
+    expect((await call(member.tokens.access_token, 'list_transactions')).error).toBe(true);
+    const audit = await env.DB.prepare('SELECT * FROM mcp_tool_calls').all();
+    const encoded = JSON.stringify(audit.results);
+    for (const secret of ['Osoba Beta', 'tx01', 'v-czk', ACCOUNT, 'arguments', 'result'])
+      expect(encoded).not.toContain(secret);
+    expect(
+      await env.DB.prepare("SELECT count(*) AS n FROM change_sets WHERE source='mcp'").first('n'),
+    ).toBe(0);
+  });
+  it('rejects unknown parameters, bad calendar dates and out-of-bounds inputs without exposing SQL', async () => {
+    const { tokens } = await connect();
+    for (const args of [
+      { tenantId: 't2' },
+      { limit: 101 },
+      { offset: 10001 },
+      { limit: 1.5 },
+      { direction: 'sideways' },
+      { search: 'x'.repeat(101) },
+    ]) {
+      const response = await rpc(tokens.access_token, 'tools/call', {
+        name: 'list_transactions',
+        arguments: args,
+      });
+      expect(await response.text()).toContain('error');
+    }
+    for (const args of [
+      { from: '2025-02-29' },
+      { to: '2025-04-31' },
+      { from: '2025-02-01', to: '2025-01-01' },
+    ]) {
+      const result = await call(tokens.access_token, 'list_transactions', args);
+      expect(result.error).toBe(true);
+      expect(result.text).toContain('Neplatné datum');
+      expect(result.text).not.toMatch(/SELECT|D1_ERROR|tenant_id/);
+    }
+    const tooLong = await call(tokens.access_token, 'summarize_transactions', {
+      from: '2000-01-01',
+      to: '2025-12-31',
+    });
+    expect(tooLong.error).toBe(true);
+    expect(tooLong.text).toContain('3660');
   });
 });
