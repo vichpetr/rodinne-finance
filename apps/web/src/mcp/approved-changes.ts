@@ -108,6 +108,7 @@ export async function proposeApproved(
   scope: TenantScope,
   userId: string,
   input: unknown,
+  source: 'mcp' | 'ui' = 'mcp',
 ): Promise<string> {
   requireOwner(scope);
   scope.require('transactions', 'write');
@@ -329,7 +330,7 @@ export async function proposeApproved(
   try {
     return await proposeChanges(
       scope,
-      { source: 'mcp', userId, description: parsed.reason },
+      { source, userId, description: parsed.reason },
       ops,
       expected,
       APPROVAL_POLICY,
