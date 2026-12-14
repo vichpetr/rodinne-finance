@@ -1,6 +1,5 @@
 import { Hono } from 'hono';
 import {
-  type AttachmentResult,
   importAlertText,
   importAttachments,
   inboxAddress,
@@ -23,6 +22,12 @@ import {
 } from '../listing';
 import { retryLockedStatements } from './import';
 import { parseAlert } from './alerts';
+import {
+  describeEmailResults,
+  emailResultBadge,
+  loadEmailStatements,
+  UNFINISHED_EMAIL_SQL,
+} from './email-results';
 import { encryptPassword, listPasswords } from './passwords';
 import type { TenantScope } from '../tenancy';
 import type { AppEnv } from '../types';
@@ -36,16 +41,7 @@ const STATUS: Record<string, string> = {
 
 /** Hodnota filtru stavu: e-maily, u kterých se něco nenahrálo. */
 const UNFINISHED = 'nezpracovane';
-const UNFINISHED_SQL = `status <> 'processed' OR EXISTS (SELECT 1 FROM json_each(coalesce(result, '[]'))
-  WHERE json_extract(value, '$.status') IN ('needs_review', 'failed', 'error'))`;
-
-const RESULT: Record<string, string> = {
-  imported: 'nahráno',
-  duplicate: 'už nahráno',
-  needs_review: 'ke kontrole',
-  failed: 'nečitelné',
-  error: 'chyba',
-};
+const UNFINISHED_SQL = UNFINISHED_EMAIL_SQL;
 
 interface InboundRow {
   id: string;
@@ -78,25 +74,6 @@ function audit(
     before === null ? null : JSON.stringify(before),
     after === null ? null : JSON.stringify(after),
   );
-}
-
-function describeResult(json: string | null, tenantId: string): string {
-  if (!json) return '';
-  const items = JSON.parse(json) as AttachmentResult[];
-  return items
-    .map(
-      (r) =>
-        `<div>${escape(r.filename ?? 'upozornění na pohyb')}: ${escape(RESULT[r.status] ?? r.status)}` +
-        (r.status === 'imported' ? ` (${r.imported} nových, ${r.skipped} už evidovaných)` : '') +
-        (r.message && r.status !== 'imported'
-          ? ` <span class="error-text">${escape(r.message)}</span>`
-          : '') +
-        (r.transactionId
-          ? ` <a href="/t/${encodeURIComponent(tenantId)}/pohyby?id=${encodeURIComponent(r.transactionId)}">Zobrazit pohyb</a>`
-          : '') +
-        '</div>',
-    )
-    .join('');
 }
 
 export function emailSettingsRoutes() {
@@ -158,6 +135,10 @@ export function emailSettingsRoutes() {
         .first<{ n: number }>(),
       listPasswords(tenant),
     ]);
+    const statementResults = await loadEmailStatements(
+      tenant,
+      inbound.results.map((r) => r.result),
+    );
     const opened = c.req.query('otevreno');
     const passwordNotice =
       opened !== undefined
@@ -203,23 +184,27 @@ export function emailSettingsRoutes() {
 
     const inboundTable = inbound.results.length
       ? `<div class="table-wrap"><table><thead><tr><th>Přijato</th><th>Od</th><th>Předmět</th><th>Stav</th></tr></thead><tbody>${inbound.results
-          .map(
-            (r) =>
+          .map((r) => {
+            const badge = emailResultBadge(r.status, r.result, statementResults) ?? {
+              status: r.status,
+              label: STATUS[r.status] ?? r.status,
+            };
+            return (
               `<tr><td class="nowrap">${escape(formatDateTime(r.received_at))}</td>` +
               `<td>${escape(r.header_from ?? r.envelope_from)}</td>` +
               `<td>${escape(r.subject ?? '')}${r.snippet ? `<details><summary>Text zprávy</summary><p class="muted message-text">${escape(r.snippet)}</p></details>` : ''}</td>` +
-              `<td><span class="badge ${escape(r.status)}">${escape(STATUS[r.status] ?? r.status)}</span>${describeResult(r.result, tenant.tenantId)}` +
+              `<td><span class="badge ${escape(badge.status)}">${escape(badge.label)}</span>${describeEmailResults(r.result, tenant.tenantId, statementResults)}` +
               (r.status === 'sender_not_allowed'
-                ? `<form method="post" action="${base}/prijate/${encodeURIComponent(r.id)}/povolit">` +
-                  `<button type="submit">Povolit ${escape(normalizeAddress(r.header_from ?? r.envelope_from) ?? '')} a nahrát</button></form>`
+                ? `<form method="post" action="${base}/prijate/${encodeURIComponent(r.id)}/povolit"><button type="submit">Povolit ${escape(normalizeAddress(r.header_from ?? r.envelope_from) ?? '')} a nahrát</button></form>`
                 : '') +
               (r.attachments === 0 &&
               ['no_pdf', 'processed'].includes(r.status) &&
               parseAlert(r.snippet)
                 ? `<form method="post" action="${base}/prijate/${encodeURIComponent(r.id)}/zpracovat"><button class="secondary" type="submit">Zpracovat oznámení</button></form>`
                 : '') +
-              '</td></tr>',
-          )
+              '</td></tr>'
+            );
+          })
           .join('')}</tbody></table></div>`
       : '<p class="muted">Žádné e-maily.</p>';
     const filters = filterForm(

@@ -5,6 +5,7 @@ import {
   importStatement,
   type ImportResult,
   StatementInputError,
+  sha256Bytes,
 } from './statements/import';
 import type { Line } from './statements/pdf';
 import { TenantScope } from './tenancy';
@@ -15,6 +16,8 @@ const TEXT_CHARS = 20_000;
 const RAW_KEEP_BYTES = 1024 * 1024;
 
 export interface AttachmentResult {
+  statementId?: string;
+  sha256?: string;
   transactionId?: string | null;
   notificationKey?: string | null;
   filename: string | null;
@@ -119,6 +122,7 @@ export async function importAttachments(
 ): Promise<AttachmentResult[]> {
   const results: AttachmentResult[] = [];
   for (const { filename, data } of attachments) {
+    const sha256 = await sha256Bytes(data);
     try {
       const r = await importStatement(
         scope,
@@ -128,6 +132,8 @@ export async function importAttachments(
       );
       results.push({
         filename,
+        statementId: r.statementId,
+        sha256,
         status: r.status,
         imported: r.imported,
         skipped: r.skipped,
@@ -137,6 +143,7 @@ export async function importAttachments(
       if (!(err instanceof StatementInputError)) console.error('email import failed', err);
       results.push({
         filename,
+        sha256,
         status: 'error',
         imported: 0,
         skipped: 0,

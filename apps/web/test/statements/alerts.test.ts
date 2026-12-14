@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseAlert } from '../../src/statements/alerts';
 import { bodyText } from '../../src/email';
-import { airbankCardAlert, csasIncoming, csobOrderAlert } from './fixtures';
+import { airbankCardAlert, airbankTransferAlert, csasIncoming, csobOrderAlert } from './fixtures';
 
 const synthetic = (number: string, bank: string) => `${number}/${bank}`;
 
@@ -109,5 +109,44 @@ describe('ČSOB accepted orders', () => {
     ['Vaše ČSOB', 'Podvodná banka'],
   ])('ignores malformed or unrelated orders: %s', (before, after) => {
     expect(parseAlert(csobOrderAlert.replace(before, after))).toBeNull();
+  });
+});
+
+describe('Air Bank outgoing transfers', () => {
+  it('reads the posted outgoing transfer and its normalized symbol', () => {
+    expect(parseAlert(airbankTransferAlert)).toMatchObject({
+      bank: 'airbank',
+      transaction: {
+        bookedAt: '2026-11-07',
+        amount: -12345,
+        currency: 'CZK',
+        counterpartyAccount: synthetic('3333333333', '9903'),
+        vs: '123',
+        bankTxId: '100000000002',
+        kind: 'Odchozí úhrada z oznámení Air Bank',
+      },
+    });
+  });
+
+  it('does not import converted or inconsistent transfer amounts as account movements', () => {
+    expect(
+      parseAlert(airbankTransferAlert.replace('Částka: 123,45 CZK', 'Částka: 10,00 EUR')),
+    ).toBeNull();
+    expect(
+      parseAlert(
+        airbankTransferAlert.replace('se snížil o částku 123,45', 'se snížil o částku 124,45'),
+      ),
+    ).toBeNull();
+  });
+
+  it.each([
+    ['Datum zaúčtování: 7.11.2026', ''],
+    ['Datum zaúčtování: 7.11.2026', 'Datum zaúčtování: 31.11.2026'],
+    ['Kód transakce: 100000000002', ''],
+    ['Částka: 123,45 CZK', 'Částka: 123,45 XYZ'],
+    ['Odchozí úhrada na účet číslo', 'Zůstatek na účtu číslo'],
+    ['Odchozí úhrada na účet číslo 000000-3333333333/9903', 'Odchozí úhrada na účet číslo neznámý'],
+  ])('does not import incomplete or invalid transfer text: %s', (before, after) => {
+    expect(parseAlert(airbankTransferAlert.replace(before, after))).toBeNull();
   });
 });
