@@ -88,10 +88,10 @@ export function parseModules(value: string | null): Module[] | null {
 /** Pro cesty /t/:tenantId/*. Cizí nebo neexistující rodina vrací 404, aby neprozradila, že existuje. */
 export const requireTenant: MiddlewareHandler<AppEnv> = async (c, next) => {
   const tenantId = c.req.param('tenantId');
-  const membership = (await listMemberships(c.env.DB, c.get('user').id)).find(
-    (m) => m.tenantId === tenantId,
-  );
+  const memberships = await listMemberships(c.env.DB, c.get('user').id);
+  const membership = memberships.find((m) => m.tenantId === tenantId);
   if (!membership) return c.notFound();
+  c.set('memberships', memberships);
   c.set('tenant', new TenantScope(c.env.DB, membership));
   await next();
 };

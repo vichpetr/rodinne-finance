@@ -9,7 +9,7 @@ import {
   quarantinePrefix,
   senderAllowed,
 } from '../email';
-import { escape, page, userActions, formatDate, formatDateTime } from '../layout';
+import { escape, formatDate, formatDateTime, tenantPage } from '../layout';
 import {
   filterForm,
   likePattern,
@@ -224,7 +224,8 @@ export function emailSettingsRoutes() {
     const pages = pager(base, filter, pageNo, total?.n ?? 0, '#prijate');
 
     return c.html(
-      page(
+      await tenantPage(
+        c,
         'Výpisy e-mailem',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/vypisy">← Výpisy</a></p>` +
           `<h1>Výpisy e-mailem</h1><div class="card">${address}</div>` +
@@ -237,7 +238,6 @@ export function emailSettingsRoutes() {
           `<h2>Hesla k zamčeným PDF</h2><div class="card">${passwordNotice}${passwordList}${passwordForm}
            <p class="muted">Některé banky posílají výpisy zamčené heslem. Hesla se ukládají zašifrovaně a už se nezobrazí. Aplikace jimi zkusí otevřít každé zamčené PDF a po uložení hesla znovu zpracuje výpisy, které dřív otevřít nešly.</p></div>` +
           `<h2 id="prijate">Přijaté e-maily</h2>${filters}${inboundTable}${pages}`,
-        userActions(c.get('user').email),
       ),
     );
   });

@@ -23,7 +23,12 @@ const baseCookie: CookieOptions = {
   prefix: 'host',
 };
 
-export type User = { id: string; email: string; name: string | null };
+export type User = {
+  id: string;
+  email: string;
+  name: string | null;
+  defaultTenantId: string | null;
+};
 
 export function authRoutes(provider: IdentityProvider) {
   const auth = new Hono<AppEnv>();
@@ -145,7 +150,7 @@ export async function getSessionUser(c: Context<AppEnv>): Promise<User | null> {
   const token = getCookie(c, SESSION_COOKIE, 'host');
   const user = token
     ? await c.env.DB.prepare(
-        `SELECT u.id, u.email, u.name FROM sessions s JOIN users u ON u.id = s.user_id
+        `SELECT u.id, u.email, u.name, u.default_tenant_id AS defaultTenantId FROM sessions s JOIN users u ON u.id = s.user_id
          WHERE s.id = ?1 AND s.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now') AND u.disabled = 0`,
       )
         .bind(await sha256Hex(token))

@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { escape, page, userActions } from '../layout';
+import { escape, page, tenantPage } from '../layout';
 import { boundedBody } from '../documents/files';
 import { ToolError } from '../mcp/tools';
 import {
@@ -144,10 +144,10 @@ export function catalogRoutes() {
       ? `<section id="smer"><h2>Použitelnost podle směru</h2><p>Určuje, které kategorie se nabízejí u příchozích (kladných) a odchozích (záporných) pohybů. Nesouvisí s druhem kategorie ani s typem pohybu. Změna neupraví existující přiřazení ani částky; pohyby, kterým kategorie přestane sedět, najdete v Pohybech filtrem „kategorie nesedí ke směru“.</p>${conflicts.length ? `<p class="notice" role="status">Kategorie s kladnými i zápornými pohyby: ${conflicts.length}. Před omezením zkontrolujte jejich pohyby, například vratky.</p>` : ''}<form method="post" action="${base}/smer"><input type="hidden" name="count" value="${active.length}">${table('Použitelnost kategorií', '<th>Kategorie</th><th>Kladných pohybů</th><th>Záporných pohybů</th><th>Použitelnost</th>', directionRows)}<button>Uložit použitelnost</button></form>${directionSets.results.length ? `<h3>Poslední změny použitelnosti</h3><ul>${directionSets.results.map((r) => `<li>${escape(r.applied_at ?? '')} – ${escape(states[r.status] ?? r.status)}${r.status === 'applied' ? `<form method="post" action="${base}/smer/${encodeURIComponent(r.id)}/vratit" class="inline"><button class="secondary">Vrátit tuto změnu</button></form>` : ''}</li>`).join('')}</ul>` : ''}</section>`
       : '';
     return c.html(
-      page(
+      await tenantPage(
+        c,
         'Hromadná přestavba kategorií',
         `<div class="catalog"><p><a href="/t/${encodeURIComponent(scope.tenantId)}/kategorie">← Kategorie</a></p><h1>Hromadná přestavba kategorií</h1><p class="muted">Pokročilá volba pro změnu celého katalogu najednou. Vlevo je každá dnešní kategorie, vpravo kategorie, do které mají její pohyby po přestavbě patřit. Když vyberete tu samou, kategorie zůstane (případně s novým názvem); když jinou, sloučí se do ní a zmizí. Běžné přejmenování a mazání je jednodušší přímo ve stromu kategorií.</p><p>Jeden pohyb má jednu kategorii. Kategorie může mít nejvýš jednu nadřazenou kategorii, strom má nejvýš ${MAX_CATEGORY_DEPTH} úrovní. Zde připravíte katalog a výslovné mapování; změnu provedete až po kontrole a výslovném potvrzení náhledu. Částky, typy, osoby, párování i původ zůstanou.</p><p>Nové kategorie založíte ve stromu kategorií.</p><ul>${pending.results.map((r) => `<li><a href="${catalogPath(scope, r.id)}">${escape(r.description ?? r.id)}</a> – ${states[r.status] ?? escape(r.status)}</li>`).join('')}</ul><form method="post" action="${base}/navrh"><input type="hidden" name="count" value="${data.categories.length}">${archived.map((row, index) => `<input type="hidden" name="source_${active.length + index}" value="${escape(String(row.id))}"><input type="hidden" name="target_${active.length + index}" value="${escape(String(row.id))}">`).join('')}<label>Důvod<input name="reason" maxlength="1000" required></label>${table('Mapování kategorií', '<th>Dnešní kategorie</th><th>Pohyby po přestavbě patří do</th><th>Název a umístění, pokud kategorie zůstane</th>', rows)}${archived.length ? `<h2>Historické archivované kategorie</h2><p>Tyto řádky zůstávají beze změny včetně historických přiřazení. Jejich výslovné přemapování vyžaduje samostatný návrh.</p>${table('Historické kategorie', '<th>Kategorie</th><th>Bankovní použití</th><th>Hotovostní použití</th>', archived.map((row) => `<tr><td>${scroll(String(row.name), 'Archivovaná kategorie')}</td><td>${row.bankCount}</td><td>${row.cashCount}</td></tr>`).join(''))}` : ''}<p>Název cíle se bere z jeho vlastního řádku, ne z archivovaného aliasu. Každý cíl bude právě jednou. Druhy se nemění; odlišné role převodů nelze sloučit.</p><button>Vytvořit neměnný náhled</button></form>${directionSection}</div>`,
-        userActions(c.get('user').email),
       ),
     );
   });
@@ -338,10 +338,10 @@ export function catalogRoutes() {
       form = (action: string, text: string) =>
         `<form method="post" action="${base}/${action}"><button>${text}</button></form>`;
     return c.html(
-      page(
+      await tenantPage(
+        c,
         'Náhled katalogu',
         `<div class="catalog"><p><a href="/t/${encodeURIComponent(scope.tenantId)}/kategorie">← Kategorie</a></p><h1>Konkrétní změna katalogu</h1><p>${escape(states[p.set.status] ?? p.set.status)} · ${escape(p.set.description ?? '')}</p><p>Zařazení se změní u ${draft.bulkCount.toLocaleString('cs-CZ')} bankovních a hotovostních pohybů. Potvrzujete jejich kategorie a podobu katalogu uvedenou níže. Přesné součty před a po jsou uvedené zvlášť pro každou měnu a typ pohybu.</p><h2>Cílové kategorie</h2>${definitions}${maps}<h2>Kontrolní součty</h2>${financial}<h2>Výsledné rozdělení</h2>${expected}${Math.max(before.size, draft.expected.length) > offset + 25 ? `<p><a href="${base}?skupiny=${offset + 25}">Další kontrolní skupiny</a></p>` : ''}<h2>Pohyby se změnou zařazení</h2><p>${refs.source === 'append_only_audit' ? 'Podklady provedené změny zůstávají v auditu.' : refs.source === 'rejected_preview_rows_removed' ? 'Návrh byl odmítnut. Pro další změnu vytvořte nový náhled.' : 'Podklady tohoto náhledu. Po obnově ze zálohy je třeba neprovedený návrh odmítnout a vytvořit nový náhled aktuálních dat.'}</p>${refsTable}${refs.nextCursor ? `<p><a href="${base}?${new URLSearchParams({ afterRow: String(refs.nextCursor.afterRow) })}">Další pohyby</a></p>` : ''}<details><summary>Technické podrobnosti a audit</summary><p>${p.review.operations.length} řídicích operací; kontext ${draft.contextBytes.toLocaleString('cs-CZ')} B. Limity: 4 KiB na kontext, 10 MiB kontextu celkem, ID nejvýše 160 znaků, ID a kontext dohromady 16 MiB a nejvýše 50 000 referencí. Katalogové změny nespouštějí učení.</p><p><a href="/t/${encodeURIComponent(scope.tenantId)}/zmeny/${encodeURIComponent(id)}">Podrobný technický náhled operací a audit</a></p></details>${p.set.status === 'proposed' ? (p.pendingSnapshotAvailable ? form('potvrdit', 'Výslovně potvrdit tento katalog') : '<p class="notice">Podklady potřebné k potvrzení tohoto náhledu nejsou dostupné, například po obnově ze zálohy. Tento plán nelze potvrdit; výslovně jej odmítněte a vytvořte nový náhled z aktuálního katalogu.</p>') + form('odmitnout', 'Odmítnout tento návrh') : p.set.status === 'applied' ? form('inverse', 'Navrhnout konkrétní vrácení katalogu') : ''}</div>`,
-        userActions(c.get('user').email),
       ),
     );
   });

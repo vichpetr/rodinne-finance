@@ -1,6 +1,6 @@
 import type { OAuthHelpers } from '@cloudflare/workers-oauth-provider';
 import type { User } from './auth';
-import type { TenantScope } from './tenancy';
+import type { Membership, TenantScope } from './tenancy';
 
 export type Bindings = {
   DB: D1Database;
@@ -26,6 +26,8 @@ export type AppEnv = {
   Variables: {
     user: User;
     tenant: TenantScope;
+    /** Všechna členství přihlášeného uživatele, nastaví requireTenant. */
+    memberships?: Membership[];
     /** Povolený cíl přesměrování formuláře navíc k vlastní adrese (souhlas MCP). */
     formAction?: string;
   };

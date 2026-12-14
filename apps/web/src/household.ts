@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { applyChanges } from './changes';
-import { escape, page, userActions } from './layout';
+import { escape, tenantPage } from './layout';
 import { MODULES, type Module, type Role, type TenantScope } from './tenancy';
 import type { AppEnv } from './types';
 
@@ -175,12 +175,12 @@ export function householdRoutes() {
         : '');
 
     return c.html(
-      page(
+      await tenantPage(
+        c,
         'Domácnost',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
           `<h1>Domácnost</h1>${notice}<div class="card">${nameSection}</div>` +
           `<h2>Osoby</h2>${personsSection}<h2>Uživatelé s přístupem</h2>${membersSection}`,
-        userActions(c.get('user').email),
       ),
     );
   });

@@ -1,6 +1,6 @@
 import type { Hono } from 'hono';
 import { boundedBody } from '../documents/files';
-import { escape, page, userActions } from '../layout';
+import { escape, tenantPage } from '../layout';
 import { ToolError } from '../mcp/tools';
 import type { AppEnv } from '../types';
 import { MAX_CATEGORY_DEPTH } from './domain';
@@ -74,7 +74,7 @@ ${archived.length ? `<details class="cat-archived"><summary>Smazané kategorie s
     function treeOrEmpty() {
       return treeHtml(tree, kind, base, { editing: c.req.query('prejmenovat'), visible });
     }
-    return c.html(page('Kategorie', body, userActions(c.get('user').email)));
+    return c.html(await tenantPage(c, 'Kategorie', body));
   });
 
   app.get('/nova', async (c) => {
@@ -83,7 +83,8 @@ ${archived.length ? `<details class="cat-archived"><summary>Smazané kategorie s
       kind = kindOf(c.req.query('druh')),
       tree = await loadTree(scope);
     return c.html(
-      page(
+      await tenantPage(
+        c,
         'Nová kategorie',
         dialog(
           base,
@@ -97,7 +98,6 @@ ${archived.length ? `<details class="cat-archived"><summary>Smazané kategorie s
               '',
             )}</select></label><label>Nadřazená kategorie<select name="rodic"><option value="">Žádná (hlavní kategorie)</option>${options(tree, kind, new Set())}</select></label><p class="muted">Nadřazená kategorie musí být stejného druhu. Strom má nejvýš ${MAX_CATEGORY_DEPTH} úrovní.</p>${buttons(base, kind, 'Vytvořit')}</form>`,
         ),
-        userActions(c.get('user').email),
       ),
     );
   });
@@ -110,7 +110,8 @@ ${archived.length ? `<details class="cat-archived"><summary>Smazané kategorie s
     if (!node || node.archived) throw new ToolError('Kategorie neexistuje nebo už byla smazána.');
     const exclude = new Set([node.id, ...descendants(tree, node.id).map((d) => d.id)]);
     return c.html(
-      page(
+      await tenantPage(
+        c,
         'Přesunout kategorii',
         dialog(
           base,
@@ -118,7 +119,6 @@ ${archived.length ? `<details class="cat-archived"><summary>Smazané kategorie s
           `Přesunout „${node.name}“`,
           `<form class="stack" method="post" action="${base}/upravit"><input type="hidden" name="akce" value="move"><input type="hidden" name="id" value="${escape(node.id)}"><label>Nová nadřazená kategorie<select name="rodic"><option value="">Žádná (hlavní kategorie)</option>${options(tree, node.kind, exclude, node.parentId)}</select></label><p class="muted">Podkategorie se přesunou spolu s ní. Pohyby ani pravidla se nemění.</p>${buttons(base, node.kind, 'Přesunout')}</form>`,
         ),
-        userActions(c.get('user').email),
       ),
     );
   });
@@ -143,10 +143,10 @@ ${archived.length ? `<details class="cat-archived"><summary>Smazané kategorie s
             : ''
         }<label class="cat-choice"><input type="radio" name="kam" value="none"${targets ? '' : ' checked'}><span><strong>Nechat bez kategorie</strong><span class="muted">Pohyby se objeví mezi nezařazenými. Pravidlo, které jen zařazovalo do této kategorie, smazání zablokuje; nejdřív ho upravte nebo zvolte cílovou kategorii.</span></span></label>${kidsNote}${buttons(base, node.kind, `Smazat a převést ${pohyby(node.count)}`, true)}</form>`;
     return c.html(
-      page(
+      await tenantPage(
+        c,
         'Smazat kategorii',
         dialog(base, node.kind, `Smazat kategorii „${node.name}“?`, content),
-        userActions(c.get('user').email),
       ),
     );
   });

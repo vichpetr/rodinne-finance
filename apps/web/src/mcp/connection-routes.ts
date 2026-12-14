@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { escape, formatDateTime, page, userActions } from '../layout';
+import { escape, formatDateTime, tenantPage } from '../layout';
 import type { TenantScope } from '../tenancy';
 import type { AppEnv } from '../types';
 import { mcpConfig } from './config';
@@ -64,12 +64,12 @@ export function connectionRoutes() {
       ? `<p>Adresa MCP serveru pro Claude nebo jiného klienta: <code>${escape(config.resource)}</code></p>`
       : '<p class="muted">MCP zatím není nastavené.</p>';
     return c.html(
-      page(
+      await tenantPage(
+        c,
         'Připojené aplikace',
-        `<p><a href="${base}/">← ${escape(tenant.membership.tenantName)}</a></p><h1>Připojené aplikace</h1>${address}` +
+        `<h1>Připojené aplikace</h1>${address}` +
           '<div class="table-wrap"><table><thead><tr><th>Aplikace</th><th>Rozsah</th><th>Povoleno</th><th></th></tr></thead>' +
           `<tbody>${rows || '<tr><td class="muted" colspan="4">Žádné připojené aplikace.</td></tr>'}</tbody></table></div>`,
-        userActions(c.get('user').email),
       ),
     );
   });
