@@ -12,22 +12,46 @@ export async function catalogInventory(scope: TenantScope) {
   catalogOwner(scope);
   const epoch = await revision(scope),
     categories = await catalogRows(scope, 'categories'),
-    baseline = await totals(scope);
+    baseline = await totals(scope),
+    signs = new Map(
+      (
+        await scope
+          .prepare(
+            `SELECT c.id, c.direction, coalesce(sum(t.amount > 0), 0) AS positive, coalesce(sum(t.amount < 0), 0) AS negative
+            FROM categories c LEFT JOIN transactions t ON t.tenant_id = c.tenant_id AND t.category_id = c.id
+            WHERE c.tenant_id = ?1 GROUP BY c.id`,
+          )
+          .all<{ id: string; direction: string; positive: number; negative: number }>()
+      ).results.map((r) => [r.id, r]),
+    );
   return {
     revision: epoch,
-    categories: categories.map((c): Row & { bankCount: number; cashCount: number } => ({
-      ...c,
-      bankCount: baseline
-        .filter((r) => r.entity === 'transactions' && r.categoryId === c.id)
-        .reduce((n, r) => n + r.count, 0),
-      cashCount: baseline
-        .filter((r) => r.entity === 'cash_entries' && r.categoryId === c.id)
-        .reduce((n, r) => n + r.count, 0),
-    })),
+    categories: categories.map(
+      (
+        c,
+      ): Row & {
+        bankCount: number;
+        cashCount: number;
+        direction: string;
+        positiveCount: number;
+        negativeCount: number;
+      } => ({
+        ...c,
+        direction: signs.get(String(c.id))?.direction ?? 'both',
+        positiveCount: signs.get(String(c.id))?.positive ?? 0,
+        negativeCount: signs.get(String(c.id))?.negative ?? 0,
+        bankCount: baseline
+          .filter((r) => r.entity === 'transactions' && r.categoryId === c.id)
+          .reduce((n, r) => n + r.count, 0),
+        cashCount: baseline
+          .filter((r) => r.entity === 'cash_entries' && r.categoryId === c.id)
+          .reduce((n, r) => n + r.count, 0),
+      }),
+    ),
     baseline,
     units: 'native_minor_units_text',
     displayOnly: true,
-    directionPolicy: 'not_added',
+    directionPolicy: 'owner_set_preserved_by_catalog',
   };
 }
 export async function catalogPreview(scope: TenantScope, id: string) {

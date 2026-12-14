@@ -11,12 +11,13 @@ import {
   type TxForRules,
 } from './rules';
 import type { TenantScope } from './tenancy';
+import { ruleCategoryFits } from './category-direction';
 
 type Row = Record<string, unknown>;
 export type Correction = { before: Row; values: Row };
 export type Snapshot =
   | {
-      entity: 'transactions' | 'rule_suggestions' | 'change_sets';
+      entity: 'transactions' | 'rule_suggestions' | 'change_sets' | 'categories';
       id: string;
       values: Row;
     }
@@ -47,6 +48,8 @@ const SNAPSHOT_FIELDS = [
 ];
 
 export class LearningError extends Error {}
+export const LEARNING_DIRECTION_ERROR =
+  'Kategorie návrhu nesedí ke směru pohybů, ze kterých vznikl. Návrh odmítněte nebo nejdřív upravte použitelnost kategorie.';
 
 export function suggestionForCorrection(
   correction: Correction,
@@ -166,6 +169,16 @@ async function validateReferences(
         .first())
     )
       throw new LearningError('Návrh odkazuje na neplatný účet nebo kategorii');
+  }
+  if (actions.categoryId) {
+    const category = await scope
+      .prepare(
+        'SELECT direction FROM categories WHERE tenant_id = ?1 AND id = ?2',
+        actions.categoryId,
+      )
+      .first<{ direction: string }>();
+    if (!ruleCategoryFits(conditions, category?.direction))
+      throw new LearningError(LEARNING_DIRECTION_ERROR);
   }
   if (
     actions.type &&
