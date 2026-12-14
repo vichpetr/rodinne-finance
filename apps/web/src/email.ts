@@ -145,13 +145,15 @@ export async function importAttachments(
   return results;
 }
 
-function isPdf(a: { mimeType: string; filename: string | null }): boolean {
-  return a.mimeType.toLowerCase() === 'application/pdf' || /\.pdf$/i.test(a.filename ?? '');
+function isStatementAttachment(a: { mimeType: string; filename: string | null }): boolean {
+  return (
+    a.mimeType.toLowerCase() === 'application/pdf' || /\.(pdf|csv|xlsx)$/i.test(a.filename ?? '')
+  );
 }
 
 /**
  * Handler Email Workeru. Neznámou adresu odmítne. Zprávu na adresu rodiny vždy zaeviduje,
- * ale PDF přílohy importuje jen od povolených odesílatelů.
+ * ale výpisy importuje jen od povolených odesílatelů.
  */
 export async function receiveEmail(
   message: Pick<ForwardableEmailMessage, 'from' | 'to' | 'raw' | 'rawSize' | 'setReject'>,
@@ -221,7 +223,7 @@ export async function receiveEmail(
   }
 
   const headerFrom = email.from?.address ?? null;
-  const pdfs = email.attachments.filter(isPdf);
+  const pdfs = email.attachments.filter(isStatementAttachment);
   const base = { headerFrom, subject: email.subject ?? null, attachments: pdfs.length };
   const snippet = bodyText(email.text, email.html).slice(0, TEXT_CHARS) || null;
   // Zprávy bez importu (např. upozornění na pohyb) se uschovají celé, aby šly zpracovat později.
@@ -237,12 +239,16 @@ export async function receiveEmail(
     .all<{ pattern: string }>();
   const patterns = senders.results.map((r) => r.pattern);
   if (!senderAllowed(patterns, [message.from, headerFrom])) {
-    // PDF se uschová, aby šel výpis nahrát dodatečně po povolení odesílatele.
+    // Přílohy se uschovají, aby šel výpis nahrát dodatečně po povolení odesílatele.
     await Promise.all(
       pdfs.map((a, i) =>
-        env.FILES.put(`${quarantinePrefix(inbox.tenant_id, id)}${i}.pdf`, toBytes(a.content), {
-          customMetadata: { filename: encodeURIComponent(a.filename ?? '') },
-        }),
+        env.FILES.put(
+          `${quarantinePrefix(inbox.tenant_id, id)}${i}.${/\.csv$/i.test(a.filename ?? '') ? 'csv' : /\.xlsx$/i.test(a.filename ?? '') ? 'xlsx' : 'pdf'}`,
+          toBytes(a.content),
+          {
+            customMetadata: { filename: encodeURIComponent(a.filename ?? '') },
+          },
+        ),
       ),
     );
     await keepRaw();

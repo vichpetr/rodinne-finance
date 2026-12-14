@@ -1,3 +1,4 @@
+import { RB_CSV } from './csv-fixtures';
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../../src/app';
@@ -56,7 +57,13 @@ beforeEach(async () => {
   ]);
 });
 
-function mime(opts: { from: string; subject: string; pdf?: Uint8Array; text?: string }): string {
+function mime(opts: {
+  from: string;
+  subject: string;
+  pdf?: Uint8Array;
+  text?: string;
+  filename?: string;
+}): string {
   const boundary = 'b1';
   const parts = [
     `--${boundary}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${opts.text ?? 'Výpis v příloze'}\r\n`,
@@ -64,8 +71,8 @@ function mime(opts: { from: string; subject: string; pdf?: Uint8Array; text?: st
   if (opts.pdf) {
     const b64 = btoa(String.fromCharCode(...opts.pdf));
     parts.push(
-      `--${boundary}\r\nContent-Type: application/octet-stream; name="vypis.pdf"\r\n` +
-        `Content-Disposition: attachment; filename="vypis.pdf"\r\nContent-Transfer-Encoding: base64\r\n\r\n${b64}\r\n`,
+      `--${boundary}\r\nContent-Type: application/octet-stream; name="${opts.filename ?? 'vypis.pdf'}"\r\n` +
+        `Content-Disposition: attachment; filename="${opts.filename ?? 'vypis.pdf'}"\r\nContent-Transfer-Encoding: base64\r\n\r\n${b64}\r\n`,
     );
   }
   return (
@@ -90,6 +97,59 @@ function message(to: string, from: string, raw: string) {
 }
 
 describe('receiveEmail', () => {
+  it('imports allowed CSV and preserves quarantined CSV until the sender is approved', async () => {
+    const data = new TextEncoder().encode(RB_CSV);
+    const allowed = message(
+      `vypisy+vsecret@${DOMAIN}`,
+      'jan@example.com',
+      mime({ from: 'jan@example.com', subject: 'CSV', pdf: data, filename: 'rb.csv' }),
+    );
+    await receiveEmail(allowed.msg, env);
+    expect(await env.DB.prepare('SELECT amount, account_id FROM transactions').first()).toEqual({
+      amount: -123456,
+      account_id: 'a1',
+    });
+    const unknown = message(
+      `vypisy+vsecret@${DOMAIN}`,
+      'other@example.com',
+      mime({ from: 'other@example.com', subject: 'CSV', pdf: data, filename: 'rb.csv' }),
+    );
+    await receiveEmail(unknown.msg, env);
+    const row = await env.DB.prepare(
+      "SELECT id, attachments FROM inbound_emails WHERE status = 'sender_not_allowed'",
+    ).first<{ id: string; attachments: number }>();
+    expect(row!.attachments).toBe(1);
+    const quarantined = await env.FILES.get(`inbound/t1/${row!.id}/0.csv`);
+    expect(new Uint8Array(await quarantined!.arrayBuffer())).toEqual(data);
+    const token = crypto.randomUUID();
+    await env.DB.prepare(
+      "INSERT INTO sessions (id, user_id, expires_at) VALUES (?1, 'owner', '2999-01-01T00:00:00.000Z')",
+    )
+      .bind(await sha256Hex(token))
+      .run();
+    const sessionCookie = `__Host-session=${token}`;
+    const response = await app.request(
+      `${BASE}/t/t1/vypisy/email/prijate/${row!.id}/povolit`,
+      {
+        method: 'POST',
+        headers: {
+          cookie: sessionCookie,
+          origin: BASE,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ email_id: row!.id }),
+      },
+      env,
+    );
+    expect(response.status).toBe(303);
+    expect(await env.DB.prepare('SELECT count(*) AS n FROM transactions').first()).toEqual({
+      n: 1,
+    });
+    expect(
+      await env.DB.prepare('SELECT status FROM inbound_emails WHERE id = ?1').bind(row!.id).first(),
+    ).toEqual({ status: 'processed' });
+  });
+
   it('imports a PDF statement forwarded by an allowed sender', async () => {
     const { msg, rejected } = message(
       `vypisy+vsecret@${DOMAIN}`,
