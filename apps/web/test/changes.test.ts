@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:workers';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   applyChanges,
   applyProposed,
@@ -182,3 +182,192 @@ describe('change sets', () => {
     ).rejects.toThrow(TenantAccessError);
   });
 });
+
+describe('reviewed transaction guards', () => {
+  it('rejects stale reviewed context and legacy proposals without changing their status', async () => {
+    const scope = await scopeFor('owner');
+    const id = await proposeChanges(scope, meta, [
+      { action: 'update', entity: 'transactions', id: 'tx1', values: { category_id: 'food' } },
+    ]);
+    await env.DB.prepare("UPDATE transactions SET amount=amount+1 WHERE id='tx1'").run();
+    await expect(applyProposed(scope, id, 'owner')).rejects.toThrow();
+    expect(await categoryOf('tx1')).toBeNull();
+    expect(
+      await env.DB.prepare('SELECT status FROM change_sets WHERE id=?1').bind(id).first('status'),
+    ).toBe('proposed');
+    await env.DB.prepare(
+      "INSERT INTO change_sets(id,tenant_id,source,status,operations) VALUES('legacy','t1','mcp','proposed',?1)",
+    )
+      .bind(
+        JSON.stringify([
+          { action: 'update', entity: 'transactions', id: 'tx1', values: { category_id: 'food' } },
+        ]),
+      )
+      .run();
+    await expect(applyProposed(scope, 'legacy', 'owner')).rejects.toThrow('legacy');
+  });
+  it('guards ordinary rule apply and undo races unconditionally, with at most one business/audit outcome', async () => {
+    const scope = await scopeFor('owner');
+    const id = await proposeChanges(scope, meta, [
+      {
+        action: 'insert',
+        entity: 'rules',
+        values: {
+          id: 'manual',
+          name: 'Pravidlo',
+          conditions: '{"keyword":"syntetické"}',
+          actions: '{"type":"expense"}',
+        },
+      },
+    ]);
+    const race = async (action: () => Promise<unknown>) => {
+      const original = scope.batch.bind(scope);
+      let arrivals = 0;
+      let release!: () => void;
+      const ready = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const spy = vi.spyOn(scope, 'batch').mockImplementation(async (statements) => {
+        if (statements.length >= 3) {
+          if (++arrivals === 2) release();
+          await ready;
+        }
+        return original(statements);
+      });
+      try {
+        const outcomes = await Promise.allSettled([action(), action()]);
+        expect(outcomes.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+        expect(outcomes.filter((r) => r.status === 'rejected')).toHaveLength(1);
+        const rejected = outcomes.find((r) => r.status === 'rejected');
+        expect(String(rejected?.status === 'rejected' ? rejected.reason : '')).toContain(
+          'change_sets.source',
+        );
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    await race(() => applyProposed(scope, id, 'owner'));
+    expect(
+      await env.DB.prepare("SELECT count(*) AS n FROM rules WHERE id='manual'").first('n'),
+    ).toBe(1);
+    expect(
+      await env.DB.prepare('SELECT count(*) AS n FROM audit_log WHERE change_set_id=?1')
+        .bind(id)
+        .first('n'),
+    ).toBe(1);
+    await race(() => revertChangeSet(scope, id, 'owner'));
+    expect(
+      await env.DB.prepare("SELECT count(*) AS n FROM rules WHERE id='manual'").first('n'),
+    ).toBe(0);
+    expect(
+      await env.DB.prepare("SELECT count(*) AS n FROM change_sets WHERE source='system'").first(
+        'n',
+      ),
+    ).toBe(1);
+    expect(
+      await env.DB.prepare('SELECT status FROM change_sets WHERE id=?1').bind(id).first('status'),
+    ).toBe('reverted');
+  });
+  it('rolls back status, data and audit on batch failure and protects a row changed after undo planning', async () => {
+    const scope = await scopeFor('owner');
+    const id = await proposeChanges(scope, meta, [
+      {
+        action: 'insert',
+        entity: 'rules',
+        values: {
+          id: 'manual',
+          name: 'Pravidlo',
+          conditions: '{"keyword":"syntetické"}',
+          actions: '{"type":"expense"}',
+        },
+      },
+    ]);
+    await env.DB.prepare(
+      "CREATE TRIGGER fail_change_audit BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT,'synthetic failure'); END",
+    ).run();
+    try {
+      await expect(applyProposed(scope, id, 'owner')).rejects.toThrow();
+    } finally {
+      await env.DB.prepare('DROP TRIGGER fail_change_audit').run();
+    }
+    expect(
+      await env.DB.prepare('SELECT status FROM change_sets WHERE id=?1').bind(id).first('status'),
+    ).toBe('proposed');
+    expect(
+      await env.DB.prepare("SELECT count(*) AS n FROM rules WHERE id='manual'").first('n'),
+    ).toBe(0);
+    expect(await env.DB.prepare('SELECT count(*) AS n FROM audit_log').first('n')).toBe(0);
+    await applyProposed(scope, id, 'owner');
+    const original = scope.batch.bind(scope);
+    const spy = vi.spyOn(scope, 'batch').mockImplementation(async (statements) => {
+      if (statements.length >= 3)
+        await env.DB.prepare("UPDATE rules SET name='Pozdější změna' WHERE id='manual'").run();
+      return original(statements);
+    });
+    try {
+      await expect(revertChangeSet(scope, id, 'owner')).rejects.toThrow();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await env.DB.prepare("SELECT name FROM rules WHERE id='manual'").first('name')).toBe(
+      'Pozdější změna',
+    );
+    expect(
+      await env.DB.prepare('SELECT status FROM change_sets WHERE id=?1').bind(id).first('status'),
+    ).toBe('applied');
+    expect(await env.DB.prepare('SELECT count(*) AS n FROM change_sets').first('n')).toBe(1);
+    expect(await env.DB.prepare('SELECT count(*) AS n FROM audit_log').first('n')).toBe(1);
+  });
+  it('keeps virtual before/after state and later independent data through multi-op undo', async () => {
+    const scope = await scopeFor('owner');
+    const id = await proposeChanges(scope, meta, [
+      { action: 'update', entity: 'transactions', id: 'tx1', values: { category_id: 'food' } },
+      { action: 'update', entity: 'transactions', id: 'tx1', values: { category_id: 'fun' } },
+    ]);
+    const review = JSON.parse(
+      (await env.DB.prepare('SELECT review FROM change_sets WHERE id=?1')
+        .bind(id)
+        .first<string>('review'))!,
+    );
+    expect(review.operations[1].before).toEqual({ category_id: 'food' });
+    await applyProposed(scope, id, 'owner');
+    await env.DB.prepare("UPDATE transactions SET amount_czk=7 WHERE id='tx1'").run();
+    await revertChangeSet(scope, id, 'owner');
+    expect(await categoryOf('tx1')).toBeNull();
+    expect(
+      await env.DB.prepare("SELECT amount_czk FROM transactions WHERE id='tx1'").first(
+        'amount_czk',
+      ),
+    ).toBe(7);
+  });
+});
+
+it.each(['demotion', 'disabled'])(
+  'checks fresh owner inside the write batch after planning: %s',
+  async (mode) => {
+    const scope = await scopeFor('owner');
+    const id = await proposeChanges(scope, meta, [
+      { action: 'update', entity: 'transactions', id: 'tx1', values: { category_id: 'food' } },
+    ]);
+    const original = scope.batch.bind(scope);
+    const spy = vi.spyOn(scope, 'batch').mockImplementation(async (statements) => {
+      if (statements.length >= 3)
+        await env.DB.prepare(
+          mode === 'demotion'
+            ? "UPDATE memberships SET role='member' WHERE user_id='owner'"
+            : "UPDATE users SET disabled=1 WHERE id='owner'",
+        ).run();
+      return original(statements);
+    });
+    try {
+      await expect(applyProposed(scope, id, 'owner')).rejects.toThrow('change_sets.source');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await categoryOf('tx1')).toBeNull();
+    expect(
+      await env.DB.prepare('SELECT status FROM change_sets WHERE id=?1').bind(id).first('status'),
+    ).toBe('proposed');
+    expect(await env.DB.prepare('SELECT count(*) AS n FROM audit_log').first('n')).toBe(0);
+  },
+);

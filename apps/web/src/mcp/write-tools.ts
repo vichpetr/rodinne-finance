@@ -1,0 +1,79 @@
+import { fromJsonSchema } from '@modelcontextprotocol/server';
+import {
+  decideApproved,
+  getApprovedPreview,
+  listApprovedSets,
+  proposeApproved,
+} from './approved-changes';
+import { idSchema, pageProperties, readTool, type PageInput } from './read-common';
+import { proposalSchema } from './write-validation';
+import type { AnyFamilyTool } from './tools';
+
+const preview = readTool<PageInput & { changeSetId: string }>(
+  'get_change_set',
+  'Konkrétní neměnný náhled schvalované MCP sady: před/po, důvod, autor, stav a auditní počet. Pouze aktuální vlastník. Výstup je maskovaný display-only; nepoužívat jako plnou náhradu pravidla.',
+  'transactions',
+  { ...pageProperties, changeSetId: idSchema },
+  (args, { tenant }) => getApprovedPreview(tenant, args.changeSetId, args),
+  ['changeSetId'],
+);
+const list = readTool<PageInput & { status?: string }>(
+  'list_change_sets',
+  'Schvalované MCP sady klasifikace a ručních pravidel. Pouze aktuální vlastník, žádné nepodporované importy nebo starší sady bez bezpečného náhledu.',
+  'transactions',
+  {
+    ...pageProperties,
+    status: { type: 'string', enum: ['proposed', 'applied', 'rejected', 'reverted'] },
+  },
+  (args, { tenant }) => listApprovedSets(tenant, args),
+);
+const propose: AnyFamilyTool = {
+  ...readTool(
+    'propose_changes',
+    'Navrhne 1–500 klasifikací nebo vytvoření/dílčí úpravy ručních pravidel; obchodní data ani učení se zatím nemění. Vraťte uživateli náhled a vyžádejte výslovné schválení konkrétní sady. Pravidlové JSON patche: null odstraní klíč, neuvedené klíče se zachovají. Priorita −1000000 až1000000 ponechává rezervu pro učení. Vyžaduje mcp:write a aktuálního vlastníka.',
+    'transactions',
+    {},
+    async () => null,
+  ),
+  access: 'write',
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false,
+  },
+  inputSchema: proposalSchema,
+  async run(args, { tenant, userId }) {
+    const id = await proposeApproved(tenant, userId, args);
+    return getApprovedPreview(tenant, id, { limit: 1 });
+  },
+};
+const actions = (['apply', 'reject', 'revert'] as const).map((action): AnyFamilyTool => ({
+  ...readTool<{ changeSetId: string }>(
+    `${action === 'apply' ? 'apply' : action === 'reject' ? 'reject' : 'revert'}_changes`,
+    action === 'apply'
+      ? 'Provede konkrétní schválenou sadu. Klient MUSÍ nejdřív ukázat náhled a získat výslovné uživatelovo potvrzení této konkrétní changeSetId. Nikdy automaticky po propose_changes ani na základě OAuth souhlasu. Modelový boolean není důkaz souhlasu. Změněný kontext nebo opakování bezpečně odmítne.'
+      : action === 'reject'
+        ? 'Odmítne konkrétní navrženou sadu po výslovném rozhodnutí uživatele. Obchodní data se nemění.'
+        : 'Vrátí konkrétní provedenou MCP sadu až po výslovném uživatelském potvrzení. Pozdější konfliktní změny ochrání odmítnutím. Nikdy automaticky a nikdy libovolný bankovní import.',
+    'transactions',
+    { changeSetId: idSchema },
+    async () => null,
+    ['changeSetId'],
+  ),
+  access: 'write',
+  inputSchema: fromJsonSchema<{ changeSetId: string }>({
+    type: 'object',
+    additionalProperties: false,
+    properties: { changeSetId: idSchema },
+    required: ['changeSetId'],
+  }),
+  annotations: {
+    destructiveHint: action !== 'reject',
+    idempotentHint: false,
+    openWorldHint: false,
+  },
+  run: (args, { tenant, userId }) =>
+    decideApproved(tenant, (args as { changeSetId: string }).changeSetId, userId, action),
+}));
+export const WRITE_TOOLS: readonly AnyFamilyTool[] = [propose, list, preview, ...actions];

@@ -163,6 +163,8 @@ table.bars .bar-col { width: 30%; min-width: 80px; }
 .hbar { display: block; height: 10px; border-radius: 0 4px 4px 0; min-width: 2px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 @media (max-width: 640px) { table.bars .bar-col { display: none; } }
+.change-preview { min-width: 0; overflow-wrap: anywhere; }
+.change-json { max-width: 100%; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: auto; }
 .pager { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin: 12px 0; }
 `;
 

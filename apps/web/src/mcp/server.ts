@@ -1,3 +1,4 @@
+import { WRITE_TOOLS } from './write-tools';
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
 import {
   listAccounts,
@@ -17,6 +18,7 @@ const silent = { debug() {}, info() {}, warn() {}, error() {} };
 
 /** Doménové nástroje serveru. */
 export const FAMILY_TOOLS: readonly AnyFamilyTool[] = [
+  ...WRITE_TOOLS,
   listTransactions,
   listUnclassified,
   summarizeTransactions,

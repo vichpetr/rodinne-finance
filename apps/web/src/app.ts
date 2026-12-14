@@ -1,3 +1,4 @@
+import { changeRoutes } from './change-routes';
 import { learningRoutes } from './learning-routes';
 import { accountRoutes } from './accounts';
 import { householdRoutes } from './household';
@@ -143,12 +144,13 @@ export function createApp(provider: IdentityProvider = google) {
           `<tr><th>Bez kategorie</th><td class="num">${n(stats?.unclassified)}</td></tr>` +
           `<tr><th>Poslední pohyb</th><td class="num">${escape(stats?.last_booked ? formatDate(stats.last_booked) : '–')}</td></tr>` +
           '</tbody></table></div>' +
-          `<h2>Moduly</h2><ul class="links"><li><a href="${base}/prehledy">Přehledy</a></li><li><a href="${base}/pohyby">Pohyby</a></li><li><a href="${base}/pravidla/navrhy">Návrhy pravidel</a></li><li><a href="${base}/vypisy">Výpisy</a></li><li><a href="${base}/ucty">Účty</a></li><li><a href="${base}/domacnost">Domácnost a přístupy</a></li><li><a href="${base}/pripojeni">Připojené aplikace</a></li></ul>`,
+          `<p><a href="${base}/zmeny">Schvalované změny</a></p><h2>Moduly</h2><ul class="links"><li><a href="${base}/prehledy">Přehledy</a></li><li><a href="${base}/pohyby">Pohyby</a></li><li><a href="${base}/pravidla/navrhy">Návrhy pravidel</a></li><li><a href="${base}/vypisy">Výpisy</a></li><li><a href="${base}/ucty">Účty</a></li><li><a href="${base}/domacnost">Domácnost a přístupy</a></li><li><a href="${base}/pripojeni">Připojené aplikace</a></li></ul>`,
         userActions(c.get('user').email),
       ),
     );
   });
 
+  app.route('/t/:tenantId/zmeny', changeRoutes());
   app.route('/t/:tenantId/vypisy', statementRoutes());
   app.route('/t/:tenantId/ucty', accountRoutes());
   app.route('/t/:tenantId/pravidla', learningRoutes());

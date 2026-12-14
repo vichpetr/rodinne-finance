@@ -82,3 +82,19 @@ Jak s tím pracovat:
 - AI provider(s): Anthropic (Claude přes MCP, volitelně API pro PDF výpisy)
 - Checks: `pnpm check` (citlivá data, lint, formát, typecheck, testy) / plná: `pnpm check` + E2E (od RFIN-4)
 - Must change together: specifikace v Notionu při změně chování; `AGENTS.md` při změně nasazení nebo pravidel pro data
+
+## Schvalované MCP zápisy (RFIN-25)
+
+- `propose_changes` ukládá jen neměnný konkrétní review s před/po a snapshoty; obchodní audit,
+  opravy a učení nastanou až po výslovném potvrzení konkrétní sady přes MCP nebo vlastnické SSR
+  `/t/:tenantId/zmeny`. OAuth souhlas ani modelový boolean nejsou schválení změny.
+- Externí whitelist je jen klasifikace pohybu a ruční pravidla, source/autor/provenance a interní
+  learned/evidence se nepřijímají. Patche zachovají neuvedené podmínky na serveru. Nové/změněné
+  regex pattern nejsou přes MCP povolené; stávající lze ponechat nebo odstranit.
+- Apply i undo mají unconditional statusový a řádkový guard ve stejné D1 dávce s auditem/učením.
+  Selhání constraintu vrací celou dávku; review/status chyby se nesmějí zaměnit za learning race
+  a plošně retryovat. Starší review-less návrh je třeba vytvořit znovu. Applied historie zůstává.
+- MCP náhledy procházejí sdíleným maskováním. JSON pravidel musí být rozbalen i uvnitř context,
+  aby account-valued klíče zůstaly maskované; display-only výstup není náhrada originálu.
+  UI vlastník vidí původní hodnoty s escapováním a přesné částky včetně měny. Detaily jsou
+  stránkované i pro 500 operací. Nepodporované importy se nenabízejí k obecnému undo.

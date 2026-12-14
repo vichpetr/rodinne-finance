@@ -1,0 +1,231 @@
+import { fromJsonSchema, type JsonSchemaType } from '@modelcontextprotocol/server';
+import type { Actions, Conditions } from '../rules';
+import { validateRule } from '../rules';
+import { idSchema, RECURRENCES, TYPES } from './read-common';
+import { ToolError } from './tools';
+
+export type Classification = {
+  categoryId?: string | null;
+  type?: string | null;
+  personId?: string | null;
+  recurrence?: string | null;
+};
+export type RulePatch = {
+  name?: string;
+  priority?: number;
+  enabled?: boolean;
+  conditionsPatch?: Record<string, string | number | null>;
+  actionsPatch?: Record<string, string | null>;
+};
+export type WriteInput =
+  | { kind: 'classify_transaction'; transactionId: string; changes: Classification }
+  | {
+      kind: 'create_rule';
+      name: string;
+      priority?: number;
+      enabled?: boolean;
+      conditions: Conditions;
+      actions: Actions;
+    }
+  | { kind: 'edit_rule'; ruleId: string; changes: RulePatch };
+export type ProposalInput = { reason: string; operations: WriteInput[] };
+
+const str = { type: 'string', minLength: 1, maxLength: 1000 };
+const nullable = (schema: JsonSchemaType | boolean): JsonSchemaType => ({
+  anyOf: [schema, { type: 'null' }],
+});
+const object = (
+  properties: NonNullable<JsonSchemaType['properties']>,
+  required: string[] = [],
+  minProperties = 1,
+): JsonSchemaType => ({
+  type: 'object',
+  additionalProperties: false,
+  properties,
+  required,
+  minProperties,
+});
+const conditionProperties = {
+  counterparty: str,
+  counterpartyExact: str,
+  counterpartyAccount: str,
+  vs: str,
+  keyword: str,
+  pattern: { type: 'string', minLength: 1, maxLength: 200 },
+  kind: str,
+  bankCategory: str,
+  amountMin: {
+    description:
+      'Podepsané nejmenší jednotky nativní měny pohybu (např. haléře CZK), nikoli Kč ani amount_czk.',
+    type: 'integer',
+    minimum: Number.MIN_SAFE_INTEGER,
+    maximum: Number.MAX_SAFE_INTEGER,
+  },
+  amountMax: {
+    description:
+      'Podepsané nejmenší jednotky nativní měny pohybu (např. haléře CZK), nikoli Kč ani amount_czk.',
+    type: 'integer',
+    minimum: Number.MIN_SAFE_INTEGER,
+    maximum: Number.MAX_SAFE_INTEGER,
+  },
+  accountId: idSchema,
+  direction: { type: 'string', enum: ['in', 'out'] },
+};
+const editableConditions = Object.fromEntries(
+  Object.entries(conditionProperties).filter(([key]) => key !== 'pattern'),
+);
+const actionProperties = {
+  categoryId: idSchema,
+  personId: idSchema,
+  type: { type: 'string', enum: TYPES },
+  recurrence: { type: 'string', enum: RECURRENCES },
+};
+const nullableProperties = (properties: NonNullable<JsonSchemaType['properties']>) =>
+  Object.fromEntries(Object.entries(properties).map(([key, value]) => [key, nullable(value)]));
+const ruleFields = {
+  name: { type: 'string', minLength: 1, maxLength: 200 },
+  priority: { type: 'integer', minimum: -1000000, maximum: 1000000 },
+  enabled: { type: 'boolean' },
+};
+const classificationSchema = object(nullableProperties(actionProperties));
+const editSchema = object({
+  ...ruleFields,
+  conditionsPatch: object({ ...nullableProperties(editableConditions), pattern: { type: 'null' } }),
+  actionsPatch: object(nullableProperties(actionProperties)),
+});
+export const proposalSchema = fromJsonSchema<ProposalInput>(
+  object(
+    {
+      reason: { type: 'string', minLength: 1, maxLength: 1000 },
+      operations: {
+        type: 'array',
+        minItems: 1,
+        maxItems: 500,
+        items: {
+          oneOf: [
+            object(
+              {
+                kind: { const: 'classify_transaction' },
+                transactionId: idSchema,
+                changes: classificationSchema,
+              },
+              ['kind', 'transactionId', 'changes'],
+            ),
+            object(
+              {
+                kind: { const: 'create_rule' },
+                ...ruleFields,
+                conditions: object(editableConditions),
+                actions: object(actionProperties),
+              },
+              ['kind', 'name', 'conditions', 'actions'],
+            ),
+            object({ kind: { const: 'edit_rule' }, ruleId: idSchema, changes: editSchema }, [
+              'kind',
+              'ruleId',
+              'changes',
+            ]),
+          ],
+        },
+      },
+    },
+    ['reason', 'operations'],
+  ),
+);
+
+function ownData(value: unknown): boolean {
+  if (Array.isArray(value)) return value.every(ownData);
+  if (value === null || typeof value !== 'object') return true;
+  if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)
+    return false;
+  return Object.entries(value).every(
+    ([key, v]) => !['__proto__', 'prototype', 'constructor'].includes(key) && ownData(v),
+  );
+}
+export function opaqueId(value: string): void {
+  if (!value.trim() || Array.from(value).length > 160 || value.includes('*'))
+    throw new ToolError('Neplatný nebo maskovaný identifikátor. Použijte původní nemaskované ID.');
+}
+export async function validateProposal(input: unknown): Promise<ProposalInput> {
+  if (!ownData(input)) throw new ToolError('Neplatná struktura návrhu.');
+  const validated = await proposalSchema['~standard'].validate(input);
+  if (validated.issues)
+    throw new ToolError('Neplatný návrh: povoleno 1–500 operací a pouze popsaná pole.');
+  const result = validated.value;
+  if (!result.reason.trim()) throw new ToolError('Důvod je povinný.');
+  for (const op of result.operations) {
+    if (op.kind === 'classify_transaction') {
+      opaqueId(op.transactionId);
+      if (op.changes.categoryId) opaqueId(op.changes.categoryId);
+      if (op.changes.personId) opaqueId(op.changes.personId);
+    } else if (op.kind === 'create_rule') {
+      if (!op.name.trim()) throw new ToolError('Název pravidla je povinný.');
+      checkedRule(op.conditions, op.actions);
+    } else {
+      opaqueId(op.ruleId);
+      if (op.changes.name !== undefined && !op.changes.name.trim())
+        throw new ToolError('Název pravidla je povinný.');
+      if (op.changes.conditionsPatch?.counterpartyAccount?.toString().includes('*'))
+        throw new ToolError('Maskovaný protiúčet nelze uložit. Neuvedené podmínky se zachovají.');
+    }
+  }
+  return result;
+}
+export function checkedRule(
+  conditions: unknown,
+  actions: unknown,
+): { conditions: Conditions; actions: Actions } {
+  try {
+    if (!ownData(conditions) || !ownData(actions)) throw new Error('structure');
+    const result = validateRule(conditions, actions);
+    for (const value of Object.values(result.conditions)) {
+      if (typeof value === 'string' && Array.from(value).length > 1000) throw new Error('length');
+      if (typeof value === 'number' && !Number.isSafeInteger(value)) throw new Error('integer');
+    }
+    if (
+      Object.keys(result.actions).some(
+        (key) => !['categoryId', 'personId', 'type', 'recurrence'].includes(key),
+      )
+    )
+      throw new Error('action');
+    if (result.conditions.counterpartyAccount?.includes('*')) throw new Error('redacted');
+    for (const id of [
+      result.conditions.accountId,
+      result.actions.categoryId,
+      result.actions.personId,
+    ])
+      if (id !== undefined) opaqueId(id);
+    if (result.actions.type && !(TYPES as readonly string[]).includes(result.actions.type))
+      throw new Error('type');
+    if (
+      result.actions.recurrence &&
+      !(RECURRENCES as readonly string[]).includes(result.actions.recurrence)
+    )
+      throw new Error('recurrence');
+    if (
+      result.conditions.amountMin !== undefined &&
+      result.conditions.amountMax !== undefined &&
+      result.conditions.amountMin > result.conditions.amountMax
+    )
+      throw new Error('range');
+    return result;
+  } catch {
+    throw new ToolError(
+      'Neplatné pravidlo nebo maskovaný identifikátor/protiúčet. Neuvedené podmínky při dílčí úpravě zůstanou zachované.',
+    );
+  }
+}
+export function patchJson(
+  previous: string,
+  patch: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  const parsed: unknown = JSON.parse(previous);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+    throw new ToolError('Starší pravidlo nemá podporovaný formát.');
+  const result = { ...parsed } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(patch ?? {})) {
+    if (value === null) delete result[key];
+    else result[key] = value;
+  }
+  return result;
+}

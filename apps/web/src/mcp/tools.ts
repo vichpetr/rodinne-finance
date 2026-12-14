@@ -23,6 +23,12 @@ export type FamilyTool<Input extends StandardSchemaWithJSON> = {
   module: Module;
   access: Access;
   formatOutput?(masked: unknown): unknown;
+  annotations?: {
+    readOnlyHint?: boolean;
+    destructiveHint?: boolean;
+    idempotentHint?: boolean;
+    openWorldHint?: boolean;
+  };
   run(args: StandardSchemaWithJSON.InferOutput<Input>, context: ToolContext): Promise<unknown>;
 };
 
@@ -55,7 +61,7 @@ export function registerFamilyTool(
     {
       description: tool.description,
       inputSchema: tool.inputSchema,
-      annotations: { readOnlyHint: tool.access === 'read' },
+      annotations: { ...tool.annotations, readOnlyHint: tool.access === 'read' },
     },
     async (args, ctx): Promise<CallToolResult> => {
       const callId = attempts.take(ctx.mcpReq.id, tool.name);

@@ -2019,3 +2019,533 @@ describe('registered family read tools over OAuth and real MCP transport', () =>
     expect(tooLong.text).toContain('3660');
   });
 });
+
+describe('approved MCP writes and owner SSR', () => {
+  beforeEach(async () => {
+    await readFixtures();
+    await env.DB.prepare("UPDATE rule_suggestions SET evidence='[]'").run();
+  });
+  const proposal = (operations: unknown[], reason = 'Potvrzená syntetická oprava') => ({
+    reason,
+    operations,
+  });
+  const classify = (
+    transactionId = 'tx01',
+    changes: Record<string, unknown> = { categoryId: 'ce' },
+  ) => ({ kind: 'classify_transaction', transactionId, changes });
+  type Preview = {
+    id: string;
+    status: string;
+    reason: string;
+    previewUrl: string;
+    operationCount: number;
+    auditCount: number;
+    operations: DataPage<{
+      id: string;
+      before: Record<string, unknown> | null;
+      after: Record<string, unknown> | null;
+    }>;
+  };
+  it('proposes an immutable preview without business writes or learning, then applies and undoes the audited whole set', async () => {
+    await env.DB.prepare('DELETE FROM rule_suggestions').run();
+    await env.DB.prepare(
+      "UPDATE transactions SET counterparty_name='Syntetická knihovna' WHERE id IN ('tx01','tx11')",
+    ).run();
+    const { tokens } = await connect('owner', { write: true });
+    const result = await readData<Preview>(
+      tokens.access_token,
+      'propose_changes',
+      proposal([classify('tx01'), classify('tx11')], `Oprava ${ACCOUNT}`),
+    );
+    expect(result).toMatchObject({
+      status: 'proposed',
+      operationCount: 2,
+      auditCount: 0,
+      units: 'signed_minor_units',
+      ruleAmountBoundsCurrency: 'native_transaction_currency',
+    });
+    expect(result.reason).not.toContain(ACCOUNT);
+    expect(
+      await env.DB.prepare("SELECT category_id FROM transactions WHERE id='tx01'").first(
+        'category_id',
+      ),
+    ).toBe('ci');
+    expect(
+      await env.DB.prepare('SELECT count(*) AS n FROM rule_suggestions').first('n'),
+      'suggestion count before apply',
+    ).toBe(0);
+    expect(
+      (
+        await env.DB.prepare(
+          'SELECT change_set_id,source,entity,action FROM audit_log WHERE change_set_id IS NOT NULL',
+        ).all()
+      ).results,
+      'no business audit before approval',
+    ).toEqual([]);
+    await expect(
+      env.DB.prepare("UPDATE change_sets SET operations='[]' WHERE id=?1").bind(result.id).run(),
+    ).rejects.toThrow('immutable');
+    const detail = await readData<Preview>(tokens.access_token, 'get_change_set', {
+      changeSetId: result.id,
+      limit: 1,
+    });
+    expect(detail.operations).toMatchObject({ hasMore: true, nextOffset: 1 });
+    expect(detail.operations.items[0]?.after).toMatchObject({
+      category_id: 'ce',
+      type: 'expense',
+      rule_id: null,
+      classified_by: 'mcp',
+    });
+    expect(
+      (await call(tokens.access_token, 'apply_changes', { changeSetId: result.id })).error,
+    ).toBe(false);
+    expect(
+      await env.DB.prepare("SELECT category_id FROM transactions WHERE id='tx01'").first(
+        'category_id',
+      ),
+    ).toBe('ce');
+    expect(
+      await env.DB.prepare(
+        "SELECT count(*) AS n FROM rule_suggestions WHERE status='accepted'",
+      ).first('n'),
+    ).toBe(1);
+    const audit = await env.DB.prepare(
+      'SELECT source,user_id,reason FROM audit_log WHERE change_set_id=?1',
+    )
+      .bind(result.id)
+      .all<{ source: string; user_id: string; reason: string }>();
+    expect(audit.results.length).toBeGreaterThan(2);
+    expect(
+      audit.results.every(
+        (r) => r.source === 'mcp' && r.user_id === 'owner' && r.reason === `Oprava ${ACCOUNT}`,
+      ),
+    ).toBe(true);
+    expect(
+      (await call(tokens.access_token, 'apply_changes', { changeSetId: result.id })).error,
+    ).toBe(true);
+    expect(
+      (await call(tokens.access_token, 'revert_changes', { changeSetId: result.id })).error,
+    ).toBe(false);
+    expect(
+      await env.DB.prepare("SELECT category_id FROM transactions WHERE id='tx01'").first(
+        'category_id',
+      ),
+    ).toBe('ci');
+    expect(
+      await env.DB.prepare('SELECT count(*) AS n FROM rule_suggestions').first('n'),
+      'suggestion count after undo',
+    ).toBe(0);
+    expect(
+      (await call(tokens.access_token, 'revert_changes', { changeSetId: result.id })).error,
+    ).toBe(true);
+    const logs = JSON.stringify(
+      (await env.DB.prepare('SELECT * FROM mcp_tool_calls').all()).results,
+    );
+    expect(logs).not.toContain(ACCOUNT);
+    expect(logs).not.toContain('Syntetická knihovna');
+  });
+  it('preserves undisclosed rule conditions in partial edits, rejects foreign refs and redacted replacements before persistence', async () => {
+    await env.DB.prepare(
+      'INSERT INTO rules(id,tenant_id,name,priority,conditions,actions) VALUES(\'manual\',\'t1\',\'Ruční\',50,?1,\'{"categoryId":"ce","type":"expense"}\')',
+    )
+      .bind(JSON.stringify({ counterpartyAccount: ACCOUNT, keyword: 'old' }))
+      .run();
+    const { tokens } = await connect('owner', { write: true });
+    const edit = {
+      kind: 'edit_rule',
+      ruleId: 'manual',
+      changes: { conditionsPatch: { keyword: 'new *' } },
+    };
+    const result = await readData<Preview>(
+      tokens.access_token,
+      'propose_changes',
+      proposal([edit]),
+    );
+    expect(JSON.stringify(result)).not.toContain(ACCOUNT);
+    expect(JSON.stringify(result)).toContain('****7890/0000');
+    expect(
+      (await call(tokens.access_token, 'apply_changes', { changeSetId: result.id })).error,
+    ).toBe(false);
+    const conditions = JSON.parse(
+      (await env.DB.prepare("SELECT conditions FROM rules WHERE id='manual'").first<string>(
+        'conditions',
+      ))!,
+    );
+    expect(conditions).toEqual({ counterpartyAccount: ACCOUNT, keyword: 'new *' });
+    const before = await env.DB.prepare('SELECT count(*) AS n FROM change_sets').first('n');
+    for (const operations of [
+      [classify('tx-foreign')],
+      [classify('tx01', { categoryId: 'cf' })],
+      [classify('tx01', { personId: 'p-foreign' })],
+      [classify('tx01', { categoryId: 'ce', type: 'income' })],
+      [
+        {
+          kind: 'create_rule',
+          name: 'Cizí účet',
+          conditions: { accountId: 'a2' },
+          actions: { type: 'expense' },
+        },
+      ],
+      [
+        {
+          kind: 'create_rule',
+          name: 'Cizí osoba',
+          conditions: { keyword: 'x' },
+          actions: { personId: 'p-foreign' },
+        },
+      ],
+      [{ ...edit, changes: { conditionsPatch: { counterpartyAccount: '****7890/0000' } } }],
+      [{ kind: 'edit_rule', ruleId: 'r-good', changes: { name: 'Naučené' } }],
+    ])
+      expect((await call(tokens.access_token, 'propose_changes', proposal(operations))).error).toBe(
+        true,
+      );
+    expect(await env.DB.prepare('SELECT count(*) AS n FROM change_sets').first('n')).toBe(before);
+  });
+  it('uses the virtual category and inferred rule type across repeated operations, with exact before/after and undo', async () => {
+    await env.DB.prepare(
+      'INSERT INTO rules(id,tenant_id,name,priority,conditions,actions) VALUES(\'manual\',\'t1\',\'Ruční\',50,\'{"keyword":"old","pattern":"^old$"}\',\'{"categoryId":"ci","type":"income"}\')',
+    ).run();
+    const { tokens } = await connect('owner', { write: true });
+    const created = await readData<Preview>(
+      tokens.access_token,
+      'propose_changes',
+      proposal([
+        { kind: 'edit_rule', ruleId: 'manual', changes: { actionsPatch: { categoryId: 'ce' } } },
+        { kind: 'edit_rule', ruleId: 'manual', changes: { actionsPatch: { personId: 'p-other' } } },
+        {
+          kind: 'edit_rule',
+          ruleId: 'manual',
+          changes: { conditionsPatch: { keyword: 'new' }, name: 'Nové' },
+        },
+        classify('tx01', { categoryId: 'ce' }),
+        classify('tx01', { type: 'expense' }),
+      ]),
+    );
+    const set = await readData<Preview>(tokens.access_token, 'get_change_set', {
+      changeSetId: created.id,
+      limit: 10,
+    });
+    expect(set.operations.items[0]?.after?.actions).toEqual({ categoryId: 'ce', type: 'expense' });
+    expect(set.operations.items[1]?.before?.actions).toEqual({ categoryId: 'ce', type: 'expense' });
+    expect(set.operations.items[1]?.after?.actions).toEqual({
+      categoryId: 'ce',
+      type: 'expense',
+      personId: 'p-other',
+    });
+    expect(set.operations.items[2]?.after?.conditions).toEqual({
+      keyword: 'new',
+      pattern: '^old$',
+    });
+    expect(set.operations.items[4]?.before?.type).toBe('expense');
+    expect((await call(tokens.access_token, 'apply_changes', { changeSetId: set.id })).error).toBe(
+      false,
+    );
+    const saved = JSON.parse(
+      (await env.DB.prepare("SELECT actions FROM rules WHERE id='manual'").first<string>(
+        'actions',
+      ))!,
+    );
+    expect(saved).toEqual({ categoryId: 'ce', type: 'expense', personId: 'p-other' });
+    expect((await call(tokens.access_token, 'revert_changes', { changeSetId: set.id })).error).toBe(
+      false,
+    );
+    expect(
+      JSON.parse(
+        (await env.DB.prepare("SELECT actions FROM rules WHERE id='manual'").first<string>(
+          'actions',
+        ))!,
+      ),
+    ).toEqual({ categoryId: 'ci', type: 'income' });
+    expect(
+      await env.DB.prepare("SELECT type FROM transactions WHERE id='tx01'").first('type'),
+    ).toBe('income');
+    const remove = await readData<Preview>(
+      tokens.access_token,
+      'propose_changes',
+      proposal([
+        { kind: 'edit_rule', ruleId: 'manual', changes: { conditionsPatch: { pattern: null } } },
+      ]),
+    );
+    expect(
+      (await call(tokens.access_token, 'apply_changes', { changeSetId: remove.id })).error,
+    ).toBe(false);
+    expect(
+      JSON.parse(
+        (await env.DB.prepare("SELECT conditions FROM rules WHERE id='manual'").first<string>(
+          'conditions',
+        ))!,
+      ),
+    ).toEqual({ keyword: 'old' });
+  });
+  it('masks account-valued fields even in preserved rule context rather than serialized JSON text', async () => {
+    const number = ACCOUNT.replace(/^000000-/, '').split('/')[0]!;
+    await env.DB.prepare(
+      "INSERT INTO rules(id,tenant_id,name,conditions,actions) VALUES('manual','t1','Ruční',?1,'{\"type\":\"expense\"}')",
+    )
+      .bind(JSON.stringify({ counterpartyAccount: number, keyword: 'old' }))
+      .run();
+    const { tokens } = await connect('owner', { write: true });
+    const set = await readData<Preview>(
+      tokens.access_token,
+      'propose_changes',
+      proposal([{ kind: 'edit_rule', ruleId: 'manual', changes: { name: 'Nové' } }]),
+    );
+    expect(JSON.stringify(set)).not.toContain(number);
+    expect(JSON.stringify(set)).toContain('****7890');
+  });
+  it('supports 500 reviewed user operations with bounded pages and one atomic undo without double proof for a repeated ID', async () => {
+    const { tokens } = await connect('owner', { write: true });
+    const set = await readData<Preview>(
+      tokens.access_token,
+      'propose_changes',
+      proposal(
+        Array.from({ length: 500 }, (_, i) =>
+          classify('tx01', { personId: i % 2 ? 'p-other' : null }),
+        ),
+      ),
+    );
+    expect(set.operationCount).toBe(500);
+    expect(set.operations.items).toHaveLength(1);
+    const last = await readData<Preview>(tokens.access_token, 'get_change_set', {
+      changeSetId: set.id,
+      offset: 499,
+      limit: 1,
+    });
+    expect(last.operations.items).toHaveLength(1);
+    expect(last.operations.hasMore).toBe(false);
+    expect((await call(tokens.access_token, 'apply_changes', { changeSetId: set.id })).error).toBe(
+      false,
+    );
+    expect(
+      await env.DB.prepare("SELECT person_id FROM transactions WHERE id='tx01'").first('person_id'),
+    ).toBe('p-other');
+    expect(
+      await env.DB.prepare('SELECT count(*) AS n FROM audit_log WHERE change_set_id=?1')
+        .bind(set.id)
+        .first('n'),
+    ).toBe(500);
+    expect((await call(tokens.access_token, 'revert_changes', { changeSetId: set.id })).error).toBe(
+      false,
+    );
+    expect(
+      await env.DB.prepare("SELECT person_id FROM transactions WHERE id='tx01'").first('person_id'),
+    ).toBeNull();
+  });
+  it('requires write scope and fresh owner at each stage, including owner-only preview', async () => {
+    const owner = await connect('owner', { write: true });
+    const set = await readData<Preview>(
+      owner.tokens.access_token,
+      'propose_changes',
+      proposal([classify()]),
+    );
+    for (const user of ['owner', 'member', 'guest']) {
+      if (user === 'guest')
+        await env.DB.prepare(
+          "UPDATE memberships SET modules='[\"transactions\"]' WHERE user_id='guest'",
+        ).run();
+      const read = await connect(user);
+      expect(
+        (await call(read.tokens.access_token, 'propose_changes', proposal([classify()]))).error,
+      ).toBe(true);
+      expect(
+        (await call(read.tokens.access_token, 'apply_changes', { changeSetId: set.id })).error,
+      ).toBe(true);
+      if (user !== 'owner')
+        expect(
+          (await call(read.tokens.access_token, 'get_change_set', { changeSetId: set.id })).error,
+        ).toBe(true);
+    }
+    await env.DB.prepare("UPDATE memberships SET role='member' WHERE user_id='owner'").run();
+    expect(
+      (await call(owner.tokens.access_token, 'apply_changes', { changeSetId: set.id })).error,
+    ).toBe(true);
+    expect(
+      (await call(owner.tokens.access_token, 'reject_changes', { changeSetId: set.id })).error,
+    ).toBe(true);
+    expect(
+      (await call(owner.tokens.access_token, 'get_change_set', { changeSetId: set.id })).error,
+    ).toBe(true);
+    expect(
+      await env.DB.prepare('SELECT status FROM change_sets WHERE id=?1')
+        .bind(set.id)
+        .first('status'),
+    ).toBe('proposed');
+  });
+  it('shows escaped bounded owner UI and rejects forged origins before explicit confirm/reject/undo', async () => {
+    const { tokens } = await connect('owner', { write: true });
+    const first = await readData<Preview>(
+      tokens.access_token,
+      'propose_changes',
+      proposal([classify()], `<script>bad()</script> ${ACCOUNT}`),
+    );
+    const cookie = await session('owner');
+    const response = await send(`${BASE}${first.previewUrl}`, { headers: { cookie } });
+    const html = await response.text();
+    expect(response.status).toBe(200);
+    expect(html).toContain('&#60;script&#62;bad()');
+    expect(html).not.toContain('<script>bad()');
+    expect(html).toContain(ACCOUNT);
+    expect(html).toContain('1 000,00 CZK');
+    expect(html).toContain('Výdaj');
+    expect(html).toContain('Před');
+    expect(html).toContain('Zařazení pohybu');
+    expect(html).toContain('Výslovně potvrdit tuto sadu');
+    expect(response.headers.get('content-security-policy')).not.toContain("'unsafe-inline'");
+    const post = (path: string, origin = BASE) =>
+      send(`${BASE}${first.previewUrl}/${path}`, {
+        method: 'POST',
+        headers: { cookie, origin, 'content-type': 'application/x-www-form-urlencoded' },
+        body: '',
+      });
+    expect((await post('potvrdit', 'https://foreign.test')).status).toBe(403);
+    expect(
+      await env.DB.prepare('SELECT status FROM change_sets WHERE id=?1')
+        .bind(first.id)
+        .first('status'),
+    ).toBe('proposed');
+    expect((await post('potvrdit')).status).toBe(303);
+    const audit = await send(`${BASE}${first.previewUrl}/audit`, { headers: { cookie } });
+    expect(audit.status).toBe(200);
+    expect((await post('vratit')).status).toBe(303);
+    const second = await readData<Preview>(
+      tokens.access_token,
+      'propose_changes',
+      proposal([classify()]),
+    );
+    expect(
+      (
+        await send(`${BASE}${second.previewUrl}/odmitnout`, {
+          method: 'POST',
+          headers: { cookie, origin: BASE, 'content-type': 'application/x-www-form-urlencoded' },
+          body: '',
+        })
+      ).status,
+    ).toBe(303);
+    expect(
+      await env.DB.prepare('SELECT status FROM change_sets WHERE id=?1')
+        .bind(second.id)
+        .first('status'),
+    ).toBe('rejected');
+    expect(
+      (await send(`${BASE}${second.previewUrl}`, { headers: { cookie: await session('member') } }))
+        .status,
+    ).toBe(403);
+  });
+  it('contains long supported conditions/names within the new preview UI instead of overflowing the page', async () => {
+    const { tokens } = await connect('owner', { write: true });
+    const set = await readData<Preview>(
+      tokens.access_token,
+      'propose_changes',
+      proposal(
+        [
+          {
+            kind: 'create_rule',
+            name: 'n'.repeat(200),
+            conditions: { keyword: 'k'.repeat(1000) },
+            actions: { type: 'expense' },
+          },
+        ],
+        'r'.repeat(1000),
+      ),
+    );
+    const response = await send(`${BASE}${set.previewUrl}`, {
+      headers: { cookie: await session('owner') },
+    });
+    const html = await response.text();
+    expect(response.status).toBe(200);
+    expect(html).toContain('class="change-preview"');
+    expect(html).toContain('class="change-json"');
+    expect(html).toContain('k'.repeat(1000));
+    expect(html).toContain('n'.repeat(200));
+    const css = await (await send(`${BASE}/assets/app.css`)).text();
+    expect(css).toMatch(/\.change-json\s*\{[^}]*white-space:\s*pre-wrap/);
+    expect(css).toMatch(/\.change-json\s*\{[^}]*overflow-wrap:\s*anywhere/);
+    expect(css).toMatch(/\.change-preview\s*\{[^}]*overflow-wrap:\s*anywhere/);
+  });
+  it('translates structured enums but preserves literal merchant keywords and rule names', async () => {
+    const { tokens } = await connect('owner', { write: true });
+    const set = await readData<Preview>(
+      tokens.access_token,
+      'propose_changes',
+      proposal([
+        {
+          kind: 'create_rule',
+          name: 'income',
+          conditions: { keyword: 'expense' },
+          actions: { type: 'expense' },
+        },
+      ]),
+    );
+    const html = await (
+      await send(`${BASE}${set.previewUrl}`, { headers: { cookie: await session('owner') } })
+    ).text();
+    expect(html).toContain('<dt>Text obsahuje</dt><dd>expense</dd>');
+    expect(html).toContain('<dt>Typ</dt><dd>Výdaj</dd>');
+    expect(html).toContain('<td>income</td>');
+  });
+  it('refuses undo when a referenced original rule person is removed or archived after apply', async () => {
+    await env.DB.prepare(
+      'INSERT INTO rules(id,tenant_id,name,conditions,actions) VALUES(\'manual\',\'t1\',\'Ruční\',\'{"keyword":"old"}\',\'{"personId":"p-other","type":"expense"}\')',
+    ).run();
+    const { tokens } = await connect('owner', { write: true });
+    const set = await readData<Preview>(
+      tokens.access_token,
+      'propose_changes',
+      proposal([
+        { kind: 'edit_rule', ruleId: 'manual', changes: { actionsPatch: { personId: null } } },
+      ]),
+    );
+    expect((await call(tokens.access_token, 'apply_changes', { changeSetId: set.id })).error).toBe(
+      false,
+    );
+    await env.DB.prepare("UPDATE persons SET active=0 WHERE id='p-other'").run();
+    expect((await call(tokens.access_token, 'revert_changes', { changeSetId: set.id })).error).toBe(
+      true,
+    );
+    expect(
+      await env.DB.prepare('SELECT status FROM change_sets WHERE id=?1')
+        .bind(set.id)
+        .first('status'),
+    ).toBe('applied');
+    expect(
+      JSON.parse(
+        (await env.DB.prepare("SELECT actions FROM rules WHERE id='manual'").first<string>(
+          'actions',
+        ))!,
+      ),
+    ).toEqual({ type: 'expense' });
+  });
+  it('keeps stale context proposals unchanged and advertises truthful write annotations', async () => {
+    const { tokens } = await connect('owner', { write: true });
+    const result = await readData<Preview>(
+      tokens.access_token,
+      'propose_changes',
+      proposal([classify()]),
+    );
+    await env.DB.prepare("UPDATE categories SET name='Nový význam' WHERE id='ce'").run();
+    expect(
+      (await call(tokens.access_token, 'apply_changes', { changeSetId: result.id })).error,
+    ).toBe(true);
+    expect(
+      await env.DB.prepare('SELECT status FROM change_sets WHERE id=?1')
+        .bind(result.id)
+        .first('status'),
+    ).toBe('proposed');
+    expect(
+      await env.DB.prepare("SELECT category_id FROM transactions WHERE id='tx01'").first(
+        'category_id',
+      ),
+    ).toBe('ci');
+    const client = await mcpClient(tokens.access_token);
+    const listed = await client.listTools();
+    await client.close();
+    for (const name of ['propose_changes', 'apply_changes', 'reject_changes', 'revert_changes'])
+      expect(listed.tools.find((t) => t.name === name)?.annotations?.readOnlyHint).toBe(false);
+    expect(listed.tools.find((t) => t.name === 'apply_changes')?.description).toContain('výslovné');
+    expect(
+      (await call(tokens.access_token, 'revert_changes', { changeSetId: 'unsupported-import' }))
+        .error,
+    ).toBe(true);
+  });
+});
