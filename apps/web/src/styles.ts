@@ -263,6 +263,17 @@ body.app { min-height: 100vh; display: flex; flex-direction: column; }
 .chip-rule { background: var(--info-bg); color: var(--info-text); }
 .chip-claude { background: var(--chip-claude-bg); color: var(--chip-claude-text); }
 .chip-app { background: var(--btn-secondary-bg); color: var(--text); }
+.rules-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.rules-head h1 { margin: 0; }
+.pending-bar { display: flex; gap: 10px; align-items: center; background: var(--warn-bg); border: 1px solid var(--warn-border); color: var(--warn-text); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; text-decoration: none; font-weight: 600; }
+.pending-bar .grow { flex: 1; }
+.rules-table table { min-width: 760px; }
+.rule-actions .actions { justify-content: flex-end; align-items: flex-start; }
+.rule-actions .confirm-panel { text-align: left; white-space: normal; width: 280px; }
+.muted.small, p.small { font-size: 0.85rem; }
+fieldset.rule-part { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; margin: 0; display: flex; flex-direction: column; gap: 12px; }
+fieldset.rule-part legend { font-weight: 600; padding: 0 4px; }
+form.stack label > span:has(.tip) { display: inline-flex; align-items: center; gap: 2px; min-height: 0; }
 body.app main { flex: 1; min-width: 0; max-width: none; margin: 0; padding: 22px 32px 80px; }
 body.app main > * { max-width: 1400px; }
 .crumbs { font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; }

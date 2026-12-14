@@ -432,7 +432,12 @@ export function changeRoutes() {
         .then((r) => r.previewUrl)
         .catch(() => own);
       if (full !== own) return c.redirect(full, 303);
-      const back = approvalReturn(tenant.tenantId, await c.req.parseBody());
+      const body = await c.req.parseBody();
+      // Vrácení nabízené v hlášce stránky Pravidla se vrací tam (pevná cesta, ne adresa z formuláře).
+      const back =
+        body.zpet === 'pravidla'
+          ? `/t/${encodeURIComponent(tenant.tenantId)}/pravidla`
+          : approvalReturn(tenant.tenantId, body);
       try {
         const decision = await decideApproved(
           tenant,

@@ -225,6 +225,8 @@ ani čítače. Povoleno je jen:
 Nový nebo změněný `pattern` se přes MCP nepřijímá: omezení délky není ochranou nativního
 RegExp před backtrackingem. Existující pattern se při jiném patchi zachová, `pattern:null`
 v conditionsPatch jej odstraní. Globální matcher ani starší UI se tím nemění.
+Stránka Pravidla (RFIN-58) volá stejnou validaci a review s `source: 'ui'` a vlastník sadu
+potvrdí hned odesláním formuláře; stejná pravidla pro pattern, osobu i směr kategorie platí i tam.
 
 Všechny nové reference musí patřit do stejné rodiny: kategorie nearchivovaná,
 pravidlový účet neuzavřený. Staré reference pro náhled mohou zůstat historické. Celá sada

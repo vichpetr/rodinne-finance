@@ -114,7 +114,7 @@ const NAV: { label: string; items: NavItem[] }[] = [
         badge: { key: 'unclassified', label: 'bez kategorie' },
       },
       { label: 'Kategorie', icon: 'cat', href: '/kategorie', show: owner },
-      { label: 'Pravidla', icon: 'rules', show: txRead },
+      { label: 'Pravidla', icon: 'rules', href: '/pravidla', show: txRead },
       { label: 'Doklady', icon: 'docs', href: '/doklady', show: (t) => t.can('documents', 'read') },
       {
         label: 'Výpisy',

@@ -96,6 +96,18 @@ const MESSAGES = {
   change_rejected: fixed('info', 'Sada změn je odmítnutá.'),
   change_reverted: fixed('success', 'Sada změn je vrácená.'),
   catalog_done: fixed('success', 'Hotovo.'),
+  rule_created: fixed('success', 'Pravidlo je uložené.'),
+  rule_updated: fixed('success', 'Změny pravidla jsou uložené.'),
+  rule_unchanged: fixed('info', 'Beze změny, nic se neuložilo.'),
+  rule_deleted: fixed('success', 'Pravidlo je smazané.'),
+  rule_disabled: fixed(
+    'success',
+    'Pravidlo už zařadilo pohyby, proto je jen vypnuté: zmizelo ze seznamu a pohyby si zařazení ponechají.',
+  ),
+  rule_failed: (p: FlashPayload) => ({
+    kind: 'error' as const,
+    text: p.s ?? 'Pravidlo se nepodařilo změnit.',
+  }),
   reprocessed: (p: FlashPayload) => ({
     kind: 'info' as const,
     text: `Zpracováno znovu: ${p.n?.souboru ?? 0} ${plural(p.n?.souboru ?? 0, 'výpis', 'výpisy', 'výpisů')}.`,

@@ -1,4 +1,4 @@
-# Rozložení a společné prvky UI (RFIN-55, RFIN-56, RFIN-57)
+# Rozložení a společné prvky UI (RFIN-55, RFIN-56, RFIN-57, RFIN-58)
 
 Stránky pod `/t/:tenantId/` vykresluje `tenantPage` (`apps/web/src/layout.ts`): horní lišta s přepínačem
 domácnosti, levé menu, drobečková navigace „Domácnost / Skupina / Stránka“ a obsah. Přihlášení, výběr
@@ -6,7 +6,7 @@ domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají je
 
 - **Menu** (`NAV` v `layout.ts`) má skupiny Přehledy, Transakce a Domácnost. Viditelnost položky kopíruje
   kontrolu přístupu její routy (role, moduly hosta), takže menu nikdy nevede na 403. Položky bez stránky
-  (Předplatná, Rozpočet, Pravidla) jsou neaktivní „připravujeme“. Aktivní položka je nejdelší shoda prefixu cesty
+  (Předplatná, Rozpočet) jsou neaktivní „připravujeme“. Aktivní položka je nejdelší shoda prefixu cesty
   (`also` přidává další prefixy, např. detail sady `/zmeny/:id` patří pod Ke schválení).
 - **Odznaky** počítá jeden dotaz přes `TenantScope.prepare`, jen při `transactions:read`: pohyby bez kategorie,
   výpisy ve stavu `failed`; vlastníkovi navíc čekající sady změn (`proposed` s politikou z `CHANGE_POLICIES`)
@@ -34,8 +34,8 @@ domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají je
   id sady změn, chybový text služby nastavený serverem a nejvýš 5 názvů souborů, vše se escapuje.
   Adresa hlášku nevybírá vůbec (dřívější `?ulozeno`, `?hotovo`, `?chyba=…` apod. zmizely), takže odkazem nejde
   podvrhnout ani text, ani zprávu z katalogu. Cookie nese id domácnosti a jinde se nezobrazí.
-- Stránka, která potřebuje víc než text (např. Kategorie, náhled sady a Ke schválení s odkazem „Vrátit“ na existující
-  undo), si hlášku převezme `claimFlash` a předá ji do `tenantPage(c, title, body, { toasts })`.
+- Stránka, která potřebuje víc než text (např. Kategorie, náhled sady, Ke schválení a Pravidla s odkazem „Vrátit“ na
+  existující undo), si hlášku převezme `claimFlash` a předá ji do `tenantPage(c, title, body, { toasts })`.
 - Dávkové nahrávání výpisů posílá dávky s `Accept: application/json` a `X-Upload-Batch`; server počty dávek
   sčítá do jedné flash hlášky a skript pak stránku jen znovu načte.
 - `.callout` (info/varování/chyba) je trvalé upozornění v obsahu (prázdný přehled, chybějící klíč, vypnutá
@@ -96,3 +96,33 @@ a jeho logiku (`/zmeny/:id/potvrdit|odmitnout|vratit`, `/pravidla/navrhy/:id/pot
 - `GET /zmeny` přesměruje (303) na `?typ=claude` (s `?stav=applied|rejected|reverted` na historii), `GET
 /pravidla/navrhy` na `?typ=pravidla`. Detail sady `/zmeny/:id`, jeho audit a POST endpointy zůstávají; odkaz zpět
   z detailu vede na Ke schválení.
+
+## Pravidla (RFIN-58)
+
+`/t/:tenantId/pravidla` (`apps/web/src/rule-routes.ts`, doménová část `apps/web/src/rule-admin.ts`) ukazuje aktivní
+pravidla (`enabled = 1`) v pořadí klasifikace (`priority`, `created_at`, `id`).
+
+- Sloupce: **Když** (čitelný popis podmínek včetně stávajícího vzoru), **Zařadit do** (kategorie s cestou, typ,
+  pravidelnost; archivovaná kategorie je označená, klasifikace takové pravidlo přeskočí), **Původ** (Naučené =
+  `learned = 1` nebo na pravidlo odkazuje návrh z oprav, stejně jako v `loadRules`; jinak Ruční) a **Použito ×**
+  (počet pohybů s `classified_by = 'rule'` a `rule_id` pravidla, tedy těch, které pravidlo zařadilo a nikdo je od té
+  doby ručně nepřeřadil; kumulativní `rules.hits` se nepoužívá, protože ho nesnižuje undo ani oprava).
+- Hledání `?hledat=` filtruje na serveru (název, popis podmínek a cíle bez diakritiky), stránkování `?strana=`.
+- Pruh „N návrhů pravidel z oprav čeká ve Ke schválení“ (odkaz `/ke-schvaleni?typ=pravidla`) se ukáže, když čeká
+  aspoň jeden návrh; vidí ho každý, kdo stránku smí otevřít (návrhy pravidel na Ke schválení čte i člen a host).
+- Oprávnění: číst smí `transactions:read` (vlastník, člen, host s modulem transakcí; host bez něj 403 a položku
+  v menu nevidí, stejně jako u Ke schválení). Formuláře a zápisy jen aktuální vlastník.
+- **Zápis** je nový caller stejné aplikační logiky jako schvalované MCP zápisy (`proposeApproved`, politika
+  `mcp_classification_v1`, `source: 'ui'`): vznikne immutable review a vlastník ji tímtéž odesláním hned potvrdí
+  (`applyProposed`, při chybě se návrh odmítne – stejně jako rychlé úpravy katalogu). Platí tedy stejná validace:
+  žádný nový ani změněný vzor (regex; stávající jde ponechat nebo odebrat zaškrtávátkem), osoba v akcích odmítnuta
+  (pole s osobou ve formuláři vrátí chybu; starší pravidlu se osoba při uložení odebere), kategorie musí sedět ke
+  směru, který podmínky připouštějí (RFIN-52, znovu i v D1 dávce), jen aktivní kategorie a neuzavřený účet rodiny.
+  Úprava posílá dílčí patch jen změněných polí formuláře, ostatní podmínky se zachovají. Naučené pravidlo jde jen
+  smazat (stejně jako přes MCP).
+- **Smazání** (`confirmAction`, server bez `potvrzeno=1` nic neudělá) je sada stejné politiky: pravidlo bez odkazů
+  se smaže, pravidlo, na které odkazují pohyby (`transactions.rule_id`) nebo návrh z oprav, se jen vypne
+  (`enabled = 0`), protože cizí klíče by smazání nedovolily a historie zařazení zůstává. Vypnuté pravidlo ze seznamu
+  zmizí.
+- Po uložení i smazání nabídne hláška „Vrátit“ (`POST /zmeny/:id/vratit` se `zpet=pravidla`, návrat jen na pevnou
+  cestu stránky Pravidla). Sady jsou i v historii Ke schválení jako „Návrh z aplikace“.
