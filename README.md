@@ -24,7 +24,7 @@ hesel nebo offline, ne na stejný Disk. Kontrakt a nastavení serveru (`DRIVE_TO
 Dešifrování:
 
 ```sh
-node scripts/decrypt-backup.mjs rodinne-finance-<rodina>-YYYY-MM-DD.rfbak klic.json > zaloha.ndjson
+node scripts/decrypt-backup.mjs rodinne-finance-<rodina>-YYYY-MM-DDTHHMMSSZ.rfbak klic.json > zaloha.ndjson
 ```
 
 **Čtvrtletní test obnovy:** stáhni z Disku nejnovější `.rfbak`, rozšifruj ho skriptem výše a zkontroluj, že skript

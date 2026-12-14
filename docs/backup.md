@@ -48,8 +48,9 @@ Aplikace má dvě nezávislé zálohy:
   připojení zruší (data rodiny nesmí dál odcházet na Disk bývalého vlastníka).
 - Postup: refresh → access token, složka „Rodinné finance – zálohy“ (založí se znovu, když chybí, je v koši nebo
   vrací 404), export, šifrování, upload (`multipart` do 5 MiB, nad to `resumable`), zápis stavu, retence.
-- Retence: ve složce zůstane posledních 8 souborů `rodinne-finance-<rodina>-YYYY-MM-DD.rfbak` této rodiny (řazení
-  podle jména); jiné soubory se nemažou. Selhání úklidu zálohu nezneplatní.
+- Jméno souboru nese přesný UTC čas zálohy: `rodinne-finance-<rodina>-YYYY-MM-DDTHHMMSSZ.rfbak`.
+- Retence: ve složce zůstane posledních 8 záloh této rodiny včetně právě nahrané, která se nikdy nemaže. Řadí se
+  podle `createdTime` z Drive, při shodě podle jména a id; jiné soubory se nemažou. Selhání úklidu zálohu nezneplatní.
 - `invalid_grant` (odvolaný přístup, vypršelý token) nebo nečitelný uložený token: token se smaže, stránka ukáže
   „Disk je odpojený“ s chybou a vlastník ho připojí znovu. Ostatní chyby se zapíší do `last_error`
   a `consecutive_failures`, připojení zůstává.
@@ -80,7 +81,7 @@ AES-256-GCM. AAD je celý řádek hlavičky, takže změna manifestu nebo parame
 ### Obnova
 
 ```sh
-node scripts/decrypt-backup.mjs rodinne-finance-<rodina>-YYYY-MM-DD.rfbak klic.json > zaloha.ndjson
+node scripts/decrypt-backup.mjs rodinne-finance-<rodina>-YYYY-MM-DDTHHMMSSZ.rfbak klic.json > zaloha.ndjson
 ```
 
 Skript (Node 22, jen vestavěné moduly) přijme JWK z aplikace nebo PKCS#8 PEM, ověří otisk klíče proti hlavičce,

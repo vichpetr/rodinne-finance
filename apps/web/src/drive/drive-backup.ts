@@ -93,8 +93,13 @@ export async function loadState(scope: TenantScope): Promise<DriveState | null> 
     .first<DriveState>();
 }
 
-export function backupFileName(tenantId: string, date: string): string {
-  return `rodinne-finance-${safeTenant(tenantId)}-${date}.rfbak`;
+/** `rodinne-finance-<rodina>-YYYY-MM-DDTHHMMSSZ.rfbak` podle UTC času zálohy. */
+export function backupFileName(tenantId: string, at: Date): string {
+  const stamp = at
+    .toISOString()
+    .replace(/\.\d{3}Z$/, 'Z')
+    .replace(/:/g, '');
+  return `rodinne-finance-${safeTenant(tenantId)}-${stamp}.rfbak`;
 }
 
 function safeTenant(tenantId: string): string {
@@ -102,7 +107,9 @@ function safeTenant(tenantId: string): string {
 }
 
 function filePattern(tenantId: string): RegExp {
-  return new RegExp(`^rodinne-finance-${safeTenant(tenantId)}-\\d{4}-\\d{2}-\\d{2}\\.rfbak$`);
+  return new RegExp(
+    `^rodinne-finance-${safeTenant(tenantId)}-\\d{4}-\\d{2}-\\d{2}(T\\d{6}Z)?\\.rfbak$`,
+  );
 }
 
 export type RunResult =
@@ -166,7 +173,7 @@ export async function runDriveBackup(
       createdAt: nowIso,
       tables: data.tables,
     });
-    const fileName = backupFileName(scope.tenantId, nowIso.slice(0, 10));
+    const fileName = backupFileName(scope.tenantId, now);
     const fileId = await uploadFile(fetcher, accessToken, folderId, fileName, file);
     // Úspěch se zapíše hned; selhání úklidu starých souborů zálohu nezneplatní.
     await scope
@@ -189,6 +196,7 @@ export async function runDriveBackup(
         folderId,
         filePattern(scope.tenantId),
         KEEP_BACKUPS,
+        fileId,
       );
     } catch (error) {
       console.warn('drive prune failed', scope.tenantId, describe(error));

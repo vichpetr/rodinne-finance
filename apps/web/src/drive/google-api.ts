@@ -184,40 +184,47 @@ export async function uploadFile(
   return body.id;
 }
 
-/** Ponechá `keep` nejnovějších záloh dané rodiny ve složce, starší smaže. Vrací počet smazaných. */
+type ListedFile = { id: string; name: string; createdTime?: string };
+
+/**
+ * Ponechá `keep` nejnovějších záloh dané rodiny ve složce (včetně právě nahrané `currentId`,
+ * která se nikdy nemaže), starší smaže. Řadí podle createdTime, při shodě podle jména a id.
+ */
 export async function pruneBackups(
   fetcher: Fetcher,
   token: string,
   folderId: string,
   filePattern: RegExp,
   keep: number,
+  currentId: string,
 ): Promise<number> {
-  const files: { id: string; name: string }[] = [];
+  const files: ListedFile[] = [];
   let pageToken: string | undefined;
   do {
     const q = `'${folderId.replace(/[\\']/g, '\\$&')}' in parents and trashed = false`;
     const params = new URLSearchParams({
       q,
-      fields: 'nextPageToken,files(id,name)',
-      orderBy: 'name desc',
+      fields: 'nextPageToken,files(id,name,createdTime)',
+      orderBy: 'createdTime desc',
       pageSize: '100',
       spaces: 'drive',
       ...(pageToken ? { pageToken } : {}),
     });
     const res = await fetcher(`${FILES_URL}?${params}`, { headers: auth(token) });
     if (!res.ok) throw await googleError(res, 'Výpis zálohy');
-    const body = await res.json<{
-      files?: { id: string; name: string }[];
-      nextPageToken?: string;
-    }>();
+    const body = await res.json<{ files?: ListedFile[]; nextPageToken?: string }>();
     files.push(...(body.files ?? []));
     pageToken = body.nextPageToken;
   } while (pageToken);
-  const ours = files
-    .filter((f) => filePattern.test(f.name))
-    .sort((a, b) => (a.name < b.name ? 1 : -1));
+  const desc = (a: string, b: string) => (a < b ? 1 : a > b ? -1 : 0);
+  const older = files
+    .filter((f) => f.id !== currentId && filePattern.test(f.name))
+    .sort(
+      (a, b) =>
+        desc(a.createdTime ?? '', b.createdTime ?? '') || desc(a.name, b.name) || desc(a.id, b.id),
+    );
   let deleted = 0;
-  for (const file of ours.slice(keep)) {
+  for (const file of older.slice(Math.max(keep - 1, 0))) {
     const res = await fetcher(`${FILES_URL}/${encodeURIComponent(file.id)}`, {
       method: 'DELETE',
       headers: auth(token),

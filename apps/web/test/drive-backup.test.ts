@@ -19,6 +19,7 @@ type DriveFile = {
   parents: string[];
   mimeType: string;
   trashed: boolean;
+  createdTime?: string;
   body?: Uint8Array;
 };
 
@@ -34,12 +35,16 @@ class FakeGoogle {
     scope: `${DRIVE_SCOPE} openid`,
   };
   failUploads = false;
+  /** createdTime nahrávaných souborů; jinak serverový čas podle pořadí. */
+  uploadCreatedTime: string | null = null;
   private seq = 0;
   private sessions = new Map<string, { name: string; parents: string[] }>();
 
   add(file: DriveFile): string {
-    const id = `f${++this.seq}`;
-    this.files.set(id, file);
+    const id = `f${String(++this.seq).padStart(3, '0')}`;
+    const createdTime =
+      file.createdTime ?? new Date(Date.UTC(2026, 11, 14, 2) + this.seq * 1000).toISOString();
+    this.files.set(id, { ...file, createdTime });
     return id;
   }
 
@@ -68,8 +73,13 @@ class FakeGoogle {
       const parent = /'([^']+)' in parents/.exec(url.searchParams.get('q')!)![1]!;
       const files = [...this.files]
         .filter(([, f]) => f.parents.includes(parent) && !f.trashed)
-        .map(([id, f]) => ({ id, name: f.name }));
-      return Response.json({ files });
+        .map(([id, f]) => ({ id, name: f.name, createdTime: f.createdTime }));
+      // Google pořadí nezaručuje: vrací liché a pak sudé položky pozpátku.
+      const mixed = [
+        ...files.filter((_, i) => i % 2),
+        ...files.filter((_, i) => !(i % 2)),
+      ].reverse();
+      return Response.json({ files: mixed });
     }
     const one = /^\/drive\/v3\/files\/([^/]+)$/.exec(url.pathname);
     if (one) {
@@ -92,7 +102,12 @@ class FakeGoogle {
         const start = text.indexOf('\r\n\r\n', text.indexOf('application/octet-stream')) + 4;
         const end = bytes.length - `\r\n--${boundary}--\r\n`.length;
         return Response.json({
-          id: this.add({ ...meta, trashed: false, body: bytes.slice(start, end) }),
+          id: this.add({
+            ...meta,
+            trashed: false,
+            body: bytes.slice(start, end),
+            ...(this.uploadCreatedTime ? { createdTime: this.uploadCreatedTime } : {}),
+          }),
         });
       }
       const session = `s${++this.seq}`;
@@ -310,7 +325,10 @@ describe('drive backup run', () => {
       google.fetcher,
       new Date('2026-12-14T01:30:00Z'),
     );
-    expect(result).toMatchObject({ ok: true, fileName: 'rodinne-finance-t1-2026-12-14.rfbak' });
+    expect(result).toMatchObject({
+      ok: true,
+      fileName: 'rodinne-finance-t1-2026-12-14T013000Z.rfbak',
+    });
     const row = (await state('t1'))!;
     expect(row.last_success_at).toBe('2026-12-14T01:30:00.000Z');
     expect(row.last_error).toBeNull();
@@ -350,6 +368,7 @@ describe('drive backup run', () => {
     for (let day = 1; day <= 10; day++) {
       google.add({
         name: `rodinne-finance-t1-2026-11-${String(day).padStart(2, '0')}.rfbak`,
+        createdTime: `2026-11-${String(day).padStart(2, '0')}T01:30:00.000Z`,
         parents: [folder],
         mimeType: 'application/octet-stream',
         trashed: false,
@@ -375,10 +394,57 @@ describe('drive backup run', () => {
       ...[4, 5, 6, 7, 8, 9, 10].map(
         (d) => `rodinne-finance-t1-2026-11-${String(d).padStart(2, '0')}.rfbak`,
       ),
-      'rodinne-finance-t1-2026-12-14.rfbak',
+      'rodinne-finance-t1-2026-12-14T013000Z.rfbak',
     ]);
     expect(names).toContain('poznamky.txt');
     expect(names).toContain('rodinne-finance-t2-2026-10-01.rfbak');
+  });
+
+  it('prunes by creation time and never deletes the backup just uploaded', async () => {
+    const folder = google.add({
+      name: 'x',
+      parents: [],
+      mimeType: 'application/vnd.google-apps.folder',
+      trashed: false,
+    });
+    const old: string[] = [];
+    for (let minute = 1; minute <= 10; minute++) {
+      const mm = String(minute).padStart(2, '0');
+      old.push(
+        google.add({
+          name: `rodinne-finance-t1-2026-12-14T00${mm}00Z.rfbak`,
+          createdTime: `2026-12-14T00:${mm}:00.000Z`,
+          parents: [folder],
+          mimeType: 'application/octet-stream',
+          trashed: false,
+        }),
+      );
+    }
+    // Two files with the same createdTime and name differ only by id.
+    old.push(
+      google.add({
+        name: 'rodinne-finance-t1-2026-12-14T001000Z.rfbak',
+        createdTime: '2026-12-14T00:10:00.000Z',
+        parents: [folder],
+        mimeType: 'application/octet-stream',
+        trashed: false,
+      }),
+    );
+    // Clock skew: the new upload looks older than everything else.
+    google.uploadCreatedTime = '2026-12-13T23:00:00.000Z';
+    await connect('t1', { folderId: folder });
+    const result = await runDriveBackup(
+      env,
+      scope('t1'),
+      google.fetcher,
+      new Date('2026-12-14T01:30:00Z'),
+    );
+    expect(result).toMatchObject({ ok: true, pruned: 4 });
+    const current = (await state('t1'))!.last_file_id as string;
+    expect(google.files.has(current)).toBe(true);
+    const left = [...google.files.keys()].filter((id) => old.includes(id));
+    // Newest 7 by createdTime (minutes 05–10 plus the duplicate of minute 10) stay.
+    expect(left.sort()).toEqual(old.slice(4).sort());
   });
 
   it('uses a resumable upload for large files', async () => {
