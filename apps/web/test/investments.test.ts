@@ -715,6 +715,53 @@ describe('investiční evidence', () => {
     });
   });
 
+  it.each([
+    ['částka', "UPDATE transactions SET amount=5000 WHERE id='credit'"],
+    ['měna', "UPDATE transactions SET currency='USD' WHERE id='credit'"],
+    ['datum mimo okno', "UPDATE transactions SET booked_at='2026-01-25' WHERE id='credit'"],
+  ])(
+    'pozdější změna kreditního FX legu (%s) vrátí doložený vklad ke kontrole',
+    async (_, change) => {
+      await apply([
+        product('A', { currency: 'CZK', accountId: 'bank' }),
+        product('B', { currency: 'EUR', accountId: 'broker' }),
+      ]);
+      await tx('debit', -100000, 'bank');
+      await tx('credit', 4000, 'broker', null, '2026-01-15', 'EUR', '000000-1111111111/9901');
+      await apply([
+        flow('valid', {
+          transactionId: 'debit',
+          fxEvidence: { sourceRef: 'Doložená směna', sourceDate: '2026-01-15' },
+          allocations: [
+            {
+              productId: 'B',
+              kind: 'principal_deposit',
+              amountMinor: 4000,
+              bankAmountMinor: 100000,
+              currency: 'EUR',
+              fxSourceRef: 'Kurz z dokladu',
+              fxSourceDate: '2026-01-15',
+            },
+          ],
+        }),
+      ]);
+      expect((await flows(scope())).items[0]).toMatchObject({
+        bankEvidenceNeedsReview: false,
+        eligibleForConfirmedTotals: true,
+        pairAmountMinor: 4000,
+        pairCurrency: 'EUR',
+      });
+      await env.DB.prepare(change).run();
+      expect((await flows(scope())).items[0]).toMatchObject({
+        bankEvidenceNeedsReview: true,
+        eligibleForConfirmedTotals: false,
+      });
+      expect(
+        (await portfolioFlows(scope(), ['B'], '2026-01-01', '2026-01-31')).ownContributionsMinor,
+      ).not.toBe(4000);
+    },
+  );
+
   it('nový vlastní kredit s jinou částkou nezmění chybějící rozpis na dva prokázané vklady', async () => {
     await apply([product()]);
     await tx('debit', -100000, 'bank');

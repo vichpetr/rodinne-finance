@@ -23,7 +23,7 @@ export function bankContextConflict(alias: 'f' | 'NEW'): string {
   return `(${alias}.transaction_id IS NOT NULL AND (
  NOT EXISTS(SELECT 1 FROM transactions current WHERE current.tenant_id=${alias}.tenant_id AND current.id=${alias}.transaction_id AND abs(current.amount)=${alias}.amount AND current.currency=${alias}.currency AND substr(current.booked_at,1,10)=${alias}.occurred_at)
  OR (${alias}.pair_transaction_id IS NULL AND ((EXISTS(${bind(BANK_UNBALANCED_SQL)}) AND NOT EXISTS(${bind(BANK_COUNTERPART_SQL)})) OR EXISTS(${peer})))
- OR (${alias}.pair_transaction_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM investment_bank_legs a JOIN investment_bank_legs b ON b.tenant_id=a.tenant_id WHERE a.tenant_id=${alias}.tenant_id AND a.id=${alias}.transaction_id AND b.id=${alias}.pair_transaction_id AND (a.counterparty_key=b.own_key OR a.counterparty_key=b.iban_key) AND (b.counterparty_key=a.own_key OR b.counterparty_key=a.iban_key) AND a.amount<0 AND b.amount>0 AND (a.currency!=b.currency OR a.amount=-b.amount) AND ((a.pair_id IS NULL AND b.pair_id IS NULL) OR a.pair_id=b.pair_id)))
+ OR (${alias}.pair_transaction_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM investment_bank_legs a JOIN investment_bank_legs b ON b.tenant_id=a.tenant_id WHERE a.tenant_id=${alias}.tenant_id AND a.id=${alias}.transaction_id AND b.id=${alias}.pair_transaction_id AND b.amount=${alias}.pair_amount AND b.currency=${alias}.pair_currency AND substr(b.booked_at,1,10)=${alias}.pair_occurred_at AND abs(julianday(substr(a.booked_at,1,10))-julianday(substr(b.booked_at,1,10)))<=3 AND (a.counterparty_key=b.own_key OR a.counterparty_key=b.iban_key) AND (b.counterparty_key=a.own_key OR b.counterparty_key=a.iban_key) AND a.amount<0 AND b.amount>0 AND (a.currency!=b.currency OR a.amount=-b.amount) AND ((a.pair_id IS NULL AND b.pair_id IS NULL) OR a.pair_id=b.pair_id)))
  OR EXISTS(SELECT 1 FROM transactions current JOIN transactions other ON other.tenant_id=current.tenant_id AND other.pair_id=current.pair_id JOIN investment_flows claimed ON claimed.tenant_id=other.tenant_id AND (claimed.transaction_id=other.id OR claimed.pair_transaction_id=other.id) WHERE current.tenant_id=${alias}.tenant_id AND current.id=${alias}.transaction_id AND current.pair_id IS NOT NULL AND claimed.id!=${alias}.id)
  ))`;
 }
@@ -385,7 +385,13 @@ export async function proposeInvestment(
           'Produktový rozpis neodpovídá druhému nativnímu bankovnímu legu. Složitý FX rozpis ponechte jako neúplný, nikoli odhadnutý příspěvek.',
         );
     }
-    return { transaction_id: tx.id, pair_transaction_id: other?.id ?? null };
+    return {
+      transaction_id: tx.id,
+      pair_transaction_id: other?.id ?? null,
+      pair_amount: other ? Number(other.amount) : null,
+      pair_currency: other?.currency ?? null,
+      pair_occurred_at: other ? String(other.booked_at).slice(0, 10) : null,
+    };
   };
   for (const op of parsed.operations) {
     for (const key of [
@@ -614,6 +620,9 @@ export async function proposeInvestment(
           amount: op.amountMinor,
           transaction_id: null,
           pair_transaction_id: null,
+          pair_amount: null,
+          pair_currency: null,
+          pair_occurred_at: null,
           source_ref: op.sourceRef,
           source_date: op.sourceDate,
           verification: op.verification,
@@ -631,6 +640,9 @@ export async function proposeInvestment(
         await put('investment_flows', String(op.flowId), {
           transaction_id: values.transaction_id,
           pair_transaction_id: values.pair_transaction_id,
+          pair_amount: values.pair_amount,
+          pair_currency: values.pair_currency,
+          pair_occurred_at: values.pair_occurred_at,
         });
       else {
         values.source_key = await sha256Hex(

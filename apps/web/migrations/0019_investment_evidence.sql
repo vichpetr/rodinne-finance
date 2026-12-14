@@ -45,6 +45,7 @@ CREATE TABLE investment_flows (
  id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
  occurred_at TEXT NOT NULL, currency TEXT NOT NULL, amount INTEGER NOT NULL CHECK(typeof(amount)='integer' AND amount>0 AND amount<=9007199254740991),
  transaction_id TEXT, pair_transaction_id TEXT,
+ pair_amount INTEGER CHECK(pair_amount IS NULL OR (typeof(pair_amount)='integer' AND pair_amount>0 AND pair_amount<=9007199254740991)), pair_currency TEXT, pair_occurred_at TEXT,
  source_ref TEXT NOT NULL, source_key TEXT NOT NULL, source_date TEXT NOT NULL,
  verification TEXT NOT NULL CHECK(verification IN ('unverified','verified','disputed')),
  insurance_evidence TEXT CHECK(insurance_evidence IS NULL OR (json_valid(insurance_evidence) AND json_array_length(insurance_evidence)<=20)),
@@ -54,7 +55,8 @@ CREATE TABLE investment_flows (
  UNIQUE(tenant_id,id),
  FOREIGN KEY(tenant_id,transaction_id) REFERENCES transactions(tenant_id,id),
  FOREIGN KEY(tenant_id,pair_transaction_id) REFERENCES transactions(tenant_id,id),
- CHECK(pair_transaction_id IS NULL OR (transaction_id IS NOT NULL AND pair_transaction_id!=transaction_id))
+ CHECK(pair_transaction_id IS NULL OR (transaction_id IS NOT NULL AND pair_transaction_id!=transaction_id)),
+ CHECK((pair_transaction_id IS NULL AND pair_amount IS NULL AND pair_currency IS NULL AND pair_occurred_at IS NULL) OR (pair_transaction_id IS NOT NULL AND pair_amount IS NOT NULL AND pair_currency IS NOT NULL AND pair_occurred_at IS NOT NULL))
 );
 CREATE UNIQUE INDEX investment_flow_source ON investment_flows(tenant_id,source_key);
 CREATE INDEX investment_flow_date ON investment_flows(tenant_id,occurred_at);
@@ -106,6 +108,9 @@ CREATE TRIGGER investment_flow_insert BEFORE INSERT ON investment_flows BEGIN
  THEN RAISE(ABORT,'investment bank leg already allocated') END;
  SELECT CASE WHEN NEW.transaction_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM transactions t WHERE t.tenant_id=NEW.tenant_id AND t.id=NEW.transaction_id
    AND abs(t.amount)=NEW.amount AND t.currency=NEW.currency AND substr(t.booked_at,1,10)=NEW.occurred_at)
+ THEN RAISE(ABORT,'investment bank budget changed') END;
+ SELECT CASE WHEN NEW.pair_transaction_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM transactions t WHERE t.tenant_id=NEW.tenant_id AND t.id=NEW.pair_transaction_id
+   AND t.amount=NEW.pair_amount AND t.currency=NEW.pair_currency AND substr(t.booked_at,1,10)=NEW.pair_occurred_at)
  THEN RAISE(ABORT,'investment bank budget changed') END;
  SELECT CASE WHEN EXISTS(
  SELECT 1 FROM investment_bank_legs a JOIN investment_bank_legs b ON b.tenant_id=a.tenant_id JOIN investment_flows claimed ON claimed.tenant_id=a.tenant_id AND (claimed.transaction_id=b.id OR claimed.pair_transaction_id=b.id)
@@ -177,6 +182,9 @@ CREATE TRIGGER investment_flow_update BEFORE UPDATE ON investment_flows BEGIN
  THEN RAISE(ABORT,'investment bank leg already allocated') END;
  SELECT CASE WHEN NEW.transaction_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM transactions t WHERE t.tenant_id=NEW.tenant_id AND t.id=NEW.transaction_id
    AND abs(t.amount)=NEW.amount AND t.currency=NEW.currency AND substr(t.booked_at,1,10)=NEW.occurred_at)
+ THEN RAISE(ABORT,'investment bank budget changed') END;
+ SELECT CASE WHEN NEW.pair_transaction_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM transactions t WHERE t.tenant_id=NEW.tenant_id AND t.id=NEW.pair_transaction_id
+   AND t.amount=NEW.pair_amount AND t.currency=NEW.pair_currency AND substr(t.booked_at,1,10)=NEW.pair_occurred_at)
  THEN RAISE(ABORT,'investment bank budget changed') END;
  SELECT CASE WHEN EXISTS(
  SELECT 1 FROM investment_bank_legs a JOIN investment_bank_legs b ON b.tenant_id=a.tenant_id JOIN investment_flows claimed ON claimed.tenant_id=a.tenant_id AND (claimed.transaction_id=b.id OR claimed.pair_transaction_id=b.id)

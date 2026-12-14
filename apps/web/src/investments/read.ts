@@ -143,7 +143,14 @@ export async function flows(scope: TenantScope, args: ReadInvestmentInput = {}) 
     .all<EvidenceRow>();
   return paged(
     rows.results.map((r) => {
-      const { transaction_id, pair_transaction_id, ...rest } = r;
+      const {
+        transaction_id,
+        pair_transaction_id,
+        pair_amount,
+        pair_currency,
+        pair_occurred_at,
+        ...rest
+      } = r;
       return {
         ...rest,
         amountMinor: minor(r.amount as number),
@@ -151,7 +158,13 @@ export async function flows(scope: TenantScope, args: ReadInvestmentInput = {}) 
         bankLinked: transaction_id !== null,
         bankPairLinked: pair_transaction_id !== null,
         ...(scope.can('transactions', 'read')
-          ? { transactionId: transaction_id, pairTransactionId: pair_transaction_id }
+          ? {
+              transactionId: transaction_id,
+              pairTransactionId: pair_transaction_id,
+              pairAmountMinor: pair_amount === null ? null : minor(pair_amount as number),
+              pairCurrency: pair_currency,
+              pairOccurredAt: pair_occurred_at,
+            }
           : {}),
         insuranceEvidence: r.insurance_evidence ? JSON.parse(String(r.insurance_evidence)) : [],
         budgetUnits: 'positive_native_minor_units',
