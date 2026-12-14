@@ -1039,10 +1039,11 @@ describe('connected applications', () => {
     const { tokens, clientId } = await connect();
     const row = await env.DB.prepare('SELECT id FROM mcp_connections').first<{ id: string }>();
     const url = `${BASE}/t/t1/pripojeni`;
-    const revoke = (cookie: string, origin = BASE) =>
+    const revoke = (cookie: string, origin = BASE, body = 'potvrzeno=1') =>
       send(`${url}/${row!.id}/zrusit`, {
         method: 'POST',
         headers: { cookie, origin, 'content-type': 'application/x-www-form-urlencoded' },
+        body,
       });
     const owner = await session('owner');
     expect(await (await send(url, { headers: { cookie: owner } })).text()).toContain(
@@ -1050,6 +1051,10 @@ describe('connected applications', () => {
     );
     expect((await revoke(await session('member'))).status).toBe(404);
     expect((await revoke(owner, 'https://evil.example')).status).toBe(403);
+    expect((await revoke(owner, BASE, '')).status).toBe(303);
+    expect(
+      await env.DB.prepare('SELECT revoked_at FROM mcp_connections').first('revoked_at'),
+    ).toBeNull();
     expect((await revoke(owner)).status).toBe(303);
     expect((await rpc(tokens.access_token, 'tools/list')).status).toBe(401);
     const refresh = await tokenRequest({
@@ -2755,8 +2760,9 @@ describe('document attachment OAuth / SDK lifecycle', () => {
     const client = await mcpClient(tokens.access_token);
     async function invoke(name: string, args: Record<string, unknown>) {
       const result = await client.callTool({ name, arguments: args });
-      expect(result.isError).not.toBe(true);
-      return JSON.parse((result.content as { text: string }[])[0]!.text);
+      const text = (result.content as { text: string }[])[0]?.text ?? '';
+      expect(result.isError, `${name}: ${text}`).not.toBe(true);
+      return JSON.parse(text);
     }
     // Use a generated PDF with a classic xref so no external fixture is needed.
     let body = '%PDF-1.4\n';

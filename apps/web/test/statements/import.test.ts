@@ -1,6 +1,7 @@
 import { listValuations, listValuationHoldings } from '../../src/mcp/read-investments';
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { flashCookie, flashOf } from '../helpers/flash';
 import { app } from '../../src/app';
 import { sha256Hex } from '../../src/crypto';
 import {
@@ -191,8 +192,8 @@ describe('importStatement', () => {
       env,
     );
     expect(res.status).toBe(303);
-    expect(res.headers.get('location')).toContain('nahrano=1');
-    expect(res.headers.get('location')).toContain('nove=1');
+    expect(res.headers.get('location')).toBe('/t/t1/vypisy');
+    expect(flashOf(res)?.n).toMatchObject({ nahrano: 1, nove: 1 });
   });
 
   it('records the value of an investment account', async () => {
@@ -513,7 +514,8 @@ describe('statement pages', () => {
       env,
     );
     expect(res.status).toBe(303);
-    expect(res.headers.get('location')).toBe('/t/t1/vypisy?souboru=1&chyba=1');
+    expect(res.headers.get('location')).toBe('/t/t1/vypisy');
+    expect(flashOf(res)).toMatchObject({ k: 'upload_summary', n: { souboru: 1, chyba: 1 } });
 
     const member = await app.request(
       `${BASE}/t/t1/vypisy`,
@@ -536,11 +538,19 @@ describe('statement pages', () => {
     );
     expect(res.status).toBe(303);
     const location = res.headers.get('location')!;
-    expect(location).toBe('/t/t1/vypisy?souboru=3&chyba=2&odmitnuto=poznamka.txt');
+    expect(location).toBe('/t/t1/vypisy');
+    expect(flashOf(res)).toMatchObject({ n: { souboru: 3, chyba: 2 }, names: ['poznamka.txt'] });
     const page = await (
-      await app.request(`${BASE}${location}`, { headers: { cookie: owner } }, env)
+      await app.request(
+        `${BASE}${location}`,
+        { headers: { cookie: `${owner}; ${flashCookie(res)}` } },
+        env,
+      )
     ).text();
-    expect(page).toContain('Zpracováno souborů: 3. Nepřečtené: 2 (viz seznam).');
+    expect(page).toContain('class="toast toast-warning"');
+    expect(page).toContain(
+      'Zpracováno souborů: 3. Nepřečtené: 2 (viz seznam). Odmítnuté (nepodporovaný formát nebo velikost): poznamka.txt.',
+    );
     expect(page).toContain('multiple');
     expect(page).toContain('/assets/upload.js');
 
@@ -597,7 +607,8 @@ describe('schválení chybějícího účtu z výpisu', () => {
       env,
     );
     expect(res.status).toBe(303);
-    expect(res.headers.get('location')).toBe('/t/t1/vypisy?souboru=1&nahrano=1&nove=1');
+    expect(res.headers.get('location')).toBe('/t/t1/vypisy');
+    expect(flashOf(res)?.n).toEqual({ souboru: 1, nahrano: 1, nove: 1 });
     const st = await env.DB.prepare('SELECT status FROM statements').all<{ status: string }>();
     expect(st.results).toEqual([{ status: 'imported' }]);
     const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM transactions').first<{ n: number }>();

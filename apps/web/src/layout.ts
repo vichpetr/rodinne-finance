@@ -2,7 +2,10 @@ import type { Context } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { html, raw } from 'hono/html';
 import { CHANGE_POLICIES } from './investment-policy';
+import { readFlash, renderToast, toastOf, type Toast } from './flash';
+import { icon, type IconName } from './icons';
 import { MENU_COOKIE, NAV_JS_URL } from './nav-script';
+import { UI_JS_URL } from './ui-script';
 import { CSS_URL } from './styles';
 import type { Membership, Role, TenantScope } from './tenancy';
 import type { AppEnv } from './types';
@@ -61,43 +64,15 @@ export function page(title: string, body: string, actions = '', head = ''): stri
 export function userActions(email: string): string {
   return (
     `<form class="inline user-actions" method="post" action="/auth/logout"><span class="muted">${escape(email)}</span>` +
-    `<button class="secondary" type="submit">${icon(ICONS.logout, 16)}Odhlásit</button></form>`
+    `<button class="secondary" type="submit">${icon('logout', 16)}Odhlásit</button></form>`
   );
-}
-
-const ICONS = {
-  home: 'M3 11l9-8 9 8M5 10v10h14V10',
-  finance: 'M4 20V10M10 20V4M16 20v-7M2 20h20',
-  invest: 'M3 17l6-6 4 4 8-8M15 7h6v6',
-  subs: 'M17 2l4 4-4 4M3 11V9a3 3 0 013-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 01-3 3H3',
-  budget: 'M12 3v9h9M21 12a9 9 0 11-9-9',
-  tx: 'M7 7h13l-3-3M17 17H4l3 3',
-  cat: 'M3 12V3h9l9 9-9 9-9-9zM8 8h.01',
-  rules: 'M4 5h16l-6 8v6l-4 2v-8L4 5',
-  docs: 'M14 3H6v18h12V7l-4-4zM14 3v4h4M9 13h6M9 17h6',
-  statements: 'M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h4',
-  emails: 'M3 6h18v12H3zM3 6l9 7 9-7',
-  accounts: 'M3 10l9-6 9 6M5 10v8M10 10v8M14 10v8M19 10v8M3 20h18',
-  inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.5 5h13L22 12v7H2v-7z',
-  members:
-    'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21v-1a6 6 0 0112 0v1M16 3.5a4 4 0 010 7.5M22 21v-1a6 6 0 00-4-5.6',
-  apps: 'M9 2v6M15 2v6M6 8h12v4a6 6 0 01-12 0zM12 18v4',
-  backup: 'M7 18a5 5 0 01-.6-10A7 7 0 0119 9a4.5 4.5 0 01-1 9H7zM12 10v7M9 14l3 3 3-3',
-  menu: 'M4 6h16M4 12h16M4 18h16',
-  chevron: 'M6 9l6 6 6-6',
-  check: 'M5 12l5 5 9-10',
-  logout: 'M15 4h4v16h-4M10 8l-4 4 4 4M6 12h11',
-} as const;
-
-function icon(d: string, size = 18): string {
-  return `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="${d}"></path></svg>`;
 }
 
 type Badges = { unclassified: number; failed: number; pending: number; blocked: number };
 
 type NavItem = {
   label: string;
-  icon: keyof typeof ICONS;
+  icon: IconName;
   /** Cesta za /t/:tenantId; bez ní je položka zatím neaktivní („připravujeme“). */
   href?: string;
   /** Prefix, podle kterého je položka aktivní; výchozí je href. */
@@ -265,13 +240,13 @@ function switcher(c: Context<AppEnv>, tenant: TenantScope, memberships: Membersh
     .join('');
   const back = escape(returnPath(current.tenantId, c.req.path));
   const remember = isDefault
-    ? `<p class="switcher-note">${icon(ICONS.check, 16)}Tato domácnost se otevírá po přihlášení.</p><input type="hidden" name="remember" value="0"><button class="secondary" type="submit">Neotevírat automaticky</button>`
+    ? `<p class="switcher-note">${icon('check', 16)}Tato domácnost se otevírá po přihlášení.</p><input type="hidden" name="remember" value="0"><button class="secondary" type="submit">Neotevírat automaticky</button>`
     : '<input type="hidden" name="remember" value="1"><button class="secondary" type="submit">Otevírat po přihlášení tuto domácnost</button>';
   return (
     `<details class="switcher"><summary aria-label="Domácnost ${escape(current.tenantName)}, přepnout">${avatar(current)}` +
-    `<span class="switcher-text"><small>Domácnost</small><strong>${escape(current.tenantName)}</strong></span>${icon(ICONS.chevron, 14)}</summary>` +
+    `<span class="switcher-text"><small>Domácnost</small><strong>${escape(current.tenantName)}</strong></span>${icon('chevron', 14)}</summary>` +
     '<div class="switcher-panel">' +
-    `<div class="switcher-current">${avatar(current)}<span class="switcher-text"><strong>${escape(current.tenantName)}</strong><small>${ROLE_LABELS[current.role]}</small></span>${icon(ICONS.check, 16)}</div>` +
+    `<div class="switcher-current">${avatar(current)}<span class="switcher-text"><strong>${escape(current.tenantName)}</strong><small>${ROLE_LABELS[current.role]}</small></span>${icon('check', 16)}</div>` +
     (others ? `<p class="switcher-head">Přepnout domácnost</p><ul>${others}</ul>` : '') +
     `<form class="switcher-default" method="post" action="/vychozi-domacnost"><input type="hidden" name="tenant" value="${escape(current.tenantId)}"><input type="hidden" name="back" value="${back}">${remember}</form>` +
     (others ? '<a class="switcher-all" href="/?vyber=1">Všechny domácnosti</a>' : '') +
@@ -284,8 +259,10 @@ export async function tenantPage(
   c: Context<AppEnv>,
   title: string,
   body: string,
-  head = '',
+  options: string | { head?: string; toasts?: Toast[] } = {},
 ): Promise<string> {
+  const opts = typeof options === 'string' ? { head: options } : options;
+  const head = opts.head ?? '';
   const tenant = c.get('tenant');
   const user = c.get('user');
   const memberships = c.get('memberships') ?? [tenant.membership];
@@ -294,6 +271,9 @@ export async function tenantPage(
   const active = activeItem(rest);
   const collapsed = getCookie(c, MENU_COOKIE) === 'collapsed';
   const badges = await loadBadges(tenant);
+  const flash = readFlash(c);
+  const toasts = [...(opts.toasts ?? [])];
+  if (flash.payload && !flash.claimed) toasts.push(toastOf(flash.payload));
 
   let crumbGroup = '';
   const groups = NAV.map((group) => {
@@ -303,17 +283,17 @@ export async function tenantPage(
       .map((item) => {
         const label = `<span class="nav-label">${escape(item.label)}</span>`;
         if (!item.href)
-          return `<li><span class="nav-item disabled" aria-disabled="true" title="${escape(item.label)} – připravujeme">${icon(ICONS[item.icon])}${label}<span class="nav-soon">připravujeme</span></span></li>`;
+          return `<li><span class="nav-item disabled" aria-disabled="true" title="${escape(item.label)} – připravujeme">${icon(item.icon)}${label}<span class="nav-soon">připravujeme</span></span></li>`;
         const count = item.badge ? (badges?.[item.badge.key] ?? 0) : 0;
         const badge = count
           ? `<span class="nav-badge"><span class="sr-only">: </span>${count.toLocaleString('cs-CZ')}<span class="sr-only"> ${escape(item.badge!.label)}</span></span>`
           : '';
         const current = item === active;
         if (current) crumbGroup = group.label;
-        return `<li><a class="nav-item${current ? ' active' : ''}" href="${base}${item.href}"${current ? ' aria-current="page"' : ''} title="${escape(item.label)}">${icon(ICONS[item.icon])}${label}${badge}</a></li>`;
+        return `<li><a class="nav-item${current ? ' active' : ''}" href="${base}${item.href}"${current ? ' aria-current="page"' : ''} title="${escape(item.label)}">${icon(item.icon)}${label}${badge}</a></li>`;
       })
       .join('');
-    return `<details class="nav-group" open><summary>${escape(group.label)}${icon(ICONS.chevron, 12)}</summary><ul>${links}</ul></details>`;
+    return `<details class="nav-group" open><summary>${escape(group.label)}${icon('chevron', 12)}</summary><ul>${links}</ul></details>`;
   }).join('');
 
   const home = txRead(tenant)
@@ -338,6 +318,7 @@ export async function tenantPage(
         <title>${title} – ${tenant.membership.tenantName} – Rodinné finance</title>
         <link rel="stylesheet" href="${CSS_URL}" />
         <script src="${NAV_JS_URL}" defer></script>
+        <script src="${UI_JS_URL}" defer></script>
         ${raw(head)}
       </head>
       <body class="app${collapsed ? ' rail-collapsed' : ''}">
@@ -345,7 +326,7 @@ export async function tenantPage(
         <input type="checkbox" id="menu-open" class="menu-open" aria-label="Zobrazit menu" />
         <header class="topbar app-topbar">
           <label for="menu-open" class="icon-btn menu-burger" title="Menu"
-            >${raw(icon(ICONS.menu, 20))}</label
+            >${raw(icon('menu', 20))}</label
           >
           <button
             type="button"
@@ -356,13 +337,16 @@ export async function tenantPage(
             aria-label="Sbalit nebo rozbalit menu"
             title="Sbalit / rozbalit menu"
           >
-            ${raw(icon(ICONS.menu, 20))}
+            ${raw(icon('menu', 20))}
           </button>
           <a class="brand" href="/">Rodinné finance</a>
           ${raw(switcher(c, tenant, memberships))}
           <span class="spacer"></span>
           ${raw(userActions(user.email))}
         </header>
+        <section class="toasts" aria-label="Oznámení" data-toasts>
+          ${raw(toasts.map(renderToast).join(''))}
+        </section>
         <div class="shell">
           <nav class="sidebar" aria-label="Hlavní menu">${raw(groups)}</nav>
           <label for="menu-open" class="scrim" aria-hidden="true"></label>

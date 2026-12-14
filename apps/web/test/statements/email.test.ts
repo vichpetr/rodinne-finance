@@ -1,6 +1,7 @@
 import { RB_CSV } from './csv-fixtures';
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { flashOf, toastFrom } from '../helpers/flash';
 import { app } from '../../src/app';
 import { sha256Hex } from '../../src/crypto';
 import { importStatement } from '../../src/statements/import';
@@ -426,7 +427,13 @@ describe('email settings page', () => {
         },
         env,
       );
-    expect((await post('/adresa')).status).toBe(303);
+    expect(toastFrom(await post('/adresa'))?.kind).toBe('error');
+    expect(
+      await env.DB.prepare("SELECT local_part FROM email_inboxes WHERE tenant_id = 't1'").first(
+        'local_part',
+      ),
+    ).toBe('vsecret');
+    expect((await post('/adresa', { potvrzeno: '1' })).status).toBe(303);
     const inbox = await env.DB.prepare(
       "SELECT local_part, short_local_part FROM email_inboxes WHERE tenant_id = 't1'",
     ).first<{
@@ -481,7 +488,8 @@ describe('email settings page', () => {
 
     const saved = await post('/hesla', { label: 'Banka výpisy', password: LOCKED_PDF_PASSWORD });
     expect(saved.status).toBe(303);
-    expect(saved.headers.get('location')).toBe('/t/t1/vypisy/email?zamcenych=1&otevreno=1');
+    expect(saved.headers.get('location')).toBe('/t/t1/vypisy/email');
+    expect(flashOf(saved)).toMatchObject({ k: 'password_saved', n: { zamcenych: 1, otevreno: 1 } });
     const row = await env.DB.prepare('SELECT id, ciphertext FROM pdf_passwords').first<{
       id: string;
       ciphertext: string;
@@ -496,7 +504,13 @@ describe('email settings page', () => {
     expect(page).toContain('Banka výpisy');
     expect(page).not.toContain(LOCKED_PDF_PASSWORD);
 
-    expect((await post('/hesla/smazat', { id: row!.id })).status).toBe(303);
+    const unconfirmed = await post('/hesla/smazat', { id: row!.id });
+    expect(unconfirmed.status).toBe(303);
+    expect(toastFrom(unconfirmed)?.kind).toBe('error');
+    expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM pdf_passwords').first()).toEqual({
+      n: 1,
+    });
+    expect((await post('/hesla/smazat', { id: row!.id, potvrzeno: '1' })).status).toBe(303);
     expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM pdf_passwords').first()).toEqual({
       n: 0,
     });

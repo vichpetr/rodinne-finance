@@ -1,4 +1,6 @@
 import { Hono } from 'hono';
+import { setFlash } from '../flash';
+import { confirmAction, confirmed } from '../ui';
 import { escape, formatDateTime, tenantPage } from '../layout';
 import type { TenantScope } from '../tenancy';
 import type { AppEnv } from '../types';
@@ -56,8 +58,13 @@ export function connectionRoutes() {
         (r) =>
           `<tr><td>${escape(r.client_name)}<br><span class="muted">${escape(r.redirect_host)}</span></td>` +
           `<td>${r.scopes.includes('mcp:write') ? 'čtení a zápis' : 'čtení'}</td><td>${escape(formatDateTime(r.created_at))}</td>` +
-          `<td><form class="inline" method="post" action="${base}/pripojeni/${encodeURIComponent(r.id)}/zrusit">` +
-          '<button class="secondary" type="submit">Zrušit přístup</button></form></td></tr>',
+          `<td>${confirmAction({
+            action: `${base}/pripojeni/${encodeURIComponent(r.id)}/zrusit`,
+            text: 'Zrušit přístup',
+            icon: 'unlink',
+            question: `Zrušit přístup aplikace ${r.client_name}? Pro další použití ji bude potřeba připojit znovu.`,
+            confirm: 'Ano, zrušit přístup',
+          })}</td></tr>`,
       )
       .join('');
     const address = config
@@ -86,8 +93,13 @@ export function connectionRoutes() {
       )
       .first();
     if (!own) return c.notFound();
+    if (!confirmed(await c.req.parseBody())) {
+      setFlash(c, 'confirm_required');
+      return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/pripojeni`, 303);
+    }
     await tenant.batch(revokeConnections(tenant, userId, 'id', id, 'ui'));
     await revokeGrants(c.env, userId, id);
+    setFlash(c, 'connection_revoked');
     return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/pripojeni`, 303);
   });
 

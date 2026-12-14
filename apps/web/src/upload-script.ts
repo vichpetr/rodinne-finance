@@ -59,38 +59,40 @@ export const UPLOAD_JS = `(() => {
       return;
     }
     const batches = split(ok);
-    const totals = {};
-    const rejected = [];
     let failed = '';
+    let done = 0;
     for (let i = 0; i < batches.length; i++) {
       setBusy(true, batches.length > 1 ? 'Nahrávám dávku ' + (i + 1) + ' z ' + batches.length + '…' : 'Nahrávám…');
       const body = new FormData();
       for (const f of batches[i]) body.append('file', f, f.name);
       let res;
       try {
-        res = await fetch(form.action, { method: 'POST', body, credentials: 'same-origin' });
+        res = await fetch(form.action, {
+          method: 'POST',
+          body,
+          credentials: 'same-origin',
+          redirect: 'manual',
+          headers: { Accept: 'application/json', 'X-Upload-Batch': i === 0 ? 'first' : 'next' },
+        });
       } catch (e) {
         failed = 'spojení selhalo';
       }
-      if (res && !res.ok) failed = (await res.text()).slice(0, 200) || 'chyba ' + res.status;
+      if (res && !(res.ok && (res.headers.get('content-type') || '').includes('application/json')))
+        failed = (await res.text()).slice(0, 200) || 'chyba ' + res.status;
       if (failed) {
         failed = 'Dávka ' + (i + 1) + ' z ' + batches.length + ' se nenahrála: ' + failed + '.';
         break;
       }
-      for (const [k, v] of new URL(res.url).searchParams) {
-        if (k === 'odmitnuto') rejected.push(v);
-        else totals[k] = (totals[k] || 0) + (Number(v) || 0);
-      }
+      done++;
     }
-    const q = new URLSearchParams();
-    for (const [k, v] of Object.entries(totals)) if (v) q.set(k, String(v));
-    if (rejected.length) q.set('odmitnuto', rejected.join(', ').slice(0, 300));
     if (failed) {
       setBusy(false);
-      list.textContent = failed + (q.has('souboru') ? ' Předchozí dávky se nahrály, seznam níže je po obnovení stránky aktuální.' : '');
+      const text = failed + (done ? ' Předchozí dávky se nahrály, seznam níže je po obnovení stránky aktuální.' : '');
+      list.textContent = text;
+      if (window.rfUi) window.rfUi.toast('error', text);
       return;
     }
-    location.assign(location.pathname + '?' + q.toString());
+    location.assign(location.pathname);
   };
   input.addEventListener('change', show);
   form.addEventListener('submit', (e) => {

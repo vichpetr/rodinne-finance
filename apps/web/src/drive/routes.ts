@@ -3,6 +3,9 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { getSessionUser } from '../auth';
 import { base64url, randomToken, sha256, timingSafeEqual } from '../crypto';
 import { escape, formatDateTime, page, userActions, tenantPage } from '../layout';
+import { setFlash } from '../flash';
+import { icon } from '../icons';
+import { button, callout, confirmAction, confirmed, infoTip } from '../ui';
 import { listMemberships, TenantScope } from '../tenancy';
 import type { AppEnv } from '../types';
 import { generateBackupKeyPair, type BackupKeyPair } from './backup-format';
@@ -83,11 +86,16 @@ function keyPage(c: Context<AppEnv>, tenantId: string, tenantName: string, keys:
       'Klíč k zálohám',
       `<p><a href="${basePath(tenantId)}">← Záloha na Google Disk</a></p>` +
         `<h1>Soukromý klíč k zálohám – ${escape(tenantName)}</h1>` +
-        '<div class="card"><p class="error-text"><strong>Uložte si ho hned. Aplikace ho nemá a znovu ho neukáže.</strong> ' +
-        'Bez něj zálohy na Disku nepůjde rozšifrovat. Neukládejte ho na stejný Google Disk jako zálohy; ' +
-        'patří do správce hesel nebo na offline médium.</p>' +
+        '<div class="card">' +
+        callout(
+          'warning',
+          '<p><strong>Uložte si ho hned. Aplikace ho nemá a znovu ho neukáže.</strong> ' +
+            'Bez něj zálohy na Disku nepůjde rozšifrovat. Neukládejte ho na stejný Google Disk jako zálohy; ' +
+            'patří do správce hesel nebo na offline médium.</p>',
+          true,
+        ) +
         `<p>Otisk klíče: <code>${escape(keys.fingerprint)}</code></p>` +
-        `<p><a class="button" href="${escape(href)}" download="${escape(fileName)}">Stáhnout klíč (${escape(fileName)})</a></p>` +
+        `<p><a class="button" href="${escape(href)}" download="${escape(fileName)}">${icon('download', 16)}Stáhnout klíč (${escape(fileName)})</a></p>` +
         `<label>Klíč (JWK) ke zkopírování<textarea readonly rows="10" cols="80" spellcheck="false">${escape(json)}</textarea></label>` +
         `<p><a href="${basePath(tenantId)}">Klíč mám uložený, pokračovat</a></p></div>`,
       userActions(c.get('user')?.email ?? ''),
@@ -98,12 +106,15 @@ function keyPage(c: Context<AppEnv>, tenantId: string, tenantName: string, keys:
 function statusSection(state: DriveState | null, configured: boolean, base: string): string {
   if (!state?.refresh_token_enc) {
     const lost = state
-      ? `<p class="error-text">Disk je odpojený${state.last_error ? `: ${escape(state.last_error)}` : '.'}</p>`
+      ? callout(
+          'error',
+          `<p>Disk je odpojený${state.last_error ? `: ${escape(state.last_error)}` : '.'}</p>`,
+        )
       : '<p>Google Disk zatím není připojený.</p>';
-    const button = configured
-      ? `<form class="inline" method="post" action="${base}/pripojit"><button type="submit">Připojit Google Disk</button></form>`
+    const connect = configured
+      ? `<form class="inline" method="post" action="${base}/pripojit">${button('Připojit Google Disk', { icon: 'link' })}</form>`
       : '';
-    return lost + button;
+    return lost + connect;
   }
   const result = state.last_error
     ? `<span class="error-text">chyba: ${escape(state.last_error)}</span>`
@@ -123,10 +134,19 @@ function statusSection(state: DriveState | null, configured: boolean, base: stri
     `<tr><th>Velikost</th><td>${escape(formatSize(state.last_size))}</td></tr>` +
     `<tr><th>Výsledek</th><td>${result}</td></tr>` +
     '</tbody></table></div>' +
+    '<div class="actions">' +
     (configured
-      ? `<form class="inline" method="post" action="${base}/spustit"><button type="submit">Zálohovat teď</button></form> `
+      ? `<form class="inline" method="post" action="${base}/spustit">${button('Zálohovat teď', { icon: 'upload' })}</form>`
       : '') +
-    `<form class="inline" method="post" action="${base}/odpojit"><button class="secondary" type="submit">Odpojit</button></form>`
+    confirmAction({
+      action: `${base}/odpojit`,
+      text: 'Odpojit',
+      icon: 'unlink',
+      question:
+        'Odpojit Google Disk? Aplikace zruší své oprávnění i šifrovací klíč; soubory na Disku zůstanou. Pro další zálohy bude potřeba Disk připojit znovu a uložit si nový klíč.',
+      confirm: 'Ano, odpojit Disk',
+    }) +
+    '</div>'
   );
 }
 
@@ -144,24 +164,13 @@ export function driveRoutes() {
     const base = basePath(tenant.tenantId);
     const configured = driveConfigured(c.env);
     const state = await loadState(tenant);
-    const notices: Record<string, string> = {
-      pripojeno:
-        'Google Disk je připojený. První záloha proběhne v noci, nebo hned tlačítkem Zálohovat teď.',
-      hotovo: 'Záloha je nahraná na Disk.',
-      odpojeno: 'Google Disk je odpojený. Soubory na Disku zůstaly.',
-    };
-    const notice = Object.entries(notices)
-      .filter(([k]) => c.req.query(k) !== undefined)
-      .map(([, v]) => `<p class="notice">${escape(v)}</p>`)
-      .join('');
-    const error = c.req.query('chyba');
     // Formulář „Připojit Google Disk“ končí přesměrováním na Google a form-action platí i pro ně.
     if (configured) c.set('formAction', GOOGLE_CONSENT_ORIGIN);
     const keyInfo = state
       ? `<h2>Šifrovací klíč</h2><div class="card"><p>Zálohy se šifrují veřejným klíčem s otiskem <code>${escape(state.key_fingerprint)}</code> ` +
         `(vytvořen ${escape(formatDateTime(state.key_created_at))}). Soukromý klíč má jen vlastník, aplikace ho neuchovává.</p>` +
         (configured
-          ? `<form class="inline" method="post" action="${base}/klic"><button class="secondary" type="submit">Vytvořit nový klíč</button></form> ` +
+          ? `<form class="inline" method="post" action="${base}/klic">${button('Vytvořit nový klíč', { variant: 'secondary', icon: 'key' })}</form> ` +
             '<span class="muted">Další zálohy půjdou otevřít jen novým klíčem; starší zůstanou na starém.</span>'
           : '') +
         '</div>'
@@ -171,14 +180,16 @@ export function driveRoutes() {
         c,
         'Záloha na Google Disk',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
-          `<h1>Záloha na Google Disk</h1>${notice}` +
-          (error ? `<p class="error-text">${escape(error)}</p>` : '') +
-          (configured ? '' : `<p class="error-text">${NOT_CONFIGURED}</p>`) +
+          `<h1>Záloha na Google Disk ${infoTip(
+            'zaloha',
+            `Jednou za ${INTERVAL_DAYS} dní aplikace nahraje šifrovanou zálohu dat jen této rodiny do složky „${escape(FOLDER_NAME)}“ ` +
+              `na Disku vlastníka, který ho připojil. Aplikace vidí jen soubory, které sama vytvořila; ponechává posledních ${KEEP_BACKUPS} záloh. ` +
+              'Originály dokladů a výpisů (PDF) v záloze nejsou.',
+            'Jak záloha funguje',
+          )}</h1>` +
+          (configured ? '' : callout('warning', `<p>${NOT_CONFIGURED}</p>`)) +
           `<div class="card">${statusSection(state, configured, base)}</div>` +
-          keyInfo +
-          `<p class="muted">Jednou za ${INTERVAL_DAYS} dní aplikace nahraje šifrovanou zálohu dat jen této rodiny do složky „${escape(FOLDER_NAME)}“ ` +
-          `na Disku vlastníka, který ho připojil. Aplikace vidí jen soubory, které sama vytvořila; ponechává posledních ${KEEP_BACKUPS} záloh. ` +
-          'Originály dokladů a výpisů (PDF) v záloze nejsou.</p>',
+          keyInfo,
       ),
     );
   });
@@ -213,11 +224,9 @@ export function driveRoutes() {
     if (!driveConfigured(c.env)) return c.text(NOT_CONFIGURED, 503);
     const tenant = c.get('tenant');
     const result = await runDriveBackup(c.env, tenant);
-    const base = basePath(tenant.tenantId);
-    return c.redirect(
-      result.ok ? `${base}?hotovo` : `${base}?${new URLSearchParams({ chyba: result.error })}`,
-      303,
-    );
+    if (result.ok) setFlash(c, 'drive_backup_done');
+    else setFlash(c, 'drive_backup_failed', { s: result.error });
+    return c.redirect(basePath(tenant.tenantId), 303);
   });
 
   app.post('/klic', async (c) => {
@@ -243,6 +252,10 @@ export function driveRoutes() {
 
   app.post('/odpojit', async (c) => {
     const tenant = c.get('tenant');
+    if (!confirmed(await c.req.parseBody())) {
+      setFlash(c, 'confirm_required');
+      return c.redirect(basePath(tenant.tenantId), 303);
+    }
     const state = await loadState(tenant);
     if (state) {
       await revokeStoredToken(c.env, state);
@@ -251,7 +264,8 @@ export function driveRoutes() {
         audit(tenant, c.get('user').id, 'delete', auditView(state), null),
       ]);
     }
-    return c.redirect(`${basePath(tenant.tenantId)}?odpojeno`, 303);
+    setFlash(c, 'drive_disconnected');
+    return c.redirect(basePath(tenant.tenantId), 303);
   });
 
   return app;
@@ -282,7 +296,7 @@ function failPage(c: Context<AppEnv>, tenantId: string, message: string, status:
   return c.html(
     page(
       'Záloha na Google Disk',
-      `<p class="error-text">${escape(message)}</p><p><a href="${basePath(tenantId)}">Zpět na zálohu</a></p>`,
+      `${callout('error', `<p>${escape(message)}</p>`, true)}<p><a href="${basePath(tenantId)}">Zpět na zálohu</a></p>`,
     ),
     status,
   );
@@ -373,5 +387,6 @@ export async function driveCallback(c: Context<AppEnv>): Promise<Response | null
     ),
   ]);
   if (keys) return keyPage(c, scope.tenantId, membership.tenantName, keys);
-  return c.redirect(`${basePath(scope.tenantId)}?pripojeno`, 303);
+  setFlash(c, 'drive_connected', {}, scope.tenantId);
+  return c.redirect(basePath(scope.tenantId), 303);
 }

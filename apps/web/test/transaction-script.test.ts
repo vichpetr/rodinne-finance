@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SAVE_MODEL, TOAST_TIMER } from '../src/transaction-script';
+import { SAVE_MODEL } from '../src/transaction-script';
+import { TOAST_TIMER } from '../src/ui-script';
 import type { SaveInput, SaveSnapshot } from '../src/transaction-save';
 
 const base: SaveSnapshot = {
@@ -36,7 +37,7 @@ const create = new Function('return ' + SAVE_MODEL)() as (
 const makeTimer = new Function('return ' + TOAST_TIMER)() as (
   remove: () => void,
   clock: unknown,
-  persistent: boolean,
+  duration: number | null,
 ) => { pause: (key: string) => void; resume: (key: string) => void; close: () => void };
 const clock = {
   now: () => Date.now(),
@@ -167,10 +168,10 @@ describe('autosave queues', () => {
   });
 });
 describe('toast lifetime', () => {
-  it('uses 4 seconds and pauses until hover AND focus both leave', async () => {
+  it('uses the given duration and pauses until hover AND focus both leave', async () => {
     vi.useFakeTimers();
     const remove = vi.fn();
-    const timer = makeTimer(remove, clock, false);
+    const timer = makeTimer(remove, clock, 5000);
     await vi.advanceTimersByTimeAsync(1000);
     timer.pause('hover');
     timer.pause('focus');
@@ -179,7 +180,7 @@ describe('toast lifetime', () => {
     await vi.advanceTimersByTimeAsync(10000);
     expect(remove).not.toHaveBeenCalled();
     timer.resume('focus');
-    await vi.advanceTimersByTimeAsync(2999);
+    await vi.advanceTimersByTimeAsync(3999);
     expect(remove).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(remove).toHaveBeenCalledOnce();
@@ -187,7 +188,7 @@ describe('toast lifetime', () => {
   it('error stays until explicit dismissal', async () => {
     vi.useFakeTimers();
     const remove = vi.fn();
-    const timer = makeTimer(remove, clock, true);
+    const timer = makeTimer(remove, clock, null);
     await vi.advanceTimersByTimeAsync(60000);
     expect(remove).not.toHaveBeenCalled();
     timer.close();

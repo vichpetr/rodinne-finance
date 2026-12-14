@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { toastFrom } from './helpers/flash';
 import { app } from '../src/app';
 import { sha256Hex } from '../src/crypto';
 
@@ -60,8 +61,7 @@ async function post(path: string, form: [string, string][], user = 'owner') {
   );
 }
 
-const message = (res: Response) =>
-  new URL(res.headers.get('location') ?? '/', BASE).searchParams.get('chyba') ?? '';
+const message = (res: Response) => toastFrom(res)?.text ?? '';
 
 const memberships = async () =>
   (

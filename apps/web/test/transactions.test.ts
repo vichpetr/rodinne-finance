@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { toastFrom } from './helpers/flash';
 import { app } from '../src/app';
 import { sha256Hex } from '../src/crypto';
 
@@ -147,7 +148,8 @@ describe('pohyby', () => {
   it('vlastník změní kategorii přes sadu změn, ostatní údaje zůstanou', async () => {
     const res = await setCategory('x1', 'shop');
     expect(res.status).toBe(303);
-    expect(res.headers.get('location')).toBe('/t/t1/pohyby?kategorie=bez&ulozeno=#x1');
+    expect(res.headers.get('location')).toBe('/t/t1/pohyby?kategorie=bez#x1');
+    expect(toastFrom(res)).toEqual({ kind: 'success', text: 'Kategorie uložena.' });
     const tx = await env.DB.prepare("SELECT * FROM transactions WHERE id = 'x1'").first();
     expect(tx).toMatchObject({
       category_id: 'shop',

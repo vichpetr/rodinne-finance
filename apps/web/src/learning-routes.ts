@@ -1,4 +1,6 @@
 import { Hono } from 'hono';
+import { setFlash } from './flash';
+import { button, infoTip } from './ui';
 import { escape, tenantPage } from './layout';
 import { PAGE_SIZE, pageNumber, pager } from './listing';
 import {
@@ -88,8 +90,8 @@ export function learningRoutes() {
       .map((s) => {
         const actions =
           s.status === 'pending' && canWrite
-            ? `${s.confirmations > 0 ? `<form method="post" action="${base}/${encodeURIComponent(s.id)}/potvrdit" class="inline"><button type="submit">Potvrdit pravidlo</button></form>` : ''}
-           <form method="post" action="${base}/${encodeURIComponent(s.id)}/odmitnout" class="inline"><button type="submit">Odmítnout</button></form>`
+            ? `<div class="actions">${s.confirmations > 0 ? `<form method="post" action="${base}/${encodeURIComponent(s.id)}/potvrdit" class="inline">${button('Potvrdit pravidlo', { icon: 'check' })}</form>` : ''}
+           <form method="post" action="${base}/${encodeURIComponent(s.id)}/odmitnout" class="inline">${button('Odmítnout', { variant: 'reject', icon: 'close' })}</form></div>`
             : '';
         const legacy =
           s.evidence === '[]' && s.confirmations > 0
@@ -102,11 +104,7 @@ export function learningRoutes() {
       await tenantPage(
         c,
         'Návrhy pravidel',
-        `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/pohyby">← Pohyby</a></p><h1>Návrhy pravidel</h1>
-       <p>Oprava zařazení vytvoří návrh. Dvě shodné opravy různých pohybů jej potvrdí automaticky. Protichůdné návrhy zůstávají k ručnímu potvrzení. Pravidlo se použije na budoucí nezařazené pohyby.</p>` +
-          (c.req.query('ulozeno') !== undefined
-            ? '<p class="notice" role="status">Rozhodnutí uloženo.</p>'
-            : '') +
+        `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/pohyby">← Pohyby</a></p><h1>Návrhy pravidel ${infoTip('navrhy', 'Oprava zařazení vytvoří návrh. Dvě shodné opravy různých pohybů jej potvrdí automaticky. Protichůdné návrhy zůstávají k ručnímu potvrzení. Pravidlo se použije na budoucí nezařazené pohyby.', 'Jak vznikají návrhy pravidel')}</h1>` +
           (rows
             ? `<div class="table-wrap"><table><thead><tr><th>Podmínky</th><th>Zařazení</th><th>Potvrzení</th><th>Stav</th></tr></thead><tbody>${rows}</tbody></table></div>`
             : '<p class="muted">Zatím nejsou žádné návrhy.</p>') +
@@ -136,7 +134,8 @@ export function learningRoutes() {
           );
         throw error;
       }
-      return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/pravidla/navrhy?ulozeno`, 303);
+      setFlash(c, accept ? 'suggestion_confirmed' : 'suggestion_rejected');
+      return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/pravidla/navrhy`, 303);
     });
   }
   return app;

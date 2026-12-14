@@ -10,6 +10,8 @@ import {
   senderAllowed,
 } from '../email';
 import { escape, formatDate, formatDateTime, tenantPage } from '../layout';
+import { setFlash } from '../flash';
+import { button, callout, confirmAction, confirmed, iconButton, infoTip } from '../ui';
 import {
   filterForm,
   likePattern,
@@ -139,17 +141,19 @@ export function emailSettingsRoutes() {
       tenant,
       inbound.results.map((r) => r.result),
     );
-    const opened = c.req.query('otevreno');
-    const passwordNotice =
-      opened !== undefined
-        ? `<p class="notice">Heslo uloženo. Zamčených výpisů: ${escape(c.req.query('zamcenych') ?? '0')}, z toho otevřeno: ${escape(opened)}.</p>`
-        : '';
     const passwordList = passwords.length
       ? `<ul>${passwords
           .map(
             (p) =>
-              `<li>${escape(p.label)} <span class="muted">(${escape(formatDate(p.created_at))})</span> <form class="inline" method="post" action="${base}/hesla/smazat">` +
-              `<input type="hidden" name="id" value="${escape(p.id)}"><button class="secondary" type="submit">Odebrat</button></form></li>`,
+              `<li class="actions">${escape(p.label)} <span class="muted">(${escape(formatDate(p.created_at))})</span> ` +
+              confirmAction({
+                action: `${base}/hesla/smazat`,
+                text: 'Smazat heslo',
+                question: `Smazat uložené heslo „${p.label}“? Aplikace ho nemá v čitelné podobě, pro další zamčené výpisy ho bude potřeba zadat znovu.`,
+                confirm: 'Ano, smazat heslo',
+                hidden: { id: p.id },
+              }) +
+              '</li>',
           )
           .join('')}</ul>`
       : '<p class="muted">Zatím žádná.</p>';
@@ -157,27 +161,33 @@ export function emailSettingsRoutes() {
       ? `<form class="inline" method="post" action="${base}/hesla" autocomplete="off">
            <label>Popis <input name="label" placeholder="ČSOB výpisy" required maxlength="100"></label>
            <label>Heslo <input name="password" type="password" required maxlength="200" autocomplete="new-password"></label>
-           <button type="submit">Uložit heslo</button>
+           ${button('Uložit heslo', { icon: 'save' })}
          </form>`
-      : '<p class="error-text">Ukládání hesel není zapnuté (chybí klíč PDF_PASSWORD_KEY).</p>';
+      : callout('warning', '<p>Ukládání hesel není zapnuté (chybí klíč PDF_PASSWORD_KEY).</p>');
 
     const address =
       inbox && domain
         ? `<p>Výpisy posílej nebo přeposílej na adresu:</p><p class="address"><code>${escape(inboxAddress(inbox.local_part, domain))}</code></p>
            ${inbox.short_local_part ? `<p>Kratší adresa bez „+“ pro banky, které tu delší nepřijmou:</p><p class="address"><code>${escape(`${inbox.short_local_part}@${domain}`)}</code></p>` : ''}
            <p class="muted">Adresu nikomu nedávej. Kdo ji zná a je mezi povolenými odesílateli, může nahrát výpis.</p>
-           <form class="inline" method="post" action="${base}/adresa"><button class="secondary" type="submit">Vygenerovat novou adresu</button></form>
-           <span class="muted">Stará adresa (i ta kratší) pak přestane fungovat.</span>`
+           ${confirmAction({
+             action: `${base}/adresa`,
+             text: 'Vygenerovat novou adresu',
+             icon: 'refresh',
+             question:
+               'Vygenerovat novou adresu? Stará adresa (i ta kratší) hned přestane fungovat a vrátit ji nejde.',
+             confirm: 'Ano, nová adresa',
+           })}`
         : inbox
           ? '<p class="muted">Adresa je připravená, ale příjem e-mailů ještě není zapnutý.</p>'
-          : `<form method="post" action="${base}/adresa"><button type="submit">Vytvořit adresu pro výpisy</button></form>`;
+          : `<form method="post" action="${base}/adresa">${button('Vytvořit adresu pro výpisy', { icon: 'plus' })}</form>`;
 
     const senderList = senders.results.length
       ? `<ul>${senders.results
           .map(
             (s) =>
-              `<li><code>${escape(s.pattern)}</code> <form class="inline" method="post" action="${base}/odesilatele/smazat">` +
-              `<input type="hidden" name="pattern" value="${escape(s.pattern)}"><button class="secondary" type="submit">Odebrat</button></form></li>`,
+              `<li class="actions"><code>${escape(s.pattern)}</code> <form class="inline" method="post" action="${base}/odesilatele/smazat">` +
+              `<input type="hidden" name="pattern" value="${escape(s.pattern)}">${iconButton(`Odebrat ${s.pattern}`, 'close', { variant: 'reject' })}</form></li>`,
           )
           .join('')}</ul>`
       : '<p class="muted">Zatím žádní. Bez povoleného odesílatele se nic nenahraje.</p>';
@@ -195,12 +205,12 @@ export function emailSettingsRoutes() {
               `<td>${escape(r.subject ?? '')}${r.snippet ? `<details><summary>Text zprávy</summary><p class="muted message-text">${escape(r.snippet)}</p></details>` : ''}</td>` +
               `<td><span class="badge ${escape(badge.status)}">${escape(badge.label)}</span>${describeEmailResults(r.result, tenant.tenantId, statementResults)}` +
               (r.status === 'sender_not_allowed'
-                ? `<form method="post" action="${base}/prijate/${encodeURIComponent(r.id)}/povolit"><button type="submit">Povolit ${escape(normalizeAddress(r.header_from ?? r.envelope_from) ?? '')} a nahrát</button></form>`
+                ? `<form method="post" action="${base}/prijate/${encodeURIComponent(r.id)}/povolit">${button(`Povolit ${normalizeAddress(r.header_from ?? r.envelope_from) ?? ''} a nahrát`, { icon: 'check' })}</form>`
                 : '') +
               (r.attachments === 0 &&
               ['no_pdf', 'processed'].includes(r.status) &&
               parseAlert(r.snippet)
-                ? `<form method="post" action="${base}/prijate/${encodeURIComponent(r.id)}/zpracovat"><button class="secondary" type="submit">Zpracovat oznámení</button></form>`
+                ? `<form method="post" action="${base}/prijate/${encodeURIComponent(r.id)}/zpracovat">${button('Zpracovat oznámení', { variant: 'secondary', icon: 'refresh' })}</form>`
                 : '') +
               '</td></tr>'
             );
@@ -232,11 +242,11 @@ export function emailSettingsRoutes() {
           `<h2>Povolení odesílatelé</h2><div class="card">${senderList}
            <form class="inline" method="post" action="${base}/odesilatele">
              <label>Adresa nebo doména <input name="pattern" placeholder="jan@example.com nebo @banka.cz" required></label>
-             <button type="submit">Přidat</button>
+             ${button('Přidat', { icon: 'plus' })}
            </form>
            <p class="muted">Adresu můžeš zadat přímo v internetovém bankovnictví. Když přijde výpis od odesílatele, který tu ještě není, najdeš ho níže v přijatých e-mailech a povolíš ho jedním klikem.</p></div>` +
-          `<h2>Hesla k zamčeným PDF</h2><div class="card">${passwordNotice}${passwordList}${passwordForm}
-           <p class="muted">Některé banky posílají výpisy zamčené heslem. Hesla se ukládají zašifrovaně a už se nezobrazí. Aplikace jimi zkusí otevřít každé zamčené PDF a po uložení hesla znovu zpracuje výpisy, které dřív otevřít nešly.</p></div>` +
+          `<h2>Hesla k zamčeným PDF ${infoTip('hesla', 'Některé banky posílají výpisy zamčené heslem. Aplikace uloženými hesly zkusí otevřít každé zamčené PDF a po uložení hesla znovu zpracuje výpisy, které dřív otevřít nešly.', 'Nápověda k heslům')}</h2><div class="card">${passwordList}${passwordForm}
+           <p class="muted">Hesla se ukládají zašifrovaně a už se nezobrazí.</p></div>` +
           `<h2 id="prijate">Přijaté e-maily</h2>${filters}${inboundTable}${pages}`,
       ),
     );
@@ -291,6 +301,7 @@ export function emailSettingsRoutes() {
         after,
       ),
     ]);
+    setFlash(c, 'email_processed');
     return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy/email#prijate`, 303);
   });
 
@@ -347,6 +358,7 @@ export function emailSettingsRoutes() {
       )
       .run();
     if (listed.objects.length) await c.env.FILES.delete(listed.objects.map((o) => o.key));
+    setFlash(c, 'email_processed');
     return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy/email`, 303);
   });
 
@@ -356,6 +368,10 @@ export function emailSettingsRoutes() {
     const before = await tenant
       .prepare('SELECT local_part, short_local_part FROM email_inboxes WHERE tenant_id = ?1')
       .first<{ local_part: string; short_local_part: string | null }>();
+    if (before && !confirmed(await c.req.parseBody())) {
+      setFlash(c, 'confirm_required');
+      return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy/email`, 303);
+    }
     const localPart = newLocalPart();
     const statements = [
       tenant.prepare(
@@ -387,6 +403,7 @@ export function emailSettingsRoutes() {
       }
     }
     await tenant.batch(statements);
+    setFlash(c, before ? 'address_regenerated' : 'address_created');
     return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy/email`, 303);
   });
 
@@ -402,6 +419,7 @@ export function emailSettingsRoutes() {
       ),
       audit(tenant, c.get('user').id, 'email_senders', pattern, 'insert', null, { pattern }),
     ]);
+    setFlash(c, 'sender_added');
     return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy/email`, 303);
   });
 
@@ -426,6 +444,7 @@ export function emailSettingsRoutes() {
         null,
       ).run();
     }
+    setFlash(c, 'sender_removed');
     return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy/email`, 303);
   });
 
@@ -451,13 +470,17 @@ export function emailSettingsRoutes() {
       audit(tenant, user.id, 'pdf_passwords', id, 'insert', null, { label }),
     ]);
     const { locked, opened } = await retryLockedStatements(tenant, c.env.FILES, key, user.id);
-    const q = new URLSearchParams({ zamcenych: String(locked), otevreno: String(opened) });
-    return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy/email?${q}`, 303);
+    setFlash(c, 'password_saved', { n: { zamcenych: locked, otevreno: opened } });
+    return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy/email`, 303);
   });
 
   app.post('/hesla/smazat', async (c) => {
     const tenant = c.get('tenant');
     const body = await c.req.parseBody();
+    if (!confirmed(body)) {
+      setFlash(c, 'confirm_required');
+      return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy/email`, 303);
+    }
     const id = typeof body.id === 'string' ? body.id : '';
     const deleted = await tenant
       .prepare('DELETE FROM pdf_passwords WHERE tenant_id = ?1 AND id = ?2 RETURNING label', id)
@@ -473,6 +496,7 @@ export function emailSettingsRoutes() {
         null,
       ).run();
     }
+    setFlash(c, 'password_removed');
     return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy/email`, 303);
   });
 

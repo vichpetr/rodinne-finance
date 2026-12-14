@@ -2,6 +2,7 @@ import { app } from '../src/app';
 import { sha256Hex } from '../src/crypto';
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { flashCookie, flashOf } from './helpers/flash';
 import { TenantScope } from '../src/tenancy';
 import { quickChange } from '../src/catalog/manage';
 
@@ -117,11 +118,19 @@ describe('category tree management', () => {
     expect((await category('rest'))?.name).toBe('Jídlo venku');
     expect(await txCategory('t1')).toBe(id('rest'));
     const location = String(res.headers.get('location'));
-    const page = await (
-      await app.request('https://app.test' + location, { headers: { cookie } }, bindings())
-    ).text();
+    expect(location).not.toContain('hotovo');
+    const shown = await app.request(
+      'https://app.test' + location,
+      { headers: { cookie: `${cookie}; ${flashCookie(res)}` } },
+      bindings(),
+    );
+    const page = await shown.text();
     expect(page).toContain('Přejmenování kategorie');
-    const changeSet = new URL('https://app.test' + location).searchParams.get('hotovo')!;
+    expect(page).toContain('class="toast toast-success"');
+    const changeSet = flashOf(res)!.id!;
+    expect(page).toContain(`/vratit/${changeSet}`);
+    // Hláška se po zobrazení maže, při dalším načtení už není.
+    expect(shown.headers.getSetCookie().join()).toMatch(/__Host-rf_flash=;.*Max-Age=0/i);
     expect((await post(`/vratit/${changeSet}`, { druh: 'expense' })).status).toBe(303);
     expect((await category('rest'))?.name).toBe('Restaurace');
   });

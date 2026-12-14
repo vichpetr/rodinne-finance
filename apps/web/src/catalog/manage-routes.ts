@@ -1,6 +1,8 @@
 import type { Hono } from 'hono';
 import { boundedBody } from '../documents/files';
 import { escape, tenantPage } from '../layout';
+import { claimFlash, setFlash, toastOf, type Toast } from '../flash';
+import { button, callout, linkButton } from '../ui';
 import { ToolError } from '../mcp/tools';
 import type { AppEnv } from '../types';
 import { MAX_CATEGORY_DEPTH } from './domain';
@@ -37,24 +39,37 @@ export function manageRoutes(app: Hono<AppEnv>) {
       tree = await loadTree(scope),
       visible = searchVisible(tree, query),
       pending = await pendingCatalog(scope);
-    const done = c.req.query('hotovo');
-    const doneSet = done
-      ? await scope
-          .prepare(
-            "SELECT id, description, status, json_extract(review,'$.catalog.undoOf') AS undo_of FROM change_sets WHERE tenant_id=?1 AND id=?2 AND json_extract(review,'$.policy')=?3",
-            done,
-            CATALOG_POLICY,
-          )
-          .first<{
-            id: string;
-            description: string | null;
-            status: string;
-            undo_of: string | null;
-          }>()
-      : null;
-    const toast = doneSet
-      ? `<div class="cat-toast" role="status"><span>${doneSet.undo_of ? 'Změna vrácena.' : `Hotovo: ${escape(doneSet.description ?? '')}.`}</span>${doneSet.status === 'applied' && !doneSet.undo_of ? `<form method="post" action="${base}/vratit/${encodeURIComponent(doneSet.id)}"><input type="hidden" name="druh" value="${kind}"><button class="link">Vrátit</button></form>` : ''}</div>`
-      : '';
+    const done = claimFlash(c);
+    const doneSet =
+      done?.k === 'catalog_done' && done.id
+        ? await scope
+            .prepare(
+              "SELECT id, description, status, json_extract(review,'$.catalog.undoOf') AS undo_of FROM change_sets WHERE tenant_id=?1 AND id=?2 AND json_extract(review,'$.policy')=?3",
+              done.id,
+              CATALOG_POLICY,
+            )
+            .first<{
+              id: string;
+              description: string | null;
+              status: string;
+              undo_of: string | null;
+            }>()
+        : null;
+    const toasts: Toast[] = doneSet
+      ? [
+          {
+            kind: 'success',
+            text: doneSet.undo_of ? 'Změna vrácena.' : `Hotovo: ${doneSet.description ?? ''}.`,
+            ...(doneSet.status === 'applied' && !doneSet.undo_of
+              ? {
+                  action: `<form method="post" action="${base}/vratit/${encodeURIComponent(doneSet.id)}"><input type="hidden" name="druh" value="${kind}"><button type="submit">Vrátit</button></form>`,
+                }
+              : {}),
+          },
+        ]
+      : done && done.k !== 'catalog_done'
+        ? [toastOf(done)]
+        : [];
     const tabs = Object.entries(KINDS)
       .map(([k, label]) => {
         const n = [...tree.values()].filter((x) => !x.archived && x.kind === k).length;
@@ -63,10 +78,9 @@ export function manageRoutes(app: Hono<AppEnv>) {
       .join('');
     const archived = [...tree.values()].filter((n) => n.archived && n.kind === kind && n.count > 0);
     const body = `<div class="cat-page">
-<div class="cat-head"><div><h1>Kategorie</h1><p class="muted">Strom kategorií rodiny. Každá změna se uloží do historie a jde vrátit.</p></div><a class="button" href="${base}/nova?druh=${kind}">+ Nová kategorie</a></div>
-${pending ? `<p class="notice">Čeká rozpracovaná hromadná přestavba katalogu: <a href="${catalogPath(scope, pending.id)}">${escape(pending.description ?? pending.id)}</a>. Dokud ji nepotvrdíte nebo neodmítnete, nejde kategorie upravovat.</p>` : ''}
-${toast}
-<div class="cat-toolbar"><nav class="cat-tabs" role="tablist" aria-label="Druh kategorií">${tabs}</nav><form class="cat-search" method="get" action="${base}" role="search"><input type="hidden" name="druh" value="${kind}"><input type="search" name="hledat" value="${escape(query)}" placeholder="Hledat kategorii" aria-label="Hledat kategorii"><button class="secondary">Hledat</button></form></div>
+<div class="cat-head"><div><h1>Kategorie</h1><p class="muted">Strom kategorií rodiny. Každá změna se uloží do historie a jde vrátit.</p></div>${linkButton('Nová kategorie', `${base}/nova?druh=${kind}`, { icon: 'plus' })}</div>
+${pending ? callout('warning', `<p>Čeká rozpracovaná hromadná přestavba katalogu: <a href="${catalogPath(scope, pending.id)}">${escape(pending.description ?? pending.id)}</a>. Dokud ji nepotvrdíte nebo neodmítnete, nejde kategorie upravovat.</p>`) : ''}
+<div class="cat-toolbar"><nav class="cat-tabs" role="tablist" aria-label="Druh kategorií">${tabs}</nav><form class="cat-search" method="get" action="${base}" role="search"><input type="hidden" name="druh" value="${kind}"><input type="search" name="hledat" value="${escape(query)}" placeholder="Hledat kategorii" aria-label="Hledat kategorii">${button('Hledat', { variant: 'secondary', icon: 'search' })}</form></div>
 <section class="cat-tree" aria-label="Strom kategorií"><div class="cat-row cat-header" aria-hidden="true"><span>Kategorie</span><span class="num">Pohyby</span><span class="num">Za 12 měsíců</span><span class="num">Akce</span></div>${treeOrEmpty()}</section>
 ${archived.length ? `<details class="cat-archived"><summary>Smazané kategorie se starými pohyby (${archived.length}), jen ke čtení</summary><ul>${archived.map((n) => `<li>${escape(n.name)} <span class="muted">· ${pohyby(n.count)}</span></li>`).join('')}</ul></details>` : ''}
 <p class="muted">Pokročilé: <a href="${base}/hromadne">hromadná přestavba celého katalogu</a> · <a href="${base}/hromadne#smer">použitelnost kategorií pro příjmy a výdaje</a>.</p>
@@ -74,7 +88,7 @@ ${archived.length ? `<details class="cat-archived"><summary>Smazané kategorie s
     function treeOrEmpty() {
       return treeHtml(tree, kind, base, { editing: c.req.query('prejmenovat'), visible });
     }
-    return c.html(await tenantPage(c, 'Kategorie', body));
+    return c.html(await tenantPage(c, 'Kategorie', body, { toasts }));
   });
 
   app.get('/nova', async (c) => {
@@ -170,8 +184,9 @@ ${archived.length ? `<details class="cat-archived"><summary>Smazané kategorie s
       input = { action, id, targetId: data.get('kam') === 'target' ? opt(data.get('cil')) : null };
     else throw new ToolError('Neznámá úprava kategorie.');
     const result = await quickChange(scope, c.get('user').id, input);
+    setFlash(c, 'catalog_done', { id: result.changeSetId });
     return c.redirect(
-      `${baseOf(scope.tenantId)}?${new URLSearchParams({ druh: result.kind, hotovo: result.changeSetId })}`,
+      `${baseOf(scope.tenantId)}?${new URLSearchParams({ druh: result.kind })}`,
       303,
     );
   });
@@ -180,8 +195,9 @@ ${archived.length ? `<details class="cat-archived"><summary>Smazané kategorie s
     const scope = c.get('tenant'),
       data = new URLSearchParams(new TextDecoder().decode(await boundedBody(c.req.raw, 4 * 1024))),
       inverse = await quickUndo(scope, c.get('user').id, c.req.param('id'));
+    setFlash(c, 'catalog_done', { id: inverse });
     return c.redirect(
-      `${baseOf(scope.tenantId)}?${new URLSearchParams({ druh: kindOf(data.get('druh') ?? undefined), hotovo: inverse })}`,
+      `${baseOf(scope.tenantId)}?${new URLSearchParams({ druh: kindOf(data.get('druh') ?? undefined) })}`,
       303,
     );
   });
@@ -191,6 +207,6 @@ function dialog(base: string, kind: string, title: string, content: string) {
   return `<div class="cat-page"><p><a href="${base}?druh=${kind}">← Kategorie</a></p><section class="cat-dialog" aria-labelledby="cat-dialog-title"><h1 id="cat-dialog-title">${escape(title)}</h1>${content}</section></div>`;
 }
 
-function buttons(base: string, kind: string, label: string, danger = false) {
-  return `<div class="cat-buttons"><a class="button secondary" href="${base}?druh=${kind}">Zrušit</a><button${danger ? ' class="danger"' : ''}>${escape(label)}</button></div>`;
+function buttons(base: string, kind: string, text: string, danger = false) {
+  return `<div class="cat-buttons">${linkButton('Zrušit', `${base}?druh=${kind}`, { variant: 'secondary' })}${button(text, danger ? { variant: 'danger', icon: 'trash' } : { icon: 'check' })}</div>`;
 }

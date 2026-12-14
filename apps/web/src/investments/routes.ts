@@ -1,4 +1,5 @@
 import { pragueMonth } from '../reports';
+import { button, infoTip } from '../ui';
 import { period } from '../mcp/read-common';
 import { Hono } from 'hono';
 import { ToolError } from '../mcp/tools';
@@ -100,7 +101,7 @@ export function investmentRoutes() {
       await tenantPage(
         c,
         'Investice',
-        `<div class="investment-evidence"><h1>Investice – evidence</h1><p>Produkty, doložené toky a přesné snímky. Hodnota účtu a jeho pozice se nesčítají. Různé měny ani nesoučasná ocenění netvoří jednu aktuální hodnotu portfolia.</p><p>Změna hodnoty není výnos. Úplnost historie není potvrzena; neověřené a neúplné záznamy jsou oddělené od doložených částek. Zápisy se navrhují přes MCP ${tenant.membership.role === 'owner' ? `a potvrzují ve <a href="/t/${encodeURIComponent(tenant.tenantId)}/zmeny">schvalovaných změnách</a>` : 'a potvrzuje je pouze vlastník'}.</p>
+        `<div class="investment-evidence"><h1>Investice – evidence ${infoTip('investice', 'Produkty, doložené toky a přesné snímky. Hodnota účtu a jeho pozice se nesčítají. Různé měny ani nesoučasná ocenění netvoří jednu aktuální hodnotu portfolia.', 'Co evidence obsahuje')}</h1><p>Změna hodnoty není výnos. Úplnost historie není potvrzena; neověřené a neúplné záznamy jsou oddělené od doložených částek. Zápisy se navrhují přes MCP ${tenant.membership.role === 'owner' ? `a potvrzují ve <a href="/t/${encodeURIComponent(tenant.tenantId)}/zmeny">schvalovaných změnách</a>` : 'a potvrzuje je pouze vlastník'}.</p>
   <h2>Produkty</h2>${table(
     ['Produkt / platforma', 'Osoba / typ', 'Měna / účet', 'Stav'],
     p.items.map(
@@ -128,7 +129,7 @@ export function investmentRoutes() {
         `<tr><td>${escape(String(r.occurred_at))}<br>${escape(String(r.source_ref))}</td><td>${escape(formatMinorAmount(r.amountMinor!, String(r.currency)))}</td><td>${state(r.verification)}${r.verified_on ? ` (${escape(r.verified_on)})` : ''}<br>${r.bankEvidenceNeedsReview ? 'Nový bankovní rozpor – vyžaduje kontrolu' : r.evidence_state === 'complete' ? 'Úplný rozpis' : 'Neúplný rozpis'}<br>${r.bankLinked ? 'Spárováno s bankou' : 'Historický důkaz bez bankovní vazby'}</td><td><ul>${r.allocations.map((a: { productId: string; kind: string; amountMinor: number | null; currency?: string; bankAmountMinor?: number; counterProductId?: string; counterAmountMinor?: number; counterCurrency?: string }) => `<li>${escape(named.get(a.productId) ?? 'Produkt bez dostupného názvu')}: ${state(a.kind)} ${a.amountMinor === null ? 'Nezjištěno' : escape(formatMinorAmount(a.amountMinor, a.currency ?? String(r.currency)))}${a.counterProductId ? ` → ${escape(named.get(a.counterProductId) ?? 'Cílový produkt')}: ${(a.counterAmountMinor ?? a.amountMinor) === null ? 'Nezjištěno' : escape(formatMinorAmount((a.counterAmountMinor ?? a.amountMinor)!, a.counterCurrency ?? a.currency ?? String(r.currency)))}` : ''}${a.bankAmountMinor ? ` (bankovní rozpočet ${escape(formatMinorAmount(a.bankAmountMinor, String(r.currency)))})` : ''}</li>`).join('')}</ul></td></tr>`,
     ),
   )}
-      <h2>Očekáváno versus doložené platby plánů</h2><form class="inline filters" method="get"><label>Od <input type="date" name="od" value="${escape(from)}"></label><label>Do <input type="date" name="do" value="${escape(to)}"></label><button type="submit">Porovnat plány</button></form><p>Období ${escape(from)} až ${escape(to)}. Platba se do plánu počítá pouze při výslovném přiřazení; jednorázový vklad ani třetí strana se nepřiřazuje odhadem.</p>${table(
+      <h2>Očekáváno versus doložené platby plánů</h2><form class="inline filters" method="get"><label>Od <input type="date" name="od" value="${escape(from)}"></label><label>Do <input type="date" name="do" value="${escape(to)}"></label>${button('Porovnat plány', { variant: 'secondary', icon: 'filter' })}</form><p>Období ${escape(from)} až ${escape(to)}. Platba se do plánu počítá pouze při výslovném přiřazení; jednorázový vklad ani třetí strana se nepřiřazuje odhadem.</p>${table(
         ['Produkt / pravidelnost', 'Očekáváno', 'Doložené platby', 'Chybí / odlišná částka'],
         planResults.map(
           (result, i) =>

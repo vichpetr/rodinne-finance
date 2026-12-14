@@ -1,4 +1,7 @@
 import { investmentMoney } from './investments/money';
+import { claimFlash, setFlash, toastOf, type Toast } from './flash';
+import type { IconName } from './icons';
+import { button, type ButtonVariant } from './ui';
 import { Hono, type Context } from 'hono';
 import {
   decideApproved,
@@ -168,8 +171,18 @@ export function formatMinorAmount(amount: number, currency: string): string {
   const absolute = value < 0n ? -value : value;
   return `${value < 0n ? '−' : ''}${(absolute / 100n).toLocaleString('cs-CZ')},${(absolute % 100n).toString().padStart(2, '0')} ${currency}`;
 }
+/** Po potvrzení sady nabídne hláška odkaz Vrátit na stejný existující krok jako stránka sady. */
+function changeToasts(c: Context<AppEnv>): Toast[] {
+  const flash = claimFlash(c);
+  if (!flash) return [];
+  const toast = toastOf(flash);
+  if (flash.k === 'change_applied' && flash.id && c.req.param('id') === flash.id)
+    toast.action = `<form method="post" action="/t/${encodeURIComponent(c.get('tenant').tenantId)}/zmeny/${encodeURIComponent(flash.id)}/vratit"><button type="submit">Vrátit</button></form>`;
+  return [toast];
+}
+
 const changePage = (c: Context<AppEnv>, title: string, body: string) =>
-  tenantPage(c, title, `<div class="change-preview">${body}</div>`);
+  tenantPage(c, title, `<div class="change-preview">${body}</div>`, { toasts: changeToasts(c) });
 function renderValue(
   key: string,
   value: unknown,
@@ -343,16 +356,15 @@ export function changeRoutes() {
       ? `<section class="card investment-change"><h2>Všechny zdroje rozřešené výběrem snímku</h2><p>Potvrzením se označí jako zkontrolované všechny zdroje níže.</p><table><thead><tr><th>Snímek</th><th>Den a stav</th><th>Hodnota</th><th>Zdroj</th></tr></thead><tbody>${result.valuationCandidates.map((v) => `<tr><td>${escape(v.valuationId)}</td><td>${escape(String(v.asOf))} · ${escape(String(v.state))}</td><td>${v.valueMinor === null || v.valueMinor === undefined ? 'Bez hodnoty' : escape(investmentMoney(v.valueMinor as number, String(v.currency)))}</td><td>${escape(String(v.sourceRef))} (${escape(String(v.sourceDate))}, ${escape(String(v.origin))}, ${escape(String(v.verification))})</td></tr>`).join('')}</tbody></table></section>`
       : '';
     const base = `/t/${encodeURIComponent(tenant.tenantId)}/zmeny/${encodeURIComponent(id)}`;
-    const form = (action: string, text: string) =>
-      `<form method="post" action="${base}/${action}"><button type="submit">${text}</button></form>`;
+    const form = (action: string, text: string, variant: ButtonVariant, name: IconName) =>
+      `<form method="post" action="${base}/${action}">${button(text, { variant, icon: name })}</form>`;
     const actions =
       result.previewUrl !== base
         ? `<p><a href="${escape(result.previewUrl)}">Potvrdit, odmítnout nebo vrátit změnu katalogu lze jen v jejím úplném náhledu</a></p>`
         : result.status === 'proposed'
-          ? form('potvrdit', 'Výslovně potvrdit tuto sadu') +
-            form('odmitnout', 'Odmítnout tuto sadu')
+          ? `<div class="actions">${form('potvrdit', 'Výslovně potvrdit tuto sadu', 'primary', 'check')}${form('odmitnout', 'Odmítnout tuto sadu', 'reject', 'close')}</div>`
           : result.status === 'applied'
-            ? form('vratit', 'Potvrdit vrácení této sady')
+            ? form('vratit', 'Potvrdit vrácení této sady', 'secondary', 'undo')
             : '';
     return c.html(
       await changePage(
@@ -438,10 +450,16 @@ export function changeRoutes() {
         if (error instanceof ToolError) return c.text(error.message, 409);
         throw error;
       }
-      return c.redirect(
-        `/t/${encodeURIComponent(tenant.tenantId)}/zmeny/${encodeURIComponent(c.req.param('id'))}`,
-        303,
+      setFlash(
+        c,
+        action === 'apply'
+          ? 'change_applied'
+          : action === 'reject'
+            ? 'change_rejected'
+            : 'change_reverted',
+        { id: c.req.param('id') },
       );
+      return c.redirect(own, 303);
     });
   return app;
 }

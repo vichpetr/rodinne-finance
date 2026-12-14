@@ -3,7 +3,9 @@ import { applyChanges, type Operation } from './changes';
 import { escape, formatDate, tenantPage } from './layout';
 import { pairInternalTransfers } from './pairing';
 import { missingAccountOf, reprocessStatements } from './statements/import';
-import { BANKS, resultsQuery } from './statements/routes';
+import { BANKS, flashResults } from './statements/routes';
+import { formResult, setFlash, wantsJson } from './flash';
+import { button, callout, linkButton, saveState } from './ui';
 import type { TenantScope } from './tenancy';
 import type { AppEnv } from './types';
 
@@ -92,6 +94,9 @@ function readForm(
   return { values, errors };
 }
 
+/** Pole, jejichž změna mění párování výpisů a převodů; ukládají se jen výslovně tlačítkem. */
+const MANUAL = 'data-autosave-manual';
+
 function accountForm(
   action: string,
   v: Partial<AccountRow>,
@@ -99,28 +104,28 @@ function accountForm(
   errors: string[],
   submit: string,
   statementId: string | null = null,
+  autosave = false,
 ): string {
   const field = (name: keyof AccountRow, label: string, extra = '') =>
     `<label>${label}<input name="${name}" value="${escape(String(v[name] ?? ''))}" ${extra}></label>`;
+  const manual = autosave ? ` ${MANUAL}` : '';
   const option = (value: string, label: string, current: string | null | undefined) =>
     `<option value="${escape(value)}"${value === (current ?? '') ? ' selected' : ''}>${escape(label)}</option>`;
   return (
-    (errors.length
-      ? `<div class="notice error-text" role="alert">${errors.map(escape).join('<br>')}</div>`
-      : '') +
-    `<form class="card stack" method="post" action="${escape(action)}">
+    (errors.length ? callout('error', errors.map(escape).join('<br>'), true) : '') +
+    `<form class="card stack" method="post" action="${escape(action)}"${autosave ? ' data-autosave-form' : ''}>
       ${statementId ? `<input type="hidden" name="vypis" value="${escape(statementId)}">` : ''}
       ${field('name', 'Název', 'required maxlength="100"')}
       <div class="row">
-        ${field('number', 'Číslo účtu nebo smlouvy', 'placeholder="předčíslí-číslo" maxlength="34"')}
-        ${field('bank_code', 'Kód banky', 'placeholder="0800" maxlength="12"')}
+        ${field('number', 'Číslo účtu nebo smlouvy', `placeholder="předčíslí-číslo" maxlength="34"${manual}`)}
+        ${field('bank_code', 'Kód banky', `placeholder="0800" maxlength="12"${manual}`)}
       </div>
-      ${field('iban', 'IBAN', 'maxlength="40"')}
+      ${field('iban', 'IBAN', `maxlength="40"${manual}`)}
       <div class="row">
         <label>Druh<select name="kind">${Object.entries(ACCOUNT_KINDS)
           .map(([k, l]) => option(k, l, v.kind ?? 'current'))
           .join('')}</select></label>
-        ${field('currency', 'Měna', 'maxlength="3" size="4"')}
+        ${field('currency', 'Měna', `maxlength="3" size="4"${manual}`)}
         <label>Vlastník<select name="owner_person_id">${option('', '–', v.owner_person_id)}${persons
           .map((p) => option(p.id, p.name, v.owner_person_id))
           .join('')}</select></label>
@@ -130,8 +135,8 @@ function accountForm(
         ${field('closed_at', 'Zrušen', 'type="date"')}
       </div>
       <label class="check"><input type="checkbox" name="tracked"${v.tracked === 0 ? '' : ' checked'}> Sledovat v přehledech</label>
-      <p class="muted">Podle čísla účtu a kódu banky aplikace pozná, ke kterému účtu patří výpis.</p>
-      <div><button type="submit">${escape(submit)}</button></div>
+      <p class="muted">Podle čísla účtu a kódu banky aplikace pozná, ke kterému účtu patří výpis.${autosave ? ' Ostatní změny se ukládají automaticky; číslo, kód banky, IBAN a měnu uložte tlačítkem.' : ''}</p>
+      <div class="actions">${button(submit, { icon: autosave ? 'save' : 'plus', ...(autosave ? { attrs: 'data-autosave-submit' } : {}) })}${autosave ? saveState() : ''}</div>
     </form>`
   );
 }
@@ -245,14 +250,13 @@ export function accountRoutes() {
           .join('') +
         '</tbody></table></div>'
       : '<p class="muted">Zatím žádné účty.</p>';
-    const saved = c.req.query('ulozeno') !== undefined ? '<p class="notice">Uloženo.</p>' : '';
     return c.html(
       await tenantPage(
         c,
         'Účty',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
-          `<h1>Účty</h1>${saved}` +
-          (canEdit ? `<p><a class="button" href="${base}/novy">Přidat účet</a></p>` : '') +
+          `<h1>Účty</h1>` +
+          (canEdit ? `<p>${linkButton('Přidat účet', `${base}/novy`, { icon: 'plus' })}</p>` : '') +
           table,
       ),
     );
@@ -331,12 +335,11 @@ export function accountRoutes() {
         c.get('user').id,
         { accountNumber: statement.account.accountNumber },
       );
-      return c.redirect(
-        `/t/${encodeURIComponent(tenant.tenantId)}/vypisy?${resultsQuery(results)}`,
-        303,
-      );
+      flashResults(c, results);
+      return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy`, 303);
     }
-    return c.redirect(`${base}?ulozeno`, 303);
+    setFlash(c, 'account_created');
+    return c.redirect(base, 303);
   });
 
   app.get('/:id', async (c) => {
@@ -358,6 +361,8 @@ export function accountRoutes() {
             await personsOf(tenant),
             [],
             'Uložit',
+            null,
+            true,
           ),
       ),
     );
@@ -375,6 +380,7 @@ export function accountRoutes() {
     const { values, errors } = readForm(await c.req.parseBody(), persons);
     const dup = errors.length ? null : await duplicateOf(tenant, values, account.id);
     if (dup) errors.push(`Účet s tímto číslem už je evidovaný („${dup.name}“).`);
+    if (errors.length && wantsJson(c)) return c.json({ ok: false, error: errors.join(' ') }, 400);
     if (errors.length) {
       return c.html(
         await tenantPage(
@@ -387,6 +393,8 @@ export function accountRoutes() {
               persons,
               errors,
               'Uložit',
+              null,
+              true,
             ),
         ),
         400,
@@ -411,7 +419,7 @@ export function accountRoutes() {
         await pairInternalTransfers(tenant, c.get('user').id);
       }
     }
-    return c.redirect(`${base}?ulozeno`, 303);
+    return formResult(c, 'saved', base);
   });
 
   return app;

@@ -1,0 +1,164 @@
+import { ICONS } from './icons';
+import { assetVersion } from './styles';
+
+/** Odpočet zmizení hlášky; `duration` null = zůstává do zavření. Najetí i fokus odpočet pozastaví. */
+export const TOAST_TIMER = `function toastTimer(remove, clock, duration) {
+  let remaining = duration || 0, started = 0, timer = null;
+  const pauses = new Set();
+  const stop = () => { if (timer !== null) { clock.clearTimeout(timer); timer = null; remaining = Math.max(0, remaining - (clock.now() - started)); } };
+  const resume = () => { if (duration && !pauses.size && timer === null) { started = clock.now(); timer = clock.setTimeout(() => {timer = null; remove();}, remaining); } };
+  resume();
+  return { pause(key) { pauses.add(key); stop(); }, resume(key) { pauses.delete(key); resume(); }, close() {stop(); remove();} };
+}`;
+
+const svg = (d: string) =>
+  `<svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="${d}"></path></svg>`;
+
+/**
+ * Společné chování stránek: hlášky (toasty), nápověda za ikonou „i“, zavírání potvrzovacích
+ * panelů a automatické ukládání formulářů `data-autosave-form` přes fetch (bez JS běžný POST).
+ */
+export const UI_JS = `(() => {
+  const toastTimer = ${TOAST_TIMER};
+  const clock = {now: () => Date.now(), setTimeout: (f,n) => setTimeout(f,n), clearTimeout: id => clearTimeout(id)};
+  const ICON = ${JSON.stringify({ success: svg(ICONS.check), info: svg(ICONS.info), warning: svg(ICONS.warning), error: svg(ICONS.error) })};
+  const TIMEOUT = {success: 5000, info: 5000, warning: 8000, error: null};
+  let region = document.querySelector('[data-toasts]');
+  function ensureRegion() {
+    if (!region) { region = document.createElement('section'); region.className = 'toasts'; region.setAttribute('aria-label','Oznámení'); region.dataset.toasts = ''; document.body.append(region); }
+    return region;
+  }
+  function wire(item, duration, returnFocus) {
+    const close = item.querySelector('[data-toast-close]');
+    if (close) close.hidden = false;
+    const timer = toastTimer(() => {
+      const focused = item.contains(document.activeElement);
+      item.remove();
+      if (focused && returnFocus && document.contains(returnFocus)) returnFocus.focus();
+    }, clock, duration);
+    if (close) close.addEventListener('click', () => timer.close());
+    item.addEventListener('mouseenter', () => timer.pause('hover'));
+    item.addEventListener('mouseleave', () => timer.resume('hover'));
+    item.addEventListener('focusin', () => timer.pause('focus'));
+    item.addEventListener('focusout', e => { if (!item.contains(e.relatedTarget)) timer.resume('focus'); });
+    item.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); timer.close(); } });
+    return () => timer.close();
+  }
+  function toast(kind, text, opts) {
+    opts = opts || {};
+    const item = document.createElement('div');
+    item.className = 'toast toast-' + kind;
+    item.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+    item.insertAdjacentHTML('afterbegin', ICON[kind] || '');
+    const message = document.createElement('span'); message.className = 'toast-text'; message.textContent = text;
+    const close = document.createElement('button'); close.type = 'button'; close.className = 'toast-close'; close.dataset.toastClose = ''; close.setAttribute('aria-label','Zavřít oznámení'); close.textContent = '×';
+    item.append(message, close);
+    ensureRegion().append(item);
+    return wire(item, TIMEOUT[kind] === undefined ? 5000 : TIMEOUT[kind], opts.returnFocus);
+  }
+  for (const item of document.querySelectorAll('[data-toasts] .toast')) wire(item, Number(item.dataset.timeout) || null, null);
+
+  const STATE_TEXT = {saving: 'Ukládám…', pending: 'Čeká na uložení…', saved: 'Uloženo', error: 'Neuloženo'};
+  function saveState(el, state, text, onRetry) {
+    if (!el) return;
+    el.hidden = false;
+    el.dataset.state = state;
+    el.textContent = '';
+    if (state === 'saved') el.insertAdjacentHTML('afterbegin', ICON.success);
+    el.append(document.createTextNode(text || STATE_TEXT[state] || ''));
+    if (state === 'error' && onRetry) {
+      el.append(document.createTextNode(' · '));
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'link'; b.textContent = 'zkusit znovu';
+      b.addEventListener('click', onRetry); el.append(b);
+    }
+  }
+  window.rfUi = {toast, saveState};
+
+  const closeTips = except => document.querySelectorAll('.tip.open').forEach(t => {
+    if (t !== except) { t.classList.remove('open'); t.querySelector('[data-tip-toggle]').setAttribute('aria-expanded','false'); }
+  });
+  document.addEventListener('click', e => {
+    const toggle = e.target.closest && e.target.closest('[data-tip-toggle]');
+    if (toggle) {
+      const tip = toggle.closest('.tip');
+      const open = !tip.classList.contains('open');
+      closeTips(tip);
+      tip.classList.toggle('open', open);
+      toggle.setAttribute('aria-expanded', String(open));
+      return;
+    }
+    closeTips(null);
+    const inside = e.target.closest && e.target.closest('details.confirm');
+    document.querySelectorAll('details.confirm[open]').forEach(d => { if (d !== inside) d.open = false; });
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    const tip = document.querySelector('.tip.open');
+    if (tip) { closeTips(null); tip.querySelector('[data-tip-toggle]').focus(); }
+    const confirmOpen = document.querySelector('details.confirm[open]');
+    if (confirmOpen) { confirmOpen.open = false; confirmOpen.querySelector('summary').focus(); }
+  });
+
+  const forms = [];
+  for (const form of document.querySelectorAll('form[data-autosave-form]')) {
+    const status = form.querySelector('[data-save-status]');
+    const submit = form.querySelector('[data-autosave-submit]');
+    if (submit) submit.hidden = true;
+    const s = {timer: null, inflight: false, dirty: false, manual: false, error: null, dismiss: null};
+    forms.push(s);
+    const schedule = delay => { if (s.timer) clearTimeout(s.timer); s.timer = setTimeout(save, delay); };
+    async function save() {
+      s.timer = null;
+      if (s.manual) return;
+      if (s.inflight) return;
+      if (!form.checkValidity()) { form.reportValidity(); saveState(status, 'error', 'Neuloženo – opravte zvýrazněné pole'); return; }
+      s.inflight = true; s.dirty = false;
+      saveState(status, 'saving');
+      try {
+        let res;
+        try {
+          res = await fetch(form.action, {method: 'POST', body: new FormData(form), credentials: 'same-origin', redirect: 'manual', headers: {'Accept': 'application/json'}});
+        } catch (e) { throw new Error('Spojení se přerušilo. Změna není potvrzená.'); }
+        if (!(res.headers.get('content-type') || '').includes('application/json'))
+          throw new Error([0, 401, 403].includes(res.status) || res.type === 'opaqueredirect' ? 'Přihlášení nebo oprávnění se změnilo. Obnovte stránku.' : 'Server nevrátil potvrzení. Změna není potvrzená.');
+        const data = await res.json();
+        if (!res.ok || data.ok !== true) throw new Error(typeof data.error === 'string' ? data.error : 'Uložení bylo odmítnuto.');
+        s.error = null;
+        if (s.dismiss) { s.dismiss(); s.dismiss = null; }
+        if (!s.dirty) saveState(status, 'saved');
+      } catch (e) {
+        s.error = e.message;
+        saveState(status, 'error', 'Neuloženo: ' + e.message, () => save());
+        if (s.dismiss) s.dismiss();
+        s.dismiss = toast('error', e.message, {returnFocus: form.querySelector('input,select')});
+      } finally {
+        s.inflight = false;
+        if (s.dirty) schedule(0);
+      }
+    }
+    form.addEventListener('change', e => {
+      if (e.target.closest('[data-autosave-manual]') || e.target.matches('[data-autosave-manual]')) {
+        s.manual = true;
+        if (s.timer) clearTimeout(s.timer);
+        if (submit) submit.hidden = false;
+        saveState(status, 'pending', 'Neuloženo – tato pole se ukládají tlačítkem');
+        return;
+      }
+      s.dirty = true;
+      if (s.manual) return;
+      saveState(status, 'pending');
+      if (!s.inflight) schedule(400);
+    });
+    form.addEventListener('submit', e => {
+      if (s.manual) { s.manual = false; s.dirty = false; return; }
+      e.preventDefault();
+      s.dirty = true;
+      if (!s.inflight) schedule(0);
+    });
+  }
+  window.addEventListener('beforeunload', e => {
+    if (forms.some(s => s.dirty || s.inflight || s.error || s.manual)) { e.preventDefault(); e.returnValue = ''; }
+  });
+})();`;
+
+export const UI_JS_URL = `/assets/ui.js?v=${assetVersion(UI_JS)}`;
