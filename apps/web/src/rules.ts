@@ -19,6 +19,7 @@ export type Conditions = {
 export type Actions = {
   categoryId?: string;
   type?: string;
+  /** Jen u starších pravidel; nová ho nepřijmou a při aplikaci se ignoruje. */
   personId?: string;
   recurrence?: string;
 };
@@ -39,7 +40,6 @@ export type TxForRules = {
   counterparty_account: string | null;
   vs: string | null;
   message: string | null;
-  person_id?: string | null;
   type?: string | null;
   recurrence?: string | null;
   kind?: string | null;
@@ -60,14 +60,16 @@ const CONDITION_KEYS = new Set<keyof Conditions>([
   'accountId',
   'direction',
 ]);
-const ACTION_COLUMNS: Record<keyof Actions, string> = {
+const ACTION_COLUMNS: Record<Exclude<keyof Actions, 'personId'>, string> = {
   categoryId: 'category_id',
   type: 'type',
-  personId: 'person_id',
   recurrence: 'recurrence',
 };
 
 export class RuleError extends Error {}
+
+export const RULE_PERSON_ERROR =
+  'Pravidlo nemůže nastavovat osobu: osobu bankovního pohybu určuje vlastník účtu.';
 
 export function validateRule(
   conditions: unknown,
@@ -100,6 +102,7 @@ export function validateRule(
     throw new RuleError('rule needs at least one action');
   }
   for (const [k, v] of Object.entries(actions)) {
+    if (k === 'personId') throw new RuleError(RULE_PERSON_ERROR);
     if (!(k in ACTION_COLUMNS)) throw new RuleError(`unknown action ${k}`);
     if (typeof v !== 'string' || v === '') throw new RuleError(`invalid value of ${k}`);
   }
@@ -226,7 +229,7 @@ export async function classifyUnclassified(
   const rules = await loadRules(scope);
   const txs = await scope
     .prepare(
-      `SELECT id, account_id, amount, counterparty_name, counterparty_account, vs, message, kind, bank_category, person_id, type, recurrence FROM transactions
+      `SELECT id, account_id, amount, counterparty_name, counterparty_account, vs, message, kind, bank_category, type, recurrence FROM transactions
        WHERE tenant_id = ?1 AND category_id IS NULL AND (classified_by IS NULL OR classified_by = 'rule')
        ORDER BY booked_at, id`,
     )
@@ -241,15 +244,11 @@ export async function classifyUnclassified(
     for (const [key, column] of Object.entries(ACTION_COLUMNS)) {
       const v = rule.actions[key as keyof Actions];
       if (v === undefined) continue;
-      if (
-        rule.learned &&
-        column !== 'category_id' &&
-        tx[column as 'person_id' | 'type' | 'recurrence'] != null
-      )
+      if (rule.learned && column !== 'category_id' && tx[column as 'type' | 'recurrence'] != null)
         continue;
       values[column] = v;
     }
-    if (rule.learned && Object.keys(values).length === 0) continue;
+    if (Object.keys(values).length === 0) continue;
     Object.assign(values, { rule_id: rule.id, classified_by: 'rule' });
     ops.push({ action: 'update', entity: 'transactions', id: tx.id, values });
     hits.set(rule.id, (hits.get(rule.id) ?? 0) + 1);

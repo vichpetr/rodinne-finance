@@ -4,7 +4,7 @@ import { checkedRule, patchJson, validateProposal } from '../src/mcp/write-valid
 const classification = {
   kind: 'classify_transaction',
   transactionId: 'tx',
-  changes: { personId: null },
+  changes: { recurrence: null },
 };
 const rule = {
   kind: 'create_rule',
@@ -51,6 +51,28 @@ describe('approved MCP input', () => {
       },
     ])
       await expect(validateProposal(input)).rejects.toThrow();
+  });
+  it('rejects any proposal that would set a movement or rule person with a clear message', async () => {
+    for (const op of [
+      { ...classification, changes: { personId: 'p1' } },
+      { ...classification, changes: { personId: null } },
+      { ...rule, actions: { type: 'expense', personId: 'p1' } },
+      { kind: 'edit_rule', ruleId: 'r', changes: { actionsPatch: { personId: 'p1' } } },
+    ])
+      await expect(validateProposal({ reason: 'x', operations: [op] })).rejects.toThrow(
+        'určuje ji vlastník účtu',
+      );
+    const removal = {
+      kind: 'edit_rule',
+      ruleId: 'r',
+      changes: { actionsPatch: { personId: null } },
+    };
+    expect((await validateProposal({ reason: 'x', operations: [removal] })).operations).toEqual([
+      removal,
+    ]);
+    expect(() => checkedRule({ keyword: 'x' }, { type: 'expense', personId: 'p1' })).toThrow(
+      'určuje ji vlastník účtu',
+    );
   });
   it('preserves null/omitted semantics and merchant stars, rejects redacted exact-account replacements and malformed JSON rules', async () => {
     expect(

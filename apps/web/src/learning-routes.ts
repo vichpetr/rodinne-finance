@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { escape, page, userActions } from './layout';
 import { PAGE_SIZE, pageNumber, pager } from './listing';
 import { decideSuggestion, isLearningRace, LearningError, type Suggestion } from './rule-learning';
-import { RuleError } from './rules';
+import { RULE_PERSON_ERROR, RuleError } from './rules';
 import { categoryOptions, personOptions } from './transactions';
 import type { AppEnv } from './types';
 
@@ -16,7 +16,7 @@ const LABELS: Record<string, string> = {
   keyword: 'Text obsahuje',
   vs: 'Variabilní symbol',
   categoryId: 'Kategorie',
-  personId: 'Osoba',
+  personId: 'Osoba (starší návrh, nelze potvrdit)',
   type: 'Typ',
   recurrence: 'Pravidelnost',
 };
@@ -118,6 +118,8 @@ export function learningRoutes() {
       try {
         await decideSuggestion(tenant, c.req.param('id'), c.get('user').id, accept);
       } catch (error) {
+        if (error instanceof RuleError && error.message === RULE_PERSON_ERROR)
+          return c.text(error.message, 409);
         if (error instanceof LearningError || error instanceof RuleError || isLearningRace(error))
           return c.text(
             'Návrh už nelze zpracovat. Obnov stránku a zkontroluj jeho aktuální stav a zařazení.',

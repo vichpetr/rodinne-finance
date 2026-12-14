@@ -86,6 +86,9 @@ describe('rule matching', () => {
     expect(() => validateRule({ amountMin: '5' }, { categoryId: 'c' })).toThrow(/invalid value/);
     expect(() => validateRule({ vs: '1' }, {})).toThrow(/action/);
     expect(() => validateRule({ direction: 'up' }, { type: 'expense' })).toThrow(/direction/);
+    expect(() => validateRule({ vs: '1' }, { categoryId: 'c', personId: 'p' })).toThrow(
+      /vlastník účtu/,
+    );
     expect(validateRule({ vs: '1' }, { categoryId: 'c' })).toEqual({
       conditions: { vs: '1' },
       actions: { categoryId: 'c' },

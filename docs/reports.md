@@ -1,6 +1,6 @@
 # Přehledy dostupných pohybů
 
-`/t/:tenantId/prehledy` vyžaduje čtení modulu pohybů. Výchozí měsíc je aktuální měsíc v Europe/Prague. Filtry od/do zahrnují celé kalendářní měsíce, účet a osobu podle společného `PERSON_SQL`: explicitní osoba pohybu, jinak vlastník účtu. Neaktivní osoby a archivované kategorie zůstávají čitelné. Budoucí změna vlastnictví a použitelnosti kategorií podle směru je samostatná práce; přehled používá nynější nasazený model.
+`/t/:tenantId/prehledy` vyžaduje čtení modulu pohybů. Výchozí měsíc je aktuální měsíc v Europe/Prague. Filtry od/do zahrnují celé kalendářní měsíce, účet a osobu podle společného `PERSON_SQL`: aktuální vlastník účtu (historický `transactions.person_id` se ignoruje; „Vlastník účtu neznámý“ = účet bez vlastníka). Změna vlastníka účtu se projeví zpětně ve všech obdobích. Neaktivní osoby a archivované kategorie zůstávají čitelné. Použitelnost kategorií podle směru je samostatná práce.
 
 Výběr musí mít 1–240 měsíců ve vzestupném pořadí, roky 0002–9999. Neplatný rozsah vrací českou chybu HTTP 400. Srovnání obsahuje stejné kalendářní měsíce o rok dříve, se stejným účtem a osobou. Rozsah předchozího období může začínat rokem 0001. Hranice dne je včetně; navazující výpis pohybů zachová i konec dne s časem. Tabulka celých dostupných roků je samostatný rozsah se stejným účtem a osobou, po 20 řádcích, nezávislý na vybraných měsících. Není náhradou meziročního srovnání a aktuální rok může být neúplný.
 

@@ -5,6 +5,7 @@ import { CHANGE_POLICIES } from '../investment-policy';
 import {
   applyProposed,
   ChangeError,
+  DerivedPersonError,
   proposeChanges,
   rejectProposed,
   revertChangeSet,
@@ -31,7 +32,6 @@ export const APPROVAL_POLICY = 'mcp_classification_v1';
 const TX_COLUMNS = [
   'category_id',
   'type',
-  'person_id',
   'recurrence',
   'pair_id',
   'rule_id',
@@ -130,20 +130,17 @@ export async function proposeApproved(
     if (key.startsWith('transactions:')) {
       reference('accounts', row.account_id, false);
       reference('categories', row.category_id, false);
-      reference('persons', row.person_id, false);
     } else {
       const conditions = patchJson(String(row.conditions), undefined);
       const actions = patchJson(String(row.actions), undefined);
       reference('accounts', conditions.accountId, false);
       reference('categories', actions.categoryId, false);
-      reference('persons', actions.personId, false);
     }
   }
   const referenceCategories = new Map([...original].map(([key, row]) => [key, row.category_id]));
   for (const op of parsed.operations) {
     if (op.kind === 'classify_transaction') {
       reference('categories', op.changes.categoryId);
-      reference('persons', op.changes.personId);
       const key = `transactions:${op.transactionId}`;
       if (Object.hasOwn(op.changes, 'categoryId'))
         referenceCategories.set(key, op.changes.categoryId);
@@ -161,7 +158,6 @@ export async function proposeApproved(
             );
       reference('accounts', definition.conditions.accountId);
       reference('categories', definition.actions.categoryId);
-      reference('persons', definition.actions.personId);
       if (previous) {
         previous.conditions = JSON.stringify(definition.conditions);
         previous.actions = JSON.stringify(definition.actions);
@@ -213,7 +209,6 @@ export async function proposeApproved(
       const columns = {
         categoryId: 'category_id',
         type: 'type',
-        personId: 'person_id',
         recurrence: 'recurrence',
       };
       for (const [key, column] of Object.entries(columns))
@@ -615,6 +610,10 @@ export async function decideApproved(
       };
     return { id };
   } catch (error) {
+    if (error instanceof DerivedPersonError)
+      throw new ToolError(
+        'Sada mění osobu bankovního pohybu, kterou dnes určuje jen vlastník účtu, a proto ji nelze provést. Nic se nezměnilo; sadu odmítněte a případně vytvořte nový návrh bez osoby.',
+      );
     if (
       error instanceof ChangeError ||
       error instanceof LearningError ||

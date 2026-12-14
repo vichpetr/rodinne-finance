@@ -31,7 +31,6 @@ type TransactionRow = {
   vs: string | null;
   category_id: string | null;
   person_id: string | null;
-  effective_person_id: string | null;
   type: string | null;
   recurrence: string | null;
   classified_by: string | null;
@@ -55,14 +54,13 @@ async function transactions(args: TransactionInput, tenant: TenantScope, eitherM
         't.message',
         't.vs',
         't.category_id',
-        't.person_id',
         't.type',
         't.recurrence',
         't.classified_by',
       ]
         .map((col) => readText(col))
         .join(', ')},
-       t.amount, t.amount_czk, ${readText(PERSON_SQL, 'effective_person_id')},
+       t.amount, t.amount_czk, ${readText(PERSON_SQL, 'person_id')},
        (${RECONCILIATION_SQL}) AS reconciliation_state
      FROM transactions t WHERE t.tenant_id = ?1${w.sql()}
      ORDER BY t.booked_at DESC, t.id ASC LIMIT ?${w.params.length + 2} OFFSET ?${w.params.length + 3}`,
@@ -90,7 +88,7 @@ async function transactions(args: TransactionInput, tenant: TenantScope, eitherM
         vs: r.vs,
         categoryId: r.category_id,
         personId: r.person_id,
-        effectivePersonId: r.effective_person_id,
+        personSource: 'account_owner',
         type: r.type,
         recurrence: r.recurrence,
         classifiedBy: r.classified_by,
@@ -109,7 +107,7 @@ async function transactions(args: TransactionInput, tenant: TenantScope, eitherM
 
 export const listTransactions = readTool<TransactionInput>(
   'list_transactions',
-  'Pohyby rodiny. Částky jsou podepsané celé nejmenší jednotky měny; osoba je explicitní osoba pohybu, jinak vlastník účtu. Datum včetně, limit 50 (max. 100), offset max. 10000. Živý výpis: po importu nebo opravě měnící filtr začněte znovu offset=0; nejde o snapshot. reconciliationState rozlišuje vazbu na výpis, čekající/nespárovaný alert a legacy_unlinked; confirmed není záruka úplných zůstatků.',
+  'Pohyby rodiny. Částky jsou podepsané celé nejmenší jednotky měny; osoba (personId) je vždy aktuální vlastník účtu, null = vlastník neznámý. Datum včetně, limit 50 (max. 100), offset max. 10000. Živý výpis: po importu nebo opravě měnící filtr začněte znovu offset=0; nejde o snapshot. reconciliationState rozlišuje vazbu na výpis, čekající/nespárovaný alert a legacy_unlinked; confirmed není záruka úplných zůstatků.',
   'transactions',
   { ...transactionProperties, ...pageProperties },
   (args, { tenant }) => transactions(args, tenant),
@@ -238,7 +236,7 @@ export const summarizeTransactions = readTool<SummaryInput>(
     // Materializace brání opakovanému ověřování pokrytí alertu pro každý čítač.
     const filtered = `WITH filtered AS MATERIALIZED (
       SELECT t.booked_at, t.amount, t.amount_czk, t.currency, t.type, t.category_id,
-        t.account_id, t.person_id, (${RECONCILIATION_SQL}) AS reconciliation_state
+        t.account_id, (${RECONCILIATION_SQL}) AS reconciliation_state
       FROM transactions t WHERE t.tenant_id = ?1${w.sql()})`;
     const [total, groups] = await Promise.all([
       tenant

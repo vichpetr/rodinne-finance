@@ -327,6 +327,42 @@ describe('audited rule learning', () => {
   });
 });
 
+describe('person is derived from the account owner', () => {
+  it('rejects a manual person correction and never learns or confirms a person rule', async () => {
+    const scope = await scopeFor();
+    await expect(
+      applyChanges(scope, meta, [
+        { action: 'update', entity: 'transactions', id: 'x1', values: { person_id: 'p1' } },
+      ]),
+    ).rejects.toThrow('derived from the account owner');
+    expect(suggestionForCorrection({ before, values: { person_id: 'p1' } })).toBeNull();
+    expect(
+      suggestionForCorrection({ before, values: { person_id: 'p1', category_id: 'food' } })
+        ?.actions,
+    ).toEqual({ categoryId: 'food' });
+    expect(await count('audit_log')).toBe(0);
+    const definition = suggestionForCorrection({ before, values: { category_id: 'food' } })!;
+    await env.DB.prepare(
+      "INSERT INTO rule_suggestions (id, tenant_id, conditions, actions, origin_transaction_id, confirmations, evidence) VALUES ('legacy-person', 't1', ?1, ?2, 'x1', 1, '[\"x1\"]')",
+    )
+      .bind(JSON.stringify(definition.conditions), JSON.stringify({ personId: 'p1' }))
+      .run();
+    await expect(decideSuggestion(scope, 'legacy-person', 'owner', true)).rejects.toThrow(
+      'vlastník účtu',
+    );
+    const res = await app.request(
+      `${BASE}/t/t1/pravidla/navrhy/legacy-person/potvrdit`,
+      { method: 'POST', headers: { cookie: await cookie(), origin: BASE } },
+      env,
+    );
+    expect(res.status).toBe(409);
+    expect(await res.text()).toContain('vlastník účtu');
+    expect(await count('rules')).toBe(0);
+    await decideSuggestion(scope, 'legacy-person', 'owner', false);
+    expect((await suggestions())[0]).toMatchObject({ status: 'rejected' });
+  });
+});
+
 describe('concurrent learning and decisions', () => {
   it('retries a first-proposal race without losing either correction or duplicating audit', async () => {
     const scope = await scopeFor();
@@ -458,24 +494,23 @@ describe('suggestion decisions and UI', () => {
 });
 
 describe('review regressions', () => {
-  it('keeps category and recurrence from the first manual rule when learning only a person', async () => {
+  it('keeps category and type from the first manual rule when learning only a recurrence', async () => {
     await env.DB.prepare(
       'INSERT INTO rules (id, tenant_id, name, priority, conditions, actions) VALUES (\'manual\', \'t1\', \'Ruční pravidlo\', 10, \'{"counterparty":"obchod"}\', \'{"categoryId":"food","type":"expense","recurrence":"monthly"}\')',
     ).run();
     const scope = await scopeFor();
-    const person = (id: string): Operation => ({
+    const yearly = (id: string): Operation => ({
       action: 'update',
       entity: 'transactions',
       id,
-      values: { person_id: 'p1' },
+      values: { recurrence: 'yearly' },
     });
-    await applyChanges(scope, meta, [person('x1'), person('x2')]);
+    await applyChanges(scope, meta, [yearly('x1'), yearly('x2')]);
     const tx = { ...before, counterparty_account: null, message: null, vs: null };
     expect(classify(await loadRules(scope), tx)?.actions).toEqual({
       categoryId: 'food',
       type: 'expense',
-      recurrence: 'monthly',
-      personId: 'p1',
+      recurrence: 'yearly',
     });
     expect(
       await env.DB.prepare(
@@ -491,7 +526,6 @@ describe('review regressions', () => {
       id: 'manual',
       actions: { categoryId: 'food', type: 'expense', recurrence: 'monthly' },
     });
-    expect(classify(await loadRules(scope), tx)?.actions.personId).toBeUndefined();
   });
 
   it('keeps the first manual short-circuit without evaluating lower-priority patterns', () => {
@@ -518,11 +552,11 @@ describe('review regressions', () => {
     ).toBe('manual');
   });
 
-  it('does not withdraw category evidence after a person-only edit', async () => {
+  it('does not withdraw category evidence after a recurrence-only edit', async () => {
     const scope = await scopeFor();
     await applyChanges(scope, meta, [correction('x1')]);
     await applyChanges(scope, meta, [
-      { action: 'update', entity: 'transactions', id: 'x1', values: { person_id: 'p1' } },
+      { action: 'update', entity: 'transactions', id: 'x1', values: { recurrence: 'yearly' } },
     ]);
     await applyChanges(scope, meta, [correction('x2')]);
     expect((await suggestions()).find((r) => JSON.parse(r.actions).categoryId)).toMatchObject({
@@ -530,12 +564,12 @@ describe('review regressions', () => {
       status: 'accepted',
     });
     await applyChanges(scope, meta, [
-      { action: 'update', entity: 'transactions', id: 'x2', values: { person_id: 'p1' } },
+      { action: 'update', entity: 'transactions', id: 'x2', values: { recurrence: 'yearly' } },
     ]);
     const tx = { ...before, counterparty_account: null, message: null, vs: null };
     expect(classify(await loadRules(scope), tx)?.actions).toEqual({
       categoryId: 'food',
-      personId: 'p1',
+      recurrence: 'yearly',
     });
   });
 
@@ -693,10 +727,7 @@ describe('additive learning migration', () => {
 });
 
 describe('learned fill-only classification', () => {
-  it('keeps a later manual person, type and recurrence while filling missing category', async () => {
-    await env.DB.prepare(
-      "INSERT INTO persons (id, tenant_id, name) VALUES ('p2', 't1', 'Karel Testový')",
-    ).run();
+  it('keeps a later manual type and recurrence while filling missing category', async () => {
     await env.DB.prepare(
       'INSERT INTO rules (id, tenant_id, name, priority, conditions, actions) VALUES (\'manual\', \'t1\', \'Kategorie\', 10, \'{"counterparty":"obchod"}\', \'{"categoryId":"food","type":"expense","recurrence":"monthly"}\')',
     ).run();
@@ -708,7 +739,7 @@ describe('learned fill-only classification', () => {
         action: 'update',
         entity: 'transactions',
         id,
-        values: { person_id: 'p1' },
+        values: { recurrence: 'quarterly' },
       })),
     );
     await applyChanges(scope, meta, [
@@ -716,7 +747,7 @@ describe('learned fill-only classification', () => {
         action: 'update',
         entity: 'transactions',
         id: 'x3',
-        values: { person_id: 'p2', type: 'extraordinary', recurrence: 'yearly' },
+        values: { type: 'extraordinary', recurrence: 'yearly' },
       },
     ]);
     await classifyUnclassified(scope, 'owner');
@@ -725,7 +756,7 @@ describe('learned fill-only classification', () => {
         "SELECT person_id, category_id, type, recurrence FROM transactions WHERE id = 'x3'",
       ).first(),
     ).toEqual({
-      person_id: 'p2',
+      person_id: null,
       category_id: 'food',
       type: 'extraordinary',
       recurrence: 'yearly',
@@ -734,10 +765,10 @@ describe('learned fill-only classification', () => {
       await env.DB.prepare(
         "SELECT person_id, category_id, type, recurrence FROM transactions WHERE id = 'x4'",
       ).first(),
-    ).toEqual({ person_id: 'p1', category_id: 'food', type: 'expense', recurrence: 'monthly' });
+    ).toEqual({ person_id: null, category_id: 'food', type: 'expense', recurrence: 'quarterly' });
   });
 
-  it('does not rewrite a learned person-only match or count hits without new values', async () => {
+  it('does not rewrite a learned recurrence-only match or count hits without new values', async () => {
     const scope = await scopeFor();
     await applyChanges(
       scope,
@@ -746,7 +777,7 @@ describe('learned fill-only classification', () => {
         action: 'update',
         entity: 'transactions',
         id,
-        values: { person_id: 'p1' },
+        values: { recurrence: 'quarterly' },
       })),
     );
     expect(await classifyUnclassified(scope, 'owner')).toMatchObject({ classified: 3 });
@@ -762,7 +793,7 @@ describe('learned fill-only classification', () => {
     expect(await env.DB.prepare('SELECT hits, last_matched_at FROM rules').first()).toEqual(stats);
   });
 
-  it('retains the overwrite behavior of a winning manually managed rule', async () => {
+  it('retains the overwrite behavior of a winning manual rule but ignores its legacy person', async () => {
     await env.DB.prepare(
       "INSERT INTO persons (id, tenant_id, name) VALUES ('p2', 't1', 'Karel Testový')",
     ).run();
@@ -777,20 +808,32 @@ describe('learned fill-only classification', () => {
       await env.DB.prepare(
         "SELECT person_id, category_id, type, recurrence FROM transactions WHERE id = 'x3'",
       ).first(),
-    ).toEqual({ person_id: 'p1', category_id: 'food', type: 'expense', recurrence: 'monthly' });
+    ).toEqual({ person_id: 'p2', category_id: 'food', type: 'expense', recurrence: 'monthly' });
+  });
+
+  it('skips a legacy person-only rule without marking the movement as classified', async () => {
+    await env.DB.prepare(
+      "INSERT INTO rules (id, tenant_id, name, priority, conditions, actions) VALUES ('legacy', 't1', 'Starší', 10, '{\"counterparty\":\"obchod\"}', '{\"personId\":\"p1\"}')",
+    ).run();
+    expect(await classifyUnclassified(await scopeFor(), 'owner')).toMatchObject({
+      classified: 0,
+    });
+    expect(
+      await env.DB.prepare(
+        'SELECT count(*) AS n FROM transactions WHERE person_id IS NOT NULL OR classified_by IS NOT NULL',
+      ).first('n'),
+    ).toBe(0);
+    expect(await env.DB.prepare('SELECT hits FROM rules').first('hits')).toBe(0);
   });
 });
 
 describe('learned variable-symbol specificity', () => {
   it('does not shadow a manual rule for another variable symbol', async () => {
     await env.DB.prepare(
-      "INSERT INTO persons (id, tenant_id, name) VALUES ('p2', 't1', 'Karel Testový')",
-    ).run();
-    await env.DB.prepare(
       "UPDATE transactions SET vs = CASE WHEN id IN ('x1', 'x2') THEN '00202' WHEN id = 'x3' THEN '00101' ELSE '202' END WHERE id IN ('x1', 'x2', 'x3', 'x4')",
     ).run();
     await env.DB.prepare(
-      'INSERT INTO rules (id, tenant_id, name, priority, conditions, actions) VALUES (\'manual-vs-a\', \'t1\', \'Platby A\', 10, \'{"accountId":"a1","direction":"out","counterpartyExact":"obchod test","vs":"101"}\', \'{"personId":"p1"}\')',
+      'INSERT INTO rules (id, tenant_id, name, priority, conditions, actions) VALUES (\'manual-vs-a\', \'t1\', \'Platby A\', 10, \'{"accountId":"a1","direction":"out","counterpartyExact":"obchod test","vs":"101"}\', \'{"recurrence":"monthly"}\')',
     ).run();
     const scope = await scopeFor();
     await applyChanges(
@@ -800,19 +843,19 @@ describe('learned variable-symbol specificity', () => {
         action: 'update',
         entity: 'transactions',
         id,
-        values: { person_id: 'p2' },
+        values: { recurrence: 'yearly' },
       })),
     );
     await classifyUnclassified(scope, 'owner');
     expect(
-      await env.DB.prepare("SELECT person_id FROM transactions WHERE id = 'x3'").first(),
-    ).toEqual({ person_id: 'p1' });
+      await env.DB.prepare("SELECT recurrence FROM transactions WHERE id = 'x3'").first(),
+    ).toEqual({ recurrence: 'monthly' });
     expect(
-      await env.DB.prepare("SELECT person_id FROM transactions WHERE id = 'x4'").first(),
-    ).toEqual({ person_id: 'p2' });
+      await env.DB.prepare("SELECT recurrence FROM transactions WHERE id = 'x4'").first(),
+    ).toEqual({ recurrence: 'yearly' });
     expect(
-      await env.DB.prepare("SELECT person_id FROM transactions WHERE id = 'x5'").first(),
-    ).toEqual({ person_id: null });
+      await env.DB.prepare("SELECT recurrence FROM transactions WHERE id = 'x5'").first(),
+    ).toEqual({ recurrence: null });
   });
 
   it('groups the same nonzero symbol with leading zeros into one proof set', async () => {
@@ -846,19 +889,19 @@ describe('learned variable-symbol specificity', () => {
         action: 'update',
         entity: 'transactions',
         id,
-        values: { person_id: 'p1' },
+        values: { recurrence: 'yearly' },
       })),
     );
     await classifyUnclassified(scope, 'owner');
     expect(
-      await env.DB.prepare("SELECT person_id FROM transactions WHERE id = 'x3'").first(),
-    ).toEqual({ person_id: null });
+      await env.DB.prepare("SELECT recurrence FROM transactions WHERE id = 'x3'").first(),
+    ).toEqual({ recurrence: null });
     expect(
-      await env.DB.prepare("SELECT person_id FROM transactions WHERE id = 'x4'").first(),
-    ).toEqual({ person_id: 'p1' });
+      await env.DB.prepare("SELECT recurrence FROM transactions WHERE id = 'x4'").first(),
+    ).toEqual({ recurrence: 'yearly' });
     expect(
-      await env.DB.prepare("SELECT person_id FROM transactions WHERE id = 'x5'").first(),
-    ).toEqual({ person_id: 'p1' });
+      await env.DB.prepare("SELECT recurrence FROM transactions WHERE id = 'x5'").first(),
+    ).toEqual({ recurrence: 'yearly' });
     expect(JSON.parse((await suggestions())[0]!.conditions).vs).toBe('0');
   });
 

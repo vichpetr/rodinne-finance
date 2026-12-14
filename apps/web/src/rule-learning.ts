@@ -35,7 +35,6 @@ export type Suggestion = {
 const FIELDS = {
   category_id: 'categoryId',
   type: 'type',
-  person_id: 'personId',
   recurrence: 'recurrence',
 } as const;
 const SNAPSHOT_FIELDS = [
@@ -159,7 +158,6 @@ async function validateReferences(
   for (const [id, table, active] of [
     [conditions.accountId, 'accounts', ''],
     [actions.categoryId, 'categories', ' AND archived = 0'],
-    [actions.personId, 'persons', ' AND active = 1'],
   ] as const) {
     if (
       id &&
@@ -167,7 +165,7 @@ async function validateReferences(
         .prepare(`SELECT 1 FROM ${table} WHERE tenant_id = ?1 AND id = ?2${active}`, id)
         .first())
     )
-      throw new LearningError('Návrh odkazuje na neplatný účet, kategorii nebo osobu');
+      throw new LearningError('Návrh odkazuje na neplatný účet nebo kategorii');
   }
   if (
     actions.type &&

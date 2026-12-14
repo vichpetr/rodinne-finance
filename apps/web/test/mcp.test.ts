@@ -4,6 +4,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { fromJsonSchema } from '@modelcontextprotocol/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app';
+import { applyProposed } from '../src/changes';
 import { sha256Hex, base64url, sha256, randomToken } from '../src/crypto';
 import worker from '../src/index';
 import type { IdentityProvider } from '../src/google';
@@ -1139,7 +1140,8 @@ type ReadTx = {
   amountCzkMinor: number | null;
   categoryMissing: boolean;
   typeMissing: boolean;
-  effectivePersonId: string;
+  personId: string | null;
+  personSource: string;
   message: string | null;
 };
 type Coverage = {
@@ -1255,7 +1257,12 @@ describe('registered family read tools over OAuth and real MCP transport', () =>
     expect(second.items.map((r) => r.id)).toEqual(['tx03', 'tx04', 'tx05']);
     expect(second.items[0]).toMatchObject({ amountMinor: -200, amountCzkMinor: -5000 });
     expect(second.items[1]?.amountCzkMinor).toBeNull();
-    expect(first.items[2]).toMatchObject({ amountMinor: -12345, effectivePersonId: 'p-other' });
+    // Starší ruční person_id (p-other) se ignoruje, osoba je vlastník účtu.
+    expect(first.items[2]).toMatchObject({
+      amountMinor: -12345,
+      personId: 'p-owner',
+      personSource: 'account_owner',
+    });
     const output = JSON.stringify([first, second]);
     for (const secret of [
       ACCOUNT,
@@ -1503,7 +1510,7 @@ describe('registered family read tools over OAuth and real MCP transport', () =>
       from: '2025-01-01',
       to: '2025-01-31',
       accountId: 'a1',
-      personId: 'p-other',
+      personId: 'p-owner',
       categoryId: 'ce',
       type: 'expense',
       recurrence: 'one_off',
@@ -1515,7 +1522,7 @@ describe('registered family read tools over OAuth and real MCP transport', () =>
       personId: 'p-owner',
       type: 'expense',
     });
-    expect(inherited.items.map((r) => r.id)).toEqual(['tx03', 'tx04', 'tx10']);
+    expect(inherited.items.map((r) => r.id)).toEqual(['tx02', 'tx03', 'tx04', 'tx10']);
     const category = await readData<DataPage<ReadTx>>(tokens.access_token, 'list_unclassified');
     expect(category.items.map((r) => r.id)).toEqual(['tx07', 'tx08', 'tx10']);
     const type = await readData<DataPage<ReadTx>>(tokens.access_token, 'list_unclassified', {
@@ -1533,6 +1540,7 @@ describe('registered family read tools over OAuth and real MCP transport', () =>
       { accountId: 'a2' },
       { accountId: 'nonexistent' },
       { personId: 'p-foreign' },
+      { personId: 'p-other' },
       { categoryId: 'cf' },
       { search: "' OR 1=1 --" },
     ]) {
@@ -1759,14 +1767,23 @@ describe('registered family read tools over OAuth and real MCP transport', () =>
       excludedUntypedCount: 1,
       excludedTransferCount: 2,
     });
-    const byPerson = await readData<Summary>(tokens.access_token, 'summarize_transactions', {
-      from: '2025-01-01',
-      to: '2025-01-31',
-      groupBy: 'person',
-      personId: 'p-other',
-    });
-    expect(byPerson.totals.expense.totalMinor).toBe(-12345);
-    expect(byPerson.groups.items[0]?.groupId).toBe('p-other');
+    const byPerson = (personId?: string) =>
+      readData<Summary>(tokens.access_token, 'summarize_transactions', {
+        from: '2025-01-01',
+        to: '2025-01-31',
+        groupBy: 'person',
+        ...(personId ? { personId } : {}),
+      });
+    expect((await byPerson()).groups.items.map((g) => g.groupId)).toEqual(['p-owner']);
+    expect((await byPerson('p-other')).totals.expense).toMatchObject({ totalMinor: 0, count: 0 });
+    await env.DB.prepare("UPDATE accounts SET owner_person_id = 'p-other' WHERE id = 'a1'").run();
+    expect((await byPerson()).groups.items.map((g) => g.groupId)).toEqual(['p-other']);
+    expect((await byPerson('p-other')).totals.expense.count).toBe(4);
+    expect((await byPerson('p-owner')).totals.expense).toMatchObject({ totalMinor: 0, count: 0 });
+    await env.DB.prepare("UPDATE accounts SET owner_person_id = NULL WHERE id = 'a1'").run();
+    expect((await byPerson()).groups.items.map((g) => g.groupId)).toEqual([null]);
+    expect((await byPerson('p-other')).totals.expense).toMatchObject({ totalMinor: 0, count: 0 });
+    await env.DB.prepare("UPDATE accounts SET owner_person_id = 'p-owner' WHERE id = 'a1'").run();
     const missingOnly = await readData<Summary>(tokens.access_token, 'summarize_transactions', {
       from: '2025-01-01',
       to: '2025-01-31',
@@ -2227,7 +2244,11 @@ describe('approved MCP writes and owner SSR', () => {
       'propose_changes',
       proposal([
         { kind: 'edit_rule', ruleId: 'manual', changes: { actionsPatch: { categoryId: 'ce' } } },
-        { kind: 'edit_rule', ruleId: 'manual', changes: { actionsPatch: { personId: 'p-other' } } },
+        {
+          kind: 'edit_rule',
+          ruleId: 'manual',
+          changes: { actionsPatch: { recurrence: 'monthly' } },
+        },
         {
           kind: 'edit_rule',
           ruleId: 'manual',
@@ -2246,7 +2267,7 @@ describe('approved MCP writes and owner SSR', () => {
     expect(set.operations.items[1]?.after?.actions).toEqual({
       categoryId: 'ce',
       type: 'expense',
-      personId: 'p-other',
+      recurrence: 'monthly',
     });
     expect(set.operations.items[2]?.after?.conditions).toEqual({
       keyword: 'new',
@@ -2261,7 +2282,7 @@ describe('approved MCP writes and owner SSR', () => {
         'actions',
       ))!,
     );
-    expect(saved).toEqual({ categoryId: 'ce', type: 'expense', personId: 'p-other' });
+    expect(saved).toEqual({ categoryId: 'ce', type: 'expense', recurrence: 'monthly' });
     expect((await call(tokens.access_token, 'revert_changes', { changeSetId: set.id })).error).toBe(
       false,
     );
@@ -2316,7 +2337,7 @@ describe('approved MCP writes and owner SSR', () => {
       'propose_changes',
       proposal(
         Array.from({ length: 500 }, (_, i) =>
-          classify('tx01', { personId: i % 2 ? 'p-other' : null }),
+          classify('tx01', { recurrence: i % 2 ? 'yearly' : null }),
         ),
       ),
     );
@@ -2333,8 +2354,10 @@ describe('approved MCP writes and owner SSR', () => {
       false,
     );
     expect(
-      await env.DB.prepare("SELECT person_id FROM transactions WHERE id='tx01'").first('person_id'),
-    ).toBe('p-other');
+      await env.DB.prepare("SELECT recurrence FROM transactions WHERE id='tx01'").first(
+        'recurrence',
+      ),
+    ).toBe('yearly');
     expect(
       await env.DB.prepare('SELECT count(*) AS n FROM audit_log WHERE change_set_id=?1')
         .bind(set.id)
@@ -2344,8 +2367,10 @@ describe('approved MCP writes and owner SSR', () => {
       false,
     );
     expect(
-      await env.DB.prepare("SELECT person_id FROM transactions WHERE id='tx01'").first('person_id'),
-    ).toBeNull();
+      await env.DB.prepare("SELECT recurrence FROM transactions WHERE id='tx01'").first(
+        'recurrence',
+      ),
+    ).toBe('monthly');
   });
   it('requires write scope and fresh owner at each stage, including owner-only preview', async () => {
     const owner = await connect('owner', { write: true });
@@ -2499,22 +2524,22 @@ describe('approved MCP writes and owner SSR', () => {
     expect(html).toContain('<dt>Typ</dt><dd>Výdaj</dd>');
     expect(html).toContain('<td>income</td>');
   });
-  it('refuses undo when a referenced original rule person is removed or archived after apply', async () => {
+  it('refuses undo when a referenced original rule category is archived after apply', async () => {
     await env.DB.prepare(
-      'INSERT INTO rules(id,tenant_id,name,conditions,actions) VALUES(\'manual\',\'t1\',\'Ruční\',\'{"keyword":"old"}\',\'{"personId":"p-other","type":"expense"}\')',
+      'INSERT INTO rules(id,tenant_id,name,conditions,actions) VALUES(\'manual\',\'t1\',\'Ruční\',\'{"keyword":"old"}\',\'{"categoryId":"cc","type":"expense"}\')',
     ).run();
     const { tokens } = await connect('owner', { write: true });
     const set = await readData<Preview>(
       tokens.access_token,
       'propose_changes',
       proposal([
-        { kind: 'edit_rule', ruleId: 'manual', changes: { actionsPatch: { personId: null } } },
+        { kind: 'edit_rule', ruleId: 'manual', changes: { actionsPatch: { categoryId: null } } },
       ]),
     );
     expect((await call(tokens.access_token, 'apply_changes', { changeSetId: set.id })).error).toBe(
       false,
     );
-    await env.DB.prepare("UPDATE persons SET active=0 WHERE id='p-other'").run();
+    await env.DB.prepare("UPDATE categories SET archived=1 WHERE id='cc'").run();
     expect((await call(tokens.access_token, 'revert_changes', { changeSetId: set.id })).error).toBe(
       true,
     );
@@ -2530,6 +2555,160 @@ describe('approved MCP writes and owner SSR', () => {
         ))!,
       ),
     ).toEqual({ type: 'expense' });
+  });
+  it('lets a legacy rule person only be removed, never kept or set, and its removal can be undone', async () => {
+    await env.DB.prepare(
+      'INSERT INTO rules(id,tenant_id,name,conditions,actions) VALUES(\'manual\',\'t1\',\'Ruční\',\'{"keyword":"old"}\',\'{"personId":"p-other","type":"expense"}\')',
+    ).run();
+    const { tokens } = await connect('owner', { write: true });
+    const before = await env.DB.prepare('SELECT count(*) AS n FROM change_sets').first('n');
+    for (const operations of [
+      [{ kind: 'edit_rule', ruleId: 'manual', changes: { name: 'Jen přejmenovat' } }],
+      [{ kind: 'edit_rule', ruleId: 'manual', changes: { actionsPatch: { personId: 'p-owner' } } }],
+      [classify('tx01', { personId: 'p-other' })],
+      [
+        {
+          kind: 'create_rule',
+          name: 'Osoba',
+          conditions: { keyword: 'x' },
+          actions: { type: 'expense', personId: 'p-owner' },
+        },
+      ],
+    ]) {
+      const result = await call(tokens.access_token, 'propose_changes', proposal(operations));
+      expect(result.error).toBe(true);
+      expect(result.text).toContain('určuje ji vlastník účtu');
+    }
+    expect(await env.DB.prepare('SELECT count(*) AS n FROM change_sets').first('n')).toBe(before);
+    const set = await readData<Preview>(
+      tokens.access_token,
+      'propose_changes',
+      proposal([
+        { kind: 'edit_rule', ruleId: 'manual', changes: { actionsPatch: { personId: null } } },
+      ]),
+    );
+    expect((await call(tokens.access_token, 'apply_changes', { changeSetId: set.id })).error).toBe(
+      false,
+    );
+    const actions = async () =>
+      JSON.parse(
+        (await env.DB.prepare("SELECT actions FROM rules WHERE id='manual'").first<string>(
+          'actions',
+        ))!,
+      );
+    expect(await actions()).toEqual({ type: 'expense' });
+    expect((await call(tokens.access_token, 'revert_changes', { changeSetId: set.id })).error).toBe(
+      false,
+    );
+    expect(await actions()).toEqual({ personId: 'p-other', type: 'expense' });
+  });
+  it('refuses to apply an older pending proposal that changes a movement person, but undoes an older applied one', async () => {
+    const { tokens } = await connect('owner', { write: true });
+    const scope = new TenantScope(env.DB, {
+      tenantId: 't1',
+      tenantName: 'A',
+      role: 'owner',
+      modules: null,
+    });
+    const legacy = async () => {
+      const current = await env.DB.prepare(
+        "SELECT category_id,type,person_id,recurrence,pair_id,rule_id,classified_by,account_id,booked_at,currency,amount,counterparty_name,counterparty_account,vs FROM transactions WHERE id='tx01'",
+      ).first<Record<string, unknown>>();
+      const id = crypto.randomUUID();
+      const operations = [
+        {
+          action: 'update',
+          entity: 'transactions',
+          id: 'tx01',
+          values: { person_id: 'p-other', rule_id: null, classified_by: 'mcp' },
+        },
+      ];
+      const review = {
+        version: 1,
+        policy: 'mcp_classification_v1',
+        snapshots: [{ entity: 'transactions', id: 'tx01', values: current }],
+        operations: [
+          {
+            action: 'update',
+            entity: 'transactions',
+            id: 'tx01',
+            before: { person_id: current!.person_id, rule_id: null, classified_by: null },
+            after: operations[0]!.values,
+            context: current,
+          },
+        ],
+      };
+      await env.DB.prepare(
+        "INSERT INTO change_sets(id,tenant_id,author_user_id,source,description,status,operations,review) VALUES(?1,'t1','owner','mcp','Starší návrh','proposed',?2,?3)",
+      )
+        .bind(id, JSON.stringify(operations), JSON.stringify(review))
+        .run();
+      return id;
+    };
+    const pending = await legacy();
+    const rejected = await call(tokens.access_token, 'apply_changes', { changeSetId: pending });
+    expect(rejected.error).toBe(true);
+    expect(rejected.text).toContain('určuje jen vlastník účtu');
+    await expect(applyProposed(scope, pending, 'owner')).rejects.toThrow(
+      'derived from the account owner',
+    );
+    expect(
+      await env.DB.prepare('SELECT status FROM change_sets WHERE id=?1')
+        .bind(pending)
+        .first('status'),
+    ).toBe('proposed');
+    expect(
+      await env.DB.prepare(
+        "SELECT person_id,classified_by FROM transactions WHERE id='tx01'",
+      ).first(),
+    ).toEqual({ person_id: null, classified_by: null });
+    expect(
+      await env.DB.prepare('SELECT count(*) AS n FROM audit_log WHERE change_set_id=?1')
+        .bind(pending)
+        .first('n'),
+    ).toBe(0);
+    const cookie = await session('owner');
+    const ui = await send(`${BASE}/t/t1/zmeny/${pending}/potvrdit`, {
+      method: 'POST',
+      headers: { cookie, origin: BASE, 'content-type': 'application/x-www-form-urlencoded' },
+      body: '',
+    });
+    expect(ui.status).toBe(409);
+    expect(await ui.text()).toContain('určuje jen vlastník účtu');
+    expect(
+      (await call(tokens.access_token, 'reject_changes', { changeSetId: pending })).error,
+    ).toBe(false);
+
+    // Dříve provedená sada (před RFIN-51) jde dál vrátit; obnoví se jen historická hodnota sloupce.
+    const applied = await legacy();
+    await env.DB.batch([
+      env.DB.prepare(
+        "UPDATE transactions SET person_id='p-other',classified_by='mcp' WHERE id='tx01'",
+      ),
+      env.DB.prepare(
+        "UPDATE change_sets SET status='applied',applied_at='2026-01-01T00:00:00.000Z' WHERE id=?1",
+      ).bind(applied),
+      env.DB.prepare(
+        "INSERT INTO audit_log(tenant_id,change_set_id,user_id,source,entity,entity_id,action,before,after) VALUES('t1',?1,'owner','mcp','transactions','tx01','update',?2,?3)",
+      ).bind(
+        applied,
+        JSON.stringify({ person_id: null, rule_id: null, classified_by: null }),
+        JSON.stringify({ person_id: 'p-other', rule_id: null, classified_by: 'mcp' }),
+      ),
+    ]);
+    const listed = await readData<DataPage<ReadTx>>(tokens.access_token, 'list_transactions', {
+      personId: 'p-owner',
+      type: 'income',
+    });
+    expect(listed.items.map((r) => r.id)).toContain('tx01');
+    expect(
+      (await call(tokens.access_token, 'revert_changes', { changeSetId: applied })).error,
+    ).toBe(false);
+    expect(
+      await env.DB.prepare(
+        "SELECT person_id,classified_by FROM transactions WHERE id='tx01'",
+      ).first(),
+    ).toEqual({ person_id: null, classified_by: null });
   });
   it('keeps stale context proposals unchanged and advertises truthful write annotations', async () => {
     const { tokens } = await connect('owner', { write: true });

@@ -81,8 +81,8 @@ const LABELS: Record<string, string> = {
   created_at: 'Původní datum vytvoření',
   category_id: 'Kategorie',
   categoryId: 'Kategorie',
-  person_id: 'Osoba',
-  personId: 'Osoba',
+  person_id: 'Dřívější ruční osoba (nepoužívá se)',
+  personId: 'Osoba (starší pravidlo, ignoruje se)',
   type: 'Typ',
   recurrence: 'Pravidelnost',
   name: 'Název',
@@ -196,11 +196,9 @@ function renderValue(
   if (key === 'kind' && value === 'internal_transfer') return 'Převod mezi produkty';
   if (value === null)
     return escape(
-      key === 'person_id' || key === 'personId'
-        ? 'Vlastník účtu'
-        : key === 'category_id' || key === 'categoryId' || key === 'parent_id'
-          ? 'Bez kategorie'
-          : 'Nenastaveno',
+      key === 'category_id' || key === 'categoryId' || key === 'parent_id'
+        ? 'Bez kategorie'
+        : 'Nenastaveno',
     );
   if (['enabled', 'learned', 'active', 'expected', 'allInvestment', 'archived'].includes(key))
     return value ? 'Ano' : 'Ne';

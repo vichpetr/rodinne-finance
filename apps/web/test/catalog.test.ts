@@ -146,7 +146,7 @@ describe('category catalog safe normalization', () => {
           origin: 'https://app.test',
           'content-type': 'application/x-www-form-urlencoded',
         },
-        body: new URLSearchParams({ person_id: id('person') }),
+        body: new URLSearchParams({ zpet: '' }),
       },
       bindings,
     );

@@ -22,9 +22,16 @@ import {
 import type { TenantScope } from './tenancy';
 import type { AppEnv } from './types';
 
-/** Osoba pohybu: ručně nastavená, jinak vlastník účtu. Používá alias `t` a ?1 = tenant. */
+/**
+ * Osoba bankovního pohybu je vždy aktuální vlastník účtu; `transactions.person_id` je jen historický
+ * sloupec. NULL znamená neznámého vlastníka. Používá alias `t` a ?1 = tenant.
+ */
 export const PERSON_SQL =
-  'coalesce(t.person_id, (SELECT owner_person_id FROM accounts WHERE tenant_id = ?1 AND id = t.account_id))';
+  '(SELECT owner_person_id FROM accounts WHERE tenant_id = ?1 AND id = t.account_id)';
+
+export const UNKNOWN_OWNER = 'vlastník účtu neznámý';
+export const PERSON_DERIVED =
+  'Osobu bankovního pohybu nelze měnit: určuje ji vlastník účtu. Změňte vlastníka v nastavení účtu.';
 
 export async function personOptions(tenant: TenantScope) {
   return (
@@ -54,9 +61,9 @@ interface TxRow {
   rule_id: string | null;
   recurrence: string | null;
   current_category_name: string | null;
-  current_person_name: string | null;
   person_id: string | null;
   owner_person_id: string | null;
+  owner_name: string | null;
   account_name: string;
   account_id: string;
   statement_id: string | null;
@@ -193,8 +200,7 @@ export function transactionRoutes() {
           `SELECT t.id, t.booked_at, t.amount, t.currency, t.amount_czk, t.counterparty_name, t.counterparty_account,
              t.message, t.vs, t.kind, t.category_id, t.classified_by, t.person_id, t.type, t.rule_id, t.recurrence,
              (SELECT name FROM categories WHERE tenant_id=?1 AND id=t.category_id) AS current_category_name,
-             (SELECT name FROM persons WHERE tenant_id=?1 AND id=t.person_id) AS current_person_name,
-             a.owner_person_id, a.name AS account_name, t.account_id, t.statement_id,
+             a.owner_person_id, (SELECT name FROM persons WHERE tenant_id=?1 AND id=a.owner_person_id) AS owner_name, a.name AS account_name, t.account_id, t.statement_id,
              ${COVERING_STATEMENT_SQL} AS covering_statement_id, (${RECONCILIATION_SQL}) AS reconciliation_state
            FROM transactions t JOIN accounts a ON a.tenant_id = t.tenant_id AND a.id = t.account_id
            WHERE t.tenant_id = ?1${where.sql()}
@@ -218,7 +224,6 @@ export function transactionRoutes() {
       categoryOptions(tenant, true),
       personOptions(tenant),
     ]);
-    const personName = new Map(persons.map((p) => [p.id, p.name]));
     const canEdit = tenant.can('transactions', 'write');
     const label = new Map(categories.map((k) => [k.id, k.label]));
     const back = new URLSearchParams(
@@ -228,22 +233,15 @@ export function transactionRoutes() {
     const categoryCell = (t: TxRow) => {
       const by = t.classified_by ? CLASSIFIED[t.classified_by] : null;
       const byNote = by ? `<div class="muted">${escape(by)}</div>` : '';
-      const owner = t.owner_person_id ? personName.get(t.owner_person_id) : undefined;
-      const person = t.person_id ?? t.owner_person_id;
+      const owner = `<div class="muted" data-owner>Osoba: ${escape(t.owner_person_id ? (t.owner_name ?? '?') : UNKNOWN_OWNER)}</div>`;
       if (!canEdit) {
-        return `${escape(t.category_id ? (label.get(t.category_id) ?? '?') : '–')}${byNote}<div class="muted">${escape(person ? (personName.get(person) ?? '?') : 'bez osoby')}</div>`;
+        return `${escape(t.category_id ? (label.get(t.category_id) ?? '?') : '–')}${byNote}${owner}`;
       }
       const rowCategories = [...categories];
       if (t.category_id && !rowCategories.some((k) => k.id === t.category_id))
         rowCategories.push({
           id: t.category_id,
           label: `${t.current_category_name ?? 'Historická kategorie'} (archivovaná)`,
-        });
-      const rowPersons = [...persons];
-      if (t.person_id && !rowPersons.some((p) => p.id === t.person_id))
-        rowPersons.push({
-          id: t.person_id,
-          name: `${t.current_person_name ?? 'Historická osoba'} (neaktivní)`,
         });
       const options =
         `<option value="">– bez kategorie –</option>` +
@@ -254,22 +252,13 @@ export function transactionRoutes() {
               `<option value="${escape(k.id)}"${k.id === t.category_id ? ' selected' : ''}>${escape(k.label)}</option>`,
           )
           .join('');
-      const personOpts =
-        `<option value="">${escape(owner ? `vlastník účtu (${owner})` : '– bez osoby –')}</option>` +
-        rowPersons
-          .map(
-            (p) =>
-              `<option value="${escape(p.id)}"${p.id === t.person_id ? ' selected' : ''}>${escape(p.name)}</option>`,
-          )
-          .join('');
       const snapshot = Object.fromEntries(SAVE_FIELDS.map((k) => [k, t[k]]));
       return `<form class="tx-edit" data-save-row data-snapshot="${escape(JSON.stringify(snapshot))}" autocomplete="off" method="post" action="${base}/${encodeURIComponent(t.id)}/ulozit">
           <select disabled name="category_id" aria-label="Kategorie">${options}</select>
-          <select disabled name="person_id" aria-label="Osoba">${personOpts}</select>
           <span data-save-status class="muted">Uloženo</span>
           <button hidden data-save-retry class="secondary" type="button">Zkusit znovu</button>
           <a hidden data-save-refresh href="${escape(`${base}?${back}#${encodeURIComponent(t.id)}`)}">Obnovit a porovnat</a>
-          <noscript>Pro automatické ukládání zapněte JavaScript.</noscript></form><div class="muted" data-classified-note>${escape(by ?? '')}</div>`;
+          <noscript>Pro automatické ukládání zapněte JavaScript.</noscript></form><div class="muted" data-classified-note>${escape(by ?? '')}</div>${owner}`;
     };
 
     const reconciliation = (t: TxRow) => {
@@ -322,7 +311,7 @@ export function transactionRoutes() {
         selectField(
           'osoba',
           'Osoba',
-          [[NONE, '– bez osoby –'], ...persons.map((p): [string, string] => [p.id, p.name])],
+          [[NONE, `– ${UNKNOWN_OWNER} –`], ...persons.map((p): [string, string] => [p.id, p.name])],
           filter.osoba,
         ),
         selectField(
@@ -366,7 +355,7 @@ export function transactionRoutes() {
         'Pohyby',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
           `<section data-autosave data-user="${escape(c.get('user').id)}" data-server-time="${Date.now()}"><h1>Pohyby</h1><p><a href="/t/${encodeURIComponent(tenant.tenantId)}/pravidla/navrhy">Návrhy pravidel z oprav</a></p>${saved}${filters}${summary}${table}${pager(base, filter, pageNo, totals?.n ?? 0)}` +
-          '<p class="muted">Pohyby čekající na výpis jsou předběžné a jsou zahrnuté do součtů. Nespárované pohyby už pokrývá výpis se zkontrolovanými zůstatky, včetně třídenní tolerance data. Upravit jde jen kategorie a osoba (bez nastavení platí vlastník účtu). Výběr se ukládá automaticky; upravený řádek zůstane do obnovení i při změně filtru.</p></section><aside class="save-toasts" aria-label="Oznámení"><div data-toast-status role="status" aria-live="polite"></div><div data-toast-errors role="alert" aria-live="assertive"></div></aside>',
+          '<p class="muted">Pohyby čekající na výpis jsou předběžné a jsou zahrnuté do součtů. Nespárované pohyby už pokrývá výpis se zkontrolovanými zůstatky, včetně třídenní tolerance data. Upravit jde jen kategorie. Osoba pohybu je vždy vlastník účtu a mění se jen u účtu. Výběr se ukládá automaticky; upravený řádek zůstane do obnovení i při změně filtru.</p></section><aside class="save-toasts" aria-label="Oznámení"><div data-toast-status role="status" aria-live="polite"></div><div data-toast-errors role="alert" aria-live="assertive"></div></aside>',
         userActions(c.get('user').email),
         canEdit ? `<script defer src="${TRANSACTION_JS_URL}"></script>` : '',
       ),
@@ -402,17 +391,13 @@ export function transactionRoutes() {
     const base = `/t/${encodeURIComponent(tenant.tenantId)}/pohyby`;
     const tx = await tenant
       .prepare(
-        'SELECT id, category_id, type, person_id FROM transactions WHERE tenant_id = ?1 AND id = ?2',
+        'SELECT id, category_id, type FROM transactions WHERE tenant_id = ?1 AND id = ?2',
         c.req.param('id'),
       )
-      .first<{
-        id: string;
-        category_id: string | null;
-        type: string | null;
-        person_id: string | null;
-      }>();
+      .first<{ id: string; category_id: string | null; type: string | null }>();
     if (!tx) return c.notFound();
     const body = await c.req.parseBody();
+    if (body.person_id !== undefined) return c.text(PERSON_DERIVED, 400);
     const categoryId =
       body.category_id === undefined
         ? tx.category_id
@@ -438,20 +423,13 @@ export function transactionRoutes() {
         ...(category ? { type: typeForCategory(category.kind, tx.type) } : {}),
       });
     }
-    if (typeof body.person_id === 'string') {
-      const personId = body.person_id || null;
-      if (personId && !(await personOptions(tenant)).some((p) => p.id === personId)) {
-        return c.text('Neznámá osoba', 400);
-      }
-      if (personId !== tx.person_id) values.person_id = personId;
-    }
     if (Object.keys(values).length > 0) {
       await applyChanges(
         tenant,
         {
           source: 'ui',
           userId: c.get('user').id,
-          description: 'Ruční změna kategorie nebo osoby pohybu',
+          description: 'Ruční změna kategorie pohybu',
         },
         [{ action: 'update', entity: 'transactions', id: tx.id, values }],
       );

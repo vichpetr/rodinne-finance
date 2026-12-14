@@ -1,8 +1,9 @@
 import { applyTransactionSave, guardTransactionSaveOwner, type ChangeSnapshot } from './changes';
 import type { TenantScope } from './tenancy';
-import { typeForCategory } from './transactions';
+import { PERSON_DERIVED, typeForCategory } from './transactions';
 import { sha256Hex } from './crypto';
 
+/** `person_id` zůstává jen jako historický sloupec v CAS snapshotu; osobu určuje vlastník účtu. */
 export const SAVE_FIELDS = [
   'category_id',
   'person_id',
@@ -16,7 +17,7 @@ export type SaveInput = {
   requestId: string;
   userId: string;
   base: SaveSnapshot;
-  patch: Partial<Pick<SaveSnapshot, 'category_id' | 'person_id'>>;
+  patch: Partial<Pick<SaveSnapshot, 'category_id'>>;
 };
 export class SaveError extends Error {
   constructor(
@@ -57,10 +58,11 @@ export function parseSave(value: unknown): SaveInput {
     )
   )
     throw new SaveError('Chybí původní stav pohybu. Obnovte stránku.', 400);
+  if (Object.hasOwn(value.patch, 'person_id')) throw new SaveError(PERSON_DERIVED, 400);
   if (
     !Object.keys(value.patch).length ||
     Object.entries(value.patch).some(
-      ([k, v]) => !['category_id', 'person_id'].includes(k) || (v !== null && !identifier(v)),
+      ([k, v]) => k !== 'category_id' || (v !== null && !identifier(v)),
     )
   )
     throw new SaveError('Neplatné upravované pole.', 400);
@@ -87,7 +89,7 @@ export async function saveTransaction(
       id,
       input.userId,
       SAVE_FIELDS.map((k) => input.base[k]),
-      ['category_id', 'person_id']
+      ['category_id']
         .filter((k) => Object.hasOwn(input.patch, k))
         .map((k) => [k, input.patch[k as keyof typeof input.patch]]),
     ]),
@@ -157,17 +159,6 @@ export async function saveTransaction(
       rule_id: null,
       ...(category ? { type: typeForCategory(category.kind, current.type) } : {}),
     });
-  }
-  if (Object.hasOwn(input.patch, 'person_id') && input.patch.person_id !== current.person_id) {
-    const personId = input.patch.person_id!;
-    if (personId) {
-      const person = await scope
-        .prepare('SELECT active FROM persons WHERE tenant_id=?1 AND id=?2', personId)
-        .first<{ active: number }>();
-      if (!person?.active) throw new SaveError('Vybraná osoba již není aktivní.', 400);
-      expected.push({ entity: 'persons', id: personId, values: person });
-    }
-    values.person_id = personId;
   }
   const saved = { ...current, ...values } as SaveSnapshot;
   try {
