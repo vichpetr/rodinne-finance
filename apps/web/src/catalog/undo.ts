@@ -84,7 +84,8 @@ export async function proposeCatalogUndo(
         ? row !== undefined
         : !row ||
           Object.entries(expected ?? {}).some(
-            ([k, v]) => k !== 'id' && (row[k] ?? null) !== (v ?? null),
+            // Direction is owner-set outside the catalog and is neither changed nor restored here.
+            ([k, v]) => k !== 'id' && k !== 'direction' && (row[k] ?? null) !== (v ?? null),
           )
     )
       throw conflict();

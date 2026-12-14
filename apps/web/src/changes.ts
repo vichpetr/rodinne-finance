@@ -20,6 +20,14 @@ import {
 } from './rule-learning';
 import type { Module, TenantScope } from './tenancy';
 import { DOCUMENT_ENTITIES } from './document-policy';
+import {
+  categoryFitsAmount,
+  DIRECTION_MISMATCH,
+  fitsSql,
+  RULE_DIRECTION_MISMATCH,
+  ruleCategoryFits,
+} from './category-direction';
+import type { Conditions } from './rules';
 
 export type Source = 'ui' | 'mcp' | 'import' | 'system';
 export type Row = Record<string, unknown>;
@@ -39,7 +47,14 @@ export type ChangeReview = {
   snapshots: ChangeSnapshot[];
   operations: ReviewedOperation[];
 };
-type PlanContext = { generated: boolean; review?: ChangeReview; undo?: boolean };
+type PlanContext = {
+  generated: boolean;
+  review?: ChangeReview;
+  undo?: boolean;
+  /** Schvalovaná klasifikace kontroluje i směr kategorie v pravidlech. */
+  ruleDirections?: boolean;
+};
+const CLASSIFICATION_POLICY = 'mcp_classification_v1';
 
 export type Operation =
   | { action: 'insert'; entity: string; values: Row }
@@ -86,7 +101,7 @@ const ENTITIES: Record<
   },
   categories: {
     module: 'transactions',
-    columns: ['parent_id', 'name', 'kind', 'sort', 'archived'],
+    columns: ['parent_id', 'name', 'kind', 'sort', 'archived', 'direction'],
   },
   rules: {
     module: 'transactions',
@@ -132,6 +147,13 @@ export class ChangeError extends Error {}
 export class DerivedPersonError extends ChangeError {
   constructor() {
     super('transactions.person_id is derived from the account owner');
+  }
+}
+
+/** Nové přiřazení kategorie nesedí ke znaménku částky (RFIN-52). */
+export class CategoryDirectionError extends ChangeError {
+  constructor(readonly rule = false) {
+    super(rule ? RULE_DIRECTION_MISMATCH : DIRECTION_MISMATCH);
   }
 }
 
@@ -220,11 +242,28 @@ async function plan(
       });
     }
   }
+  const directions = await categoryDirections(scope, ops, currentRows, context);
   for (const op of ops) {
     const spec = ENTITIES[op.entity]!;
     let id: string;
     let before: Row | null = null;
     let after: Row | null = null;
+    if (op.entity === 'rules' && op.action !== 'delete' && context.ruleDirections) {
+      const current = op.action === 'update' ? currentRows.get(`rules:${op.id}`) : undefined;
+      const next = { ...current, ...op.values };
+      const category = ruleCategory(next.actions);
+      if (
+        category &&
+        (op.action === 'insert' ||
+          category !== ruleCategory(current?.actions) ||
+          next.conditions !== current?.conditions) &&
+        !ruleCategoryFits(
+          JSON.parse(String(next.conditions)) as Conditions,
+          directions.get(category),
+        )
+      )
+        throw new CategoryDirectionError(true);
+    }
     if (op.action === 'insert') {
       checkColumns(op.entity, op.values, spec.columns, true);
       id = typeof op.values.id === 'string' ? op.values.id : crypto.randomUUID();
@@ -262,6 +301,27 @@ async function plan(
             before: previous?.before ?? current,
             values: { ...previous?.values, ...op.values },
           });
+        }
+        const category = op.values.category_id;
+        if (
+          op.entity === 'transactions' &&
+          !context.undo &&
+          typeof category === 'string' &&
+          category !== current.category_id
+        ) {
+          if (!categoryFitsAmount(directions.get(category), Number(current.amount)))
+            throw new CategoryDirectionError();
+          // Fails the batch when the direction changed between planning and the write.
+          statements.push(
+            scope.prepare(
+              `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?2, NULL WHERE EXISTS (
+                SELECT 1 FROM transactions t JOIN categories c ON c.tenant_id = t.tenant_id AND c.id = ?4
+                WHERE t.tenant_id = ?1 AND t.id = ?3 AND NOT ${fitsSql('c', 't.amount')})`,
+              crypto.randomUUID(),
+              id,
+              category,
+            ),
+          );
         }
         const cols = Object.keys(op.values);
         before = Object.fromEntries(cols.map((c) => [c, current[c] ?? null]));
@@ -330,6 +390,43 @@ async function plan(
     }
   }
   return statements;
+}
+
+function ruleCategory(actions: unknown): string | null {
+  if (typeof actions !== 'string') return null;
+  const parsed: unknown = JSON.parse(actions);
+  const id =
+    parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>).categoryId : null;
+  return typeof id === 'string' ? id : null;
+}
+
+async function categoryDirections(
+  scope: TenantScope,
+  ops: Operation[],
+  rows: Map<string, Row | undefined>,
+  context: PlanContext,
+): Promise<Map<string, string>> {
+  const ids = new Set<string>();
+  for (const op of ops) {
+    if (op.action === 'delete') continue;
+    if (op.entity === 'transactions' && !context.undo && typeof op.values.category_id === 'string')
+      ids.add(op.values.category_id);
+    if (op.entity === 'rules' && context.ruleDirections) {
+      const id = ruleCategory(
+        op.values.actions ??
+          (op.action === 'update' ? rows.get(`rules:${op.id}`)?.actions : undefined),
+      );
+      if (id) ids.add(id);
+    }
+  }
+  if (!ids.size) return new Map();
+  const found = await scope
+    .prepare(
+      'SELECT id, direction FROM categories WHERE tenant_id = ?1 AND id IN (SELECT value FROM json_each(?2))',
+      JSON.stringify([...ids]),
+    )
+    .all<{ id: string; direction: string }>();
+  return new Map(found.results.map((r) => [r.id, r.direction]));
 }
 
 function checkColumns(
@@ -577,7 +674,15 @@ export async function proposeChanges(
     ...(policy ? { policy } : {}),
     ...(catalog ? { catalog } : {}),
   };
-  await plan(scope, id, meta, ops, meta.description ?? null, { generated: false, review }, false);
+  await plan(
+    scope,
+    id,
+    meta,
+    ops,
+    meta.description ?? null,
+    { generated: false, review, ruleDirections: policy === CLASSIFICATION_POLICY },
+    false,
+  );
   const operations = JSON.stringify(ops);
   const serializedReview = JSON.stringify(review);
   if (new TextEncoder().encode(operations + serializedReview).length > 1500000)
@@ -643,7 +748,7 @@ export async function applyProposed(
         throw new ChangeError('invalid approval policy');
       scope.require(spec.module, 'write');
     }
-    const context = { generated: false };
+    const context = { generated: false, ruleDirections: review.policy === CLASSIFICATION_POLICY };
     const writes = await plan(
       scope,
       changeSetId,

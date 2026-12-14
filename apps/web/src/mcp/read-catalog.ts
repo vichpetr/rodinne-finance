@@ -102,7 +102,7 @@ export const listPersons = readTool<PageInput & { active?: boolean }>(
 
 export const listCategories = readTool<PageInput & { archived?: boolean; kind?: string }>(
   'list_categories',
-  'Kategorie s parent_id (nejvýš jeden rodič, strom do hloubky 5) a štítkem s celou cestou Nadřazená › … › Kategorie jako v UI. archived=false výchozí. parent_id umožňuje sestavit celý strom ze stránek; ID jsou pro filtry, štítek jen pro zobrazení.',
+  'Kategorie s parent_id (nejvýš jeden rodič, strom do hloubky 5) a štítkem s celou cestou Nadřazená › … › Kategorie jako v UI. direction je použitelnost podle znaménka částky: income jen kladné, expense jen záporné, both obojí i nulu; nezávisí na kind. archived=false výchozí. parent_id umožňuje sestavit celý strom ze stránek; ID jsou pro filtry, štítek jen pro zobrazení.',
   'transactions',
   {
     ...pageProperties,
@@ -116,7 +116,7 @@ export const listCategories = readTool<PageInput & { archived?: boolean; kind?: 
     const items = (
       await rows(
         tenant,
-        `${['id', 'parent_id', 'name', 'kind'].map((col) => readText(col)).join(', ')}, sort, archived,
+        `${['id', 'parent_id', 'name', 'kind'].map((col) => readText(col)).join(', ')}, sort, archived, direction,
       ${readText('(SELECT p.name FROM categories p WHERE p.tenant_id = ?1 AND p.id = categories.parent_id)', 'parent_name')}`,
         'categories',
         w,

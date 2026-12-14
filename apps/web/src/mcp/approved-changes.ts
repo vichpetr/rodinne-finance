@@ -4,6 +4,7 @@ import { DOCUMENT_POLICY } from '../document-policy';
 import { CHANGE_POLICIES } from '../investment-policy';
 import {
   applyProposed,
+  CategoryDirectionError,
   ChangeError,
   DerivedPersonError,
   proposeChanges,
@@ -18,6 +19,12 @@ import type { TenantScope } from '../tenancy';
 import { TenantAccessError } from '../tenancy';
 import { LearningError } from '../rule-learning';
 import { typeForCategory } from '../transactions';
+import {
+  categoryFitsAmount,
+  DIRECTION_MISMATCH,
+  RULE_DIRECTION_MISMATCH,
+  ruleCategoryFits,
+} from '../category-direction';
 import { minor, paged, pagination, type PageInput } from './read-common';
 import { ToolError } from './tools';
 import {
@@ -120,7 +127,7 @@ export async function proposeApproved(
       active: active || (refs.get(`${entity}:${id}`)?.active ?? false),
       columns:
         entity === 'categories'
-          ? ['name', 'kind', 'archived']
+          ? ['name', 'kind', 'archived', 'direction']
           : entity === 'persons'
             ? ['name', 'active']
             : ['name', 'closed_at', 'owner_person_id'],
@@ -197,7 +204,12 @@ export async function proposeApproved(
   );
   for (const [key, r] of refs) {
     const row = known.get(key);
-    if (row) expected.push(snapshot(r.entity, r.id, row));
+    // Direction is rechecked at apply; undo of a set must still restore a historical category.
+    if (row) {
+      const guarded = snapshot(r.entity, r.id, row);
+      if (r.entity === 'categories') delete guarded.values!.direction;
+      expected.push(guarded);
+    }
   }
   const ops: Operation[] = [];
   const txState = new Map([...original].map(([key, row]) => [key, { ...row }]));
@@ -218,6 +230,12 @@ export async function proposeApproved(
         ? values.category_id
         : current.category_id;
       const category = categoryId ? known.get(`categories:${categoryId}`) : undefined;
+      if (
+        values.category_id &&
+        values.category_id !== current.category_id &&
+        !categoryFitsAmount(category?.direction, current.amount as number)
+      )
+        throw new ToolError(`${DIRECTION_MISMATCH} Pohyb ${op.transactionId}.`);
       if (values.category_id && values.category_id !== current.category_id)
         values.type = typeForCategory(
           String(category!.kind),
@@ -276,6 +294,11 @@ export async function proposeApproved(
         if (explicitType && inferred !== definition.actions.type)
           throw new ToolError('Typ pravidla neodpovídá zvolené kategorii.');
         if (categoryChanged && !explicitType && inferred) definition.actions.type = inferred;
+        if (
+          (categoryChanged || (op.kind === 'edit_rule' && op.changes.conditionsPatch)) &&
+          !ruleCategoryFits(definition.conditions, category.direction)
+        )
+          throw new ToolError(RULE_DIRECTION_MISMATCH);
       }
       if (op.kind === 'create_rule')
         ops.push({
@@ -312,6 +335,7 @@ export async function proposeApproved(
       APPROVAL_POLICY,
     );
   } catch (error) {
+    if (error instanceof CategoryDirectionError) throw new ToolError(error.message);
     if (
       error instanceof ChangeError ||
       (error instanceof Error && /constraint/i.test(error.message))
@@ -610,6 +634,10 @@ export async function decideApproved(
       };
     return { id };
   } catch (error) {
+    if (error instanceof CategoryDirectionError)
+      throw new ToolError(
+        `Sadu nelze provést: ${error.message} Použitelnost kategorie se od návrhu změnila; nic se nezměnilo. Sadu odmítněte a případně vytvořte nový návrh.`,
+      );
     if (error instanceof DerivedPersonError)
       throw new ToolError(
         'Sada mění osobu bankovního pohybu, kterou dnes určuje jen vlastník účtu, a proto ji nelze provést. Nic se nezměnilo; sadu odmítněte a případně vytvořte nový návrh bez osoby.',

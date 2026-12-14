@@ -110,7 +110,7 @@ zdrojovým metadatům nevyřazují ani neupravují.
 - `list_persons`: `active=true` výchozí; false archivované. Jen id, name, active;
   bez e-mailů či vazby na uživatele. Pořadí name, id.
 - `list_categories`: `archived=false` výchozí, volitelně `kind`; parent_id,
-  parent_name a UI štítek `Nadřazená › Kategorie`. Celý strom lze sestavit přes parent_id
+  parent_name, `direction` (použitelnost podle znaménka, viz níže) a UI štítek `Nadřazená › Kategorie`. Celý strom lze sestavit přes parent_id
   a stránkované lookupy včetně archivovaných. Pořadí sort, name, id.
 - `list_rules`: volitelně `enabled` (vynecháno = všechny), priority, enabled, learned,
   hits, last_matched_at, created_at, podmínky/akce. Pořadí priority, created_at, id.
@@ -254,8 +254,18 @@ pro všechny zdroje kromě vrácení dříve provedené sady, které smí obnovi
 Dříve uložený pending návrh se změnou osoby se při apply (MCP i SSR) celý odmítne bez zápisu
 a je třeba ho odmítnout a případně vytvořit nový bez osoby. Existující pravidla s osobou se
 při klasifikaci ignorují a vlastníka nepřepíší. Hotovost (`cash_entries.person_id`) zůstává
-samostatně editovatelná. RFIN-52 oddělí použitelnost kategorií dle směru. Tento kontrakt používá nynější nasazený
-model a neimplementuje jejich migrace. Produkty a investiční zápisy mají samostatnou politiku v [investičním kontraktu](investments.md). Smlouvy a
+samostatně editovatelná.
+
+RFIN-52: kategorie má `direction` `income`/`expense`/`both` (výchozí `both`, bez backfillu),
+oddělené od `kind` i typu pohybu. Kladná částka smí dostat jen income/both, záporná jen
+expense/both, nulová jen both; „bez kategorie“ je vždy možné. `propose_changes` odmítne
+klasifikaci s nesedící novou kategorií a pravidlo, jehož podmínky (`direction`,
+`amountMin`/`amountMax`) nepřipouštějí žádnou vhodnou částku. Apply dříve uloženého návrhu
+kontroluje směr znovu proti aktuální kategorii a nesedící sadu (klasifikaci i pravidlo)
+odmítne celou bez zápisu. Undo dřívější sady smí obnovit historickou, dnes nesedící kategorii.
+Nesouvisející úprava (typ, pravidelnost) existující nesedící kategorii zachová. Směr do
+snapshotů kategorií v review nepatří, aby změna použitelnosti nezablokovala undo; ověřuje se
+při apply i guardem ve stejné D1 dávce. Tento kontrakt jinak používá nynější nasazený model. Produkty a investiční zápisy mají samostatnou politiku v [investičním kontraktu](investments.md). Smlouvy a
 čisté jmění dále čekají na RFIN-38/37; nahrávání výpisů patří do RFIN-13.
 
 ## Doklady — modul documents
@@ -264,4 +274,4 @@ Upload PDF/PNG přes `start_document_upload`, `upload_document_part`, `finalize_
 
 ## Bezpečný katalog kategorií
 
-`get_category_catalog`, `propose_category_catalog`, `list_category_catalog_references` a `propose_category_catalog_undo` rozšiřují transakční modul pouze pro vlastníka. Přesný old→new, finanční, learned identity, phantom/CAS,50k/bytebudget, ephemeral backup a fresh-inverse kontrakt je v [docs/categories.md](categories.md). `apply_changes` katalog provede až po výslovném potvrzení konkrétního review. Katalogové `revert_changes` jen vytvoří novou proposedRevertId pro další kontrolu/potvrzení. Směr použitelnosti kategorií zůstává samostatný od kind; žádný direction backfill ani tagy.
+`get_category_catalog`, `propose_category_catalog`, `list_category_catalog_references` a `propose_category_catalog_undo` rozšiřují transakční modul pouze pro vlastníka. Přesný old→new, finanční, learned identity, phantom/CAS,50k/bytebudget, ephemeral backup a fresh-inverse kontrakt je v [docs/categories.md](categories.md). `apply_changes` katalog provede až po výslovném potvrzení konkrétního review. Katalogové `revert_changes` jen vytvoří novou proposedRevertId pro další kontrolu/potvrzení. Katalog vrací u kategorie `direction` a počty kladných/záporných bankovních pohybů, ale směr nemění ani neodhaduje; nová kategorie z katalogu má `both`. Žádný direction backfill ani tagy.

@@ -7,7 +7,7 @@ import type { AnyFamilyTool } from '../mcp/tools';
 export const CATALOG_TOOLS: readonly AnyFamilyTool[] = [
   readTool<PageInput>(
     'get_category_catalog',
-    'Aktuální úplný katalog (nejvýš200) s nativními přesnými kontrolními součty a počty použití. Jen vlastník. Neodhaduje směr použitelnosti52 a nevrací soukromé bankovní raw payloady.',
+    'Aktuální úplný katalog (nejvýš200) s nativními přesnými kontrolními součty a počty použití. Jen vlastník. Každá kategorie má direction (income/expense/both = použitelnost podle znaménka částky, nastavuje vlastník v UI) a počty kladných/záporných bankovních pohybů; katalog direction nemění ani neodhaduje, nová kategorie má both. Nevrací soukromé bankovní raw payloady.',
     'transactions',
     pageProperties,
     async (a, c) => {

@@ -1,7 +1,13 @@
 import { Hono } from 'hono';
 import { escape, page, userActions } from './layout';
 import { PAGE_SIZE, pageNumber, pager } from './listing';
-import { decideSuggestion, isLearningRace, LearningError, type Suggestion } from './rule-learning';
+import {
+  decideSuggestion,
+  isLearningRace,
+  LEARNING_DIRECTION_ERROR,
+  LearningError,
+  type Suggestion,
+} from './rule-learning';
 import { RULE_PERSON_ERROR, RuleError } from './rules';
 import { categoryOptions, personOptions } from './transactions';
 import type { AppEnv } from './types';
@@ -118,7 +124,10 @@ export function learningRoutes() {
       try {
         await decideSuggestion(tenant, c.req.param('id'), c.get('user').id, accept);
       } catch (error) {
-        if (error instanceof RuleError && error.message === RULE_PERSON_ERROR)
+        if (
+          (error instanceof RuleError && error.message === RULE_PERSON_ERROR) ||
+          (error instanceof LearningError && error.message === LEARNING_DIRECTION_ERROR)
+        )
           return c.text(error.message, 409);
         if (error instanceof LearningError || error instanceof RuleError || isLearningRace(error))
           return c.text(

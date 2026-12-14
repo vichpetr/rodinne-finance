@@ -20,6 +20,12 @@ import {
   Where,
 } from './listing';
 import type { TenantScope } from './tenancy';
+import {
+  categoryFitsAmount,
+  DIRECTION_MISMATCH,
+  fitsSql,
+  MISMATCH_LABEL,
+} from './category-direction';
 import type { AppEnv } from './types';
 
 /**
@@ -43,6 +49,9 @@ export async function personOptions(tenant: TenantScope) {
 
 /** Hodnota filtru kategorie: pohyby bez kategorie. */
 const NONE = 'bez';
+/** Hodnota filtru kategorie: přiřazená kategorie nesedí ke znaménku částky. */
+const MISMATCH = 'nesedi';
+export const MISMATCH_SQL = `(t.category_id IS NOT NULL AND EXISTS (SELECT 1 FROM categories c WHERE c.tenant_id = ?1 AND c.id = t.category_id AND NOT ${fitsSql('c', 't.amount')}))`;
 
 interface TxRow {
   id: string;
@@ -74,6 +83,7 @@ interface TxRow {
 export interface CategoryOption {
   id: string;
   label: string;
+  direction: string;
   archived?: boolean;
 }
 
@@ -97,8 +107,16 @@ export async function categoryOptions(
 ): Promise<CategoryOption[]> {
   const rows = (
     await tenant
-      .prepare('SELECT id, name, parent_id, archived FROM categories WHERE tenant_id = ?1')
-      .all<{ id: string; name: string; parent_id: string | null; archived: number }>()
+      .prepare(
+        'SELECT id, name, parent_id, archived, direction FROM categories WHERE tenant_id = ?1',
+      )
+      .all<{
+        id: string;
+        name: string;
+        parent_id: string | null;
+        archived: number;
+        direction: string;
+      }>()
   ).results;
   const byId = new Map(rows.map((r) => [r.id, r]));
   return rows
@@ -106,6 +124,7 @@ export async function categoryOptions(
     .map((r) => ({
       id: r.id,
       label: categoryPath(r.id, byId) + (includeArchived && r.archived ? ' (archivovaná)' : ''),
+      direction: r.direction,
       ...(includeArchived ? { archived: r.archived === 1 } : {}),
     }))
     .sort((a, b) => a.label.localeCompare(b.label, 'cs'));
@@ -121,7 +140,10 @@ const CLASSIFIED: Record<string, string> = {
   import: 'z importu',
 };
 
-/** Typ pohybu podle druhu kategorie, aby ruční změna kategorie seděla i v přehledech. */
+/**
+ * Typ pohybu podle druhu kategorie, aby ruční změna kategorie seděla i v přehledech. Nezávisí na
+ * znaménku ani na `direction`: vratka v kategorii výdaje zůstává výdajem.
+ */
 export function typeForCategory(kind: string, current: string | null): string | null {
   switch (kind) {
     case 'income':
@@ -166,6 +188,7 @@ export function transactionRoutes() {
       where.add((p) => `(${RECONCILIATION_SQL}) = ${p}`, filter.kontrola);
     if (filter.ucet) where.add((p) => `t.account_id = ${p}`, filter.ucet);
     if (filter.kategorie === NONE) where.raw('t.category_id IS NULL');
+    else if (filter.kategorie === MISMATCH) where.raw(MISMATCH_SQL);
     else if (filter.kategorie) where.add((p) => `t.category_id = ${p}`, filter.kategorie);
     if (filter.osoba === NONE) where.raw(`${PERSON_SQL} IS NULL`);
     else if (filter.osoba) where.add((p) => `${PERSON_SQL} = ${p}`, filter.osoba);
@@ -234,22 +257,32 @@ export function transactionRoutes() {
       const by = t.classified_by ? CLASSIFIED[t.classified_by] : null;
       const byNote = by ? `<div class="muted">${escape(by)}</div>` : '';
       const owner = `<div class="muted" data-owner>Osoba: ${escape(t.owner_person_id ? (t.owner_name ?? '?') : UNKNOWN_OWNER)}</div>`;
+      const current = t.category_id ? categories.find((k) => k.id === t.category_id) : undefined;
+      const mismatch =
+        current && !categoryFitsAmount(current.direction, t.amount)
+          ? `<div class="error-text" data-direction-mismatch>Kategorie ${MISMATCH_LABEL} pohybu</div>`
+          : '';
       if (!canEdit) {
-        return `${escape(t.category_id ? (label.get(t.category_id) ?? '?') : '–')}${byNote}${owner}`;
+        return `${escape(t.category_id ? (label.get(t.category_id) ?? '?') : '–')}${mismatch}${byNote}${owner}`;
       }
       const rowCategories = [...categories];
       if (t.category_id && !rowCategories.some((k) => k.id === t.category_id))
         rowCategories.push({
           id: t.category_id,
           label: `${t.current_category_name ?? 'Historická kategorie'} (archivovaná)`,
+          direction: 'both',
         });
       const options =
         `<option value="">– bez kategorie –</option>` +
         rowCategories
-          .filter((k) => !k.archived || k.id === t.category_id)
+          .filter((k) =>
+            k.id === t.category_id
+              ? true
+              : !k.archived && categoryFitsAmount(k.direction, t.amount),
+          )
           .map(
             (k) =>
-              `<option value="${escape(k.id)}"${k.id === t.category_id ? ' selected' : ''}>${escape(k.label)}</option>`,
+              `<option value="${escape(k.id)}"${k.id === t.category_id ? ' selected' : ''}>${escape(k.label + (categoryFitsAmount(k.direction, t.amount) ? '' : ` (${MISMATCH_LABEL})`))}</option>`,
           )
           .join('');
       const snapshot = Object.fromEntries(SAVE_FIELDS.map((k) => [k, t[k]]));
@@ -258,7 +291,7 @@ export function transactionRoutes() {
           <span data-save-status class="muted">Uloženo</span>
           <button hidden data-save-retry class="secondary" type="button">Zkusit znovu</button>
           <a hidden data-save-refresh href="${escape(`${base}?${back}#${encodeURIComponent(t.id)}`)}">Obnovit a porovnat</a>
-          <noscript>Pro automatické ukládání zapněte JavaScript.</noscript></form><div class="muted" data-classified-note>${escape(by ?? '')}</div>${owner}`;
+          <noscript>Pro automatické ukládání zapněte JavaScript.</noscript></form>${mismatch}<div class="muted" data-classified-note>${escape(by ?? '')}</div>${owner}`;
     };
 
     const reconciliation = (t: TxRow) => {
@@ -304,6 +337,7 @@ export function transactionRoutes() {
           'Kategorie',
           [
             [NONE, '– bez kategorie –'],
+            [MISMATCH, `– kategorie ${MISMATCH_LABEL} –`],
             ...categories.map((k): [string, string] => [k.id, k.label]),
           ],
           filter.kategorie,
@@ -355,7 +389,7 @@ export function transactionRoutes() {
         'Pohyby',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
           `<section data-autosave data-user="${escape(c.get('user').id)}" data-server-time="${Date.now()}"><h1>Pohyby</h1><p><a href="/t/${encodeURIComponent(tenant.tenantId)}/pravidla/navrhy">Návrhy pravidel z oprav</a></p>${saved}${filters}${summary}${table}${pager(base, filter, pageNo, totals?.n ?? 0)}` +
-          '<p class="muted">Pohyby čekající na výpis jsou předběžné a jsou zahrnuté do součtů. Nespárované pohyby už pokrývá výpis se zkontrolovanými zůstatky, včetně třídenní tolerance data. Upravit jde jen kategorie. Osoba pohybu je vždy vlastník účtu a mění se jen u účtu. Výběr se ukládá automaticky; upravený řádek zůstane do obnovení i při změně filtru.</p></section><aside class="save-toasts" aria-label="Oznámení"><div data-toast-status role="status" aria-live="polite"></div><div data-toast-errors role="alert" aria-live="assertive"></div></aside>',
+          '<p class="muted">Pohyby čekající na výpis jsou předběžné a jsou zahrnuté do součtů. Nespárované pohyby už pokrývá výpis se zkontrolovanými zůstatky, včetně třídenní tolerance data. Upravit jde jen kategorie; nabízejí se jen kategorie použitelné pro příjem, nebo výdaj podle znaménka částky. Osoba pohybu je vždy vlastník účtu a mění se jen u účtu. Výběr se ukládá automaticky; upravený řádek zůstane do obnovení i při změně filtru.</p></section><aside class="save-toasts" aria-label="Oznámení"><div data-toast-status role="status" aria-live="polite"></div><div data-toast-errors role="alert" aria-live="assertive"></div></aside>',
         userActions(c.get('user').email),
         canEdit ? `<script defer src="${TRANSACTION_JS_URL}"></script>` : '',
       ),
@@ -391,10 +425,10 @@ export function transactionRoutes() {
     const base = `/t/${encodeURIComponent(tenant.tenantId)}/pohyby`;
     const tx = await tenant
       .prepare(
-        'SELECT id, category_id, type FROM transactions WHERE tenant_id = ?1 AND id = ?2',
+        'SELECT id, category_id, type, amount FROM transactions WHERE tenant_id = ?1 AND id = ?2',
         c.req.param('id'),
       )
-      .first<{ id: string; category_id: string | null; type: string | null }>();
+      .first<{ id: string; category_id: string | null; type: string | null; amount: number }>();
     if (!tx) return c.notFound();
     const body = await c.req.parseBody();
     if (body.person_id !== undefined) return c.text(PERSON_DERIVED, 400);
@@ -407,13 +441,19 @@ export function transactionRoutes() {
     const category = categoryId
       ? await tenant
           .prepare(
-            'SELECT kind FROM categories WHERE tenant_id = ?1 AND id = ?2 AND archived = 0',
+            'SELECT kind, direction FROM categories WHERE tenant_id = ?1 AND id = ?2 AND archived = 0',
             categoryId,
           )
-          .first<{ kind: string }>()
+          .first<{ kind: string; direction: string }>()
       : null;
     if (categoryId && !category && categoryId !== tx.category_id)
       return c.text('Neznámá nebo archivovaná kategorie', 400);
+    if (
+      category &&
+      categoryId !== tx.category_id &&
+      !categoryFitsAmount(category.direction, tx.amount)
+    )
+      return c.text(DIRECTION_MISMATCH, 400);
     const values: Record<string, unknown> = {};
     if (categoryId !== tx.category_id) {
       Object.assign(values, {

@@ -1,5 +1,6 @@
 import { applyChanges, MAX_OPERATIONS, type Operation } from './changes';
 import type { TenantScope } from './tenancy';
+import { categoryFitsAmount } from './category-direction';
 
 export type Conditions = {
   counterparty?: string;
@@ -235,6 +236,13 @@ export async function classifyUnclassified(
     )
     .all<TxForRules>();
 
+  const directions = new Map(
+    (
+      await scope
+        .prepare('SELECT id, direction FROM categories WHERE tenant_id = ?1')
+        .all<{ id: string; direction: string }>()
+    ).results.map((c) => [c.id, c.direction]),
+  );
   const ops: Operation[] = [];
   const hits = new Map<string, number>();
   for (const tx of txs.results) {
@@ -246,6 +254,8 @@ export async function classifyUnclassified(
       if (v === undefined) continue;
       if (rule.learned && column !== 'category_id' && tx[column as 'type' | 'recurrence'] != null)
         continue;
+      // A category that does not fit the sign is skipped; the transaction stays unclassified.
+      if (column === 'category_id' && !categoryFitsAmount(directions.get(v), tx.amount)) continue;
       values[column] = v;
     }
     if (Object.keys(values).length === 0) continue;

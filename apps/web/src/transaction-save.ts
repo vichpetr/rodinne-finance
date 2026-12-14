@@ -2,6 +2,7 @@ import { applyTransactionSave, guardTransactionSaveOwner, type ChangeSnapshot } 
 import type { TenantScope } from './tenancy';
 import { PERSON_DERIVED, typeForCategory } from './transactions';
 import { sha256Hex } from './crypto';
+import { categoryFitsAmount, DIRECTION_MISMATCH } from './category-direction';
 
 /** `person_id` zůstává jen jako historický sloupec v CAS snapshotu; osobu určuje vlastník účtu. */
 export const SAVE_FIELDS = [
@@ -147,11 +148,21 @@ export async function saveTransaction(
     const categoryId = input.patch.category_id!;
     const category = categoryId
       ? await scope
-          .prepare('SELECT kind,archived FROM categories WHERE tenant_id=?1 AND id=?2', categoryId)
-          .first<{ kind: string; archived: number }>()
+          .prepare(
+            'SELECT kind,archived,direction FROM categories WHERE tenant_id=?1 AND id=?2',
+            categoryId,
+          )
+          .first<{ kind: string; archived: number; direction: string }>()
       : null;
     if (categoryId && (!category || category.archived))
       throw new SaveError('Vybraná kategorie již není dostupná.', 400);
+    if (category) {
+      const tx = await scope
+        .prepare('SELECT amount FROM transactions WHERE tenant_id=?1 AND id=?2', id)
+        .first<{ amount: number }>();
+      if (!tx || !categoryFitsAmount(category.direction, tx.amount))
+        throw new SaveError(DIRECTION_MISMATCH, 400);
+    }
     if (categoryId) expected.push({ entity: 'categories', id: categoryId, values: category! });
     Object.assign(values, {
       category_id: categoryId,
