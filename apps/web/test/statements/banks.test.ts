@@ -10,8 +10,12 @@ import {
   creditasOld,
   creditasWithMovements,
   csas,
+  csasMu,
   csob,
   fio,
+  jt,
+  jtCosts,
+  jtEmpty,
   kb,
   mintos,
   moneta,
@@ -32,6 +36,9 @@ describe('detectBank', () => {
     ['csas', csas],
     ['csob', csob],
     ['fio', fio],
+    ['jt', jt],
+    ['jt', jtCosts],
+    ['csas', csasMu],
     ['kb', kb],
     ['mintos', mintos],
     ['moneta', moneta],
@@ -643,5 +650,157 @@ describe('Mintos', () => {
         : l,
     );
     expect(() => parseStatement(broken)).toThrow(/nesedí s jistinou/);
+  });
+});
+
+describe('J&T Banka', () => {
+  it('reads holdings, cash and cash movements of the portfolio', () => {
+    const st = parseStatement(jt);
+    expect(st).toMatchObject({
+      bank: 'jt',
+      accountNumber: '12345678/JTBANK',
+      currency: 'CZK',
+      periodFrom: '2026-03-01',
+      periodTo: '2026-03-31',
+      openingBalance: 50000,
+      closingBalance: 115025,
+    });
+    expect(checkBalance(st)).toEqual({ status: 'ok', difference: 0 });
+    expect(st.valuations).toEqual([
+      {
+        asOf: '2026-03-31',
+        currency: 'CZK',
+        value: 3015025,
+        cash: 115025,
+        costs: null,
+        holdings: [
+          {
+            name: 'Alfa Strojírny a.s.',
+            isin: 'CZ0000000018',
+            units: '20',
+            price: '1000,00',
+            priceDate: null,
+            value: 2000000,
+          },
+          {
+            name: 'BETA NÁPOJE',
+            isin: 'CZ0000000026',
+            units: '30',
+            price: '300,00',
+            priceDate: null,
+            value: 900000,
+          },
+        ],
+      },
+    ]);
+    expect(
+      st.transactions.map((t) => [t.bookedAt, t.valueAt, t.amount, t.kind, t.bankTxId, t.message]),
+    ).toEqual([
+      ['2026-03-02', '2026-03-02', 1000000, 'Vklad klienta', 'PL:111', null],
+      [
+        '2026-03-04',
+        '2026-03-02',
+        -924975,
+        'Nákup',
+        'TOP:222, 333/1',
+        'BETA NÁPOJE 30 ks CZ0000000026 poplatek / daň 99,75 CZK / -',
+      ],
+      [
+        '2026-03-20',
+        '2026-03-10',
+        8500,
+        'Dividenda',
+        'TOP:444/1',
+        'Alfa Strojírny a.s. 20 ks CZ0000000018 poplatek / daň - / 15,00 CZK',
+      ],
+      [
+        '2026-03-11',
+        '2026-03-09',
+        -100,
+        'Poplatek - evidence inv. Nástrojů',
+        'TOP:555/1',
+        'poplatek / daň 0,83 CZK / 0,17 CZK za 02/2026',
+      ],
+      ['2026-03-25', '2026-03-25', -18400, 'Výběr klienta', 'PL:666', null],
+    ]);
+  });
+
+  it('reads an empty portfolio without movements', () => {
+    const st = parseStatement(jtEmpty);
+    expect(st).toMatchObject({ openingBalance: 0, closingBalance: 0, transactions: [] });
+    expect(st.valuations).toEqual([
+      { asOf: '2025-08-31', currency: 'CZK', value: 0, cash: 0, costs: null, holdings: [] },
+    ]);
+  });
+
+  it('accepts the yearly cost overview without values', () => {
+    const st = parseStatement(jtCosts);
+    expect(st).toMatchObject({
+      accountNumber: '12345678/JTBANK',
+      periodFrom: '2025-01-01',
+      periodTo: '2025-12-31',
+      transactions: [],
+      summary: 'Přehled nákladů a pobídek: náklady celkem 12,00 CZK',
+    });
+    expect(st.valuations).toBeUndefined();
+  });
+
+  it('rejects a statement whose movements do not match the cash balance', () => {
+    const broken = jt.filter((l) => !l.text.startsWith('25.03.2026'));
+    expect(checkBalance(parseStatement(broken)).status).toBe('mismatch');
+  });
+});
+
+describe('Česká spořitelna – majetkový účet', () => {
+  const st = parseStatement(csasMu);
+  it('reads orders and fees without bank movements', () => {
+    expect(st).toMatchObject({
+      bank: 'csas',
+      accountNumber: '7654321/CSAS-MU',
+      periodFrom: '2026-07-01',
+      periodTo: '2026-10-02',
+      openingBalance: null,
+      closingBalance: null,
+      transactions: [],
+    });
+    expect(st.trades).toEqual([
+      {
+        date: '2026-07-07',
+        kind: 'Pravidelný nákup PL',
+        name: 'Gama Global Equity',
+        isin: 'LU0000000003',
+        units: '0.053',
+        amount: 149787,
+        currency: 'CZK',
+        reference: '11111111',
+      },
+      {
+        date: '2026-08-29',
+        kind: 'Nákup CP/Limit',
+        name: 'DELTA LÉKÁRNY',
+        isin: 'CZ0000000034',
+        units: '150',
+        amount: 2574000,
+        currency: 'CZK',
+        reference: '22222222',
+      },
+      {
+        date: '2026-09-30',
+        kind: 'Cena za vedení investic',
+        name: 'Vedení evidence CP za 3. kvartál 2026',
+        isin: null,
+        units: null,
+        amount: 343,
+        currency: 'CZK',
+        reference: 'Neuhrazeno',
+      },
+    ]);
+    expect(st.summary).toBe(
+      'Přehled obchodů: Pravidelný nákup PL 1× (1497.87 CZK); Nákup CP/Limit 1× (25740.00 CZK); Cena za vedení investic 1× (3.43 CZK)',
+    );
+  });
+
+  it('still reads ordinary ČS statements as a bank account', () => {
+    expect(parseStatement(csas).trades).toBeUndefined();
   });
 });

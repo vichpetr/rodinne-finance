@@ -343,7 +343,7 @@ export async function importStatement(
     skipped: parsed.transactions.length - fresh.length,
     message: valuationNotes.length
       ? `Hodnota portfolia k ${parsed.valuations![0]!.asOf}: ${valuationNotes.join(', ')}`
-      : null,
+      : (parsed.summary ?? null),
   };
 }
 
