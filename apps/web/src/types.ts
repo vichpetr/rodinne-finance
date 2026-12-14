@@ -8,6 +8,8 @@ export type Bindings = {
   APP_ENV: string;
   EMAIL_DOMAIN?: string;
   PDF_PASSWORD_KEY?: string;
+  /** 32 bajtů v base64; šifruje refresh tokeny Google Disku v drive_backups. */
+  DRIVE_TOKEN_KEY?: string;
   AUTH_LIMITER: RateLimit;
   APP_LIMITER: RateLimit;
   GOOGLE_CLIENT_ID?: string;

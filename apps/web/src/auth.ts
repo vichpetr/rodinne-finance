@@ -2,6 +2,7 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import type { CookieOptions } from 'hono/utils/cookie';
 import { base64url, randomToken, sha256, sha256Hex, timingSafeEqual } from './crypto';
+import { driveCallback } from './drive/routes';
 import { LoginError, type IdentityProvider } from './google';
 import { page } from './layout';
 import type { AppEnv } from './types';
@@ -48,6 +49,9 @@ export function authRoutes(provider: IdentityProvider) {
   });
 
   auth.get('/callback', async (c) => {
+    // Google redirect URI je jen jeden; připojení Disku se pozná podle vlastní cookie a state.
+    const drive = await driveCallback(c);
+    if (drive) return drive;
     const stored = getCookie(c, LOGIN_COOKIE, 'host');
     deleteCookie(c, LOGIN_COOKIE, baseCookie);
     const [state, verifier, nonce] = stored?.split('.') ?? [];
