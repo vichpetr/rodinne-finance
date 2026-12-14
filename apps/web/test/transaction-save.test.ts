@@ -130,6 +130,22 @@ describe('atomic transaction autosave', () => {
     expect((await post(body, 'x2')).status).toBe(409);
     expect(await counts()).toEqual(before);
   });
+  it('replans once after a learning race between similar rows', async () => {
+    const results = await Promise.all([
+      post(await input({ category_id: 'food' }, 'x1'), 'x1'),
+      post(await input({ category_id: 'food' }, 'x2'), 'x2'),
+    ]);
+    expect(results.map((r) => r.status)).toEqual([200, 200]);
+    expect(
+      await env.DB.prepare("SELECT count(*) n FROM audit_log WHERE entity='transactions'").first(
+        'n',
+      ),
+    ).toBe(2);
+    expect(
+      await env.DB.prepare('SELECT confirmations,status FROM rule_suggestions').first(),
+    ).toEqual({ confirmations: 2, status: 'accepted' });
+    expect(await env.DB.prepare('SELECT count(*) n FROM rules').first('n')).toBe(1);
+  });
   it('coalesces concurrent identical requests and atomically rejects another stale edit', async () => {
     const body = await input();
     const results = await Promise.all([post(body), post(body)]);

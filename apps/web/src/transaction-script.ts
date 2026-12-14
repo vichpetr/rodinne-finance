@@ -60,6 +60,7 @@ export const TRANSACTION_JS = `(() => {
   const root = document.querySelector('[data-autosave]');
   if (!root) return;
   const models = [];
+  let leaving = false;
   const offset = Number(root.dataset.serverTime) - Date.now();
   const makeId = () => {
     const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -139,18 +140,28 @@ export const TRANSACTION_JS = `(() => {
       select.addEventListener('keydown',e => { if(e.key === 'Enter') {e.preventDefault();model.flush();} });
     }
     retry.addEventListener('click',() => model.retry());
+    refresh.addEventListener('click',e => {
+      e.preventDefault();
+      if(!confirm('Obnovit stránku? Neuložené volby se zahodí a načte se aktuální stav.')) return;
+      leaving = true;
+      history.replaceState(history.state,'',refresh.href);
+      location.reload();
+    });
     form.addEventListener('submit',e => {e.preventDefault();model.flush();});
     model.choose(selection());
     window.addEventListener('pageshow',() => model.choose(selection()));
   }
   const unsaved = () => models.some(m => m.state().pending || m.state().error);
-  window.addEventListener('beforeunload',e => {if(unsaved()) {e.preventDefault();e.returnValue='';}});
+  window.addEventListener('beforeunload',e => {if(!leaving && unsaved()) {e.preventDefault();e.returnValue='';}});
+  window.addEventListener('pageshow',() => {leaving = false;});
   document.addEventListener('click',e => {
     const a = e.target.closest('a[href]');
-    if(a && !a.hasAttribute('download') && unsaved() && !confirm('Některé změny nejsou potvrzené. Opravdu chcete odejít a zahodit neuložené volby?')) e.preventDefault();
+    if(!a || a.hasAttribute('download') || a.matches('[data-save-refresh]') || e.defaultPrevented || !unsaved()) return;
+    if(confirm('Některé změny nejsou potvrzené. Opravdu chcete odejít a zahodit neuložené volby?')) leaving = true; else e.preventDefault();
   });
   document.addEventListener('submit',e => {
-    if(!e.target.matches('[data-save-row]') && unsaved() && !confirm('Některé změny nejsou potvrzené. Opravdu chcete odejít?')) e.preventDefault();
+    if(e.target.matches('[data-save-row]') || !unsaved()) return;
+    if(confirm('Některé změny nejsou potvrzené. Opravdu chcete odejít?')) leaving = true; else e.preventDefault();
   });
 })();`;
 

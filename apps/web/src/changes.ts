@@ -384,8 +384,35 @@ export async function applyTransactionSave(
     userId,
     description: 'Ruční změna kategorie nebo osoby pohybu',
   };
-  const writes = id ? await plan(scope, id, meta, ops, meta.description!) : [];
-  await scope.batch([
+  for (let attempt = 0; ; attempt++) {
+    const context = { generated: false };
+    const writes = id ? await plan(scope, id, meta, ops, meta.description!, context) : [];
+    try {
+      await transactionSaveBatch(scope, userId, ops, expected, receipt, id, meta, writes);
+      return;
+    } catch (error) {
+      if (attempt > 0 || !context.generated || !isLearningRace(error)) throw error;
+    }
+  }
+}
+
+function transactionSaveBatch(
+  scope: TenantScope,
+  userId: string,
+  ops: Operation[],
+  expected: ChangeSnapshot[],
+  receipt: {
+    requestId: string;
+    transactionId: string;
+    hash: string;
+    result: Row;
+    requestedAt: number;
+  },
+  id: string | null,
+  meta: ChangeMeta,
+  writes: D1PreparedStatement[],
+) {
+  return scope.batch([
     currentOwnerGuard(scope, userId),
     ...expected.map((snapshot) => changeSnapshotGuard(scope, snapshot)),
     scope.prepare(
