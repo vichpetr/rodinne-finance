@@ -22,6 +22,7 @@ export type FamilyTool<Input extends StandardSchemaWithJSON> = {
   inputSchema: Input;
   module: Module;
   access: Access;
+  formatOutput?(masked: unknown): unknown;
   run(args: StandardSchemaWithJSON.InferOutput<Input>, context: ToolContext): Promise<unknown>;
 };
 
@@ -70,7 +71,8 @@ export function registerFamilyTool(
         }
         started = true;
         const result = await tool.run(args, { tenant, userId, connectionId });
-        const output = JSON.stringify(maskAccounts(result));
+        const masked = maskAccounts(result);
+        const output = JSON.stringify(tool.formatOutput ? tool.formatOutput(masked) : masked);
         await attempts.finish(callId, 'ok');
         return text(output);
       } catch (error) {
