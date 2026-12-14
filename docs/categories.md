@@ -2,6 +2,12 @@
 
 Pohyb má jednu hlavní kategorii nebo žádnou. `/t/:tenantId/kategorie` umožní vlastníkovi připravit aktivní katalog (strom do 5 úrovní) a výslovné mapování původní → cílová kategorie. Samotné vytvoření návrhu nic nepřesune. Skutečné rodinné názvy a mapování jsou soukromá data, ne seed ani deploy-time migrace.
 
+## Strom kategorií a jednotlivé úpravy (RFIN-54)
+
+`/t/:tenantId/kategorie` je strom kategorií po druzích (výdaje, příjmy, převody, investice) s počtem pohybů a součtem v Kč za 12 měsíců (rodič ukazuje součet včetně podkategorií). Vlastník tu dělá jednotlivé úpravy: přejmenování v řádku, přesun pod jinou kategorii stejného druhu, novou kategorii a smazání. Smazání kategorie s pohyby se zeptá na cílovou kategorii stejného druhu nebo „bez kategorie“; podkategorie se posunou o úroveň výš. Smazaná kategorie se archivuje (kvůli auditu a vrácení), prázdné archivované kategorie se ve stromu neukazují.
+
+Každá úprava sestaví celý aktuální katalog s jedinou změnou a projde stejným `proposeCatalog` → `applyProposed` jako hromadná přestavba, tedy s neměnným review, guardy a auditem. Odeslání formuláře vlastníkem je výslovné potvrzení konkrétní úpravy, proto se návrh hned provede; když apply selže, návrh se odmítne, aby neblokoval další úpravy. Tlačítko „Vrátit“ připraví a hned provede čerstvou inverse sadu. Hromadná přestavba (mapování dnešní kategorie → kam patří po přestavbě) zůstává na `/kategorie/hromadne`.
+
 ## Rozhodnutí a význam
 
 Aktivní cíl má stabilní ID, název, dosavadní účetní `kind` a pořadí. Název se normalizuje NFKC, oříznutím a sjednocením mezer; unikátnost cílových názvů se kontroluje i bez rozlišení velikosti písmen. Není to automatické významové slučování: rozdílné druhy se sloučit nesmějí a každý zdroj musí být výslovně pokrytý. Existující aktivní cíl mapuje sám na sebe; řetězce a cykly v mapování jsou odmítnuté. Cíle tvoří strom: každý má volitelně jeden `parentId`, a to jiný aktivní cíl stejného druhu. Cykly a hloubka nad 5 úrovní se odmítnou a název musí být unikátní pod stejným rodičem. Archivovaná podkategorie, jejíž název by pod stejným rodičem kolidoval s cílem, se přesune do kořene a undo ji vrátí. UI, náhled i MCP `list_categories` ukazují celou cestu „Nadřazená › … › Kategorie“. Zdrojové kategorie se nemažou, pouze archivují po přesměrování operativních referencí.
