@@ -1,3 +1,4 @@
+import { RECONCILIATION_SQL } from '../statements/reconciliation';
 import { PERSON_SQL } from '../transactions';
 import type { TenantScope } from '../tenancy';
 import {
@@ -34,6 +35,7 @@ type TransactionRow = {
   type: string | null;
   recurrence: string | null;
   classified_by: string | null;
+  reconciliation_state: 'confirmed' | 'waiting' | 'missing' | '';
 };
 
 async function transactions(args: TransactionInput, tenant: TenantScope, eitherMissing = false) {
@@ -60,7 +62,8 @@ async function transactions(args: TransactionInput, tenant: TenantScope, eitherM
       ]
         .map((col) => readText(col))
         .join(', ')},
-       t.amount, t.amount_czk, ${readText(PERSON_SQL, 'effective_person_id')}
+       t.amount, t.amount_czk, ${readText(PERSON_SQL, 'effective_person_id')},
+       (${RECONCILIATION_SQL}) AS reconciliation_state
      FROM transactions t WHERE t.tenant_id = ?1${w.sql()}
      ORDER BY t.booked_at DESC, t.id ASC LIMIT ?${w.params.length + 2} OFFSET ?${w.params.length + 3}`,
       ...w.params,
@@ -91,6 +94,7 @@ async function transactions(args: TransactionInput, tenant: TenantScope, eitherM
         type: r.type,
         recurrence: r.recurrence,
         classifiedBy: r.classified_by,
+        reconciliationState: r.reconciliation_state || 'legacy_unlinked',
         categoryMissing: r.category_id === null && !omittedFields(r).includes('category_id'),
         typeMissing: r.type === null && !omittedFields(r).includes('type'),
         omittedFields: omittedFields(r),
@@ -105,7 +109,7 @@ async function transactions(args: TransactionInput, tenant: TenantScope, eitherM
 
 export const listTransactions = readTool<TransactionInput>(
   'list_transactions',
-  'Pohyby rodiny. Částky jsou podepsané celé nejmenší jednotky měny; osoba je explicitní osoba pohybu, jinak vlastník účtu. Datum včetně, limit 50 (max. 100), offset max. 10000. Živý výpis: po importu nebo opravě měnící filtr začněte znovu offset=0; nejde o snapshot.',
+  'Pohyby rodiny. Částky jsou podepsané celé nejmenší jednotky měny; osoba je explicitní osoba pohybu, jinak vlastník účtu. Datum včetně, limit 50 (max. 100), offset max. 10000. Živý výpis: po importu nebo opravě měnící filtr začněte znovu offset=0; nejde o snapshot. reconciliationState rozlišuje vazbu na výpis, čekající/nespárovaný alert a legacy_unlinked; confirmed není záruka úplných zůstatků.',
   'transactions',
   { ...transactionProperties, ...pageProperties },
   (args, { tenant }) => transactions(args, tenant),
@@ -115,7 +119,7 @@ export const listUnclassified = readTool<
   TransactionInput & { missing?: 'category' | 'type' | 'either' }
 >(
   'list_unclassified',
-  'Nezařazené pohyby: missing=category (výchozí), type nebo either. Chybějící kategorie a typ mají odlišný význam. Stejná filtrace a stránkování jako list_transactions. Živý výpis: po kategorizaci/opravě začněte znovu offset=0, jinak lze přeskočit řádky zmenšeného seznamu.',
+  'Nezařazené pohyby: missing=category (výchozí), type nebo either. Chybějící kategorie a typ mají odlišný význam. Stejná filtrace a stránkování jako list_transactions. Živý výpis: po kategorizaci/opravě začněte znovu offset=0, jinak lze přeskočit řádky zmenšeného seznamu. reconciliationState má stejný zdrojový význam jako list_transactions.',
   'transactions',
   {
     ...transactionProperties,
@@ -157,6 +161,10 @@ function aggregateColumns() {
     'count(*) AS count',
     'sum(CASE WHEN t.type IS NULL THEN 1 ELSE 0 END) AS untyped',
     "sum(CASE WHEN t.type IN ('internal_transfer', 'tenant_transfer') THEN 1 ELSE 0 END) AS transfers",
+    ...['confirmed', 'waiting', 'missing', ''].map(
+      (state) =>
+        `coalesce(sum(CASE WHEN t.reconciliation_state = '${state}' THEN 1 ELSE 0 END), 0) AS source_${state || 'legacy_unlinked'}`,
+    ),
     ...KINDS.flatMap((kind) => [
       `coalesce(sum(CASE WHEN t.type = '${kind}' THEN ${CZK} END), 0) AS ${kind}_known`,
       `sum(CASE WHEN t.type = '${kind}' THEN 1 ELSE 0 END) AS ${kind}_count`,
@@ -187,8 +195,22 @@ function summaryRow(row: Aggregate) {
   );
   const income = result.income!;
   const expense = result.expense!;
+  const confirmedCount = Number(row.source_confirmed ?? 0);
+  const waitingCount = Number(row.source_waiting ?? 0);
+  const missingCount = Number(row.source_missing ?? 0);
+  const legacyUnlinkedCount = Number(row.source_legacy_unlinked ?? 0);
   return {
     ...result,
+    sourceQuality: {
+      confirmedCount,
+      waitingCount,
+      missingCount,
+      legacyUnlinkedCount,
+      countScope: 'matched_transactions_including_excluded_types',
+      includesPreliminary: waitingCount + missingCount > 0,
+      allMatchedStatementLinked: row.count > 0 && confirmedCount === row.count,
+      statementCoverageVerified: false,
+    },
     householdBalance: coverage(
       income.knownSubtotalMinor! + expense.knownSubtotalMinor!,
       income.count + expense.count,
@@ -202,7 +224,7 @@ function summaryRow(row: Aggregate) {
 
 export const summarizeTransactions = readTool<SummaryInput>(
   'summarize_transactions',
-  'Souhrn v CZK podle typu jako Přehledy. Příjmy/výdaje oddělené od investic a mimořádných pohybů; převody a neurčený typ mimo bilanci. Chybějící FX dává totalMinor=null a známý mezisoučet. Nejvýš 3660 dnů; výchozí období 12 měsíců do dneška. groupBy month/category/person/account; skupiny stránkované.',
+  'Souhrn v CZK podle typu jako Přehledy. Příjmy/výdaje oddělené od investic a mimořádných pohybů; převody a neurčený typ mimo bilanci. Chybějící FX dává totalMinor=null a známý mezisoučet. Nejvýš 3660 dnů; výchozí období 12 měsíců do dneška. groupBy month/category/person/account; skupiny stránkované. sourceQuality počítá zdrojové stavy včetně předběžných alertů odděleně od FX complete; confirmed znamená jen vazbu na výpis, ne ověřenou úplnost zůstatků.',
   'transactions',
   {
     ...transactionProperties,
@@ -230,16 +252,21 @@ export const summarizeTransactions = readTool<SummaryInput>(
       person: PERSON_SQL,
       account: 't.account_id',
     }[groupBy];
+    // Materializace brání opakovanému ověřování pokrytí alertu pro každý čítač.
+    const filtered = `WITH filtered AS MATERIALIZED (
+      SELECT t.booked_at, t.amount, t.amount_czk, t.currency, t.type, t.category_id,
+        t.account_id, t.person_id, (${RECONCILIATION_SQL}) AS reconciliation_state
+      FROM transactions t WHERE t.tenant_id = ?1${w.sql()})`;
     const [total, groups] = await Promise.all([
       tenant
         .prepare(
-          `SELECT NULL AS group_id, ${aggregateColumns()} FROM transactions t WHERE t.tenant_id = ?1${w.sql()}`,
+          `${filtered} SELECT NULL AS group_id, ${aggregateColumns()} FROM filtered t`,
           ...w.params,
         )
         .first<Aggregate>(),
       tenant
         .prepare(
-          `SELECT ${readText(groupSql, 'group_id')}, ${aggregateColumns()} FROM transactions t WHERE t.tenant_id = ?1${w.sql()}
+          `${filtered} SELECT ${readText(groupSql, 'group_id')}, ${aggregateColumns()} FROM filtered t
         GROUP BY ${groupSql} ORDER BY ${groupSql} ASC LIMIT ?${w.params.length + 2} OFFSET ?${w.params.length + 3}`,
           ...w.params,
           limit + 1,

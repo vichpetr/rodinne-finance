@@ -335,6 +335,7 @@ beforeEach(async () => {
       'DELETE FROM valuation_holdings',
       'DELETE FROM valuations',
       'DELETE FROM transactions',
+      'DELETE FROM statements',
       'DELETE FROM rules',
       'DELETE FROM accounts',
       'DELETE FROM categories',
@@ -1529,6 +1530,197 @@ describe('registered family read tools over OAuth and real MCP transport', () =>
         (await readData<DataPage<ReadTx>>(tokens.access_token, 'list_transactions', args)).items,
       ).toEqual([]);
     }
+  });
+  it('keeps overlong rule IDs invalid per row next to a valid rule instead of failing the page', async () => {
+    const id = 'x'.repeat(161);
+    const cases = [
+      [{ accountId: id }, { type: 'expense' }],
+      [{ keyword: 'x' }, { categoryId: id }],
+      [{ keyword: 'x' }, { personId: id }],
+    ];
+    await env.DB.batch(
+      cases.map(([conditions, actions], i) =>
+        env.DB.prepare(
+          "INSERT INTO rules(id,tenant_id,name,priority,conditions,actions) VALUES(?1,'t1','Dlouhé ID',20,?2,?3)",
+        ).bind(`r-long-${i}`, JSON.stringify(conditions), JSON.stringify(actions)),
+      ),
+    );
+    const { tokens } = await connect();
+    const page = await readData<
+      DataPage<{ id: string; dataValid: boolean; conditions?: object; actions?: object }>
+    >(tokens.access_token, 'list_rules');
+    expect(page.items.find((r) => r.id === 'r-good')?.dataValid).toBe(true);
+    for (const i of [0, 1, 2]) {
+      const row = page.items.find((r) => r.id === `r-long-${i}`);
+      expect(row?.dataValid).toBe(false);
+      expect(row?.conditions).toBeUndefined();
+      expect(row?.actions).toBeUndefined();
+    }
+    expect(JSON.stringify(page)).not.toContain(id);
+  });
+  it('exposes shared reconciliation truth separately from FX coverage without changing sums or tenant scope', async () => {
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO statements(id,tenant_id,account_id,r2_key,sha256,source,status,
+        period_from,period_to,opening_balance,closing_balance,balance_difference)
+        VALUES ('s-linked','t1','a1','private-r2-linked','hash-linked','upload','needs_review',NULL,NULL,NULL,NULL,NULL),
+        ('s-checked','t1','a1','private-r2-checked','hash-checked','upload','imported','2025-01-01','2025-01-31',0,0,0),
+        ('s-foreign','t2','a2','private-r2-foreign','hash-foreign','upload','imported','2025-01-01','2025-02-28',0,0,0)`),
+      env.DB.prepare("UPDATE transactions SET statement_id='s-linked' WHERE id='tx01'"),
+      env.DB.prepare(
+        "UPDATE transactions SET dedup_key='alert:private-missing',category_id=NULL WHERE id='tx02'",
+      ),
+      env.DB.prepare(
+        "UPDATE transactions SET dedup_key='alert:private-waiting',booked_at='2025-02-15',category_id=NULL WHERE id='tx03'",
+      ),
+      env.DB.prepare("UPDATE transactions SET statement_id='s-foreign' WHERE id='tx-foreign'"),
+    ]);
+    const { tokens } = await connect();
+    type Quality = {
+      confirmedCount: number;
+      waitingCount: number;
+      missingCount: number;
+      legacyUnlinkedCount: number;
+      includesPreliminary: boolean;
+      countScope: string;
+      allMatchedStatementLinked: boolean;
+      statementCoverageVerified: boolean;
+    };
+    type QualitySummary = Summary & {
+      totals: Summary['totals'] & { sourceQuality: Quality };
+      groups: DataPage<{
+        groupId: string | null;
+        sourceQuality: Quality;
+        expense: Coverage;
+        matchedTransactions: number;
+      }>;
+    };
+    type SourceTx = ReadTx & { reconciliationState: string };
+    const entries = await readData<DataPage<SourceTx>>(tokens.access_token, 'list_transactions');
+    expect(entries.items.find((r) => r.id === 'tx01')?.reconciliationState).toBe('confirmed');
+    expect(entries.items.find((r) => r.id === 'tx02')?.reconciliationState).toBe('missing');
+    expect(entries.items.find((r) => r.id === 'tx03')?.reconciliationState).toBe('waiting');
+    expect(entries.items.find((r) => r.id === 'tx04')?.reconciliationState).toBe('legacy_unlinked');
+    const unclassified = await readData<DataPage<SourceTx>>(
+      tokens.access_token,
+      'list_unclassified',
+    );
+    expect(unclassified.items.find((r) => r.id === 'tx02')?.reconciliationState).toBe('missing');
+    expect(unclassified.items.find((r) => r.id === 'tx03')?.reconciliationState).toBe('waiting');
+    const reads = vi.spyOn(TenantScope.prototype, 'prepare');
+    const summary = await readData<QualitySummary>(tokens.access_token, 'summarize_transactions', {
+      from: '2025-01-01',
+      to: '2025-02-28',
+    });
+    expect(
+      reads.mock.calls.filter(([sql]) => sql.includes('WITH filtered AS MATERIALIZED')),
+    ).toHaveLength(2);
+    reads.mockRestore();
+    expect(summary.totals).toMatchObject({
+      income: { totalMinor: 100100 },
+      expense: { knownSubtotalMinor: -17445, totalMinor: null, missingFxCount: 1, complete: false },
+      investment: { totalMinor: -700 },
+      extraordinary: { totalMinor: 800 },
+      householdBalance: { knownSubtotalMinor: 82655, totalMinor: null },
+      matchedTransactions: 11,
+      excludedUntypedCount: 1,
+      excludedTransferCount: 2,
+      sourceQuality: {
+        confirmedCount: 1,
+        waitingCount: 1,
+        missingCount: 1,
+        legacyUnlinkedCount: 8,
+        includesPreliminary: true,
+        allMatchedStatementLinked: false,
+        statementCoverageVerified: false,
+        countScope: 'matched_transactions_including_excluded_types',
+      },
+    });
+    expect(summary.groups.items.map((g) => g.groupId)).toEqual(['2025-01', '2025-02']);
+    expect(summary.groups.items[0]).toMatchObject({
+      matchedTransactions: 9,
+      expense: { knownSubtotalMinor: -12445, totalMinor: null, complete: false },
+      sourceQuality: {
+        confirmedCount: 1,
+        waitingCount: 0,
+        missingCount: 1,
+        legacyUnlinkedCount: 7,
+        includesPreliminary: true,
+      },
+    });
+    expect(summary.groups.items[1]).toMatchObject({
+      matchedTransactions: 2,
+      expense: { totalMinor: -5000, complete: true },
+      sourceQuality: {
+        confirmedCount: 0,
+        waitingCount: 1,
+        missingCount: 0,
+        legacyUnlinkedCount: 1,
+        includesPreliminary: true,
+        allMatchedStatementLinked: false,
+      },
+    });
+    const linked = await readData<QualitySummary>(tokens.access_token, 'summarize_transactions', {
+      from: '2025-01-01',
+      to: '2025-01-31',
+      type: 'income',
+    });
+    expect(linked.totals.sourceQuality).toMatchObject({
+      confirmedCount: 1,
+      waitingCount: 0,
+      missingCount: 0,
+      legacyUnlinkedCount: 0,
+      allMatchedStatementLinked: true,
+      statementCoverageVerified: false,
+      includesPreliminary: false,
+    });
+    expect(linked.totals.income).toMatchObject({ totalMinor: 100000, complete: true });
+    const legacy = await readData<QualitySummary>(tokens.access_token, 'summarize_transactions', {
+      from: '2025-01-01',
+      to: '2025-01-31',
+      categoryMissing: true,
+    });
+    expect(legacy.totals.sourceQuality).toMatchObject({
+      confirmedCount: 0,
+      missingCount: 1,
+      waitingCount: 0,
+      legacyUnlinkedCount: 3,
+      includesPreliminary: true,
+    });
+    expect(legacy.totals.expense.totalMinor).toBe(-12445);
+    const legacyOnly = await readData<QualitySummary>(
+      tokens.access_token,
+      'summarize_transactions',
+      { from: '2025-01-01', to: '2025-01-31', type: 'internal_transfer' },
+    );
+    expect(legacyOnly.totals.sourceQuality).toMatchObject({
+      confirmedCount: 0,
+      waitingCount: 0,
+      missingCount: 0,
+      legacyUnlinkedCount: 1,
+      includesPreliminary: false,
+      allMatchedStatementLinked: false,
+    });
+    expect(legacyOnly.totals).toMatchObject({
+      matchedTransactions: 1,
+      excludedTransferCount: 1,
+      householdBalance: { totalMinor: 0, complete: true },
+    });
+    const empty = await readData<QualitySummary>(tokens.access_token, 'summarize_transactions', {
+      from: '2025-01-01',
+      to: '2025-02-28',
+      accountId: 'a2',
+    });
+    expect(empty.totals.sourceQuality).toMatchObject({
+      confirmedCount: 0,
+      waitingCount: 0,
+      missingCount: 0,
+      legacyUnlinkedCount: 0,
+      includesPreliminary: false,
+      allMatchedStatementLinked: false,
+    });
+    expect(empty.totals.income.totalMinor).toBe(0);
+    for (const privateValue of ['private-r2', 'alert:private', 'tx-foreign', 's-foreign'])
+      expect(JSON.stringify([entries, unclassified, summary])).not.toContain(privateValue);
   });
   it('summarizes independent expected signed CZK values and exposes missing FX instead of a fabricated total', async () => {
     const { tokens } = await connect();

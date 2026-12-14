@@ -49,7 +49,7 @@ indikátorem sourceTextRedacted a takový text je pouze pro zobrazení.
   kombinovat s konkrétním ID/typem stejné dimenze. `direction`: `in` (>0), `out` (<0),
   `zero` (=0). Pořadí `bookedAt DESC, id ASC`. Vrací také explicitní `personId`,
   `effectivePersonId` (explicitní osoba, jinak vlastník účtu), samostatné indikátory
-  chybějící kategorie/typu a původ klasifikace. Nevydává bankovní raw payload, bank_tx_id,
+  chybějící kategorie/typu, původ klasifikace a reconciliationState (viz níže). Nevydává bankovní raw payload, bank_tx_id,
   statement R2 key ani auditní before/after.
 - `list_unclassified`: stejné filtry bez kategorií/typů a jejich missing přepínačů;
   místo nich `missing=category` (výchozí), `type` nebo `either`. Category missing
@@ -81,6 +81,25 @@ Při chybějícím FX je `totalMinor=null`, `complete=false`; známý mezisouče
 za úplný součet. Nula v úplném součtu je známá nula. Kategorie filtruje přesné ID,
 nezahrnuje automaticky potomky.
 
+Zdrojová kvalita je oddělená od FX. `reconciliationState` v obou výpisech pohybů má hodnoty
+`confirmed` (pohyb je navázán na výpis), `waiting` (alert čeká na výpis), `missing`
+(alert není spárovaný ani po pokrytí celého časového tolerančního okna zkontrolovanými
+výpisy stejného účtu a rodiny) nebo `legacy_unlinked` (starší/jiný pohyb bez vazby na
+výpis a bez alertového původu). Poslední stav není potvrzený ani automaticky předběžný.
+Význam odpovídá společné kontrole výpisů v UI, bez zpřístupnění interních dedup klíčů.
+
+`totals.sourceQuality` a každá skupina uvádí `confirmedCount`, `waitingCount`,
+`missingCount`, `legacyUnlinkedCount`. `countScope=matched_transactions_including_excluded_types`
+znamená všechny filtrované pohyby, tedy i typově vyloučené převody a neurčené typy.
+`includesPreliminary=true` znamená přítomnost waiting/missing v tomto výběru;
+předběžné částky se účastní peněžních součtů, pokud má pohyb počítaný typ a dostupný FX.
+`allMatchedStatementLinked=true` znamená, že neprázdný výběr obsahuje jen navázané pohyby.
+`statementCoverageVerified=false` platí vždy: tato metadata nejsou novou nezávislou
+kontrolou úplnosti všech výpisů nebo zůstatků. `confirmed` samotné znamená pouze vazbu.
+Dosavadní `complete` v částkových souhrnech nadále hodnotí jen dostupnost FX;
+může být true i při waiting/missing nebo legacy_unlinked. Peněžní částky se kvůli
+zdrojovým metadatům nevyřazují ani neupravují.
+
 ## Lookupy a pravidla — modul transactions
 
 - `list_accounts`: `active` vynecháno = všechny, true = neuzavřené, false = uzavřené;
@@ -94,7 +113,8 @@ nezahrnuje automaticky potomky.
 - `list_rules`: volitelně `enabled` (vynecháno = všechny), priority, enabled, learned,
   hits, last_matched_at, created_at, podmínky/akce. Pořadí priority, created_at, id.
   Podmínky a akce mají whitelist známých klíčů; neznámý/nevalidní JSON znamená
-  `dataValid=false`, ne zveřejnění raw textu. `displayOnly=true` vždy: výstup se nesmí
+  `dataValid=false`, ne zveřejnění raw textu. Stejně se po řádku odmítne accountId,
+  categoryId nebo personId nad 160 znaků uvnitř pravidlového JSON; zbytek stránky zůstane čitelný. `displayOnly=true` vždy: výstup se nesmí
   poslat zpět jako plná náhrada originálního pravidla. `redacted` označuje maskované
   podmínky/akce; další pole se maskují také.
 - `list_rule_suggestions`: `status=pending` výchozí (také accepted/rejected), `ruleId`,

@@ -129,6 +129,20 @@ describe('MCP read contracts', () => {
     ])
       expect(parseRuleJson(conditions!, actions!)).toBeNull();
   });
+  it('marks only rule JSON with unsupported ID lengths invalid before final formatting', () => {
+    for (const length of [160, 161]) {
+      const id = 'x'.repeat(length);
+      for (const [conditions, actions] of [
+        [{ accountId: id }, { type: 'expense' }],
+        [{ keyword: 'x' }, { categoryId: id }],
+        [{ keyword: 'x' }, { personId: id }],
+      ]) {
+        expect(parseRuleJson(JSON.stringify(conditions), JSON.stringify(actions)) !== null).toBe(
+          length === 160,
+        );
+      }
+    }
+  });
   it('exposes strict closed schemas, only registered read tools and no tenant or raw query inputs', () => {
     expect(FAMILY_TOOLS).toHaveLength(10);
     for (const tool of FAMILY_TOOLS) {

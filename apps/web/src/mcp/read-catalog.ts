@@ -168,10 +168,12 @@ export function parseRuleJson(conditions: string, actions: string) {
       if (k === 'amountMin' || k === 'amountMax') {
         if (typeof v !== 'number' || !Number.isSafeInteger(v)) return null;
       } else if (typeof v !== 'string' || !v.trim() || v.length > 1000) return null;
+      if (k === 'accountId' && typeof v === 'string' && Array.from(v).length > 160) return null;
       if (k === 'direction' && v !== 'in' && v !== 'out') return null;
     }
     for (const [k, v] of Object.entries(a)) {
       if (!ACTIONS.has(k) || typeof v !== 'string' || !v || v.length > 1000) return null;
+      if ((k === 'categoryId' || k === 'personId') && Array.from(v).length > 160) return null;
       if (k === 'type' && !(TYPES as readonly string[]).includes(v)) return null;
       if (k === 'recurrence' && !(RECURRENCES as readonly string[]).includes(v)) return null;
     }
