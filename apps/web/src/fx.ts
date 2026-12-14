@@ -5,6 +5,12 @@ import type { TenantScope } from './tenancy';
 export const cnbYearUrl = (year: number) =>
   `https://www.cnb.cz/cs/financni-trhy/devizovy-trh/kurzy-devizoveho-trhu/kurzy-devizoveho-trhu/rok.txt?rok=${year}`;
 
+/** Denní soubor kurzů ČNB; záloha pro letošní rok, když roční soubor neodpoví. */
+export const cnbDailyUrl = (date: string) => {
+  const [y, m, d] = date.split('-');
+  return `https://www.cnb.cz/cs/financni-trhy/devizovy-trh/kurzy-devizoveho-trhu/kurzy-devizoveho-trhu/denni_kurz.txt?date=${d}.${m}.${y}`;
+};
+
 /** Měny, které se ukládají; ostatní pohyby v cizí měně zůstanou bez přepočtu. */
 export const CURRENCIES = new Set([
   'EUR',
@@ -65,6 +71,61 @@ export function parseCnbYear(text: string): Rate[] {
     });
   }
   return out;
+}
+
+/** Denní soubor: „13.12.2026 #240“, hlavička „země|měna|množství|kód|kurz“, řádky po měnách. */
+export function parseCnbDaily(text: string): Rate[] {
+  const lines = text.split(/\r?\n/).map((l) => l.trim());
+  const m = /^(\d{1,2})\.(\d{1,2})\.(\d{4})\b/.exec(lines[0] ?? '');
+  if (!m) return [];
+  const date = `${m[3]}-${m[2]!.padStart(2, '0')}-${m[1]!.padStart(2, '0')}`;
+  const out: Rate[] = [];
+  for (const line of lines.slice(1)) {
+    const cells = line.split('|');
+    if (cells.length < 5) continue;
+    const amount = Number(cells[2]);
+    const code = cells[3]!.trim().toUpperCase();
+    const value = Number(cells[4]!.trim().replace(',', '.'));
+    if (CURRENCIES.has(code) && amount > 0 && value > 0) {
+      out.push({ currency: code, date, rate: value / amount });
+    }
+  }
+  return out;
+}
+
+/** Kolik denních souborů se stáhne nejvýš za běh. */
+const DAYS_PER_RUN = 25;
+
+/** Doplní letošní kurzy po dnech od posledního uloženého dne do dneška. */
+async function syncDaily(
+  db: D1Database,
+  fetcher: (url: string) => Promise<Response>,
+  now: Date,
+): Promise<number> {
+  const year = now.getUTCFullYear();
+  const last = await db
+    .prepare("SELECT max(rate_date) AS d FROM fx_rates WHERE currency = 'EUR' AND rate_date >= ?1")
+    .bind(`${year}-01-01`)
+    .first<{ d: string | null }>();
+  const today = now.toISOString().slice(0, 10);
+  const day = new Date(`${last?.d ?? `${year - 1}-12-31`}T00:00:00Z`);
+  let fetched = 0;
+  while (fetched < DAYS_PER_RUN) {
+    day.setUTCDate(day.getUTCDate() + 1);
+    const date = day.toISOString().slice(0, 10);
+    if (date > today) break;
+    if (day.getUTCDay() === 0 || day.getUTCDay() === 6) continue;
+    const res = await fetcher(cnbDailyUrl(date));
+    fetched++;
+    if (!res.ok) {
+      console.warn('cnb daily rates', date, res.status);
+      break;
+    }
+    const rates = parseCnbDaily(await res.text());
+    // Svátek nebo dnešek před vyhlášením: ČNB vrátí poslední platný den, ten už uložený je.
+    if (rates.length) await storeRates(db, rates);
+  }
+  return fetched;
 }
 
 async function storeRates(db: D1Database, rates: Rate[]): Promise<void> {
@@ -130,6 +191,7 @@ export async function syncCnbRates(
       .run();
     done.push(year);
   }
+  if (due.includes(thisYear) && !done.includes(thisYear)) await syncDaily(db, fetcher, now);
   return done;
 }
 

@@ -61,10 +61,20 @@ describe('kurzy ČNB', () => {
     };
     const now = new Date('2026-01-10T12:00:00Z');
     expect(await syncCnbRates(env.DB, fetcher, now)).toEqual([2025]);
-    expect(urls.map((u) => u.slice(-4))).toEqual(['2026', '2025', '2024', '2023']);
+    expect(urls.filter((u) => u.includes('rok=')).map((u) => u.slice(-4))).toEqual([
+      '2026',
+      '2025',
+      '2024',
+      '2023',
+    ]);
     urls.length = 0;
     await syncCnbRates(env.DB, fetcher, now);
-    expect(urls.map((u) => u.slice(-4))).toEqual(['2026', '2024', '2023', '2022']);
+    expect(urls.filter((u) => u.includes('rok=')).map((u) => u.slice(-4))).toEqual([
+      '2026',
+      '2024',
+      '2023',
+      '2022',
+    ]);
     const n = await env.DB.prepare('SELECT count(*) AS n FROM fx_rates').first<{ n: number }>();
     expect(n!.n).toBe(10);
   });
@@ -99,5 +109,30 @@ describe('kurzy ČNB', () => {
         ]),
       ).rejects.toThrow(ChangeError);
     }
+  });
+});
+
+describe('denní kurzy ČNB', () => {
+  it('když roční soubor neodpoví, doplní letošek po dnech bez víkendů', async () => {
+    const urls: string[] = [];
+    const fetcher = async (url: string) => {
+      urls.push(url);
+      if (url.includes('rok=')) return new Response('', { status: 522 });
+      const date = /date=(\d\d)\.(\d\d)\.(\d{4})/.exec(url)!;
+      return new Response(
+        `${date[1]}.${date[2]}.${date[3]} #1\nzemě|měna|množství|kód|kurz\nEMU|euro|1|EUR|25,000\nJaponsko|jen|100|JPY|15,000`,
+      );
+    };
+    await syncCnbRates(env.DB, fetcher, new Date('2026-01-06T12:00:00Z'));
+    expect(urls.filter((u) => u.includes('denni')).map((u) => u.slice(-10))).toEqual([
+      '01.01.2026',
+      '02.01.2026',
+      '05.01.2026',
+      '06.01.2026',
+    ]);
+    const jpy = await env.DB.prepare(
+      "SELECT czk_per_unit FROM fx_rates WHERE currency = 'JPY' AND rate_date = '2026-01-05'",
+    ).first<{ czk_per_unit: number }>();
+    expect(jpy!.czk_per_unit).toBe(0.15);
   });
 });
