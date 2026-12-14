@@ -135,7 +135,7 @@ export async function importStatement(
   const account = await findAccount(scope, parsed.accountNumber);
   const balance = checkBalance(parsed);
   let problem: string | null = null;
-  if (!account) problem = `Účet ${parsed.accountNumber} není v této rodině evidovaný`;
+  if (!account) problem = missingAccountMessage(parsed.accountNumber);
   else if (balance.status === 'mismatch') {
     problem = `Pohyby nesedí se zůstatky (rozdíl ${(balance.difference! / 100).toFixed(2)} ${parsed.currency})`;
   } else {
@@ -360,6 +360,19 @@ export interface AlertResult {
 
 const LOCKED = new PdfPasswordError().message;
 
+export const missingAccountMessage = (accountNumber: string) =>
+  `Účet ${accountNumber} není v této rodině evidovaný`;
+
+const MISSING_ACCOUNT = /^Účet (\S+)\/([0-9A-Z-]+) není v této rodině evidovaný$/;
+
+/** Číslo a kód banky účtu, který výpisu chybí, podle chybové zprávy importu. */
+export function missingAccountOf(
+  error: string | null,
+): { accountNumber: string; number: string; bankCode: string } | null {
+  const m = MISSING_ACCOUNT.exec(error ?? '');
+  return m ? { accountNumber: `${m[1]}/${m[2]}`, number: m[1]!, bankCode: m[2]! } : null;
+}
+
 /**
  * Znovu zpracuje výpisy, které nešly otevřít kvůli heslu, třeba po přidání nového hesla.
  * Vrací, kolik jich bylo a kolik se teď podařilo otevřít.
@@ -383,29 +396,37 @@ export const REPROCESS_LIMIT = 50;
 
 /**
  * Znovu zpracuje uložené výpisy, které skončily chybou nebo ke kontrole, třeba po opravě čtečky
- * nebo doplnění účtu. `locked` vezme jen ty, které nešly otevřít kvůli heslu.
+ * nebo doplnění účtu. `locked` vezme jen ty, které nešly otevřít kvůli heslu, `accountNumber` ty,
+ * kterým chyběl právě tento účet.
  */
 export async function reprocessStatements(
   scope: TenantScope,
   files: R2Bucket,
   passwordKey: string | undefined,
   userId: string | null,
-  which: 'locked' | 'unfinished',
+  which: 'locked' | 'unfinished' | { accountNumber: string },
   extract?: (data: Uint8Array, passwords?: string[]) => Promise<Line[]>,
 ): Promise<ImportResult[]> {
   const query =
-    which === 'locked'
+    typeof which === 'object'
       ? scope.prepare(
           `SELECT r2_key, filename, source FROM statements
-           WHERE tenant_id = ?1 AND status = 'failed' AND error = ?2 ORDER BY received_at LIMIT ?3`,
-          LOCKED,
+           WHERE tenant_id = ?1 AND status = 'needs_review' AND error = ?2 ORDER BY received_at LIMIT ?3`,
+          missingAccountMessage(which.accountNumber),
           REPROCESS_LIMIT,
         )
-      : scope.prepare(
-          `SELECT r2_key, filename, source FROM statements
+      : which === 'locked'
+        ? scope.prepare(
+            `SELECT r2_key, filename, source FROM statements
+           WHERE tenant_id = ?1 AND status = 'failed' AND error = ?2 ORDER BY received_at LIMIT ?3`,
+            LOCKED,
+            REPROCESS_LIMIT,
+          )
+        : scope.prepare(
+            `SELECT r2_key, filename, source FROM statements
            WHERE tenant_id = ?1 AND status IN ('failed', 'needs_review') ORDER BY received_at LIMIT ?2`,
-          REPROCESS_LIMIT,
-        );
+            REPROCESS_LIMIT,
+          );
   const rows = await query.all<{
     r2_key: string;
     filename: string | null;
@@ -451,7 +472,7 @@ export async function importAlert(
       status: 'needs_review',
       imported: 0,
       skipped: 0,
-      message: `Účet ${alert.accountNumber} není v této rodině evidovaný`,
+      message: missingAccountMessage(alert.accountNumber),
     };
   }
   const tx = alert.transaction;

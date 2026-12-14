@@ -2,6 +2,8 @@ import { Hono } from 'hono';
 import { applyChanges, type Operation } from './changes';
 import { escape, formatDate, page, userActions } from './layout';
 import { pairInternalTransfers } from './pairing';
+import { missingAccountOf, reprocessStatements } from './statements/import';
+import { BANKS, resultsQuery } from './statements/routes';
 import type { TenantScope } from './tenancy';
 import type { AppEnv } from './types';
 
@@ -68,8 +70,8 @@ function readForm(
   if (values.number && !/^[0-9A-Za-z-]{1,34}$/.test(values.number)) {
     errors.push('Číslo účtu smí obsahovat jen číslice, písmena a pomlčku (předčíslí-číslo).');
   }
-  if (values.bank_code && !/^[0-9A-Z]{1,12}$/.test(values.bank_code)) {
-    errors.push('Kód banky smí obsahovat jen číslice nebo písmena.');
+  if (values.bank_code && !/^[0-9A-Z-]{1,12}$/.test(values.bank_code)) {
+    errors.push('Kód banky smí obsahovat jen číslice, písmena a pomlčku.');
   }
   if (values.number && !values.bank_code) errors.push('K číslu účtu chybí kód banky.');
   if (values.iban && !/^[A-Z]{2}\d{2}[0-9A-Z]{8,30}$/.test(values.iban)) {
@@ -96,6 +98,7 @@ function accountForm(
   persons: { id: string; name: string }[],
   errors: string[],
   submit: string,
+  statementId: string | null = null,
 ): string {
   const field = (name: keyof AccountRow, label: string, extra = '') =>
     `<label>${label}<input name="${name}" value="${escape(String(v[name] ?? ''))}" ${extra}></label>`;
@@ -106,6 +109,7 @@ function accountForm(
       ? `<div class="notice error-text" role="alert">${errors.map(escape).join('<br>')}</div>`
       : '') +
     `<form class="card stack" method="post" action="${escape(action)}">
+      ${statementId ? `<input type="hidden" name="vypis" value="${escape(statementId)}">` : ''}
       ${field('name', 'Název', 'required maxlength="100"')}
       <div class="row">
         ${field('number', 'Číslo účtu nebo smlouvy', 'placeholder="předčíslí-číslo" maxlength="34"')}
@@ -132,11 +136,54 @@ function accountForm(
   );
 }
 
+interface PendingStatement {
+  id: string;
+  bank: string | null;
+  error: string | null;
+  account: NonNullable<ReturnType<typeof missingAccountOf>>;
+}
+
+/** Výpis ke kontrole, kterému chybí účet; z něj se předvyplní nový účet. */
+async function pendingStatement(
+  tenant: TenantScope,
+  id: string | undefined,
+): Promise<PendingStatement | null> {
+  if (!id) return null;
+  const row = await tenant
+    .prepare(
+      `SELECT id, bank, error FROM statements WHERE tenant_id = ?1 AND id = ?2 AND status = 'needs_review'`,
+      id,
+    )
+    .first<{ id: string; bank: string | null; error: string | null }>();
+  const account = missingAccountOf(row?.error ?? null);
+  return row && account ? { ...row, account } : null;
+}
+
+function prefill(
+  statement: PendingStatement,
+  persons: { id: string; user_id: string | null }[],
+  userId: string,
+): Partial<AccountRow> {
+  const { number, bankCode } = statement.account;
+  const bank = BANKS[statement.bank ?? ''] ?? statement.bank ?? '';
+  return {
+    name: `${bank} ${number}`.trim(),
+    number,
+    bank_code: bankCode,
+    // Banky mají čtyřmístný kód; ostatní (investiční společnosti, portfolia) jsou investiční účty.
+    kind: /^\d{4}$/.test(bankCode) ? 'current' : 'investment',
+    currency: 'CZK',
+    owner_person_id: persons.find((p) => p.user_id === userId)?.id ?? null,
+  };
+}
+
 async function personsOf(tenant: TenantScope) {
   return (
     await tenant
-      .prepare('SELECT id, name FROM persons WHERE tenant_id = ?1 AND active = 1 ORDER BY name')
-      .all<{ id: string; name: string }>()
+      .prepare(
+        'SELECT id, name, user_id FROM persons WHERE tenant_id = ?1 AND active = 1 ORDER BY name',
+      )
+      .all<{ id: string; name: string; user_id: string | null }>()
   ).results;
 }
 
@@ -215,11 +262,23 @@ export function accountRoutes() {
     const tenant = c.get('tenant');
     tenant.require('transactions', 'write');
     const base = `/t/${encodeURIComponent(tenant.tenantId)}/ucty`;
+    const persons = await personsOf(tenant);
+    const statement = await pendingStatement(tenant, c.req.query('vypis'));
+    const intro = statement
+      ? `<p>Výpis patří účtu ${escape(statement.account.accountNumber)}, který rodina zatím nemá. Po přidání účtu se nahrají i další výpisy čekající na tento účet.</p>`
+      : '';
     return c.html(
       page(
         'Nový účet',
-        `<p><a href="${base}">← Účty</a></p><h1>Nový účet</h1>` +
-          accountForm(`${base}/novy`, {}, await personsOf(tenant), [], 'Přidat účet'),
+        `<p><a href="${base}">← Účty</a></p><h1>Nový účet</h1>${intro}` +
+          accountForm(
+            `${base}/novy`,
+            statement ? prefill(statement, persons, c.get('user').id) : {},
+            persons,
+            [],
+            statement ? 'Přidat účet a nahrát výpisy' : 'Přidat účet',
+            statement?.id ?? null,
+          ),
         userActions(c.get('user').email),
       ),
     );
@@ -230,7 +289,12 @@ export function accountRoutes() {
     tenant.require('transactions', 'write');
     const base = `/t/${encodeURIComponent(tenant.tenantId)}/ucty`;
     const persons = await personsOf(tenant);
-    const { values, errors } = readForm(await c.req.parseBody(), persons);
+    const body = await c.req.parseBody();
+    const statement = await pendingStatement(
+      tenant,
+      typeof body.vypis === 'string' ? body.vypis : undefined,
+    );
+    const { values, errors } = readForm(body, persons);
     const dup = errors.length ? null : await duplicateOf(tenant, values, null);
     if (dup) errors.push(`Účet s tímto číslem už je evidovaný („${dup.name}“).`);
     if (errors.length) {
@@ -238,7 +302,14 @@ export function accountRoutes() {
         page(
           'Nový účet',
           `<p><a href="${base}">← Účty</a></p><h1>Nový účet</h1>` +
-            accountForm(`${base}/novy`, values, persons, errors, 'Přidat účet'),
+            accountForm(
+              `${base}/novy`,
+              values,
+              persons,
+              errors,
+              statement ? 'Přidat účet a nahrát výpisy' : 'Přidat účet',
+              statement?.id ?? null,
+            ),
           userActions(c.get('user').email),
         ),
         400,
@@ -251,6 +322,20 @@ export function accountRoutes() {
     );
     // Nový vlastní účet může z dřívějších plateb udělat vlastní převody.
     if (values.number) await pairInternalTransfers(tenant, c.get('user').id);
+    if (statement) {
+      // Výpisy čekají na účet z chybové zprávy; po změně čísla ve formuláři se nenahrají.
+      const results = await reprocessStatements(
+        tenant,
+        c.env.FILES,
+        c.env.PDF_PASSWORD_KEY,
+        c.get('user').id,
+        { accountNumber: statement.account.accountNumber },
+      );
+      return c.redirect(
+        `/t/${encodeURIComponent(tenant.tenantId)}/vypisy?${resultsQuery(results)}`,
+        303,
+      );
+    }
     return c.redirect(`${base}?ulozeno`, 303);
   });
 

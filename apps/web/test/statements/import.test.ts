@@ -547,3 +547,70 @@ describe('statement pages', () => {
     expect(script.headers.get('content-type')).toContain('javascript');
   });
 });
+
+describe('schválení chybějícího účtu z výpisu', () => {
+  it('předvyplní účet z výpisu ke kontrole, po přidání výpis nahraje', async () => {
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM accounts WHERE id = 'a1'"),
+      env.DB.prepare("DELETE FROM persons WHERE tenant_id = 't1'"),
+      env.DB.prepare(
+        "INSERT INTO persons (id, tenant_id, name, user_id) VALUES ('po', 't1', 'Jan', 'owner')",
+      ),
+    ]);
+    const pending = await importStatement(await scopeFor('owner'), env.FILES, {
+      data: new TextEncoder().encode(RB_CSV),
+      filename: 'rb.csv',
+      source: 'upload',
+      userId: 'owner',
+    });
+    expect(pending.status).toBe('needs_review');
+    const headers = { cookie: await cookie('owner'), origin: BASE };
+
+    const list = await (await app.request(`${BASE}/t/t1/vypisy`, { headers }, env)).text();
+    expect(list).toContain(`/t/t1/ucty/novy?vypis=${pending.statementId}`);
+
+    const form = await (
+      await app.request(`${BASE}/t/t1/ucty/novy?vypis=${pending.statementId}`, { headers }, env)
+    ).text();
+    expect(form).toContain('name="number" value="1111111111"');
+    expect(form).toContain('name="bank_code" value="9901"');
+    expect(form).toContain('<option value="po" selected>');
+    expect(form).toContain(`name="vypis" value="${pending.statementId}"`);
+
+    const res = await app.request(
+      `${BASE}/t/t1/ucty/novy`,
+      {
+        method: 'POST',
+        headers,
+        body: new URLSearchParams({
+          vypis: pending.statementId,
+          name: 'Raiffeisenbank',
+          number: '1111111111',
+          bank_code: '9901',
+          kind: 'current',
+          currency: 'CZK',
+          owner_person_id: 'po',
+          tracked: 'on',
+        }),
+      },
+      env,
+    );
+    expect(res.status).toBe(303);
+    expect(res.headers.get('location')).toBe('/t/t1/vypisy?souboru=1&nahrano=1&nove=1');
+    const st = await env.DB.prepare('SELECT status FROM statements').all<{ status: string }>();
+    expect(st.results).toEqual([{ status: 'imported' }]);
+    const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM transactions').first<{ n: number }>();
+    expect(n!.n).toBe(1);
+  });
+
+  it('nabízí schválení jen u výpisu, kterému chybí účet', async () => {
+    const res = await app.request(
+      `${BASE}/t/t1/ucty/novy?vypis=neexistuje`,
+      { headers: { cookie: await cookie('owner') } },
+      env,
+    );
+    const html = await res.text();
+    expect(html).not.toContain('name="vypis"');
+    expect(html).toContain('Přidat účet');
+  });
+});
