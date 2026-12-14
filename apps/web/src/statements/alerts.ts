@@ -55,15 +55,18 @@ function parseAirBankAlert(text: string): ParsedAlert | null {
     );
   const accountNumber = account(summary?.[1]);
   const card = /^Platba kartou \(nezaúčtováno\) v (.+)$/m.exec(text);
+  const transfer = /^Odchozí úhrada na účet číslo (.+)$/m.exec(text);
+  if (card && transfer) return null;
+  const counterpartyAccount = account(transfer?.[1]);
   const f = fields(text);
   const amountText = f.get('Částka');
   const amount = amountText ? parseMoney(amountText) : null;
   const currency = amountText ? currencyOf(amountText) : null;
-  const date = f.get('Datum provedení');
+  const date = f.get(card ? 'Datum provedení' : 'Datum zaúčtování');
   const bankTxId = f.get('Kód transakce');
   if (
     !accountNumber ||
-    !card ||
+    (!card && !counterpartyAccount) ||
     amount === null ||
     amount <= 0 ||
     !currency ||
@@ -73,6 +76,16 @@ function parseAirBankAlert(text: string): ParsedAlert | null {
     !/^\d+$/.test(bankTxId)
   )
     return null;
+  if (transfer) {
+    const summaryTail = text.slice(summary!.index + summary![0].length).split('\n')[0]!;
+    const summaryMoney = /^\s*([0-9][0-9\s.,]*\s+[A-Z]{3})\b/.exec(summaryTail)?.[1];
+    if (
+      !summaryMoney ||
+      parseMoney(summaryMoney) !== amount ||
+      currencyOf(summaryMoney) !== currency
+    )
+      return null;
+  }
   const bookedAt = parseDate(date);
   const parsedDate = new Date(`${bookedAt}T00:00:00Z`);
   if (!Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== bookedAt)
@@ -82,8 +95,12 @@ function parseAirBankAlert(text: string): ParsedAlert | null {
   tx.bookedAt = bookedAt;
   tx.amount = -amount;
   tx.currency = currency;
-  tx.counterpartyName = card[1]!.trim();
-  tx.kind = 'Platba kartou (nezaúčtováno)';
+  tx.counterpartyName = card?.[1]?.trim() ?? null;
+  tx.counterpartyAccount = counterpartyAccount;
+  tx.vs = symbol(f.get('Variabilní symbol'));
+  tx.ks = symbol(f.get('Konstantní symbol'));
+  tx.ss = symbol(f.get('Specifický symbol'));
+  tx.kind = card ? 'Platba kartou (nezaúčtováno)' : 'Odchozí úhrada z oznámení Air Bank';
   tx.bankTxId = bankTxId;
   return { bank: 'airbank', accountNumber, transaction: tx };
 }

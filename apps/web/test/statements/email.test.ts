@@ -13,7 +13,14 @@ import {
   receiveEmail,
   senderAllowed,
 } from '../../src/email';
-import { airbank, airbankCardAlert, csasIncoming, csob, csobOrderAlert } from './fixtures';
+import {
+  airbank,
+  airbankCardAlert,
+  airbankTransferAlert,
+  csasIncoming,
+  csob,
+  csobOrderAlert,
+} from './fixtures';
 import { L, LOCKED_PDF_PASSWORD, lockedPdf, minimalPdf } from './helpers';
 
 const BASE = 'https://finance.example';
@@ -926,5 +933,189 @@ describe('ČSOB order notifications', () => {
     const html = await movement.text();
     expect(html).toContain('Čeká na výpis');
     expect(html).toContain('Přijatý příkaz ČSOB');
+  });
+});
+
+describe('current email attachment results', () => {
+  async function cookieFor() {
+    const token = crypto.randomUUID();
+    await env.DB.prepare(
+      "INSERT INTO sessions (id, user_id, expires_at) VALUES (?1, 'owner', '2999-01-01T00:00:00.000Z')",
+    )
+      .bind(await sha256Hex(token))
+      .run();
+    return `__Host-session=${token}`;
+  }
+  async function page(query = '') {
+    const response = await app.request(
+      `${BASE}/t/t1/vypisy/email${query}`,
+      { headers: { cookie: await cookieFor() } },
+      env,
+    );
+    expect(response.status).toBe(200);
+    return response.text();
+  }
+  async function failedAttachment(pdf = PDF) {
+    const { msg } = message(
+      `vypisy+vsecret@${DOMAIN}`,
+      'jan@example.com',
+      mime({ from: 'jan@example.com', subject: 'Test attachment', pdf }),
+    );
+    await receiveEmail(msg, env, async () => []);
+  }
+
+  it('shows the current imported statement after retry while retaining the original receipt result', async () => {
+    await failedAttachment();
+    const initial = await env.DB.prepare('SELECT result FROM inbound_emails').first<{
+      result: string;
+    }>();
+    expect(JSON.parse(initial!.result)[0]).toMatchObject({
+      status: 'failed',
+      sha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+      statementId: expect.any(String),
+    });
+    expect(await page('?stav=nezpracovane')).toContain('Nepodařilo se poznat banku výpisu');
+    const scope = new TenantScope(env.DB, (await listMemberships(env.DB, 'owner'))[0]!);
+    const result = await importStatement(
+      scope,
+      env.FILES,
+      { data: PDF, filename: 'vypis.pdf', source: 'upload', userId: 'owner' },
+      extract,
+    );
+    expect(result.status).toBe('imported');
+    const html = await page();
+    expect(html).toContain(`/vypisy?id=${result.statementId}`);
+    expect(html).not.toContain('Nepodařilo se poznat banku výpisu');
+    expect(await page('?stav=nezpracovane')).toContain('Žádné e-maily');
+    expect(
+      (await env.DB.prepare('SELECT result FROM inbound_emails').first<{ result: string }>())!
+        .result,
+    ).toBe(initial!.result);
+  });
+
+  it('keeps new input errors active rather than labeling them historical', async () => {
+    await failedAttachment(new TextEncoder().encode('not a PDF'));
+    const html = await page('?stav=nezpracovane');
+    expect(html).toContain('class="error-text"');
+    expect(html).toContain('ke kontrole');
+    expect(html).not.toContain('Starší záznam');
+  });
+
+  it('does not join legacy failures by filename or use another tenant statement', async () => {
+    const legacy = JSON.stringify([
+      {
+        filename: 'vypis.pdf',
+        status: 'failed',
+        imported: 0,
+        skipped: 0,
+        message: 'Původní nečitelné PDF',
+      },
+    ]);
+    await env.DB.prepare(
+      "INSERT INTO inbound_emails (id, tenant_id, envelope_from, status, attachments, result) VALUES ('old', 't1', 'jan@example.com', 'processed', 1, ?1)",
+    )
+      .bind(legacy)
+      .run();
+    const scope = new TenantScope(env.DB, (await listMemberships(env.DB, 'owner'))[0]!);
+    await importStatement(
+      scope,
+      env.FILES,
+      { data: PDF, filename: 'vypis.pdf', source: 'upload', userId: 'owner' },
+      extract,
+    );
+    const html = await page('?stav=nezpracovane');
+    expect(html).toContain('původní chyba při příjmu');
+    expect(html).toContain('Ověřit aktuální výpisy');
+    expect(html).not.toContain('Zobrazit výpis');
+    expect(html).not.toContain('class="error-text"');
+    expect(
+      (await env.DB.prepare('SELECT result FROM inbound_emails').first<{ result: string }>())!
+        .result,
+    ).toBe(legacy);
+  });
+
+  it('keeps results separate for identical names and identical hashes in another family', async () => {
+    await failedAttachment();
+    const email = await env.DB.prepare('SELECT result FROM inbound_emails').first<{
+      result: string;
+    }>();
+    const hash = JSON.parse(email!.result)[0].sha256;
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO statements (id, tenant_id, r2_key, sha256, source, status, filename) VALUES ('foreign', 't2', 'foreign', ?1, 'upload', 'imported', 'vypis.pdf')",
+      ).bind(hash),
+      env.DB.prepare(
+        "INSERT INTO statements (id, tenant_id, r2_key, sha256, source, status, filename) VALUES ('different', 't1', 'different', 'different-hash', 'upload', 'imported', 'vypis.pdf')",
+      ),
+    ]);
+    const html = await page('?stav=nezpracovane');
+    expect(html).toContain('Nepodařilo se poznat banku výpisu');
+    expect(html).not.toContain('/vypisy?id=foreign');
+    expect(html).not.toContain('/vypisy?id=different');
+  });
+
+  it('renders duplicate messages without error styling', async () => {
+    const duplicate = JSON.stringify([
+      {
+        filename: null,
+        status: 'duplicate',
+        imported: 0,
+        skipped: 1,
+        message: 'Pohyb už je evidovaný',
+      },
+    ]);
+    await env.DB.prepare(
+      "INSERT INTO inbound_emails (id, tenant_id, envelope_from, status, result) VALUES ('duplicate', 't1', 'jan@example.com', 'processed', ?1)",
+    )
+      .bind(duplicate)
+      .run();
+    const html = await page();
+    expect(html).toContain('Pohyb už je evidovaný');
+    expect(html).not.toContain('class="error-text"');
+  });
+});
+
+describe('Air Bank outgoing transfer email', () => {
+  it('imports the transfer once and lets the statement complete it', async () => {
+    await env.DB.prepare("UPDATE accounts SET bank_code = '3030' WHERE id = 'a1'").run();
+    const text = airbankTransferAlert
+      .replaceAll('123,45', '1 300,00')
+      .replaceAll('7.11.2026', '6.11.2026');
+    const send = async () => {
+      const { msg } = message(
+        `vypisy+vsecret@${DOMAIN}`,
+        'jan@example.com',
+        mime({ from: 'jan@example.com', subject: 'Pohyb', text }),
+      );
+      await receiveEmail(msg, env);
+    };
+    await send();
+    await send();
+    const before = await env.DB.prepare(
+      'SELECT id, amount, vs, bank_tx_id FROM transactions',
+    ).first<{ id: string }>();
+    expect(before).toMatchObject({ amount: -130000, vs: '123', bank_tx_id: '100000000002' });
+    const scope = new TenantScope(env.DB, (await listMemberships(env.DB, 'owner'))[0]!);
+    const result = await importStatement(
+      scope,
+      env.FILES,
+      { data: PDF, filename: null, source: 'upload', userId: 'owner' },
+      async () =>
+        airbank.map((line) =>
+          L(
+            line.page,
+            line.y,
+            ...line.cells.map(
+              (cell) => [cell.x, cell.text.replace('9901', '3030')] as [number, string],
+            ),
+          ),
+        ),
+    );
+    expect(result).toMatchObject({ status: 'imported', imported: 2, skipped: 1 });
+    expect(
+      await env.DB.prepare(
+        'SELECT id, statement_id FROM transactions WHERE amount = -130000',
+      ).first(),
+    ).toEqual({ id: before!.id, statement_id: result.statementId });
   });
 });

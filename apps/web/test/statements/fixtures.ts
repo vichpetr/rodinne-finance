@@ -904,3 +904,14 @@ Variabilní symbol 4321
 
 Přejeme příjemný den.
 Vaše ČSOB`;
+
+export const airbankTransferAlert = airbankCardAlert
+  .replace(
+    'Platba kartou (nezaúčtováno) v TESTOVACI OBCHOD, Brno 1, 000',
+    'Odchozí úhrada na účet číslo 000000-3333333333/9903',
+  )
+  .replace('Datum provedení', 'Datum zaúčtování')
+  .replace(
+    'Kód transakce: 900000000001',
+    'Variabilní symbol: 00000123\nKód transakce: 100000000002',
+  );
