@@ -161,10 +161,13 @@ function operationCard(
   const keys = [...new Set([...Object.keys(op.before ?? {}), ...Object.keys(op.after ?? {})])];
   const rows = keys
     .filter((key) => key !== 'id' && key !== 'learned')
-    .map(
-      (key) =>
-        `<tr><th>${escape(label(key))}</th><td>${op.before === null ? 'Záznam dosud neexistuje' : renderValue(key, op.before[key], result.references)}</td><td>${op.after === null ? 'Záznam se odstraní' : renderValue(key, op.after[key], result.references)}</td></tr>`,
-    )
+    .map((key) => {
+      const cell = (value: string, side: string) =>
+        isDocument
+          ? `<div class="document-cell-content" role="region" aria-label="${escape(side + ': ' + label(key))}" tabindex="0">${value}</div>`
+          : value;
+      return `<tr><th>${escape(label(key))}</th><td>${cell(op.before === null ? 'Záznam dosud neexistuje' : renderValue(key, op.before[key], result.references), 'Před')}</td><td>${cell(op.after === null ? 'Záznam se odstraní' : renderValue(key, op.after[key], result.references), 'Po')}</td></tr>`;
+    })
     .join('');
   return `<section class="card"><h2>${index}. ${title}</h2>${heading}<p class="muted">Tabulku lze posouvat vodorovně, také klávesnicí po zaměření.</p><div class="table-wrap ${isDocument ? 'document-review' : ''}" role="region" aria-label="Před a po" tabindex="0"><table><thead><tr><th>Pole</th><th>Před</th><th>Po</th></tr></thead><tbody>${rows}</tbody></table></div><details><summary>Technický náhled a identifikátor</summary>${json(op)}</details></section>`;
 }

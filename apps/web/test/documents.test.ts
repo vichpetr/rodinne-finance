@@ -1,3 +1,4 @@
+import { formatDocumentExpiry } from '../src/documents/routes';
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/app';
@@ -583,6 +584,28 @@ describe('current authorization, explicit missing evidence and HTTP', () => {
     ).toBe(404);
     await env.FILES.delete(objectKey(scope(), p.upload.sha256));
     expect((await download(scope(), env.FILES, actor, token)).status).toBe(503);
+  });
+  it('keeps full long notes accessible in named focusable cells and formats Prague expiry across DST', async () => {
+    const note = 'Ž'.repeat(1000),
+      browser = await cookie();
+    const id = await proposeDocuments(scope(), actor, {
+      reason: 'Dlouhá poznámka',
+      operations: [{ kind: 'expect_document', transactionId: 'tx1', expected: true, note }],
+    });
+    const preview = await (
+      await request('/t/t1/zmeny/' + id, { headers: { cookie: browser } })
+    ).text();
+    expect(preview).toContain(`aria-label="Po: Poznámka" tabindex="0">${note}</div>`);
+    await decideApproved(scope(), id, 'owner', 'apply');
+    const missing = await (
+      await request('/t/t1/doklady/chybejici', { headers: { cookie: browser } })
+    ).text();
+    expect(missing).toContain(`aria-label="Poznámka k očekávání" tabindex="0">${note}</div>`);
+    expect(formatDocumentExpiry('2026-01-15T12:00:00.000Z')).toContain('13:00:00');
+    expect(formatDocumentExpiry('2026-07-15T12:00:00.000Z')).toContain('14:00:00');
+    expect(formatDocumentExpiry('2026-01-15T12:00:00.000Z').replace(/\s/g, '')).toContain(
+      '15.1.2026',
+    );
   });
   it('protects SSR upload with CSRF and body limit and renders escaped owner review and safe guest entry', async () => {
     const owner = await cookie(),

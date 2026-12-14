@@ -12,6 +12,15 @@ const safeOffset = (v: string | undefined) => {
   const n = Number(v ?? 0);
   return Number.isInteger(n) && n >= 0 && n <= 10000 ? n : 0;
 };
+export function formatDocumentExpiry(value: string): string {
+  return new Intl.DateTimeFormat('cs-CZ', {
+    dateStyle: 'medium',
+    timeStyle: 'long',
+    timeZone: 'Europe/Prague',
+  }).format(new Date(value));
+}
+const scrollText = (value: string, label: string) =>
+  `<div class="document-cell-content" role="region" aria-label="${escape(label)}" tabindex="0">${escape(value)}</div>`;
 export function documentRoutes() {
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
@@ -42,7 +51,7 @@ export function documentRoutes() {
     const rows = result.items
       .map(
         (row) =>
-          `<tr><td class="document-text">${escape(String(row.name))}</td><td>${escape(String(row.mime))}<br>${Number(row.size).toLocaleString('cs-CZ')} B</td><td><form method="post" action="${base}/odkaz"><input type="hidden" name="linkId" value="${escape(String(row.linkId))}"><button>Získat krátký odkaz</button></form>${owner ? `<form method="post" action="${base}/navrh"><input type="hidden" name="kind" value="unlink_document"><input type="hidden" name="linkId" value="${escape(String(row.linkId))}"><button class="secondary">Navrhnout odebrání vazby</button></form>` : ''}</td></tr>`,
+          `<tr><td class="document-text">${scrollText(String(row.name), 'Název dokladu')}</td><td>${escape(String(row.mime))}<br>${Number(row.size).toLocaleString('cs-CZ')} B</td><td><form method="post" action="${base}/odkaz"><input type="hidden" name="linkId" value="${escape(String(row.linkId))}"><button>Získat krátký odkaz</button></form>${owner ? `<form method="post" action="${base}/navrh"><input type="hidden" name="kind" value="unlink_document"><input type="hidden" name="linkId" value="${escape(String(row.linkId))}"><button class="secondary">Navrhnout odebrání vazby</button></form>` : ''}</td></tr>`,
       )
       .join('');
     let upload = '';
@@ -75,7 +84,7 @@ export function documentRoutes() {
     return c.html(
       page(
         'Doklady',
-        `<div class="documents"><h1>Doklady</h1><p>Jen schválené aktivní přílohy. Odebrání vazby ponechá originál pro audit a vrácení. Krátký odkaz vyžaduje současný přístup a přihlášení stejného uživatele.</p>${scope.can('transactions', 'read') ? `<p><a href="${base}/chybejici">Očekávané a chybějící doklady</a></p>` : ''}${owner ? `<p><a href="/t/${encodeURIComponent(scope.tenantId)}/zmeny">Schvalované změny</a></p>` : ''}<form class="filters"><label>Název <input type="search" name="search" maxlength="100" value="${escape(args.search ?? '')}"></label><button>Hledat</button></form><p class="muted">Širokou tabulku lze posouvat vodorovně, také klávesnicí po zaměření.</p><div class="table-wrap" role="region" aria-label="Schválené přílohy" tabindex="0"><table><thead><tr><th>Doklad</th><th>Formát a velikost</th><th>Přístup a vazba</th></tr></thead><tbody>${rows || '<tr><td colspan="3">Žádné schválené přílohy.</td></tr>'}</tbody></table></div>${result.nextOffset !== null ? `<a href="${base}?${new URLSearchParams({ offset: String(result.nextOffset), search: args.search ?? '' })}">Další</a>` : ''}${result.offsetLimitReached ? '<p>Zúžte název a začněte od první stránky.</p>' : ''}${upload}</div>`,
+        `<div class="documents"><h1>Doklady</h1><p>Jen schválené aktivní přílohy. Odebrání vazby ponechá originál pro audit a vrácení. Krátký odkaz vyžaduje současný přístup a přihlášení stejného uživatele.</p>${scope.can('transactions', 'read') ? `<p><a href="${base}/chybejici">Očekávané a chybějící doklady</a></p>` : ''}${owner ? `<p><a href="/t/${encodeURIComponent(scope.tenantId)}/zmeny">Schvalované změny</a></p>` : ''}<form class="filters"><label>Název <input type="search" name="search" maxlength="100" value="${escape(args.search ?? '')}"></label><button>Hledat</button></form><p class="muted">Širokou tabulku lze posouvat vodorovně, také klávesnicí po zaměření.</p><div class="table-wrap" role="region" aria-label="Schválené přílohy" tabindex="0"><table class="document-list"><thead><tr><th>Doklad</th><th>Formát a velikost</th><th>Přístup a vazba</th></tr></thead><tbody>${rows || '<tr><td colspan="3">Žádné schválené přílohy.</td></tr>'}</tbody></table></div>${result.nextOffset !== null ? `<a href="${base}?${new URLSearchParams({ offset: String(result.nextOffset), search: args.search ?? '' })}">Další</a>` : ''}${result.offsetLimitReached ? '<p>Zúžte název a začněte od první stránky.</p>' : ''}${upload}</div>`,
         userActions(c.get('user').email),
       ),
     );
@@ -95,7 +104,7 @@ export function documentRoutes() {
     return c.html(
       page(
         'Chybějící doklady',
-        `<div class="documents"><h1>Očekávané doklady</h1><p>Výslovná očekávání, nikoli odhad z názvu nebo každá platba bez souboru. Vazba nepotvrzuje účetní správnost dokladu.</p><p><a href="${base}">← Doklady</a></p><form class="filters"><label>Od <input type="date" name="from" value="${escape(args.from ?? '')}"></label><label>Do <input type="date" name="to" value="${escape(args.to ?? '')}"></label><label><input type="checkbox" name="vse" value="1" ${args.missingOnly ? '' : 'checked'}> I doložené</label><button>Filtrovat</button></form><p class="muted">Tabulku lze posouvat vodorovně, také klávesnicí po zaměření.</p><div class="table-wrap" role="region" aria-label="Očekávané doklady" tabindex="0"><table><thead><tr><th>Pohyb</th><th>Částka</th><th>Očekávání</th><th>Stav</th></tr></thead><tbody>${r.items.map((t) => `<tr><td class="document-text">${escape(String(t.bookedAt))}<br>${escape(String(t.accountName ?? ''))}<br>${escape(String(t.counterpartyName ?? ''))}</td><td class="num">${escape(formatMinorAmount(t.amountMinor as number, String(t.currency)))}</td><td class="document-text">${escape(String(t.note))}</td><td>${t.documentCount ? 'Doloženo' : 'Doklad chybí'}</td></tr>`).join('') || '<tr><td colspan="4">Žádné odpovídající očekávání.</td></tr>'}</tbody></table></div>${r.nextOffset !== null ? `<a href="?${new URLSearchParams({ ...Object.fromEntries(Object.entries(c.req.query()).filter(([k]) => k !== 'offset')), offset: String(r.nextOffset) })}">Další</a>` : ''}${r.offsetLimitReached ? '<p>Zúžte období nebo účet a začněte znovu.</p>' : ''}</div>`,
+        `<div class="documents"><h1>Očekávané doklady</h1><p>Výslovná očekávání, nikoli odhad z názvu nebo každá platba bez souboru. Vazba nepotvrzuje účetní správnost dokladu.</p><p><a href="${base}">← Doklady</a></p><form class="filters"><label>Od <input type="date" name="from" value="${escape(args.from ?? '')}"></label><label>Do <input type="date" name="to" value="${escape(args.to ?? '')}"></label><label class="check"><input type="checkbox" name="vse" value="1" ${args.missingOnly ? '' : 'checked'}><span>I doložené</span></label><button>Filtrovat</button></form><p class="muted">Tabulku lze posouvat vodorovně, také klávesnicí po zaměření.</p><div class="table-wrap" role="region" aria-label="Očekávané doklady" tabindex="0"><table class="document-missing"><thead><tr><th>Pohyb</th><th>Částka</th><th>Očekávání</th><th>Stav</th></tr></thead><tbody>${r.items.map((t) => `<tr><td class="document-text">${scrollText([String(t.bookedAt), String(t.accountName ?? ''), String(t.counterpartyName ?? '')].join('\n'), 'Podklady pohybu')}</td><td class="num">${escape(formatMinorAmount(t.amountMinor as number, String(t.currency)))}</td><td class="document-text">${scrollText(String(t.note), 'Poznámka k očekávání')}</td><td>${t.documentCount ? 'Doloženo' : 'Doklad chybí'}</td></tr>`).join('') || '<tr><td colspan="4">Žádné odpovídající očekávání.</td></tr>'}</tbody></table></div>${r.nextOffset !== null ? `<a href="?${new URLSearchParams({ ...Object.fromEntries(Object.entries(c.req.query()).filter(([k]) => k !== 'offset')), offset: String(r.nextOffset) })}">Další</a>` : ''}${r.offsetLimitReached ? '<p>Zúžte období nebo účet a začněte znovu.</p>' : ''}</div>`,
         userActions(c.get('user').email),
       ),
     );
@@ -189,7 +198,7 @@ export function documentRoutes() {
     return c.html(
       page(
         'Přístup k dokladu',
-        `<div class="documents"><h1>Přístup k dokladu</h1><p>Odkaz platí 5 minut a pouze pro přihlášeného uživatele s aktuálním oprávněním. Originál se stáhne jako příloha; v aplikaci se nespouští.</p><p><a href="${escape(grant.downloadUrl)}">Stáhnout originál</a></p><p>Platnost do ${escape(grant.expiresAt)}.</p></div>`,
+        `<div class="documents"><h1>Přístup k dokladu</h1><p>Odkaz platí 5 minut a pouze pro přihlášeného uživatele s aktuálním oprávněním. Originál se stáhne jako příloha; v aplikaci se nespouští.</p><p><a href="${escape(grant.downloadUrl)}">Stáhnout originál</a></p><p>Platnost do <time datetime="${escape(grant.expiresAt)}">${escape(formatDocumentExpiry(grant.expiresAt))}</time> (čas v Praze).</p></div>`,
         userActions(c.get('user').email),
       ),
     );

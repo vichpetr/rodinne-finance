@@ -1,16 +1,28 @@
 export const CSS = `
 .documents { min-width: 0; overflow-wrap: anywhere; }
 .documents .table-wrap { max-width: 100%; }
-.documents table { min-width: 44rem; }
-.documents th:first-child { min-width: 16rem; }
-.documents th { min-width: 10rem; }
-.documents .document-text { min-width: 16rem; max-width: 26rem; overflow-wrap: anywhere; }
+.documents table { table-layout: fixed; }
+.documents .document-list { min-width: 48rem; }
+.documents .document-list th:nth-child(1) { width: 20rem; }
+.documents .document-list th:nth-child(2) { width: 12rem; }
+.documents .document-list th:nth-child(3) { width: 16rem; }
+.documents .document-missing { min-width: 64rem; }
+.documents .document-missing th:nth-child(1) { width: 20rem; }
+.documents .document-missing th:nth-child(2) { width: 12rem; }
+.documents .document-missing th:nth-child(3) { width: 22rem; }
+.documents .document-missing th:nth-child(4) { width: 10rem; }
 .documents input, .documents select { max-width: 100%; min-width: 0; }
 .documents li { margin-bottom: 1rem; }
+.documents .filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.documents .filters label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.documents .filters label.check { flex-direction: row; align-items: center; align-self: center; gap: 8px; white-space: nowrap; }
 .documents .table-wrap:focus-visible { outline: 3px solid var(--accent); }
-.document-review table { min-width: 50rem; table-layout: fixed; }
+.document-review table { min-width: 56rem; table-layout: fixed; }
 .document-review th:first-child { width: 12rem; }
-.document-review td { min-width: 18rem; overflow-wrap: anywhere; }
+.document-review th:not(:first-child) { width: 22rem; }
+.document-review td { overflow-wrap: anywhere; }
+.document-cell-content { max-height: 10rem; max-width: 100%; min-width: 0; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+.document-cell-content:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 :root {
   color-scheme: light dark;
