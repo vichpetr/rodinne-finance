@@ -1,3 +1,4 @@
+import type { OAuthHelpers } from '@cloudflare/workers-oauth-provider';
 import type { User } from './auth';
 import type { TenantScope } from './tenancy';
 
@@ -11,6 +12,19 @@ export type Bindings = {
   APP_LIMITER: RateLimit;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
+  MCP_RESOURCE_URL?: string;
+  OAUTH_KV: KVNamespace;
+  MCP_LIMITER: RateLimit;
+  /** Doplňuje ho workers-oauth-provider za běhu. */
+  OAUTH_PROVIDER?: OAuthHelpers;
 };
 
-export type AppEnv = { Bindings: Bindings; Variables: { user: User; tenant: TenantScope } };
+export type AppEnv = {
+  Bindings: Bindings;
+  Variables: {
+    user: User;
+    tenant: TenantScope;
+    /** Povolený cíl přesměrování formuláře navíc k vlastní adrese (souhlas MCP). */
+    formAction?: string;
+  };
+};

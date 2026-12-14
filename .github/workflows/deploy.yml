@@ -33,6 +33,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
+      - name: Konfigurace musí mít skutečný OAuth KV namespace
+        run: '! grep -q ''"id": "00000000000000000000000000000000"'' apps/web/wrangler.jsonc'
       - name: D1 migrace
         working-directory: apps/web
         run: pnpm exec wrangler d1 migrations apply DB --remote
@@ -41,6 +43,7 @@ jobs:
         run: pnpm exec wrangler deploy
       - name: Smoke test
         run: |
+          curl -fsS --retry 5 --retry-all-errors "$APP_URL/.well-known/oauth-protected-resource/mcp" | grep -q "$APP_URL/mcp"
           for i in 1 2 3 4 5; do
             body=$(curl -fsS "$APP_URL/healthz") && echo "$body" | grep -q '"db":true' && { echo "$body"; exit 0; }
             sleep 5

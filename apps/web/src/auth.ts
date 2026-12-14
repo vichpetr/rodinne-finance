@@ -1,4 +1,4 @@
-import { Hono, type MiddlewareHandler } from 'hono';
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import type { CookieOptions } from 'hono/utils/cookie';
 import { base64url, randomToken, sha256, sha256Hex, timingSafeEqual } from './crypto';
@@ -8,6 +8,10 @@ import type { AppEnv } from './types';
 
 const SESSION_COOKIE = 'session';
 const LOGIN_COOKIE = 'login';
+const RETURN_COOKIE = 'return_to';
+/** Jediný povolený návrat po přihlášení: souhlasová stránka na stejném původu. */
+const RETURN_PREFIX = '/authorize?';
+const MAX_RETURN_LENGTH = 3000;
 const SESSION_DAYS = 30;
 
 const baseCookie: CookieOptions = {
@@ -104,7 +108,9 @@ export function authRoutes(provider: IdentityProvider) {
       ),
     ]);
     setCookie(c, SESSION_COOKIE, token, { ...baseCookie, expires });
-    return c.redirect('/');
+    const returnTo = getCookie(c, RETURN_COOKIE, 'host');
+    if (returnTo !== undefined) deleteCookie(c, RETURN_COOKIE, baseCookie);
+    return c.redirect(returnTo?.startsWith(RETURN_PREFIX) ? returnTo : '/');
   });
 
   auth.post('/logout', async (c) => {
@@ -123,7 +129,15 @@ export function authRoutes(provider: IdentityProvider) {
   return auth;
 }
 
-export const requireUser: MiddlewareHandler<AppEnv> = async (c, next) => {
+export function rememberReturnTo(c: Context<AppEnv>, target: string): boolean {
+  if (!target.startsWith(RETURN_PREFIX) || encodeURIComponent(target).length > MAX_RETURN_LENGTH) {
+    return false;
+  }
+  setCookie(c, RETURN_COOKIE, target, { ...baseCookie, maxAge: 600 });
+  return true;
+}
+
+export async function getSessionUser(c: Context<AppEnv>): Promise<User | null> {
   const token = getCookie(c, SESSION_COOKIE, 'host');
   const user = token
     ? await c.env.DB.prepare(
@@ -133,6 +147,11 @@ export const requireUser: MiddlewareHandler<AppEnv> = async (c, next) => {
         .bind(await sha256Hex(token))
         .first<User>()
     : null;
+  return user;
+}
+
+export const requireUser: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const user = await getSessionUser(c);
   if (!user) {
     if (c.req.method === 'GET') return c.redirect('/auth/login');
     return c.text('Nepřihlášeno', 401);

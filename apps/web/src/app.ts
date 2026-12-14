@@ -9,6 +9,8 @@ import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
 import { rateLimit } from './rate-limit';
 import { statementRoutes } from './statements/routes';
+import { connectionRoutes } from './mcp/connection-routes';
+import { consentRoutes } from './mcp/consent';
 import { CSS } from './styles';
 import { UPLOAD_JS } from './upload-script';
 import { authRoutes, requireUser } from './auth';
@@ -21,6 +23,20 @@ export type { Bindings } from './types';
 
 export function createApp(provider: IdentityProvider = google) {
   const app = new Hono<AppEnv>();
+
+  // Registrováno první, takže po odpovědi běží poslední a smí upravit CSP od secureHeaders.
+  app.use('*', async (c, next) => {
+    await next();
+    const target = c.get('formAction');
+    const csp = c.res.headers.get('content-security-policy');
+    if (target && csp) {
+      c.res.headers.set(
+        'Content-Security-Policy',
+        csp.replace("form-action 'self'", `form-action 'self' ${target}`),
+      );
+      c.res.headers.set('X-Frame-Options', 'DENY');
+    }
+  });
 
   app.use(
     '*',
@@ -75,6 +91,8 @@ export function createApp(provider: IdentityProvider = google) {
   app.use('*', rateLimit('APP_LIMITER'));
 
   app.route('/auth', authRoutes(provider));
+  app.use('/authorize', rateLimit('AUTH_LIMITER'));
+  app.route('/authorize', consentRoutes());
 
   app.use('*', requireUser);
 
@@ -125,7 +143,7 @@ export function createApp(provider: IdentityProvider = google) {
           `<tr><th>Bez kategorie</th><td class="num">${n(stats?.unclassified)}</td></tr>` +
           `<tr><th>Poslední pohyb</th><td class="num">${escape(stats?.last_booked ? formatDate(stats.last_booked) : '–')}</td></tr>` +
           '</tbody></table></div>' +
-          `<h2>Moduly</h2><ul class="links"><li><a href="${base}/prehledy">Přehledy</a></li><li><a href="${base}/pohyby">Pohyby</a></li><li><a href="${base}/pravidla/navrhy">Návrhy pravidel</a></li><li><a href="${base}/vypisy">Výpisy</a></li><li><a href="${base}/ucty">Účty</a></li><li><a href="${base}/domacnost">Domácnost a přístupy</a></li></ul>`,
+          `<h2>Moduly</h2><ul class="links"><li><a href="${base}/prehledy">Přehledy</a></li><li><a href="${base}/pohyby">Pohyby</a></li><li><a href="${base}/pravidla/navrhy">Návrhy pravidel</a></li><li><a href="${base}/vypisy">Výpisy</a></li><li><a href="${base}/ucty">Účty</a></li><li><a href="${base}/domacnost">Domácnost a přístupy</a></li><li><a href="${base}/pripojeni">Připojené aplikace</a></li></ul>`,
         userActions(c.get('user').email),
       ),
     );
@@ -137,6 +155,7 @@ export function createApp(provider: IdentityProvider = google) {
   app.route('/t/:tenantId/pohyby', transactionRoutes());
   app.route('/t/:tenantId/prehledy', reportRoutes());
   app.route('/t/:tenantId/domacnost', householdRoutes());
+  app.route('/t/:tenantId/pripojeni', connectionRoutes());
 
   return app;
 }

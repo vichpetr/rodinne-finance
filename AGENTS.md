@@ -30,6 +30,36 @@ Jak s tím pracovat:
 - Když něco citlivého unikne do commitu, nestačí ho smazat dalším commitem: zastav se a řekni to
   Petrovi (je potřeba přepsat historii a zneplatnit případné secrets).
 
+## Vzdálený MCP server (RFIN-23)
+
+- `apps/web/src/mcp/`: `POST /mcp` (MCP SDK v2, bez stavu, nový server na každý požadavek) chrání
+  `@cloudflare/workers-oauth-provider` (authorization code + PKCE S256, access token 10 min, připojení nejvýš 30 dní).
+  `/authorize` je souhlas po přihlášení Googlem, `/oauth/token`, `/oauth/register` (DCR) a CIMD obsluhuje knihovna.
+- Binding `OAUTH_KV` (KV namespace; v `wrangler.jsonc` musí být skutečné id, deploy nulové id odmítne),
+  limiter `MCP_LIMITER`, proměnná `MCP_RESOURCE_URL` (kanonická `https://…/mcp`; bez ní je MCP vypnuté,
+  adresa se nikdy neodvozuje z hlavičky Host) a příznak `global_fetch_strictly_public`. Žádný nový secret.
+- Doménové nástroje patří do `FAMILY_TOOLS` (`mcp/server.ts`); registruje je jen `registerFamilyTool` (scope, aktuální
+  role a modul, maskování, uzavření záznamu o volání). Zápisy přes `applyChanges` se `source: 'mcp'`. Rodina je
+  pevná pro celé připojení. Vlastník a člen čtou vše, host jen vybrané moduly (bez modulů se nepřipojí), zapisuje
+  jen aktuální vlastník. Až přibudou sdílená předplatná (RFIN-24/33), musí nástroje hosta omezit i na řádky,
+  kterých je účastníkem.
+- Stav v D1 rozhoduje (KV je eventually consistent): každý požadavek i obnova tokenu ověří `mcp_connections`
+  (zrušení, stáří nejvýš 30 dní od souhlasu, zakázaný uživatel, role). Výměnu kódu (`code_redeemed_at`) a
+  rozhodnutí souhlasového formuláře (`mcp_consent_claims`, maže se po dni) zabírá atomický zápis, takže projdou
+  nejvýš jednou; selže-li potom zápis do KV, začíná se novým souhlasem. Druhá výměna, která projde kontrolou
+  knihovny (správné PKCE), připojení v D1 zruší. Pokud knihovna sama pozná už použitý kód, zruší jen grant v KV.
+  Obnovu refresh tokenu řídí knihovna nad KV.
+- Desetiminutovou platnost autorizačního kódu a souhlasového formuláře zajišťuje jen TTL v KV, uložené časové
+  razítko se neověřuje. Vypršení klíče má podle [dokumentace KV](https://developers.cloudflare.com/kv/api/write-key-value-pairs/)
+  přednost před `cacheTtl`.
+- Kvóta: 1000 JSON-RPC zpráv na uživatele a hodinu (`mcp_usage`, přes všechna připojení i IP), dávka nejvýš 20,
+  navíc limit na IP. Požadavky nad kvótu se neauditují.
+- `mcp_tool_calls`: jeden řádek na pokus o volání ještě před validací SDK; bez záznamu se nic nespustí. Neznámé
+  jméno se ukládá jako `unknown`; argumenty, výsledky ani tokeny nikdy. `started` po dokončení požadavku znamená
+  neznámý výsledek (zápis mohl proběhnout). Záznamy se nemažou.
+- Maskování je podle vzorů (IBAN, účet/kód banky, předčíslí-číslo, karta) ve všech textech včetně identifikátorů
+  a podle názvu pole. Holé číslo účtu ve volném textu od VS nebo částky odlišit nejde a projde.
+
 ## Konvence
 
 - TypeScript strict, pnpm workspace (`apps/*`, `packages/*`), Node 22.

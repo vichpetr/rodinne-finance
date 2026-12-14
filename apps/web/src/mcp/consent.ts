@@ -1,0 +1,232 @@
+import {
+  AuthorizationError,
+  CimdFetchError,
+  type AuthRequest,
+  type ConsentDescription,
+  type OAuthHelpers,
+} from '@cloudflare/workers-oauth-provider';
+import { Hono, type Context } from 'hono';
+import { getSessionUser, rememberReturnTo } from '../auth';
+import { sha256Hex } from '../crypto';
+import { escape, page, userActions } from '../layout';
+import { listMemberships, TenantScope, type Membership } from '../tenancy';
+import type { AppEnv } from '../types';
+import { AUTHORIZE_PATH, mcpConfig, SCOPE_READ, SCOPE_WRITE } from './config';
+import { connectionAudit, mayConnect, revokeConnections, type McpProps } from './connections';
+
+function oauth(c: Context<AppEnv>): OAuthHelpers | null {
+  return mcpConfig(c.env) ? (c.env.OAUTH_PROVIDER ?? null) : null;
+}
+
+const eligible = async (db: D1Database, userId: string) =>
+  (await listMemberships(db, userId)).filter(mayConnect);
+
+/**
+ * Každý formulář se rozhodne nejvýš jednou (schválení i zamítnutí), bez ohledu na stav KV.
+ * Handle platí 10 minut, záznam se proto smí po dni smazat.
+ */
+async function claimDecision(db: D1Database, handle: string): Promise<boolean> {
+  const [, claim] = await db.batch([
+    db.prepare(
+      "DELETE FROM mcp_consent_claims WHERE claimed_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day')",
+    ),
+    db
+      .prepare('INSERT INTO mcp_consent_claims (handle_hash) VALUES (?1) ON CONFLICT DO NOTHING')
+      .bind(await sha256Hex(handle)),
+  ]);
+  return claim?.meta.changes === 1;
+}
+
+const USED = 'Tento formulář už byl použitý. Začněte v aplikaci znovu.';
+
+function checkRequest(c: Context<AppEnv>, request: AuthRequest): string | null {
+  if (!request.codeChallenge || request.codeChallengeMethod !== 'S256') {
+    return 'Aplikace nepoužívá PKCE S256.';
+  }
+  return request.resource === mcpConfig(c.env)?.resource ? null : 'Neplatná cílová adresa.';
+}
+
+const message = (title: string, body: string) => page(title, `<h1>${title}</h1><p>${body}</p>`);
+
+const invalid = (c: Context<AppEnv>, text: string) =>
+  c.html(message('Připojení aplikace', escape(text)), 400);
+
+/** Přesměrovat zpět ke klientovi jde jen po ověření klienta a jeho redirect URI. */
+function failure(c: Context<AppEnv>, error: unknown) {
+  if (error instanceof AuthorizationError) {
+    return error.redirectTo
+      ? c.redirect(error.redirectTo, 302)
+      : invalid(c, 'Žádost o připojení je neplatná nebo vypršela. Začněte v aplikaci znovu.');
+  }
+  if (error instanceof CimdFetchError) return invalid(c, 'Aplikaci se nepodařilo ověřit.');
+  throw error;
+}
+
+const ROLE_NOTE = { owner: '', member: ' (jen čtení)', guest: ' (jen čtení vybraných modulů)' };
+
+function consentBody(
+  details: ConsentDescription,
+  handle: string,
+  memberships: Membership[],
+): string {
+  const who = details.clientDomain
+    ? `Vydavatel: <strong>${escape(details.clientDomain)}</strong>`
+    : 'Aplikace se zaregistrovala sama, její název není ověřený.';
+  const options = memberships
+    .map(
+      (m) =>
+        `<option value="${escape(m.tenantId)}">${escape(m.tenantName)}${ROLE_NOTE[m.role]}</option>`,
+    )
+    .join('');
+  const write = memberships.some((m) => m.role === 'owner')
+    ? `<p><label class="check"><input type="checkbox" name="write"${details.scope.includes(SCOPE_WRITE) ? ' checked' : ''}> Zápis a úpravy dat (${SCOPE_WRITE}), jen u rodiny, kde jste vlastník</label></p>`
+    : '';
+  return (
+    '<h1>Připojit aplikaci?</h1><div class="card">' +
+    `<p><strong>${escape(details.clientName)}</strong> žádá o přístup k datům rodiny.</p><p>${who}</p>` +
+    `<p>Přístup bude odeslán na <strong>${escape(details.redirectHost)}</strong>.</p>` +
+    (details.redirectIsLoopback
+      ? '<p class="notice error-text" role="alert">Přístup se odešle aplikaci ve vašem počítači. Pokračujte, jen pokud jste připojení právě sami spustili.</p>'
+      : '') +
+    `<form method="post" action="${AUTHORIZE_PATH}">` +
+    `<input type="hidden" name="handle" value="${escape(handle)}">` +
+    `<p><label>Rodina <select name="tenant">${options}</select></label></p>` +
+    `<p>Čtení dat (${SCOPE_READ}). Čísla účtů se aplikaci předávají zamaskovaná.</p>${write}` +
+    '<p><button name="decision" value="approve">Povolit</button> ' +
+    '<button class="secondary" name="decision" value="deny">Zamítnout</button></p></form></div>' +
+    '<p class="muted">Přístup platí nejvýš 30 dní, dřív ho zrušíte v sekci Připojené aplikace.</p>'
+  );
+}
+
+export function consentRoutes() {
+  const app = new Hono<AppEnv>();
+
+  app.get('/', async (c) => {
+    const helpers = oauth(c);
+    if (!helpers) return c.notFound();
+    try {
+      const request = await helpers.parseAuthRequest(c.req.raw);
+      const problem = checkRequest(c, request);
+      if (problem) return invalid(c, problem);
+      // CSP form-action neumí IPv6 adresu a povolit celé schéma nechceme.
+      const target = new URL(request.redirectUri);
+      if (target.hostname.startsWith('[')) {
+        return invalid(
+          c,
+          'Návratovou adresu s IPv6 nepodporujeme, použijte localhost nebo 127.0.0.1.',
+        );
+      }
+      const user = await getSessionUser(c);
+      if (!user) {
+        const url = new URL(c.req.url);
+        if (!rememberReturnTo(c, `${url.pathname}${url.search}`)) {
+          return invalid(c, 'Žádost je příliš dlouhá. Přihlaste se a začněte znovu.');
+        }
+        return c.redirect('/auth/login');
+      }
+      const memberships = await eligible(c.env.DB, user.id);
+      if (!memberships.length) {
+        return c.html(message('Přístup odepřen', 'Nemáte rodinu, ke které lze připojit.'), 403);
+      }
+      const scope = request.scope.filter((s) => s === SCOPE_READ || s === SCOPE_WRITE);
+      const details = await helpers.describeConsent({ ...request, scope });
+      const consent = await helpers.beginConsent(request);
+      for (const cookie of consent.headers.getSetCookie()) {
+        c.header('Set-Cookie', cookie, { append: true });
+      }
+      // form-action platí i pro přesměrování po odeslání formuláře.
+      c.set('formAction', target.origin);
+      return c.html(
+        page(
+          'Připojení aplikace',
+          consentBody(details, consent.handle, memberships),
+          userActions(user.email),
+        ),
+      );
+    } catch (error) {
+      return failure(c, error);
+    }
+  });
+
+  app.post('/', async (c) => {
+    const helpers = oauth(c);
+    if (!helpers) return c.notFound();
+    const user = await getSessionUser(c);
+    if (!user) return c.text('Nepřihlášeno', 401);
+    const form = await c.req.parseBody();
+    const handle = typeof form.handle === 'string' ? form.handle : '';
+    try {
+      if (form.decision !== 'approve') {
+        const denied = await helpers.denyConsent(c.req.raw, handle);
+        if (!(await claimDecision(c.env.DB, handle))) return invalid(c, USED);
+        return new Response(null, { status: 302, headers: denied.headers });
+      }
+      const membership = (await eligible(c.env.DB, user.id)).find(
+        (m) => m.tenantId === form.tenant,
+      );
+      if (!membership) return invalid(c, 'K této rodině aplikaci připojit nemůžete.');
+      const write = form.write === 'on';
+      if (write && membership.role !== 'owner') {
+        return invalid(c, 'Zápis může povolit jen vlastník rodiny. Vraťte se a zrušte zaškrtnutí.');
+      }
+      const scope = write ? [SCOPE_READ, SCOPE_WRITE] : [SCOPE_READ];
+      const approved = await helpers.approveConsent(c.req.raw, handle, { scope });
+      if (!(await claimDecision(c.env.DB, handle))) return invalid(c, USED);
+      const request = approved.request;
+      const problem = checkRequest(c, request);
+      if (problem) return invalid(c, problem);
+      const details = await helpers.describeConsent(request);
+
+      const tenant = new TenantScope(c.env.DB, membership);
+      const props: McpProps = {
+        userId: user.id,
+        tenantId: tenant.tenantId,
+        connectionId: crypto.randomUUID(),
+      };
+      const record = {
+        clientName: details.clientName.slice(0, 200),
+        redirectHost: details.redirectHost.slice(0, 200),
+        scopes: scope.join(' '),
+      };
+      // Registrovaný klient (ne CIMD) je jedna instalace: nové povolení nahrazuje předchozí pro tutéž rodinu.
+      const replaces = details.clientDomain
+        ? []
+        : revokeConnections(tenant, user.id, 'client_id', request.clientId, 'ui');
+      await tenant.batch([
+        ...replaces,
+        tenant.prepare(
+          `INSERT INTO mcp_connections (tenant_id, id, user_id, client_id, client_name, redirect_host, scopes)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
+          props.connectionId,
+          user.id,
+          request.clientId,
+          record.clientName,
+          record.redirectHost,
+          record.scopes,
+        ),
+        connectionAudit(tenant, user.id, props.connectionId, record),
+      ]);
+      let redirectTo: string;
+      try {
+        ({ redirectTo } = await helpers.completeAuthorization({
+          request,
+          userId: encodeURIComponent(user.id),
+          metadata: { connectionId: props.connectionId },
+          scope,
+          props,
+          // Výchozí chování knihovny by zrušilo i povolení téhož klienta pro jinou rodinu.
+          revokeExistingGrants: false,
+        }));
+      } catch (error) {
+        await tenant.batch(revokeConnections(tenant, user.id, 'id', props.connectionId, 'system'));
+        throw error;
+      }
+      approved.headers.set('Location', redirectTo);
+      return new Response(null, { status: 302, headers: approved.headers });
+    } catch (error) {
+      return failure(c, error);
+    }
+  });
+
+  return app;
+}

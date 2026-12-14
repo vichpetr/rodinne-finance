@@ -1,0 +1,41 @@
+import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
+import type { AttemptLog } from './attempts';
+import { registerFamilyTool, type AnyFamilyTool, type McpPrincipal } from './tools';
+
+export const MAX_MCP_BODY = 1024 * 1024;
+
+const silent = { debug() {}, info() {}, warn() {}, error() {} };
+
+/** Doménové nástroje serveru. */
+export const FAMILY_TOOLS: readonly AnyFamilyTool[] = [];
+
+/** Nový server pro každý požadavek; mezi klienty se nic nesdílí. */
+export async function serveMcp(
+  request: Request,
+  db: D1Database,
+  principal: McpPrincipal,
+  attempts: AttemptLog,
+  tools: readonly AnyFamilyTool[],
+): Promise<Response> {
+  const handler = createMcpHandler(
+    () => {
+      const server = new McpServer(
+        { name: 'rodinne-finance', version: '1.0.0' },
+        { capabilities: { tools: { listChanged: false } } },
+      );
+      for (const tool of tools) registerFamilyTool(server, db, principal, attempts, tool);
+      return server;
+    },
+    {
+      maxRequestBodySize: MAX_MCP_BODY,
+      // Server nic neoznamuje, dlouho otevřené odběry by jen přežívaly zrušení přístupu.
+      maxSubscriptions: 0,
+      logger: silent,
+      onerror: (error) => console.warn('mcp request rejected', error.name),
+    },
+  );
+  const response = await handler.fetch(request);
+  // Celé tělo: nástroj u streamované odpovědi doběhne až během čtení.
+  const body = response.body ? await response.arrayBuffer() : null;
+  return new Response(body, response);
+}
