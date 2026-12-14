@@ -67,7 +67,7 @@ const part = write<{ uploadId: string; part: number; sha256: string; base64: str
 );
 const finish = write<{ uploadId: string }>(
   'finalize_document_upload',
-  'Ověří všechny části, celkový hash a skutečný formát PDF/PNG. Originál uloží neměnně a tenantově odděleně. Ztracenou odpověď ověřte get_document_upload; souběžný finalizer odmítne, neúspěšný pokus lze opakovat. Doklad zůstává neveřejný až do schválení vazby.',
+  'Ověří všechny části, celkový hash a skutečný formát PDF/PNG. PDF s anotacemi, formuláři, přílohami či aktivními prvky odmítne ještě před jejich dekódováním. Originál uloží neměnně a tenantově odděleně. Ztracenou odpověď ověřte get_document_upload; souběžný finalizer odmítne, neúspěšný pokus lze opakovat. Doklad zůstává neveřejný až do schválení vazby.',
   { uploadId: idSchema },
   ['uploadId'],
   (args, ctx) => finalizeUpload(ctx.tenant, files(ctx), ctx, args.uploadId),

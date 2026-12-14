@@ -4,7 +4,7 @@ export const FILE_LIMIT = 10 * 1024 * 1024;
 export const PART_SIZE = 256 * 1024;
 const invalid = () =>
   new ToolError(
-    'Podporujeme pouze neaktivní PDF (nejvýše 100 stran) a PNG do 4 milionů pixelů, nejvýše 10 MiB. Soubor není platný nebo obsahuje nepovolený obsah.',
+    'Podporujeme pouze PDF bez anotací, formulářů, příloh a aktivních prvků (nejvýše 100 stran) a PNG do 4 milionů pixelů, nejvýše 10 MiB. Soubor není platný nebo obsahuje nepovolený obsah.',
   );
 export async function hash(bytes: Uint8Array): Promise<string> {
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) =>
@@ -141,7 +141,7 @@ export async function detect(bytes: Uint8Array): Promise<'application/pdf' | 'im
     !/^%PDF-1\.[0-7][\r\n]/.test(text) ||
     !/%%EOF\s*$/.test(text) ||
     /<\s*\/?(?:html|script|svg|iframe)\b/i.test(text) ||
-    /\/(?:JavaScript|JS|Launch|EmbeddedFile|OpenAction|AA|XFA|RichMedia|Encrypt|ObjStm|XRef)\b/.test(
+    /\/(?:JavaScript|JS|Launch|EmbeddedFiles?|EF|Filespec|Annots?|AP|AcroForm|OpenAction|AA|XFA|RichMedia|Encrypt|ObjStm|XRef)\b/.test(
       text,
     ) ||
     /#[0-9a-f]{2}/i.test(text)
@@ -165,8 +165,6 @@ export async function detect(bytes: Uint8Array): Promise<'application/pdf' | 'im
       const p = await doc.getPage(i);
       const v = p.getViewport({ scale: 1 });
       if (v.width > 20000 || v.height > 20000 || (await p.getJSActions())) throw invalid();
-      const a = await p.getAnnotations();
-      if (a.some((a) => a.url || a.unsafeUrl || a.file || a.actions)) throw invalid();
     }
     return 'application/pdf';
   } catch {

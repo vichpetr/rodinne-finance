@@ -1,3 +1,4 @@
+import * as pdfParser from 'unpdf';
 import { formatDocumentExpiry } from '../src/documents/routes';
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -211,6 +212,54 @@ describe('document format and bounded I/O', () => {
     expect(value).toContain('.pdf');
     expect(value).not.toContain('.html');
     expect(value).not.toContain('<');
+  });
+  it('rejects annotation appearance streams before starting the PDF parser', async () => {
+    const appearance = 'q\n' + '0 0 m 1 1 l S\n'.repeat(2048) + 'Q\n';
+    const compressed = new Uint8Array(
+      await new Response(
+        new Blob([appearance]).stream().pipeThrough(new CompressionStream('deflate')),
+      ).arrayBuffer(),
+    );
+    const objects = [
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Annots [5 0 R] >>',
+      '<< /Length 0 >>\nstream\n\nendstream',
+      '<< /Type /Annot /Subtype /FreeText /Rect [0 0 100 100] /Contents (Synthetic note) /DA (/Helv 12 Tf 0 g) /AP << /N 6 0 R >> >>',
+      `<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] /Filter /FlateDecode /Length ${compressed.length} >>\nstream\n${String.fromCharCode(...compressed)}\nendstream`,
+    ];
+    let body = '%PDF-1.4\n';
+    const offsets = [0];
+    for (const [i, object] of objects.entries()) {
+      offsets.push(body.length);
+      body += `${i + 1} 0 obj\n${object}\nendobj\n`;
+    }
+    const xref = body.length;
+    body += `xref\n0 7\n0000000000 65535 f \n${offsets
+      .slice(1)
+      .map((n) => n.toString().padStart(10, '0') + ' 00000 n \n')
+      .join('')}trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+    const bytes = Uint8Array.from(body, (c) => c.charCodeAt(0));
+    expect(bytes.length).toBeLessThan(2048);
+    expect(appearance.length).toBeGreaterThan(20000);
+    const document = await pdfParser.getDocumentProxy(new Uint8Array(bytes));
+    try {
+      const page = await document.getPage(1);
+      const annotations = await page.getAnnotations();
+      expect(annotations).toHaveLength(1);
+      expect(annotations[0]!.subtype).toBe('FreeText');
+    } finally {
+      await document.cleanup();
+    }
+    const parser = vi.spyOn(pdfParser, 'getDocumentProxy');
+    try {
+      await expect(detect(bytes)).rejects.toThrow();
+      for (const token of ['Annots', 'Annot', 'AP', 'AcroForm', 'EmbeddedFiles', 'EF', 'Filespec'])
+        await expect(detect(syntheticPdf(`% /${token}\n`))).rejects.toThrow();
+      expect(parser).not.toHaveBeenCalled();
+    } finally {
+      parser.mockRestore();
+    }
   });
   it('limits actual streamed bodies even with absent or forged content length', async () => {
     for (const length of [undefined, '1']) {
