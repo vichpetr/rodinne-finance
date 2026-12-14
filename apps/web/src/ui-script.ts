@@ -136,14 +136,16 @@ export const UI_JS = `(() => {
         if (s.dirty) schedule(0);
       }
     }
+    const isManual = t => t.closest('[data-autosave-manual]') || t.matches('[data-autosave-manual]');
+    const suspend = () => {
+      s.manual = true;
+      if (s.timer) { clearTimeout(s.timer); s.timer = null; }
+      if (submit) submit.hidden = false;
+      saveState(status, 'pending', 'Neuloženo – tato pole se ukládají tlačítkem');
+    };
+    form.addEventListener('input', e => { if (!s.manual && isManual(e.target)) suspend(); });
     form.addEventListener('change', e => {
-      if (e.target.closest('[data-autosave-manual]') || e.target.matches('[data-autosave-manual]')) {
-        s.manual = true;
-        if (s.timer) clearTimeout(s.timer);
-        if (submit) submit.hidden = false;
-        saveState(status, 'pending', 'Neuloženo – tato pole se ukládají tlačítkem');
-        return;
-      }
+      if (isManual(e.target)) { if (!s.manual) suspend(); return; }
       s.dirty = true;
       if (s.manual) return;
       saveState(status, 'pending');
