@@ -14,8 +14,3 @@ export const DOCUMENT_ENTITIES = {
     columns: ['transaction_id', 'expected', 'note'],
   },
 };
-export function policyAllows(policy: string, entity: string): boolean {
-  return policy === DOCUMENT_POLICY
-    ? Object.hasOwn(DOCUMENT_ENTITIES, entity)
-    : policy === 'mcp_classification_v1' && ['transactions', 'rules'].includes(entity);
-}

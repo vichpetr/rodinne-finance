@@ -1,4 +1,5 @@
 import { DOCUMENT_POLICY } from '../document-policy';
+import { CHANGE_POLICIES } from '../investment-policy';
 import {
   applyProposed,
   ChangeError,
@@ -44,7 +45,6 @@ const TX_COLUMNS = [
 const RULE_COLUMNS = ['name', 'priority', 'enabled', 'conditions', 'actions', 'learned'];
 const bad = () => new ToolError('Návrh odkazuje na neplatný, cizí nebo neaktivní záznam.');
 export function requireOwner(scope: TenantScope): void {
-  scope.require('transactions', 'read');
   if (scope.membership.role !== 'owner') throw new TenantAccessError('owner required');
 }
 function snapshot(entity: string, id: string, row: Row): ChangeSnapshot {
@@ -349,10 +349,11 @@ export async function loadApprovedSet(
   const set = await scope
     .prepare(
       `SELECT id,status,source,author_user_id,description,created_at,applied_at,reverted_at,decided_by,decided_at,review,operations
-    FROM change_sets WHERE tenant_id = ?1 AND id = ?2 AND source IN ('mcp','ui') AND json_extract(review,'$.policy') IN (?3,?4)`,
+    FROM change_sets WHERE tenant_id = ?1 AND id = ?2 AND source IN ('mcp','ui') AND json_extract(review,'$.policy') IN (?3,?4,?5)`,
       id,
       APPROVAL_POLICY,
       DOCUMENT_POLICY,
+      'mcp_investments_v1',
     )
     .first<ApprovedSet>();
   if (!set)
@@ -360,6 +361,9 @@ export async function loadApprovedSet(
   const review = JSON.parse(set.review) as ChangeReview;
   if (review.version !== 1 || !Array.isArray(review.operations))
     throw new ToolError('Sada nemá podporovaný bezpečný náhled.');
+  const policy = review.policy && CHANGE_POLICIES[review.policy];
+  if (!policy) throw new ToolError('Nepodporovaná politika sady.');
+  scope.require(policy.module, 'read');
   return { set, review };
 }
 export const previewPath = (scope: TenantScope, id: string) =>
@@ -369,7 +373,14 @@ function displayValues(row: Row | null): Row | null {
   return Object.fromEntries(
     Object.entries(row).map(([key, value]) => [
       key,
-      (key === 'conditions' || key === 'actions') && typeof value === 'string'
+      [
+        'conditions',
+        'actions',
+        'allocations',
+        'aliases',
+        'fx_evidence',
+        'insurance_evidence',
+      ].includes(key) && typeof value === 'string'
         ? JSON.parse(value)
         : value,
     ]),
@@ -401,7 +412,14 @@ export async function getApprovedPreview(scope: TenantScope, id: string, args: P
   const references = review.snapshots
     .filter(
       (s) =>
-        ['persons', 'categories', 'accounts', 'documents'].includes(s.entity) &&
+        [
+          'persons',
+          'categories',
+          'accounts',
+          'documents',
+          'investment_products',
+          'investment_plans',
+        ].includes(s.entity) &&
         s.values !== null &&
         (wanted.has(s.id) || (review.policy === DOCUMENT_POLICY && s.entity === 'accounts')),
     )
@@ -417,8 +435,61 @@ export async function getApprovedPreview(scope: TenantScope, id: string, args: P
       )
         references.push({ entity: 'documents', id: op.id, name: row.name, kind: null });
     }
+  const bankReferences =
+    review.policy === 'mcp_investments_v1' && scope.can('transactions', 'read')
+      ? review.snapshots
+          .filter((s) => s.entity === 'transactions' && s.values !== null && wanted.has(s.id))
+          .map((s) => {
+            const row = s.values!,
+              account = review.snapshots.find(
+                (a) => a.entity === 'accounts' && a.id === row.account_id,
+              );
+            return {
+              transactionId: s.id,
+              accountName: account?.values?.name ?? row.account_id,
+              bookedAt: row.booked_at,
+              amountMinor: row.amount,
+              currency: row.currency,
+              counterpartyName: row.counterparty_name,
+              counterpartyAccount: row.counterparty_account,
+              vs: row.vs,
+              bankReference: row.bank_tx_id,
+            };
+          })
+      : [];
+  const resolvedIds = new Set(
+    review.policy === 'mcp_investments_v1'
+      ? review.operations.flatMap((op) =>
+          op.entity === 'valuations' && typeof op.after?.resolved_sources === 'string'
+            ? (JSON.parse(op.after.resolved_sources) as string[])
+            : [],
+        )
+      : [],
+  );
+  const valuationCandidates = review.snapshots
+    .filter(
+      (s, i, all) =>
+        s.entity === 'valuations' &&
+        s.values !== null &&
+        resolvedIds.has(s.id) &&
+        all.findIndex((o) => o.entity === s.entity && o.id === s.id) === i,
+    )
+    .map((s) => ({
+      valuationId: s.id,
+      productId: s.values!.product_id,
+      asOf: s.values!.as_of,
+      currency: s.values!.currency,
+      state: s.values!.state,
+      valueMinor: s.values!.value,
+      sourceRef: s.values!.source_ref,
+      sourceDate: s.values!.source_date,
+      origin: s.values!.origin,
+      verification: s.values!.verification,
+    }));
   return {
     id,
+    policy: review.policy,
+    module: CHANGE_POLICIES[review.policy!].module,
     status: set.status,
     source: set.source,
     authorUserId: set.author_user_id,
@@ -429,7 +500,10 @@ export async function getApprovedPreview(scope: TenantScope, id: string, args: P
     decisionUserId: set.decided_by,
     decidedAt: set.decided_at,
     operationCount: review.operations.length,
-    units: 'signed_minor_units',
+    units:
+      review.policy === 'mcp_investments_v1'
+        ? 'native_bank_budget_and_product_minor_units'
+        : 'signed_minor_units',
     ruleAmountBoundsCurrency: 'native_transaction_currency',
     previewUrl: previewPath(scope, id),
     auditCount: auditCount ?? 0,
@@ -441,6 +515,8 @@ export async function getApprovedPreview(scope: TenantScope, id: string, args: P
             .map((s): Row & { id: string } => ({ ...s.values, id: s.id }))
         : [],
     references,
+    bankReferences,
+    valuationCandidates,
     referencesTruncated: false,
     displayOnly: true,
     requiresExplicitConfirmation: true,
@@ -455,11 +531,12 @@ export async function listApprovedSets(
   const rows = await scope
     .prepare(
       `SELECT id,status,source,author_user_id,description,created_at,json_array_length(operations) AS operation_count
-    FROM change_sets WHERE tenant_id = ?1 AND source IN ('mcp','ui') AND json_extract(review,'$.policy') IN (?2,'mcp_documents_v1')
-    ${args.status ? 'AND status = ?5' : ''} ORDER BY created_at DESC,id LIMIT ?3 OFFSET ?4`,
+    FROM change_sets WHERE tenant_id = ?1 AND source IN ('mcp','ui') AND json_extract(review,'$.policy') IN (?2,?5,'mcp_documents_v1')
+    ${args.status ? 'AND status = ?6' : ''} ORDER BY created_at DESC,id LIMIT ?3 OFFSET ?4`,
       APPROVAL_POLICY,
       limit + 1,
       offset,
+      'mcp_investments_v1',
       ...(args.status ? [args.status] : []),
     )
     .all<{
@@ -484,7 +561,7 @@ export async function decideApproved(
 ): Promise<{ id: string; revertId?: string }> {
   requireOwner(scope);
   const { review } = await loadApprovedSet(scope, id);
-  scope.require(review.policy === DOCUMENT_POLICY ? 'documents' : 'transactions', 'write');
+  scope.require(CHANGE_POLICIES[review.policy!].module, 'write');
   try {
     if (action === 'apply') await applyProposed(scope, id, userId);
     else if (action === 'reject') await rejectProposed(scope, id, userId);
@@ -497,9 +574,16 @@ export async function decideApproved(
           userId,
           review.snapshots.filter(
             (s) =>
-              ['accounts', 'persons', 'categories', 'transactions', 'documents'].includes(
-                s.entity,
-              ) && !review.operations.some((op) => op.entity === s.entity && op.id === s.id),
+              [
+                'accounts',
+                'persons',
+                'categories',
+                'documents',
+                'investment_products',
+                'investment_plans',
+                'transactions',
+              ].includes(s.entity) &&
+              !review.operations.some((op) => op.entity === s.entity && op.id === s.id),
           ),
         ),
       };

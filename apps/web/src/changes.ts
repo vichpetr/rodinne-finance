@@ -1,3 +1,4 @@
+import { INVESTMENT_ENTITIES, CHANGE_POLICIES, type ChangePolicy } from './investment-policy';
 import {
   isLearningRace,
   planLearning,
@@ -6,7 +7,7 @@ import {
   type Snapshot,
 } from './rule-learning';
 import type { Module, TenantScope } from './tenancy';
-import { DOCUMENT_ENTITIES, policyAllows } from './document-policy';
+import { DOCUMENT_ENTITIES } from './document-policy';
 
 export type Source = 'ui' | 'mcp' | 'import' | 'system';
 export type Row = Record<string, unknown>;
@@ -21,7 +22,7 @@ export type ReviewedOperation = {
 };
 export type ChangeReview = {
   version: 1;
-  policy?: 'mcp_classification_v1' | 'mcp_documents_v1';
+  policy?: ChangePolicy;
   snapshots: ChangeSnapshot[];
   operations: ReviewedOperation[];
 };
@@ -50,6 +51,7 @@ const ENTITIES: Record<
   }
 > = {
   ...DOCUMENT_ENTITIES,
+  ...INVESTMENT_ENTITIES,
   persons: { module: 'transactions', columns: ['name', 'user_id', 'active'] },
   accounts: {
     module: 'transactions',
@@ -522,12 +524,15 @@ export async function proposeChanges(
   meta: ChangeMeta,
   requested: Operation[],
   expected: ChangeSnapshot[] = [],
-  policy?: ChangeReview['policy'],
+  policy?: ChangePolicy,
 ): Promise<string> {
   if (!requested.length || requested.length > MAX_OPERATIONS)
     throw new ChangeError(`1–${MAX_OPERATIONS} operations required`);
-  if (policy && requested.some((op) => !policyAllows(policy, op.entity)))
-    throw new ChangeError('invalid approval policy entity');
+  if (policy) {
+    scope.require(CHANGE_POLICIES[policy].module, 'write');
+    if (requested.some((op) => !CHANGE_POLICIES[policy].entities.includes(op.entity)))
+      throw new ChangeError('operation outside approval policy');
+  }
   const ops = requested.map((op) =>
     op.action === 'insert'
       ? { ...op, values: { ...op.values, id: op.values.id ?? crypto.randomUUID() } }
@@ -587,8 +592,12 @@ export async function applyProposed(
     if (review.version !== 1 || !Array.isArray(review.snapshots))
       throw new ChangeError('invalid review');
     const ops = JSON.parse(set.operations) as Operation[];
-    if (review.policy && ops.some((op) => !policyAllows(review.policy!, op.entity)))
-      throw new ChangeError('invalid approval policy entity');
+    if (review.policy) {
+      const spec = CHANGE_POLICIES[review.policy];
+      if (!spec || ops.some((op) => !spec.entities.includes(op.entity)))
+        throw new ChangeError('invalid approval policy');
+      scope.require(spec.module, 'write');
+    }
     const context = { generated: false };
     const writes = await plan(
       scope,
@@ -633,15 +642,11 @@ export async function rejectProposed(
   changeSetId: string,
   userId: string | null = null,
 ): Promise<void> {
-  const row = await scope
+  const set = await scope
     .prepare('SELECT review FROM change_sets WHERE tenant_id=?1 AND id=?2', changeSetId)
     .first<{ review: string | null }>();
-  scope.require(
-    row?.review && JSON.parse(row.review).policy === 'mcp_documents_v1'
-      ? 'documents'
-      : 'transactions',
-    'write',
-  );
+  const policy = set?.review ? (JSON.parse(set.review) as ChangeReview).policy : undefined;
+  scope.require(policy ? CHANGE_POLICIES[policy].module : 'transactions', 'write');
   const results = await scope.batch([
     ...(userId ? [currentOwnerGuard(scope, userId)] : []),
     scope.prepare(

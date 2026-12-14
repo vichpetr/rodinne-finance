@@ -1,4 +1,5 @@
 import { DOCUMENT_TOOLS } from '../documents/tools';
+import { INVESTMENT_TOOLS } from '../investments/tools';
 import { WRITE_TOOLS } from './write-tools';
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
 import {
@@ -21,6 +22,7 @@ const silent = { debug() {}, info() {}, warn() {}, error() {} };
 export const FAMILY_TOOLS: readonly AnyFamilyTool[] = [
   ...WRITE_TOOLS,
   ...DOCUMENT_TOOLS,
+  ...INVESTMENT_TOOLS,
   listTransactions,
   listUnclassified,
   summarizeTransactions,

@@ -149,7 +149,7 @@ nikdy nepřipojí. Obecné lookupy zůstávají v transactions modulu.
 
 ## Rozšíření a současné limity
 
-Produktový registr a další investiční výpočty přijdou v RFIN-30/31, předplatná v RFIN-32/33,
+Produktový registr, schvalované snímky, doložené toky a plány jsou popsané v [investičním kontraktu](investments.md). Další investiční výpočty přijdou v RFIN-31, předplatná v RFIN-32/33,
 obálky v RFIN-34 a smlouvy v RFIN-38. Tyto nástroje
 se nyní neinzerují a nevracejí smyšlená prázdná portfolia ani nuly. Hotová část RFIN-24
 pokrývá existující model; úplný projektový rozsah se doplní s těmito doménovými úkoly.
@@ -246,8 +246,8 @@ binding. Produkční stav a bod obnovy před nasazením ověřuje release koordi
 
 Budoucí RFIN-51 sjednotí vlastnictví bankovních pohybů/osoby napříč UI, pravidly i MCP;
 RFIN-52 oddělí použitelnost kategorií dle směru. Tento kontrakt používá nynější nasazený
-model a neimplementuje jejich migrace. Produkty/investiční zápisy, smlouvy a
-čisté jmění dále čekají na RFIN-30/38/37; nahrávání výpisů patří do RFIN-13.
+model a neimplementuje jejich migrace. Produkty a investiční zápisy mají samostatnou politiku v [investičním kontraktu](investments.md). Smlouvy a
+čisté jmění dále čekají na RFIN-38/37; nahrávání výpisů patří do RFIN-13.
 
 ## Doklady — modul documents
 

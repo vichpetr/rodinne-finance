@@ -1,0 +1,796 @@
+import { type ChangeSnapshot, type Operation, type Row, proposeChanges } from '../changes';
+import { INVESTMENT_POLICY, INVESTMENT_ENTITIES } from '../investment-policy';
+import { sha256Hex } from '../crypto';
+import { normAccount } from '../rules';
+import type { TenantScope } from '../tenancy';
+import { ToolError } from '../mcp/tools';
+import { calendarDate, minor, period } from '../mcp/read-common';
+import { opaqueId, ownData } from '../mcp/write-validation';
+import { investmentProposalSchema, type Allocation } from './schema';
+
+export const BANK_COUNTERPART_SQL = `SELECT b.id FROM investment_bank_legs a JOIN investment_bank_legs b ON b.tenant_id=a.tenant_id WHERE a.tenant_id=?1 AND a.id=?2 AND b.id!=a.id AND a.account_id!=b.account_id AND (a.counterparty_key=b.own_key OR a.counterparty_key=b.iban_key) AND (b.counterparty_key=a.own_key OR b.counterparty_key=a.iban_key) AND ((a.amount<0 AND b.amount>0) OR(a.amount>0 AND b.amount<0)) AND (a.currency!=b.currency OR a.amount=-b.amount) AND b.booked_at>=coalesce(date(a.booked_at,'-3 days'),'0001-01-01') AND b.booked_at<coalesce(date(a.booked_at,'+4 days'),'9999-12-31'||char(127)) AND abs(julianday(substr(a.booked_at,1,10))-julianday(substr(b.booked_at,1,10)))<=3 ORDER BY b.id LIMIT 3`;
+export const BANK_UNBALANCED_SQL = `SELECT b.id FROM investment_bank_legs a JOIN investment_bank_legs b ON b.tenant_id=a.tenant_id WHERE a.tenant_id=?1 AND a.id=?2 AND b.id!=a.id AND a.account_id!=b.account_id AND (a.counterparty_key=b.own_key OR a.counterparty_key=b.iban_key) AND (b.counterparty_key=a.own_key OR b.counterparty_key=a.iban_key) AND ((a.amount<0 AND b.amount>0) OR(a.amount>0 AND b.amount<0)) AND a.currency=b.currency AND a.amount!=-b.amount AND b.booked_at>=coalesce(date(a.booked_at,'-3 days'),'0001-01-01') AND b.booked_at<coalesce(date(a.booked_at,'+4 days'),'9999-12-31'||char(127)) AND abs(julianday(substr(a.booked_at,1,10))-julianday(substr(b.booked_at,1,10)))<=3 ORDER BY b.id LIMIT 3`;
+export function bankContextConflict(alias: 'f' | 'NEW'): string {
+  const bind = (sql: string) =>
+    sql.replaceAll('?1', `${alias}.tenant_id`).replaceAll('?2', `${alias}.transaction_id`);
+  return `(${alias}.transaction_id IS NOT NULL AND (
+ NOT EXISTS(SELECT 1 FROM transactions current WHERE current.tenant_id=${alias}.tenant_id AND current.id=${alias}.transaction_id AND abs(current.amount)=${alias}.amount AND current.currency=${alias}.currency AND substr(current.booked_at,1,10)=${alias}.occurred_at)
+ OR (${alias}.pair_transaction_id IS NULL AND (EXISTS(${bind(BANK_UNBALANCED_SQL)}) OR EXISTS(${bind(BANK_COUNTERPART_SQL)})))
+ OR (${alias}.pair_transaction_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM investment_bank_legs a JOIN investment_bank_legs b ON b.tenant_id=a.tenant_id WHERE a.tenant_id=${alias}.tenant_id AND a.id=${alias}.transaction_id AND b.id=${alias}.pair_transaction_id AND b.amount=${alias}.pair_amount AND b.currency=${alias}.pair_currency AND substr(b.booked_at,1,10)=${alias}.pair_occurred_at AND abs(julianday(substr(a.booked_at,1,10))-julianday(substr(b.booked_at,1,10)))<=3 AND (a.counterparty_key=b.own_key OR a.counterparty_key=b.iban_key) AND (b.counterparty_key=a.own_key OR b.counterparty_key=a.iban_key) AND a.amount<0 AND b.amount>0 AND (a.currency!=b.currency OR a.amount=-b.amount) AND ((a.pair_id IS NULL AND b.pair_id IS NULL) OR a.pair_id=b.pair_id)))
+ OR EXISTS(SELECT 1 FROM transactions current JOIN transactions other ON other.tenant_id=current.tenant_id AND other.pair_id=current.pair_id JOIN investment_flows claimed ON claimed.tenant_id=other.tenant_id AND (claimed.transaction_id=other.id OR claimed.pair_transaction_id=other.id) WHERE current.tenant_id=${alias}.tenant_id AND current.id=${alias}.transaction_id AND current.pair_id IS NOT NULL AND claimed.id!=${alias}.id)
+ ))`;
+}
+export const investmentError = () =>
+  new ToolError(
+    'Neplatný investiční kontext, neúplný důkaz nebo změněná data. Zkontrolujte náhled a zdroj.',
+  );
+export const normalizeVs = (value: string | null) => (value ?? '').trim().replace(/^0+/, '') || '0';
+export function decimal(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string' || value.length > 200 || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value))
+    throw new ToolError(
+      'Množství a cena musí být nezáporný přesný desetinný text s tečkou, bez exponentu a oddělovačů tisíců.',
+    );
+  return value.includes('.') ? value.replace(/0+$/, '').replace(/\.$/, '') : value;
+}
+export function exactSum(values: number[]): number {
+  const sum = values.reduce((a, b) => a + BigInt(minor(b)!), 0n);
+  return minor(Number(sum))!;
+}
+export function requireInvestmentOwner(scope: TenantScope) {
+  scope.require('investments', 'write');
+  if (scope.membership.role !== 'owner') throw investmentError();
+}
+function snapshot(entity: string, id: string, row: Row): ChangeSnapshot {
+  return {
+    entity,
+    id,
+    values: Object.fromEntries(
+      Object.entries(row).filter(
+        ([k]) =>
+          !['id', 'tenant_id', 'created_at', 'updated_at', 'change_set_id', 'oversized'].includes(
+            k,
+          ),
+      ),
+    ),
+  };
+}
+export async function proposeInvestment(
+  scope: TenantScope,
+  userId: string,
+  input: unknown,
+): Promise<string> {
+  requireInvestmentOwner(scope);
+  if (!ownData(input)) throw investmentError();
+  const validated = await investmentProposalSchema['~standard'].validate(input);
+  if (validated.issues) throw investmentError();
+  const parsed = validated.value;
+  const nonBlank = (value: unknown) => {
+    if (typeof value === 'string' && !value.trim()) throw investmentError();
+  };
+  nonBlank(parsed.reason);
+  for (const op of parsed.operations) {
+    for (const key of ['name', 'platform', 'sourceRef', 'unit']) nonBlank(op[key]);
+    if (op.fxEvidence) nonBlank((op.fxEvidence as { sourceRef: string }).sourceRef);
+    for (const item of [
+      ...((op.allocations ?? []) as { fxSourceRef?: string }[]),
+      ...((op.insuranceBreakdowns ?? []) as { sourceRef?: string }[]),
+      ...((op.aliases ?? []) as { name?: string }[]),
+    ])
+      for (const key of ['fxSourceRef', 'sourceRef', 'name'])
+        nonBlank((item as Record<string, unknown>)[key]);
+  }
+
+  const expected = new Map<string, ChangeSnapshot>();
+  const virtual = new Map<string, Row | null>();
+  if (
+    parsed.operations.reduce(
+      (n, op) => n + (Array.isArray(op.allocations) ? op.allocations.length : 0),
+      0,
+    ) > 100
+  )
+    throw investmentError();
+  const columns = (entity: string) => {
+    if (entity === 'transactions')
+      return [
+        'account_id',
+        'booked_at',
+        'amount',
+        'currency',
+        'counterparty_name',
+        'bank_tx_id',
+        'counterparty_account',
+        'vs',
+        'pair_id',
+      ];
+    if (entity === 'accounts')
+      return [
+        'name',
+        'number',
+        'iban',
+        'bank_code',
+        'currency',
+        'kind',
+        'owner_person_id',
+        'closed_at',
+      ];
+    if (entity === 'persons') return ['name', 'active'];
+    const spec = INVESTMENT_ENTITIES[entity as keyof typeof INVESTMENT_ENTITIES];
+    if (!spec) throw investmentError();
+    return spec.columns;
+  };
+  const numeric = new Set(['amount', 'value', 'cash', 'costs', 'selected', 'active', 'enabled']);
+  const prepareRead = (entity: string, id: string) => {
+    const cols = columns(entity);
+    const limit = (col: string) =>
+      ['allocations', 'aliases', 'resolved_sources', 'fx_evidence', 'insurance_evidence'].includes(
+        col,
+      )
+        ? 32768
+        : 1000;
+    return scope.prepare(
+      `SELECT id,${cols.map((col) => (numeric.has(col) ? col : `CASE WHEN length(${col})>${limit(col)} THEN NULL ELSE ${col} END AS ${col}`)).join(',')}, max(0,${cols
+        .filter((c) => !numeric.has(c))
+        .map((col) => `coalesce(length(${col})>${limit(col)},0)`)
+        .join(',')}) AS oversized FROM ${entity} WHERE tenant_id=?1 AND id=?2`,
+      id,
+    );
+  };
+  const remember = (entity: string, id: string, row: Row | null) => {
+    if (row?.oversized) throw investmentError();
+    if (!expected.has(`${entity}:${id}`))
+      expected.set(
+        `${entity}:${id}`,
+        row ? snapshot(entity, id, row) : { entity, id, values: null },
+      );
+    virtual.set(`${entity}:${id}`, row);
+  };
+  const preload = new Map<string, { entity: string; id: string }>();
+  const add = (entity: string, id: unknown) => {
+    if (typeof id === 'string') {
+      opaqueId(id);
+      preload.set(`${entity}:${id}`, { entity, id });
+    }
+  };
+  for (const op of parsed.operations) {
+    for (const [key, entity] of Object.entries({
+      productId: 'investment_products',
+      personId: 'persons',
+      accountId: 'accounts',
+      flowId: 'investment_flows',
+      valuationId: 'valuations',
+      mappingId: 'investment_mapping_rules',
+      planId: 'investment_plans',
+      transactionId: 'transactions',
+      pairTransactionId: 'transactions',
+    }))
+      add(entity, op[key]);
+    for (const proof of (op.insuranceBreakdowns ?? []) as { productId: string }[])
+      add('investment_products', proof.productId);
+    for (const a of (op.allocations ?? []) as Allocation[]) {
+      add('investment_products', a.productId);
+      add('investment_products', a.counterProductId);
+      add('investment_plans', a.planId);
+    }
+  }
+  if (preload.size > 60) throw investmentError();
+  const loaded = preload.size
+    ? await scope.batch([...preload.values()].map(({ entity, id }) => prepareRead(entity, id)))
+    : [];
+  [...preload.values()].forEach(({ entity, id }, i) =>
+    remember(entity, id, (loaded[i]!.results[0] as Row) ?? null),
+  );
+  const operations: Operation[] = [];
+  const read = async (entity: string, id: unknown, required = true): Promise<Row | null> => {
+    if (typeof id !== 'string') throw investmentError();
+    opaqueId(id);
+    const key = `${entity}:${id}`;
+    if (!virtual.has(key)) {
+      if (expected.size >= 80) throw investmentError();
+      remember(entity, id, await prepareRead(entity, id).first<Row>());
+    }
+    const row = virtual.get(key) ?? null;
+    if (!row && required) throw investmentError();
+    return row;
+  };
+  const put = async (entity: string, id: string, values: Row) => {
+    const previous = await read(entity, id, false);
+    operations.push(
+      previous
+        ? { action: 'update', entity, id, values }
+        : { action: 'insert', entity, values: { id, ...values } },
+    );
+    virtual.set(`${entity}:${id}`, { ...previous, id, ...values });
+  };
+  const product = async (id: unknown, currency?: unknown, day?: unknown) => {
+    const p = (await read('investment_products', id))!;
+    if (
+      (currency && p.currency !== currency) ||
+      (p.closed_at && day && String(p.closed_at) < String(day))
+    )
+      throw investmentError();
+    return p;
+  };
+  const dates = (...values: unknown[]) => {
+    for (const v of values)
+      if (v != null && (typeof v !== 'string' || !calendarDate(v))) throw investmentError();
+  };
+  const selectedBuckets = new Map<string, string | null>();
+  const selected = async (p: unknown, date: unknown, currency: unknown) => {
+    const key = JSON.stringify([p, date, currency]);
+    if (!selectedBuckets.has(key)) {
+      const row = await scope
+        .prepare(
+          'SELECT id FROM valuations WHERE tenant_id=?1 AND product_id=?2 AND as_of=?3 AND currency=?4 AND selected=1',
+          p,
+          date,
+          currency,
+        )
+        .first<{ id: string }>();
+      selectedBuckets.set(key, row?.id ?? null);
+    }
+    const id = selectedBuckets.get(key);
+    if (id) await read('valuations', id);
+    return { key, id };
+  };
+  const bank = async (txId: unknown, requestedPair: unknown, event: Row) => {
+    let tx = (await read('transactions', txId))!;
+    minor(tx.amount as number);
+    let pair = tx.pair_id
+      ? (
+          await scope
+            .prepare(
+              'SELECT id FROM transactions WHERE tenant_id=?1 AND pair_id=?2 AND id!=?3 ORDER BY id LIMIT 3',
+              tx.pair_id,
+              tx.id,
+            )
+            .all<{ id: string }>()
+        ).results
+      : [];
+    if (!pair.length) {
+      pair = (await scope.prepare(BANK_COUNTERPART_SQL, tx.id).all<{ id: string }>()).results;
+      if (typeof requestedPair === 'string' && !pair.some((row) => row.id === requestedPair))
+        pair = (
+          await scope
+            .prepare(
+              BANK_COUNTERPART_SQL.replace('ORDER BY b.id LIMIT 3', 'AND b.id=?3'),
+              tx.id,
+              requestedPair,
+            )
+            .all<{ id: string }>()
+        ).results;
+    }
+    if (!tx.pair_id && pair.length > 1 && typeof requestedPair === 'string')
+      pair = pair.filter((row) => row.id === requestedPair);
+    if (!pair.length && (await scope.prepare(BANK_UNBALANCED_SQL, tx.id).first()))
+      throw new ToolError(
+        'Vlastní protějšek má jinou nativní částku. Vyžaduje doložený rozpis a kontrolu; nevzniknou dva vklady.',
+      );
+    if (pair.length > 1) throw investmentError();
+    let other: Row | null = null;
+    if (pair.length) {
+      other = (await read('transactions', pair[0]!.id))!;
+      minor(other.amount as number);
+      if (
+        !tx.pair_id &&
+        typeof requestedPair !== 'string' &&
+        (await scope.prepare(BANK_COUNTERPART_SQL, other.id).all()).results.length > 1
+      )
+        throw new ToolError(
+          'Protější pohyb má více možných párů. Zvolte druhou stranu převodu výslovně.',
+        );
+      if (requestedPair && requestedPair !== other.id) throw investmentError();
+      if ((tx.amount as number) > 0) [tx, other] = [other, tx];
+      const a = (await read('accounts', tx.account_id))!,
+        b = (await read('accounts', other.account_id))!;
+      if (
+        !calendarDate(String(tx.booked_at).slice(0, 10)) ||
+        !calendarDate(String(other.booked_at).slice(0, 10)) ||
+        Math.abs(Date.parse(String(tx.booked_at)) - Date.parse(String(other.booked_at))) /
+          86400000 >
+          3 ||
+        ((tx.pair_id !== null || other.pair_id !== null) && tx.pair_id !== other.pair_id) ||
+        tx.account_id === other.account_id ||
+        (tx.amount as number) >= 0 ||
+        Number(other.amount) <= 0 ||
+        (tx.currency === other.currency && other.amount !== -Number(tx.amount)) ||
+        ![
+          a.number && a.bank_code ? normAccount(`${a.number}/${a.bank_code}`).toUpperCase() : null,
+          a.iban ? normAccount(String(a.iban)).toUpperCase() : null,
+        ].includes(normAccount(String(other.counterparty_account ?? '')).toUpperCase()) ||
+        ![
+          b.number && b.bank_code ? normAccount(`${b.number}/${b.bank_code}`).toUpperCase() : null,
+          b.iban ? normAccount(String(b.iban)).toUpperCase() : null,
+        ].includes(normAccount(String(tx.counterparty_account ?? '')).toUpperCase())
+      ) {
+        throw new ToolError(
+          'Bankovní pár nemá jednoznačný měnový a účtový důkaz. Vyžaduje kontrolu; bez doloženého FX nelze vytvořit dva toky ani hádat přepočet.',
+        );
+      }
+    } else if (requestedPair) throw investmentError();
+    if (
+      event.currency !== tx.currency ||
+      event.amount !== Math.abs(tx.amount as number) ||
+      event.occurred_at !== String(tx.booked_at).slice(0, 10)
+    )
+      throw investmentError();
+    for (const a of JSON.parse(String(event.allocations)) as Allocation[]) {
+      if (other) {
+        const p = await product(a.productId);
+        if (a.kind === 'principal_deposit' && p.account_id !== other.account_id)
+          throw investmentError();
+        if (
+          ['principal_withdrawal', 'dividend', 'interest', 'coupon'].includes(a.kind) &&
+          p.account_id !== tx.account_id
+        )
+          throw investmentError();
+        if (a.kind === 'internal_transfer') {
+          const destination = await product(a.counterProductId);
+          if (p.account_id !== tx.account_id || destination.account_id !== other.account_id)
+            throw investmentError();
+        }
+      } else {
+        const p = await product(a.productId);
+        const productBank = p.account_id === tx.account_id;
+        if (a.kind === 'internal_transfer') {
+          const dest = await product(a.counterProductId);
+          if (
+            Number(tx.amount) < 0
+              ? p.account_id !== tx.account_id
+              : dest.account_id !== tx.account_id
+          )
+            throw investmentError();
+        }
+        if (
+          a.kind === 'principal_deposit' &&
+          (productBank ? Number(tx.amount) <= 0 : Number(tx.amount) >= 0)
+        )
+          throw investmentError();
+        if (
+          ['principal_withdrawal', 'dividend', 'interest', 'coupon'].includes(a.kind) &&
+          (productBank ? Number(tx.amount) >= 0 : Number(tx.amount) <= 0)
+        )
+          throw investmentError();
+      }
+      if (a.kind === 'purchase_within_account') {
+        const p = await product(a.productId);
+        if (p.account_id !== tx.account_id && p.account_id !== other?.account_id)
+          throw investmentError();
+      }
+    }
+    if (other && tx.currency !== other.currency && event.evidence_state === 'complete') {
+      if (!event.fx_evidence)
+        throw new ToolError('Chybí doložený FX rozpis obou nativních bankovních stran.');
+      const allocations = JSON.parse(String(event.allocations)) as Allocation[];
+      const creditAmounts: number[] = [],
+        debitAmounts: number[] = [];
+      for (const allocation of allocations) {
+        const p = await product(allocation.productId),
+          currency = allocation.currency ?? event.currency;
+        if (allocation.kind === 'internal_transfer') {
+          const cp = await product(allocation.counterProductId);
+          if (
+            cp.account_id === other.account_id &&
+            (allocation.counterCurrency ?? currency) === other.currency
+          )
+            creditAmounts.push(allocation.counterAmountMinor ?? allocation.amountMinor!);
+        } else if (
+          p.account_id === other.account_id &&
+          currency === other.currency &&
+          allocation.amountMinor !== null
+        )
+          creditAmounts.push(allocation.amountMinor);
+        if (
+          p.account_id === tx.account_id &&
+          currency === tx.currency &&
+          allocation.amountMinor !== null &&
+          allocation.kind !== 'internal_transfer'
+        )
+          debitAmounts.push(allocation.amountMinor);
+      }
+      if (!(
+        (creditAmounts.length === allocations.length && exactSum(creditAmounts) === other.amount) ||
+        (debitAmounts.length === allocations.length &&
+          exactSum(debitAmounts) === -Number(tx.amount))
+      ))
+        throw new ToolError(
+          'Produktový rozpis neodpovídá druhému nativnímu bankovnímu legu. Složitý FX rozpis ponechte jako neúplný, nikoli odhadnutý příspěvek.',
+        );
+    }
+    return {
+      transaction_id: tx.id,
+      pair_transaction_id: other?.id ?? null,
+      pair_amount: other ? Number(other.amount) : null,
+      pair_currency: other?.currency ?? null,
+      pair_occurred_at: other ? String(other.booked_at).slice(0, 10) : null,
+    };
+  };
+  for (const op of parsed.operations) {
+    for (const key of [
+      'productId',
+      'personId',
+      'accountId',
+      'flowId',
+      'planId',
+      'mappingId',
+      'valuationId',
+      'transactionId',
+      'pairTransactionId',
+    ])
+      if (op[key] != null) {
+        if (typeof op[key] !== 'string') throw investmentError();
+        opaqueId(op[key] as string);
+      }
+    if (op.kind === 'remove_flow') {
+      const current = (await read('investment_flows', op.flowId))!;
+      if (current.transaction_id) await read('transactions', current.transaction_id);
+      if (current.pair_transaction_id) await read('transactions', current.pair_transaction_id);
+      operations.push({ action: 'delete', entity: 'investment_flows', id: String(op.flowId) });
+      virtual.set(`investment_flows:${op.flowId}`, null);
+      continue;
+    }
+    if (op.kind === 'set_product') {
+      dates(op.closedAt);
+      const person = (await read('persons', op.personId))!;
+      if (!person.active) throw investmentError();
+      if (op.accountId) await read('accounts', op.accountId);
+      const aliases = (op.aliases ?? []) as { name: string; from: string; to?: string | null }[];
+      for (const a of aliases) {
+        dates(a.from, a.to);
+        period(a.from, a.to ?? undefined);
+      }
+      await put('investment_products', String(op.productId), {
+        name: op.name,
+        platform: op.platform,
+        asset_type: op.assetType,
+        person_id: op.personId,
+        currency: op.currency,
+        isin: op.isin ?? null,
+        account_id: op.accountId ?? null,
+        aliases: JSON.stringify(aliases),
+        closed_at: op.closedAt ?? null,
+      });
+    } else if (op.kind === 'record_snapshot') {
+      dates(op.asOf, op.sourceDate, op.verifiedOn);
+      if (op.verification === 'verified' && !op.verifiedOn) throw investmentError();
+      const p = await product(op.productId);
+      const value = op.valueMinor as number | null;
+      if ((op.state === 'valid') !== (value !== null)) throw investmentError();
+      minor(value);
+      const quantity = decimal(op.quantity),
+        price = decimal(op.price);
+      if (
+        ((quantity !== null || price !== null) && !op.unit) ||
+        (price !== null && !op.priceCurrency)
+      )
+        throw investmentError();
+      const sourceKey = await sha256Hex(JSON.stringify([op.origin, op.sourceRef, op.sourceDate]));
+      const id =
+        'iv-' +
+        (await sha256Hex(JSON.stringify([scope.tenantId, p.id, op.asOf, op.currency, sourceKey])));
+      const current = await read('valuations', id, false);
+      const values: Row = {
+        account_id: null,
+        product_id: p.id,
+        as_of: op.asOf,
+        value,
+        currency: op.currency,
+        cash: null,
+        costs: null,
+        source: op.origin,
+        statement_id: null,
+        source_date: op.sourceDate,
+        source_ref: op.sourceRef,
+        source_key: sourceKey,
+        verification: op.verification,
+        verified_on: op.verifiedOn ?? null,
+        quantity,
+        price,
+        price_currency: op.priceCurrency ?? null,
+        unit: op.unit ?? null,
+        state: op.state,
+      };
+      if (current) {
+        if (Object.entries(values).some(([k, v]) => current[k] !== v))
+          throw new ToolError(
+            'Stejný zdrojový klíč již nese jiný snímek. Novou verzi zdroje uveďte samostatným odkazem; hodnotu nepřepisujte.',
+          );
+        await put('valuations', id, { verification: current.verification });
+      } else {
+        const bucket = await selected(p.id, op.asOf, op.currency);
+        await put('valuations', id, { ...values, selected: bucket.id ? 0 : 1 });
+        if (!bucket.id) selectedBuckets.set(bucket.key, id);
+      }
+    } else if (op.kind === 'select_snapshot') {
+      const target = (await read('valuations', op.valuationId))!;
+      if (!target.product_id) throw investmentError();
+      await product(target.product_id);
+      const bucket = await selected(target.product_id, target.as_of, target.currency);
+      if (bucket.id && bucket.id !== target.id) await put('valuations', bucket.id, { selected: 0 });
+      const sources = (
+        await scope
+          .prepare(
+            'SELECT id FROM valuations WHERE tenant_id=?1 AND product_id=?2 AND as_of=?3 AND currency=?4 ORDER BY id LIMIT 51',
+            target.product_id,
+            target.as_of,
+            target.currency,
+          )
+          .all<{ id: string }>()
+      ).results;
+      if (sources.length > 50) throw investmentError();
+      const ids = new Set(sources.map((s) => s.id));
+      for (const row of virtual.values())
+        if (
+          row &&
+          row.product_id === target.product_id &&
+          row.as_of === target.as_of &&
+          row.currency === target.currency
+        )
+          ids.add(String(row.id));
+      if (ids.size > 50) throw investmentError();
+      for (const id of ids) await read('valuations', id);
+      await put('valuations', String(target.id), {
+        selected: 1,
+        resolved_sources: JSON.stringify([...ids].sort()),
+      });
+      selectedBuckets.set(bucket.key, String(target.id));
+    } else if (op.kind === 'record_flow' || op.kind === 'link_flow') {
+      let values: Row;
+      if (op.kind === 'link_flow') {
+        const current = (await read('investment_flows', op.flowId))!;
+        if (current.transaction_id) throw investmentError();
+        values = { ...current };
+      } else {
+        dates(
+          op.occurredAt,
+          op.sourceDate,
+          op.verifiedOn,
+          (op.fxEvidence as { sourceDate: string } | undefined)?.sourceDate,
+        );
+        if (op.verification === 'verified' && !op.verifiedOn) throw investmentError();
+        const allocations = op.allocations as Allocation[];
+        if (
+          exactSum(allocations.map((a) => a.bankAmountMinor ?? a.amountMinor!)) !== op.amountMinor
+        )
+          throw new ToolError(
+            'Doložené alokace se musí přesně rovnat celé zdrojové platbě v jedné nativní měně.',
+          );
+        for (const a of allocations) {
+          opaqueId(a.productId);
+          await product(a.productId, a.currency ?? op.currency, op.occurredAt);
+          if (a.kind === 'unresolved') {
+            if (a.amountMinor !== null || !a.bankAmountMinor || op.evidenceState !== 'incomplete')
+              throw investmentError();
+          } else if (a.amountMinor === null) throw investmentError();
+          if ((a.currency ?? op.currency) !== op.currency && a.kind !== 'unresolved') {
+            dates(a.fxSourceDate);
+            if (!a.bankAmountMinor || !a.fxSourceRef || !a.fxSourceDate) throw investmentError();
+          }
+          if (
+            a.kind !== 'unresolved' &&
+            (a.currency ?? op.currency) === op.currency &&
+            a.bankAmountMinor !== undefined &&
+            a.bankAmountMinor !== a.amountMinor
+          )
+            throw investmentError();
+          if (a.kind === 'internal_transfer') {
+            if (!a.counterProductId || a.counterProductId === a.productId) throw investmentError();
+            await product(
+              a.counterProductId,
+              a.counterCurrency ?? a.currency ?? op.currency,
+              op.occurredAt,
+            );
+            if ((a.counterCurrency ?? a.currency ?? op.currency) !== (a.currency ?? op.currency)) {
+              if (!a.counterAmountMinor || !a.fxSourceRef || !a.fxSourceDate)
+                throw investmentError();
+              dates(a.fxSourceDate);
+            } else if (a.counterAmountMinor !== undefined && a.counterAmountMinor !== a.amountMinor)
+              throw investmentError();
+          } else if (a.counterProductId) throw investmentError();
+          if (a.planId) {
+            const plan = (await read('investment_plans', a.planId))!;
+            if (
+              plan.product_id !== a.productId ||
+              plan.currency !== (a.currency ?? op.currency) ||
+              String(plan.starts_on) > String(op.occurredAt) ||
+              (plan.ends_on !== null && String(plan.ends_on) < String(op.occurredAt)) ||
+              a.kind !== 'principal_deposit'
+            )
+              throw investmentError();
+          }
+        }
+        const insuranceProof = (op.insuranceBreakdowns ?? []) as {
+          productId: string;
+          sourceRef: string;
+          sourceDate: string;
+          allInvestment: boolean;
+        }[];
+        for (const proof of insuranceProof) {
+          dates(proof.sourceDate);
+          const p = await product(proof.productId);
+          if (p.asset_type !== 'insurance') throw investmentError();
+        }
+        for (const id of new Set(allocations.map((a) => a.productId))) {
+          const p = await product(id),
+            parts = allocations.filter((a) => a.productId === id);
+          if (
+            p.asset_type === 'insurance' &&
+            parts.some((a) => a.kind === 'principal_deposit') &&
+            parts.every((a) => a.kind === 'principal_deposit') &&
+            op.evidenceState === 'complete' &&
+            !insuranceProof.some((proof) => proof.productId === id && proof.allInvestment)
+          )
+            throw new ToolError(
+              'Celé pojistné nelze označit za investici bez doloženého rozpisu nebo výslovného důkazu plně investiční složky.',
+            );
+        }
+        if (allocations.some((a) => a.kind === 'unresolved') && op.evidenceState !== 'incomplete')
+          throw investmentError();
+        values = {
+          occurred_at: op.occurredAt,
+          currency: op.currency,
+          amount: op.amountMinor,
+          transaction_id: null,
+          pair_transaction_id: null,
+          pair_amount: null,
+          pair_currency: null,
+          pair_occurred_at: null,
+          source_ref: op.sourceRef,
+          source_date: op.sourceDate,
+          verification: op.verification,
+          verified_on: op.verifiedOn ?? null,
+          evidence_state: op.evidenceState,
+          allocations: JSON.stringify(allocations),
+          fx_evidence: op.fxEvidence ? JSON.stringify(op.fxEvidence) : null,
+          insurance_evidence: insuranceProof.length ? JSON.stringify(insuranceProof) : null,
+        };
+      }
+      if (op.transactionId)
+        Object.assign(values, await bank(op.transactionId, op.pairTransactionId, values));
+      else if (op.pairTransactionId) throw investmentError();
+      if (op.kind === 'link_flow')
+        await put('investment_flows', String(op.flowId), {
+          transaction_id: values.transaction_id,
+          pair_transaction_id: values.pair_transaction_id,
+          pair_amount: values.pair_amount,
+          pair_currency: values.pair_currency,
+          pair_occurred_at: values.pair_occurred_at,
+        });
+      else {
+        values.source_key = await sha256Hex(
+          JSON.stringify([values.source_ref, values.source_date, values.currency]),
+        );
+        const old = await read('investment_flows', op.flowId, false);
+        if (
+          old?.transaction_id &&
+          values.transaction_id !== old.transaction_id &&
+          values.pair_transaction_id !== old.transaction_id
+        )
+          throw investmentError();
+        await put('investment_flows', String(op.flowId), values);
+      }
+    } else if (op.kind === 'set_mapping') {
+      dates(op.validFrom, op.validTo);
+      period(String(op.validFrom), (op.validTo ?? undefined) as string | undefined);
+      await product(op.productId);
+      await read('accounts', op.accountId);
+      if (
+        typeof op.counterpartyAccount !== 'string' ||
+        op.counterpartyAccount.includes('*') ||
+        !op.counterpartyAccount.trim()
+      )
+        throw investmentError();
+      await put('investment_mapping_rules', String(op.mappingId), {
+        product_id: op.productId,
+        account_id: op.accountId,
+        counterparty_account: normAccount(op.counterpartyAccount),
+        vs: normalizeVs(op.vs as string),
+        direction: op.direction,
+        valid_from: op.validFrom,
+        valid_to: op.validTo ?? null,
+        recurrence: op.recurrence,
+        enabled: Number(op.enabled),
+      });
+    } else if (op.kind === 'set_plan') {
+      dates(op.startsOn, op.endsOn);
+      period(String(op.startsOn), (op.endsOn ?? undefined) as string | undefined);
+      await product(op.productId, op.currency);
+      await put('investment_plans', String(op.planId), {
+        product_id: op.productId,
+        amount: op.amountMinor,
+        currency: op.currency,
+        starts_on: op.startsOn,
+        ends_on: op.endsOn ?? null,
+        recurrence: op.recurrence,
+        source_ref: op.sourceRef,
+        enabled: Number(op.enabled),
+      });
+    }
+  }
+
+  for (let round = 0; round < 3; round++) {
+    const refs = new Map<string, { entity: string; id: string }>();
+    const ref = (entity: string, id: unknown) => {
+      if (typeof id === 'string' && !virtual.has(`${entity}:${id}`))
+        refs.set(`${entity}:${id}`, { entity, id });
+    };
+    const collect = (entity: string, row: Row | null) => {
+      if (!row) return;
+      if (entity === 'transactions') ref('accounts', row.account_id);
+      if (entity === 'investment_products') {
+        ref('persons', row.person_id);
+        ref('accounts', row.account_id);
+      }
+      if (['valuations', 'investment_mapping_rules', 'investment_plans'].includes(entity))
+        ref('investment_products', row.product_id);
+      if (entity === 'investment_mapping_rules') ref('accounts', row.account_id);
+      if (entity === 'investment_flows')
+        for (const a of JSON.parse(String(row.allocations)) as Allocation[]) {
+          ref('investment_products', a.productId);
+          ref('investment_products', a.counterProductId);
+        }
+    };
+    for (const entry of expected.values()) collect(entry.entity, entry.values);
+    for (const [key, row] of virtual) collect(key.slice(0, key.indexOf(':')), row);
+    if (!refs.size) break;
+    if (expected.size + refs.size > 80) throw investmentError();
+    const rows = await scope.batch(
+      [...refs.values()].map(({ entity, id }) => prepareRead(entity, id)),
+    );
+    [...refs.values()].forEach(({ entity, id }, i) =>
+      remember(entity, id, (rows[i]!.results[0] as Row) ?? null),
+    );
+  }
+  if (operations.length > 40) throw investmentError();
+  try {
+    return await proposeChanges(
+      scope,
+      { source: 'mcp', userId, description: parsed.reason },
+      operations,
+      [...expected.values()],
+      INVESTMENT_POLICY,
+    );
+  } catch {
+    throw investmentError();
+  }
+}
+
+export function flowBoundary(
+  allocations: Allocation[],
+  selected: ReadonlySet<string>,
+  currency?: string,
+) {
+  const groups: Record<string, number[]> = {
+    ownContributions: [],
+    withdrawals: [],
+    dividend: [],
+    interest: [],
+    coupon: [],
+    third_party: [],
+    reinvestment: [],
+    fee: [],
+    tax: [],
+    insurance_risk: [],
+    purchase_within_account: [],
+    unresolved: [],
+  };
+  for (const a of allocations) {
+    const included = selected.has(a.productId),
+      counter = a.counterProductId ? selected.has(a.counterProductId) : false;
+    if (a.kind === 'internal_transfer') {
+      if (included && !counter && (!currency || a.currency === currency))
+        groups.withdrawals!.push(a.amountMinor!);
+      if (!included && counter && (!currency || (a.counterCurrency ?? a.currency) === currency))
+        groups.ownContributions!.push(a.counterAmountMinor ?? a.amountMinor!);
+    } else if (included && (!currency || a.currency === currency)) {
+      groups[
+        a.kind === 'principal_deposit'
+          ? 'ownContributions'
+          : a.kind === 'principal_withdrawal'
+            ? 'withdrawals'
+            : a.kind
+      ]!.push(a.amountMinor ?? 0);
+    }
+  }
+  return Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, exactSum(v)]));
+}

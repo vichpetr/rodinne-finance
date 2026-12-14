@@ -337,9 +337,13 @@ beforeEach(async () => {
       'DELETE FROM documents',
       'DELETE FROM document_parts',
       'DELETE FROM document_uploads',
+      'DELETE FROM investment_flows',
+      'DELETE FROM investment_mapping_rules',
+      'DELETE FROM investment_plans',
       'DELETE FROM rule_suggestions',
       'DELETE FROM valuation_holdings',
       'DELETE FROM valuations',
+      'DELETE FROM investment_products',
       'DELETE FROM transactions',
       'DELETE FROM statements',
       'DELETE FROM rules',
@@ -2645,5 +2649,104 @@ describe('document attachment OAuth / SDK lifecycle', () => {
       (await send(BASE + fresh.downloadUrl, { headers: { cookie: browser } })).status,
     ).not.toBe(200);
     await client.close();
+  });
+});
+
+describe('schválené investiční MCP zápisy', () => {
+  it('provede skutečné SDK propose/read/approve/undo, zachová masking a izoluje investment-only hosta', async () => {
+    await env.DB.prepare(
+      "INSERT INTO persons(id,tenant_id,name) VALUES('investor','t1','Investorka Testová')",
+    ).run();
+    const { tokens } = await connect('owner', { write: true });
+    const input = {
+      reason: 'Syntetický produkt',
+      operations: [
+        {
+          kind: 'set_product',
+          productId: 'fund-test',
+          name: 'Testovací fond',
+          platform: 'Syntetická platforma',
+          assetType: 'fund',
+          personId: 'investor',
+          currency: 'EUR',
+        },
+      ],
+    };
+    const preview = await readData<{ id: string; module: string; status: string }>(
+      tokens.access_token,
+      'propose_investment_changes',
+      input,
+    );
+    expect(preview).toMatchObject({ module: 'investments', status: 'proposed' });
+    expect(await count('investment_products')).toBe(0);
+    await readData(tokens.access_token, 'apply_changes', { changeSetId: preview.id });
+    const recorded = await readData<DataPage<{ id: string; name: string }>>(
+      tokens.access_token,
+      'list_investment_products',
+    );
+    expect(recorded.items).toHaveLength(1);
+    const snap = await readData<{ id: string }>(tokens.access_token, 'propose_investment_changes', {
+      reason: 'Přesné ocenění',
+      operations: [
+        {
+          kind: 'record_snapshot',
+          productId: 'fund-test',
+          asOf: '2026-01-31',
+          currency: 'CZK',
+          valueMinor: 0,
+          state: 'valid',
+          sourceRef: 'https://example.test/source',
+          sourceDate: '2026-01-31',
+          origin: 'mcp',
+          verification: 'verified',
+          verifiedOn: '2026-02-01',
+          quantity: '0.100000000000000001',
+          price: '100000.00000000000000001',
+          priceCurrency: 'EUR',
+          unit: 'kus',
+        },
+      ],
+    });
+    await readData(tokens.access_token, 'apply_changes', { changeSetId: snap.id });
+    const values = await readData<
+      DataPage<{
+        valueMinor: number;
+        currency: string;
+        quantityText: string;
+        priceText: string;
+        decimalTextRedacted: { quantity: boolean; price: boolean };
+      }>
+    >(tokens.access_token, 'list_product_valuations');
+    expect(values.items[0]).toMatchObject({
+      valueMinor: 0,
+      currency: 'CZK',
+      decimalTextRedacted: { quantity: true, price: true },
+    });
+    expect(values.items[0]!.quantityText).toContain('*');
+    expect(
+      await env.DB.prepare("SELECT quantity FROM valuations WHERE product_id='fund-test'").first(
+        'quantity',
+      ),
+    ).toBe('0.100000000000000001');
+    await env.DB.prepare(
+      `UPDATE memberships SET modules='["investments"]' WHERE user_id='guest'`,
+    ).run();
+    const guest = await connect('guest');
+    expect((await call(guest.tokens.access_token, 'list_investment_products')).error).toBe(false);
+    expect((await call(guest.tokens.access_token, 'list_accounts')).error).toBe(true);
+    expect(
+      (
+        await call(guest.tokens.access_token, 'match_investment_transactions', {
+          from: '2026-01-01',
+          to: '2026-01-31',
+        })
+      ).error,
+    ).toBe(true);
+    expect((await call(guest.tokens.access_token, 'propose_investment_changes', input)).error).toBe(
+      true,
+    );
+    await readData(tokens.access_token, 'revert_changes', { changeSetId: snap.id });
+    await readData(tokens.access_token, 'revert_changes', { changeSetId: preview.id });
+    expect(await count('investment_products')).toBe(0);
   });
 });

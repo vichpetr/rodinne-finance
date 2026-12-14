@@ -88,7 +88,7 @@ Jak s tím pracovat:
 - `propose_changes` ukládá jen neměnný konkrétní review s před/po a snapshoty; obchodní audit,
   opravy a učení nastanou až po výslovném potvrzení konkrétní sady přes MCP nebo vlastnické SSR
   `/t/:tenantId/zmeny`. OAuth souhlas ani modelový boolean nejsou schválení změny.
-- Externí whitelist je jen klasifikace pohybu a ruční pravidla, source/autor/provenance a interní
+- Whitelist politiky `mcp_classification_v1` je jen klasifikace pohybu a ruční pravidla, source/autor/provenance a interní
   learned/evidence se nepřijímají. Patche zachovají neuvedené podmínky na serveru. Nové/změněné
   regex pattern nejsou přes MCP povolené; stávající lze ponechat nebo odstranit.
 - Apply i undo mají unconditional statusový a řádkový guard ve stejné D1 dávce s auditem/učením.
@@ -110,3 +110,10 @@ Jak s tím pracovat:
 
 - Vlastnické UI ukládá kategorii/osobu bez reloadu přes samostatný JSON endpoint s explicitním same-origin guardem, povinným klientským classification snapshotem a očekávaným user ID. Aktuální owner/disabled, CAS referencí, audit/učení a receipt jsou v jedné D1 dávce; stávající trusted callery zůstávají.
 - `transaction_save_receipts` obsahuje pouze potvrzení úprav, nejvýš 2000 na user/tenant, cleanup starších než 24 hodin při dalším zápisu. UUIDv7 má serverem kontrolovaný nejvýše hodinový čas v identitě, takže promazání neumožní starý replay po undo. Výsledek bez doručené odpovědi zůstává nejasný do ověření původního klíče. Detail kontraktu a migrace: docs/transaction-autosave.md.
+
+## Investiční evidence
+
+- `mcp_investments_v1` rozšiřuje schvalovací registry o produkty, produktové `valuations`, doložené toky/rozpisy, přesná mapování a potvrzené plány. Původní `mcp_classification_v1` a jeho trusted callery zůstávají podporované. Všechny externí zápisy mají immutable review, aktuální owner CAS a audit/undo ve stejné dávce. Podrobný kontrakt a rollout je v `docs/investments.md`.
+- Bank-native budget a produktové měny/role se nezaměňují. Rozdílné měny vyžadují výslovné částky i FX důkaz; unresolved s null částkou produktu je trvalá neúplná evidence, nikoli vklad. Dva známé bankovní legy zabírá jeden event. Stav samotného legacy internal_transfer neurčuje hranici portfolia.
+- Investiční host nevidí bankovní názvy/detail, protistrany, VS ani mapovací pravidla; bankovní kontext vyžaduje transactions:read. Source odkazy jsou text bez automatického fetch. Nativní canonical decimal a staré localized holdings jsou odlišné kontrakty a oba podléhají globálnímu maskování.
+- Produktové a účetní snímky jsou ve stejné tabulce, ale mají XOR scope; nesčítají se s podkladovými pozicemi. Změna hodnoty není výnos. Kvalita zaznamenaných událostí nikdy nepotvrzuje úplnost historie.
