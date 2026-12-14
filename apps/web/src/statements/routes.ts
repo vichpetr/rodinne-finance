@@ -16,6 +16,7 @@ import { emailSettingsRoutes } from './email-routes';
 import {
   type ImportResult,
   importStatement,
+  missingAccountOf,
   reprocessStatements,
   StatementInputError,
 } from './import';
@@ -32,7 +33,7 @@ const STATUS: Record<string, string> = {
 /** Hodnota filtru stavu: všechno, co ještě není nahrané. */
 const UNFINISHED = 'nezpracovane';
 
-const BANKS: Record<string, string> = {
+export const BANKS: Record<string, string> = {
   airbank: 'Air Bank',
   amundi: 'Amundi',
   conseq: 'Conseq',
@@ -40,6 +41,7 @@ const BANKS: Record<string, string> = {
   csas: 'Česká spořitelna',
   csob: 'ČSOB',
   fio: 'Fio',
+  jt: 'J&T Banka',
   kb: 'Komerční banka',
   mintos: 'Mintos',
   moneta: 'Moneta',
@@ -115,6 +117,13 @@ function summaryQuery(files: number, counts: Record<string, number>): URLSearchP
   const q = new URLSearchParams({ souboru: String(files) });
   for (const [k, v] of Object.entries(counts)) if (v) q.set(k, String(v));
   return q;
+}
+
+/** Parametry souhrnu na stránce výpisů po opakovaném zpracování. */
+export function resultsQuery(results: ImportResult[]): URLSearchParams {
+  const counts = emptyCounts();
+  for (const result of results) tally(counts, result);
+  return summaryQuery(results.length, counts);
 }
 
 export function statementRoutes() {
@@ -217,6 +226,11 @@ export function statementRoutes() {
              <button type="submit">Zpracovat znovu výpisy s chybou nebo ke kontrole</button>
              <span class="muted">Hodí se po opravě čtečky nebo doplnění účtu.</span></form>`
         : '';
+    const canWrite = tenant.can('transactions', 'write');
+    const approve = (r: StatementRow) =>
+      canWrite && r.status === 'needs_review' && missingAccountOf(r.error)
+        ? `<div><a href="/t/${encodeURIComponent(tenant.tenantId)}/ucty/novy?vypis=${encodeURIComponent(r.id)}">Schválit účet a nahrát</a></div>`
+        : '';
     const table = rows.results.length
       ? `<div class="table-wrap"><table><thead><tr><th>Nahráno</th><th>Soubor</th><th>Banka</th><th>Účet</th><th>Období</th><th>Stav</th><th class="num">Nové / ve výpisu</th></tr></thead><tbody>${rows.results
           .map(
@@ -230,7 +244,7 @@ export function statementRoutes() {
                   .join(' – '),
               )}</td>` +
               `<td><span class="badge ${escape(r.status)}">${escape(STATUS[r.status] ?? r.status)}</span>` +
-              `${r.error ? `<div class="error-text">${escape(r.error)}</div>` : ''}` +
+              `${r.error ? `<div class="error-text">${escape(r.error)}</div>` : ''}${approve(r)}` +
               `${valuationText(r.valuations)}</td>` +
               `<td class="num">${r.imported_count ?? '–'} / ${r.transaction_count ?? '–'}</td></tr>`,
           )
@@ -284,7 +298,6 @@ export function statementRoutes() {
   app.post('/znovu', async (c) => {
     const tenant = c.get('tenant');
     tenant.require('transactions', 'write');
-    const counts = emptyCounts();
     const results = await reprocessStatements(
       tenant,
       c.env.FILES,
@@ -292,9 +305,8 @@ export function statementRoutes() {
       c.get('user').id,
       'unfinished',
     );
-    for (const result of results) tally(counts, result);
     return c.redirect(
-      `/t/${encodeURIComponent(tenant.tenantId)}/vypisy?${summaryQuery(results.length, counts)}`,
+      `/t/${encodeURIComponent(tenant.tenantId)}/vypisy?${resultsQuery(results)}`,
       303,
     );
   });
