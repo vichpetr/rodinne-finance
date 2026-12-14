@@ -13,16 +13,9 @@ export const BANK_UNBALANCED_SQL = `SELECT b.id FROM investment_bank_legs a JOIN
 export function bankContextConflict(alias: 'f' | 'NEW'): string {
   const bind = (sql: string) =>
     sql.replaceAll('?1', `${alias}.tenant_id`).replaceAll('?2', `${alias}.transaction_id`);
-  const peer = bind(BANK_COUNTERPART_SQL)
-    .replace('SELECT b.id', 'SELECT 1')
-    .replace(
-      'WHERE a.tenant_id=',
-      `JOIN investment_flows claimed ON claimed.tenant_id=a.tenant_id AND (claimed.transaction_id=b.id OR claimed.pair_transaction_id=b.id) WHERE claimed.id!=${alias}.id AND claimed.pair_transaction_id IS NULL AND a.tenant_id=`,
-    )
-    .replace('ORDER BY b.id LIMIT 3', '');
   return `(${alias}.transaction_id IS NOT NULL AND (
  NOT EXISTS(SELECT 1 FROM transactions current WHERE current.tenant_id=${alias}.tenant_id AND current.id=${alias}.transaction_id AND abs(current.amount)=${alias}.amount AND current.currency=${alias}.currency AND substr(current.booked_at,1,10)=${alias}.occurred_at)
- OR (${alias}.pair_transaction_id IS NULL AND ((EXISTS(${bind(BANK_UNBALANCED_SQL)}) AND NOT EXISTS(${bind(BANK_COUNTERPART_SQL)})) OR EXISTS(${peer})))
+ OR (${alias}.pair_transaction_id IS NULL AND (EXISTS(${bind(BANK_UNBALANCED_SQL)}) OR EXISTS(${bind(BANK_COUNTERPART_SQL)})))
  OR (${alias}.pair_transaction_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM investment_bank_legs a JOIN investment_bank_legs b ON b.tenant_id=a.tenant_id WHERE a.tenant_id=${alias}.tenant_id AND a.id=${alias}.transaction_id AND b.id=${alias}.pair_transaction_id AND b.amount=${alias}.pair_amount AND b.currency=${alias}.pair_currency AND substr(b.booked_at,1,10)=${alias}.pair_occurred_at AND abs(julianday(substr(a.booked_at,1,10))-julianday(substr(b.booked_at,1,10)))<=3 AND (a.counterparty_key=b.own_key OR a.counterparty_key=b.iban_key) AND (b.counterparty_key=a.own_key OR b.counterparty_key=a.iban_key) AND a.amount<0 AND b.amount>0 AND (a.currency!=b.currency OR a.amount=-b.amount) AND ((a.pair_id IS NULL AND b.pair_id IS NULL) OR a.pair_id=b.pair_id)))
  OR EXISTS(SELECT 1 FROM transactions current JOIN transactions other ON other.tenant_id=current.tenant_id AND other.pair_id=current.pair_id JOIN investment_flows claimed ON claimed.tenant_id=other.tenant_id AND (claimed.transaction_id=other.id OR claimed.pair_transaction_id=other.id) WHERE current.tenant_id=${alias}.tenant_id AND current.id=${alias}.transaction_id AND current.pair_id IS NOT NULL AND claimed.id!=${alias}.id)
  ))`;
@@ -267,6 +260,14 @@ export async function proposeInvestment(
     if (pair.length) {
       other = (await read('transactions', pair[0]!.id))!;
       minor(other.amount as number);
+      if (
+        !tx.pair_id &&
+        typeof requestedPair !== 'string' &&
+        (await scope.prepare(BANK_COUNTERPART_SQL, other.id).all()).results.length > 1
+      )
+        throw new ToolError(
+          'Protější pohyb má více možných párů. Zvolte druhou stranu převodu výslovně.',
+        );
       if (requestedPair && requestedPair !== other.id) throw investmentError();
       if ((tx.amount as number) > 0) [tx, other] = [other, tx];
       const a = (await read('accounts', tx.account_id))!,
@@ -646,12 +647,7 @@ export async function proposeInvestment(
         });
       else {
         values.source_key = await sha256Hex(
-          JSON.stringify([
-            values.source_ref,
-            values.source_date,
-            values.occurred_at,
-            values.currency,
-          ]),
+          JSON.stringify([values.source_ref, values.source_date, values.currency]),
         );
         const old = await read('investment_flows', op.flowId, false);
         if (

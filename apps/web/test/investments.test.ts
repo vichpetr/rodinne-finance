@@ -762,6 +762,44 @@ describe('investiční evidence', () => {
     },
   );
 
+  it('kredit importovaný po návrhu jednostranného toku zablokuje schválení a označí uložený tok', async () => {
+    await apply([product()]);
+    await tx('debit', -100000, 'bank');
+    const pending = await proposal([flow('single', { transactionId: 'debit' })]);
+    await tx('credit', 100000, 'broker', null, '2026-01-15', 'CZK', '000000-1111111111/9901');
+    await expect(decideApproved(scope(), pending, 'owner', 'apply')).rejects.toThrow();
+    expect(await count('investment_flows')).toBe(0);
+    await env.DB.prepare("DELETE FROM transactions WHERE id='credit'").run();
+    await apply([flow('single', { transactionId: 'debit' })]);
+    expect((await flows(scope())).items[0]).toMatchObject({ bankEvidenceNeedsReview: false });
+    await tx('credit', 100000, 'broker', null, '2026-01-15', 'CZK', '000000-1111111111/9901');
+    expect((await flows(scope())).items[0]).toMatchObject({
+      bankEvidenceNeedsReview: true,
+      eligibleForConfirmedTotals: false,
+    });
+  });
+
+  it('dva shodné debety k jednomu kreditu vyžadují výslovnou volbu páru', async () => {
+    await apply([product()]);
+    await tx('debit', -100000, 'bank');
+    await tx('debit2', -100000, 'bank');
+    await tx('credit', 100000, 'broker', null, '2026-01-15', 'CZK', '000000-1111111111/9901');
+    await expect(proposal([flow('auto', { transactionId: 'debit' })])).rejects.toThrow(/výslovně/);
+    await apply([flow('explicit', { transactionId: 'debit', pairTransactionId: 'credit' })]);
+    expect((await flows(scope())).items).toHaveLength(1);
+  });
+
+  it('oprava data historického toku pod novým ID nezaloží druhý tok ze stejného zdroje', async () => {
+    await apply([product()]);
+    await apply([flow('F')]);
+    await expect(
+      apply([
+        flow('G', { sourceRef: 'Doložený syntetický výpis, řádek F', occurredAt: '2026-01-16' }),
+      ]),
+    ).rejects.toThrow();
+    expect(await count('investment_flows')).toBe(1);
+  });
+
   it('nový vlastní kredit s jinou částkou nezmění chybějící rozpis na dva prokázané vklady', async () => {
     await apply([product()]);
     await tx('debit', -100000, 'bank');
@@ -973,6 +1011,8 @@ describe('investiční evidence', () => {
     expect(guest).not.toHaveProperty('transactionId');
     expect(guest).not.toHaveProperty('counterparty_account');
     expect((await products(scope('guest'))).items[0]!.account_name).toBeNull();
+    expect((await products(scope('guest'))).items[0]).not.toHaveProperty('account_id');
+    expect((await products(scope('guest'))).items[0]).toMatchObject({ accountLinked: true });
     await env.DB.prepare(`INSERT INTO users(id,email) VALUES('guest','guest@example.com')`).run();
     await env.DB.prepare(
       `INSERT INTO memberships(tenant_id,user_id,role,modules) VALUES('t1','guest','guest','["investments"]')`,

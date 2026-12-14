@@ -61,9 +61,10 @@ export async function products(scope: TenantScope, args: ReadInvestmentInput = {
   const w = new Where();
   if (args.productId) w.add((p) => `p.id=${p}`, args.productId);
   if (args.currency) w.add((p) => `p.currency=${p}`, args.currency);
+  const bankRead = scope.can('transactions', 'read');
   const rows = await scope
     .prepare(
-      `SELECT p.*, person.name AS person_name,${scope.can('transactions', 'read') ? 'a.name' : 'NULL'} AS account_name,
+      `SELECT p.*, person.name AS person_name,${bankRead ? 'a.name' : 'NULL'} AS account_name,
     (SELECT count(*) FROM valuations v WHERE v.tenant_id=p.tenant_id AND v.product_id=p.id) AS snapshot_count
     FROM investment_products p JOIN persons person ON person.tenant_id=p.tenant_id AND person.id=p.person_id
     LEFT JOIN accounts a ON a.tenant_id=p.tenant_id AND a.id=p.account_id
@@ -72,8 +73,10 @@ export async function products(scope: TenantScope, args: ReadInvestmentInput = {
     )
     .all<EvidenceRow>();
   return paged(
-    rows.results.map((r) => ({
+    rows.results.map(({ account_id, ...r }) => ({
       ...r,
+      ...(bankRead ? { account_id } : {}),
+      accountLinked: account_id !== null,
       aliases: JSON.parse(String(r.aliases)),
       valuationScope: 'product',
       accountValuationsAreSeparate: true,

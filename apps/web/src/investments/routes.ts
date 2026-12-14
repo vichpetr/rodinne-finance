@@ -104,7 +104,7 @@ export function investmentRoutes() {
     ['Produkt / platforma', 'Osoba / typ', 'Měna / účet', 'Stav'],
     p.items.map(
       (r) =>
-        `<tr><td><a href="${base}?produkt=${encodeURIComponent(String(r.id))}">${escape(String(r.name))}</a><br>${escape(String(r.platform))}</td><td>${escape(String(r.person_name))}<br>${state(r.asset_type)}</td><td>${escape(String(r.currency))}<br>${escape(String(r.account_name ?? (r.account_id ? 'Přiřazený účet – bankovní detail není přístupný' : 'Bez vazby na účet')))}</td><td>${r.closed_at ? `Uzavřeno ${escape(String(r.closed_at))}` : 'Aktivní'}</td></tr>`,
+        `<tr><td><a href="${base}?produkt=${encodeURIComponent(String(r.id))}">${escape(String(r.name))}</a><br>${escape(String(r.platform))}</td><td>${escape(String(r.person_name))}<br>${state(r.asset_type)}</td><td>${escape(String(r.currency))}<br>${escape(String(r.account_name ?? (r.accountLinked ? 'Přiřazený účet – bankovní detail není přístupný' : 'Bez vazby na účet')))}</td><td>${r.closed_at ? `Uzavřeno ${escape(String(r.closed_at))}` : 'Aktivní'}</td></tr>`,
     ),
   )}
   <h2>Produktové snímky</h2>${table(
