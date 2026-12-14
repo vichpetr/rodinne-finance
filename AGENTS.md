@@ -77,7 +77,7 @@ Jak s tím pracovat:
 - Delivery: direct — `main` = produkce, každý merge se nasadí
 - Merge: agent — agent merguje sám přes merge bránu (cross-review SAFE od druhého modelu, zelené CI, `--match-head-commit`); dokud není projekt ve fázi ostrého testování, smí agent mergovat i bez review druhým modelem, když ten není k dispozici (Petr 11. 12. 2026); pak přejít na kontrolovanější režim
 - Release: každý merge do `main` = nasazení do produkce; smoke `GET /healthz`; rollback předchozí verze Workeru (`wrangler rollback`) + D1 Time Travel nebo noční export D1 v R2 (`backups/YYYY-MM-DD/`, 35 dní)
-- Crony Workeru: `30 1 * * *` záloha D1 do R2, noční údržba (vlastní převody) a kurzy; `20 * * * *` kurzy ČNB (`fx_rates`, stahuje roční soubory z cnb.cz) a přepočet cizích měn na Kč (`amount_czk`, jen systém přes sady změn)
+- Crony Workeru: `30 1 * * *` záloha D1 do R2, noční údržba (vlastní převody) a kurzy; `20 * * * *` kurzy ČNB (`fx_rates`, stahuje roky z API ČNB `api.cnb.cz/cnbapi/exrates`) a přepočet cizích měn na Kč (`amount_czk`, jen systém přes sady změn)
 - Consult before: default
 - AI provider(s): Anthropic (Claude přes MCP, volitelně API pro PDF výpisy)
 - Checks: `pnpm check` (citlivá data, lint, formát, typecheck, testy) / plná: `pnpm check` + E2E (od RFIN-4)

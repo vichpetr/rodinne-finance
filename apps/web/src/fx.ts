@@ -1,15 +1,13 @@
 import { applyChanges, MAX_OPERATIONS, type Operation } from './changes';
 import type { TenantScope } from './tenancy';
 
-/** Roční soubor kurzů devizového trhu ČNB (formát popisuje FAQ ČNB). */
-export const cnbYearUrl = (year: number) =>
-  `https://www.cnb.cz/cs/financni-trhy/devizovy-trh/kurzy-devizoveho-trhu/kurzy-devizoveho-trhu/rok.txt?rok=${year}`;
+const CNB_API = 'https://api.cnb.cz/cnbapi/exrates';
 
-/** Denní soubor kurzů ČNB; záloha pro letošní rok, když roční soubor neodpoví. */
-export const cnbDailyUrl = (date: string) => {
-  const [y, m, d] = date.split('-');
-  return `https://www.cnb.cz/cs/financni-trhy/devizovy-trh/kurzy-devizoveho-trhu/kurzy-devizoveho-trhu/denni_kurz.txt?date=${d}.${m}.${y}`;
-};
+/** Kurzy devizového trhu ČNB za celý rok, všechny měny (API ČNB, letošní rok včetně dneška). */
+export const cnbYearUrl = (year: number) => `${CNB_API}/daily-year?year=${year}`;
+
+/** Kurzy ČNB k danému dni; o víkendu a svátku vrátí poslední platný den. Záloha pro letošní rok. */
+export const cnbDailyUrl = (date: string) => `${CNB_API}/daily?date=${date}`;
 
 /** Měny, které se ukládají; ostatní pohyby v cizí měně zůstanou bez přepočtu. */
 export const CURRENCIES = new Set([
@@ -43,57 +41,34 @@ const REFRESH_HOURS = 6;
 export type Rate = { currency: string; date: string; rate: number };
 
 /**
- * Rozebere roční soubor: řádek „Datum|1 AUD|100 JPY|…“ určuje sloupce (může se v roce opakovat),
- * datové řádky „02.01.2024|15,123|…“. Kurz je za uvedené množství, ukládá se za 1 jednotku.
+ * Rozebere odpověď API ČNB (`daily-year` i `daily`): `{ rates: [{ validFor, amount, currencyCode, rate }] }`.
+ * Kurz je za uvedené množství, ukládá se za 1 jednotku. Neplatné položky se přeskočí.
  */
-export function parseCnbYear(text: string): Rate[] {
+export function parseCnbRates(body: unknown): Rate[] {
+  const items = (body as { rates?: unknown } | null)?.rates;
+  if (!Array.isArray(items)) return [];
   const out: Rate[] = [];
-  let columns: { code: string; amount: number }[] = [];
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line) continue;
-    const cells = line.split('|');
-    if (/^(Datum|Date)$/i.test(cells[0]!.trim())) {
-      columns = cells.slice(1).map((h) => {
-        const [amount, code] = h.trim().split(/\s+/);
-        return { code: (code ?? '').toUpperCase(), amount: Number(amount) };
-      });
-      continue;
-    }
-    const m = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(cells[0]!.trim());
-    if (!m) continue;
-    const date = `${m[3]}-${m[2]!.padStart(2, '0')}-${m[1]!.padStart(2, '0')}`;
-    cells.slice(1).forEach((cell, i) => {
-      const col = columns[i];
-      const value = Number(cell.trim().replace(',', '.'));
-      if (!col || !CURRENCIES.has(col.code) || !(col.amount > 0) || !(value > 0)) return;
-      out.push({ currency: col.code, date, rate: value / col.amount });
-    });
+  for (const item of items as Record<string, unknown>[]) {
+    const code = typeof item?.currencyCode === 'string' ? item.currencyCode.toUpperCase() : '';
+    const date = typeof item?.validFor === 'string' ? item.validFor : '';
+    const amount = Number(item?.amount);
+    const value = Number(item?.rate);
+    if (!CURRENCIES.has(code) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+    if (!(amount > 0) || !(value > 0)) continue;
+    out.push({ currency: code, date, rate: value / amount });
   }
   return out;
 }
 
-/** Denní soubor: „13.12.2026 #240“, hlavička „země|měna|množství|kód|kurz“, řádky po měnách. */
-export function parseCnbDaily(text: string): Rate[] {
-  const lines = text.split(/\r?\n/).map((l) => l.trim());
-  const m = /^(\d{1,2})\.(\d{1,2})\.(\d{4})\b/.exec(lines[0] ?? '');
-  if (!m) return [];
-  const date = `${m[3]}-${m[2]!.padStart(2, '0')}-${m[1]!.padStart(2, '0')}`;
-  const out: Rate[] = [];
-  for (const line of lines.slice(1)) {
-    const cells = line.split('|');
-    if (cells.length < 5) continue;
-    const amount = Number(cells[2]);
-    const code = cells[3]!.trim().toUpperCase();
-    const value = Number(cells[4]!.trim().replace(',', '.'));
-    if (CURRENCIES.has(code) && amount > 0 && value > 0) {
-      out.push({ currency: code, date, rate: value / amount });
-    }
+async function readRates(res: Response): Promise<Rate[]> {
+  try {
+    return parseCnbRates(await res.json());
+  } catch {
+    return [];
   }
-  return out;
 }
 
-/** Kolik denních souborů se stáhne nejvýš za běh. */
+/** Kolik denních odpovědí se stáhne nejvýš za běh. */
 const DAYS_PER_RUN = 25;
 
 /** Doplní letošní kurzy po dnech od posledního uloženého dne do dneška. */
@@ -121,7 +96,7 @@ async function syncDaily(
       console.warn('cnb daily rates', date, res.status);
       break;
     }
-    const rates = parseCnbDaily(await res.text());
+    const rates = await readRates(res);
     // Svátek nebo dnešek před vyhlášením: ČNB vrátí poslední platný den, ten už uložený je.
     if (rates.length) await storeRates(db, rates);
   }
@@ -179,7 +154,7 @@ export async function syncCnbRates(
       console.warn('cnb rates', year, res.status);
       continue;
     }
-    const rates = parseCnbYear(await res.text());
+    const rates = await readRates(res);
     if (rates.length === 0) {
       console.warn('cnb rates empty', year);
       continue;
