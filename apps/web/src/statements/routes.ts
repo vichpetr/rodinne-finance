@@ -11,7 +11,7 @@ import {
   Where,
 } from '../listing';
 import type { AppEnv } from '../types';
-import { UPLOAD_JS_URL } from '../upload-script';
+import { UPLOAD_BATCH_FILES, UPLOAD_JS_URL } from '../upload-script';
 import { emailSettingsRoutes } from './email-routes';
 import {
   type ImportResult,
@@ -73,7 +73,7 @@ function valuationText(json: string): string {
 const formatMoney = (cents: number, currency: string) =>
   `${(cents / 100).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`;
 
-export const MAX_UPLOAD_FILES = 50;
+export const MAX_UPLOAD_FILES = UPLOAD_BATCH_FILES;
 
 /** Souhrn nahrávání více souborů z parametrů adresy po přesměrování. */
 function uploadNotice(q: (name: string) => string | undefined): string {
@@ -206,7 +206,7 @@ export function statementRoutes() {
            </label>
            <button type="submit">Nahrát</button>
          </form>
-         <p class="muted">Najednou nejvýš ${MAX_UPLOAD_FILES} souborů.</p><p class="muted">PDF – podporované banky: ${Object.values(BANKS).join(', ')}.</p>
+         <p class="muted">Větší výběr se nahraje po dávkách po ${MAX_UPLOAD_FILES} souborech.</p><p class="muted">PDF – podporované banky: ${Object.values(BANKS).join(', ')}.</p>
          <p class="muted">CSV: Air Bank (původní název airbank_čísloúčtu_…), Raiffeisenbank a ČSOB. XLSX: George. CSV a XLSX exporty neobsahují zůstatky, proto u nich nelze ověřit úplnost podle zůstatku. Air Bank a RB CSV s nenulovým poplatkem použij ve formátu PDF.</p>
          <p><a href="/t/${encodeURIComponent(tenant.tenantId)}/vypisy/email">Příjem výpisů e-mailem</a></p></div>`
       : '';
@@ -254,7 +254,10 @@ export function statementRoutes() {
     const files = [body.file].flat().filter((f): f is File => f instanceof File && f.size > 0);
     if (files.length === 0) return c.text('Chybí soubor', 400);
     if (files.length > MAX_UPLOAD_FILES) {
-      return c.text(`Najednou jde nahrát nejvýš ${MAX_UPLOAD_FILES} souborů`, 400);
+      return c.text(
+        `Najednou jde nahrát nejvýš ${MAX_UPLOAD_FILES} souborů. Bez JavaScriptu vyber soubory po částech.`,
+        400,
+      );
     }
     const counts = emptyCounts();
     const rejected: string[] = [];
