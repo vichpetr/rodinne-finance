@@ -24,7 +24,8 @@ export const CSS = `
 .cat-row { display: grid; grid-template-columns: minmax(14rem, 1fr) 7rem 8rem 8.5rem; gap: 12px; align-items: center; padding: 4px 16px; min-height: 46px; border-bottom: 1px solid var(--border); min-width: 40rem; }
 .cat-row .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cat-header { min-height: 36px; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
-.cat-row:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.cat-row:hover, .cat-node > summary:hover > .cat-row { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.cat-row:hover .cat-label strong, .cat-row:hover .cat-label { color: var(--accent); }
 .cat-node > summary { list-style: none; cursor: pointer; }
 .cat-node > summary::-webkit-details-marker { display: none; }
 .cat-label { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -282,6 +283,7 @@ fieldset.rule-part legend { font-weight: 600; padding: 0 4px; }
 form.stack label > span:has(.tip) { display: inline-flex; align-items: center; gap: 2px; min-height: 0; }
 body.app main { flex: 1; min-width: 0; max-width: none; margin: 0; padding: 22px 32px 80px; }
 body.app main > * { max-width: none; }
+body.app main > .cat-page { max-width: 980px; }
 body.app main p { max-width: 140ch; }
 .crumbs { font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; }
 .crumbs a { color: var(--muted); }
