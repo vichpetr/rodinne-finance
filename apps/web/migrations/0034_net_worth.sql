@@ -166,6 +166,21 @@ WHEN (NEW.currency IS NOT OLD.currency OR NEW.direction IS NOT OLD.direction) AN
   OR EXISTS (SELECT 1 FROM loan_payments WHERE tenant_id = NEW.tenant_id AND loan_id = NEW.id))
 BEGIN SELECT RAISE(ABORT, 'loan currency or direction has evidence'); END;
 
+-- Platnosti sazeb jednoho úvěru se nepřekrývají (chybějící konec = trvá). Kontrola návrhu to ověří předem,
+-- trigger i při schválení, souběžném schválení a vrácení sady.
+CREATE TRIGGER loan_rates_overlap_insert BEFORE INSERT ON loan_rates
+WHEN EXISTS (SELECT 1 FROM loan_rates r WHERE r.tenant_id = NEW.tenant_id AND r.loan_id = NEW.loan_id
+  AND r.valid_from <= coalesce(NEW.valid_to, '9999-12-31')
+  AND NEW.valid_from <= coalesce(r.valid_to, '9999-12-31'))
+BEGIN SELECT RAISE(ABORT, 'loan rates overlap'); END;
+
+CREATE TRIGGER loan_rates_overlap_update BEFORE UPDATE OF loan_id, valid_from, valid_to ON loan_rates
+WHEN EXISTS (SELECT 1 FROM loan_rates r WHERE r.tenant_id = NEW.tenant_id AND r.loan_id = NEW.loan_id
+  AND r.id <> NEW.id
+  AND r.valid_from <= coalesce(NEW.valid_to, '9999-12-31')
+  AND NEW.valid_from <= coalesce(r.valid_to, '9999-12-31'))
+BEGIN SELECT RAISE(ABORT, 'loan rates overlap'); END;
+
 -- Splátka s pohybem musí odpovídat skutečnému pohybu rodiny: účet, den, absolutní částka, měna úvěru
 -- a směr (úvěr = odchozí, pohledávka = příchozí). Platí i pro vrácení sady a každého dalšího zapisovatele.
 CREATE TRIGGER loan_payment_matches_insert BEFORE INSERT ON loan_payments

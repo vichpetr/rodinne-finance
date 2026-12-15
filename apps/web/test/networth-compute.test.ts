@@ -399,4 +399,16 @@ describe('úvěry: sazba, úrok a kalendář', () => {
     expect(balloon).toMatchObject({ stop: 'maturity', balloon: 8_000n });
     expect(balloon.rows.map((r) => r.status)).toEqual(['unmatched', 'planned']);
   });
+
+  it('splátku po splatnosti už nepočítá: zbytek je jednorázově ke splatnosti', () => {
+    const s = loanSchedule(
+      { installment_amount: 100, installment_day: 15, maturity_on: '2026-02-20', currency: 'CZK' },
+      [balance('l', '2026-01-31', 1_000)],
+      [rate('2020-01-01', '12')],
+      [],
+      '2026-01-31',
+    );
+    expect(s.rows.map((r) => r.due)).toEqual(['2026-02-15']);
+    expect(s).toMatchObject({ stop: 'maturity', balloon: 910n });
+  });
 });

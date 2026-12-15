@@ -22,7 +22,7 @@ backfillu. Žádný nový secret, binding ani cron.
   (nemovitost + zlomek + doklad, vše nebo nic), uzavření. Nemaže se.
 - `loan_balances`: doložená jistina k datu (výpis úvěru, potvrzení věřitele), jedna na úvěr a den.
 - `loan_rates`: roční sazba v % jako přesný desetinný text (nejvýš 6 desetinných míst, 0–100) s platností od–do;
-  platnosti se nepřekrývají (kontrola návrhu). Nová sazba z formuláře ukončí dosavadní otevřenou den před začátkem.
+  platnosti se nepřekrývají (kontrola návrhu i trigger při schválení a vrácení). Nová sazba z formuláře ukončí dosavadní otevřenou den před začátkem.
 - `loan_payments`: splátka (`regular`) nebo mimořádná úhrada (`extra`). S bankovním pohybem se ukládá kopie účtu,
   dne a absolutní částky; trigger hlídá shodu s pohybem, měnu úvěru a směr (úvěr = odchozí, pohledávka = příchozí).
   Bez pohybu jen s výslovným zdrojem. Rozpis na jistinu/úrok/poplatky je celý (součet = splátka, doklad rozpisu),
@@ -70,7 +70,7 @@ Dopočtený kalendář (`loanSchedule`) je vždy označený jako neověřený s 
 - změny sazby podle `loan_rates`; chybí-li sazba pro další splatnost, výpočet se zastaví (`no_rate`),
 - mimořádná úhrada se započte jen s doloženým rozpisem jistiny, před úrokem nejbližší další splátky; bez rozpisu se
   jen spočítá do `ignoredExtrasWithoutSplit`,
-- splátka nepokrývající úrok zastaví výpočet (`negative_amortization`); ke splatnosti zbylá jistina je `balloon`,
+- splátka nepokrývající úrok zastaví výpočet (`negative_amortization`); ke splatnosti zbylá jistina je `balloon` (splátky po splatnosti se nepočítají),
 - stav řádku: `paid` (v měsíci splatnosti je evidovaná pravidelná splátka), `unmatched` (minulá splatnost bez
   evidované splátky – nemusí znamenat nezaplaceno), `planned` (budoucí).
 

@@ -377,6 +377,43 @@ describe('čisté jmění: zápisy přes schvalovanou sadu', () => {
       { valid_from: '2026-01-01', valid_to: null, rate: '3.9' },
     ]);
   });
+
+  it('překryv sazeb hlídá i schválení: dva dříve vytvořené návrhy neprojdou oba', async () => {
+    await apply([LOAN]);
+    const rateOp = (rateId: string, validFrom: string, validTo?: string): NetWorthOp => ({
+      kind: 'set_loan_rate',
+      rateId,
+      loanId: 'mortgage',
+      validFrom,
+      ...(validTo ? { validTo } : {}),
+      ratePercent: '4',
+      sourceRef: 'smlouva',
+    });
+    const first = await proposeNetWorth(scope(), 'owner', {
+      reason: 'rok',
+      operations: [rateOp('ra', '2026-01-01', '2026-12-31')],
+    });
+    const second = await proposeNetWorth(scope(), 'owner', {
+      reason: 'od února',
+      operations: [rateOp('rb', '2026-02-01')],
+    });
+    await decideApproved(scope(), first, 'owner', 'apply', 'ui');
+    await expect(decideApproved(scope(), second, 'owner', 'apply', 'ui')).rejects.toThrow(
+      'překrývala',
+    );
+    expect(await count('SELECT count(*) AS n FROM loan_rates')).toBe(1);
+    await expect(
+      env.DB.prepare(
+        `INSERT INTO loan_rates (tenant_id, id, loan_id, valid_from, rate, source_ref)
+         VALUES ('t1', 'rc', 'mortgage', '2026-12-31', '5', 'x')`,
+      ).run(),
+    ).rejects.toThrow('loan rates overlap');
+    await expect(
+      env.DB.prepare(
+        "UPDATE loan_rates SET valid_to = NULL WHERE tenant_id = 't1' AND id = 'ra'",
+      ).run(),
+    ).resolves.toBeTruthy();
+  });
 });
 
 describe('čisté jmění: výpočet a přístup', () => {

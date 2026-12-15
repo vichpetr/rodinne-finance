@@ -788,6 +788,11 @@ export function loanSchedule(
       break;
     }
     const due = dueDate(month, loan.installment_day);
+    if (loan.maturity_on !== null && due > loan.maturity_on) {
+      stop = 'maturity';
+      balloon = remaining;
+      break;
+    }
     let extraPrincipal = 0n;
     while (extraIndex < usable.length && usable[extraIndex]!.paid_on < due) {
       const p = BigInt(usable[extraIndex]!.principal!);

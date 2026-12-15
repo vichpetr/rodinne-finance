@@ -689,6 +689,10 @@ export async function decideApproved(
       throw new ToolError(
         'Sada mění osobu bankovního pohybu, kterou dnes určuje jen vlastník účtu, a proto ji nelze provést. Nic se nezměnilo; sadu odmítněte a případně vytvořte nový návrh bez osoby.',
       );
+    if (error instanceof Error && /loan rates overlap/.test(error.message))
+      throw new ToolError(
+        'Sadu nelze provést: platnost sazby by se překrývala s jinou sazbou téhož úvěru (mezitím se sazby změnily). Nic se nezměnilo; sadu odmítněte a případně vytvořte nový návrh.',
+      );
     if (
       error instanceof ChangeError ||
       error instanceof LearningError ||
