@@ -16,8 +16,10 @@ import {
 import type { AppEnv } from '../types';
 import { UPLOAD_BATCH_FILES, UPLOAD_JS_URL } from '../upload-script';
 import {
+  acceptStatementDifference,
   type ImportResult,
   importStatement,
+  MISMATCH_PREFIX,
   missingAccountOf,
   reprocessStatements,
   StatementInputError,
@@ -62,6 +64,8 @@ interface StatementRow {
   period_to: string | null;
   status: string;
   error: string | null;
+  balance_difference: number | null;
+  account_id: string | null;
   transaction_count: number | null;
   imported_count: number | null;
   /** JSON pole {value, currency} snímků hodnoty z výpisu. */
@@ -139,7 +143,7 @@ export function statementRoutes() {
       tenant
         .prepare(
           `SELECT s.id, s.received_at, s.filename, s.bank, a.name AS account_name, s.period_from, s.period_to,
-             s.status, s.error, s.transaction_count, s.imported_count,
+             s.status, s.error, s.balance_difference, s.account_id, s.transaction_count, s.imported_count,
              (SELECT json_group_array(json_object('value', v.value, 'currency', v.currency)) FROM valuations v
                WHERE v.tenant_id = s.tenant_id AND v.statement_id = s.id) AS valuations
            FROM statements s LEFT JOIN accounts a ON a.tenant_id = s.tenant_id AND a.id = s.account_id
@@ -213,7 +217,16 @@ export function statementRoutes() {
     const approve = (r: StatementRow) =>
       canWrite && r.status === 'needs_review' && missingAccountOf(r.error)
         ? `<div><a href="/t/${encodeURIComponent(tenant.tenantId)}/ucty/novy?vypis=${encodeURIComponent(r.id)}">Schválit účet a nahrát</a></div>`
-        : '';
+        : canWrite &&
+            r.status === 'needs_review' &&
+            r.account_id &&
+            r.balance_difference &&
+            r.error?.startsWith(`${MISMATCH_PREFIX} (`)
+          ? `<form method="post" action="/t/${encodeURIComponent(tenant.tenantId)}/vypisy/${encodeURIComponent(r.id)}/rozdil" class="inline">
+               <input type="hidden" name="rozdil" value="${r.balance_difference}">
+               ${button('Nahrát i přes rozdíl', { variant: 'secondary' })}
+               ${infoTip(`rozdil-${r.id}`, 'Pohyby se nahrají a rozdíl zůstane u výpisu. Zůstatek z tohoto výpisu se pak nebere jako ověřený (obálky, čisté jmění, kontrola úplnosti).', 'Nahrát i přes rozdíl')}</form>`
+          : '';
     const table = rows.results.length
       ? `<div class="table-wrap"><table><thead><tr><th>Nahráno</th><th>Soubor</th><th>Banka</th><th>Účet</th><th>Období</th><th>Stav</th><th class="num">Nové / ve výpisu</th></tr></thead><tbody>${rows.results
           .map(
@@ -227,7 +240,7 @@ export function statementRoutes() {
                   .join(' – '),
               )}</td>` +
               `<td><span class="badge ${escape(r.status)}">${escape(STATUS[r.status] ?? r.status)}</span>` +
-              `${r.error ? `<div class="error-text">${escape(r.error)}</div>` : ''}${approve(r)}` +
+              `${r.error ? `<div class="${r.status === 'imported' ? 'muted' : 'error-text'}">${escape(r.error)}</div>` : ''}${approve(r)}` +
               `${valuationText(r.valuations)}</td>` +
               `<td class="num">${r.imported_count ?? '–'} / ${r.transaction_count ?? '–'}</td></tr>`,
           )
@@ -298,6 +311,30 @@ export function statementRoutes() {
       'unfinished',
     );
     flashResults(c, results);
+    return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy`, 303);
+  });
+
+  app.post('/:id/rozdil', async (c) => {
+    const tenant = c.get('tenant');
+    tenant.require('transactions', 'write');
+    const body = await c.req.parseBody();
+    const difference = Number(body.rozdil);
+    if (!Number.isSafeInteger(difference) || difference === 0) return c.text('Chybí rozdíl', 400);
+    const result = await acceptStatementDifference(
+      tenant,
+      c.env.FILES,
+      c.env.PDF_PASSWORD_KEY,
+      c.get('user').id,
+      c.req.param('id'),
+      difference,
+    );
+    if (!result) {
+      return c.text(
+        'Výpis už nečeká na kontrolu zůstatků nebo se jeho rozdíl změnil. Načti stránku znovu.',
+        409,
+      );
+    }
+    flashResults(c, [result]);
     return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy`, 303);
   });
 
