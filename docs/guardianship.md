@@ -52,6 +52,7 @@ párování není, proto ani otisk vstupů.
   výpisu začínajícího prvním dnem; konečný obdobně k `asOf`. Ověřený jen importovaný výpis s oběma zůstatky a nulovou
   odchylkou; jinak `unverified`, žádný výpis `missing`, rozdílné hodnoty `conflict`. Kalendářní dny včetně
   přestupných let a konců měsíců.
+- Bez sledovaného účtu otevřeného v období je podklad neúplný (`no_accounts`).
 - Pokrytí: sjednocení období naimportovaných výpisů účtu (`status = 'imported'`, stejně jako pokrytí v RFIN-28;
   `gaps` z `review/coverage.ts`) musí pokrýt rok do `asOf` v otevřeném období účtu. Úsek bez výpisu je blokující
   mezera `statement_coverage` s daty, úsek doložený jen výpisem ke kontrole (`needs_review`, pohyby nenaimportované)
@@ -69,7 +70,8 @@ párování není, proto ani otisk vstupů.
   není automatické proplacení.
 - Úhrady předplatných z karty jiné domácnosti (RFIN-32) se jen vypíší (zmrazené údaje vazby), bez čtení cizí domácnosti.
 - Částky po měnách v nejmenších jednotkách; Kč jen z `transactions.amount_czk` (kurz ČNB ke dni pohybu, uvedený
-  zdroj). Chybí-li kurz, je Kč neznámé a podklad neúplný (`fx_missing`, blokující); náklady opatrovníka v cizí měně
+  zdroj). Chybí-li kurz u kteréhokoli vykázaného pohybu (i vlastní převody, investice, mimořádné a převody mezi
+  rodinami), je Kč neznámé a podklad neúplný (`fx_missing`, blokující); náklady opatrovníka v cizí měně
   se nepřepočítávají, takže součet v Kč je neznámý a podklad také neúplný (`fx_costs`, blokující).
 - `complete` = žádná blokující mezera. Každý řádek odkazuje na zdrojové pohyby (`/pohyby?id=…`) nebo náklady.
 

@@ -369,6 +369,52 @@ describe('příjmy a výdaje', () => {
   });
 });
 
+describe('úplnost bez účtů a kurzy mimo příjmy a výdaje', () => {
+  it('bez sledovaného účtu za období je podklad neúplný', () => {
+    for (const accounts of [
+      [],
+      [{ id: 'a', name: 'Účet A', currency: 'CZK', tracked: 0, opened_at: null, closed_at: null }],
+      [
+        {
+          id: 'a',
+          name: 'Účet A',
+          currency: 'CZK',
+          tracked: 1,
+          opened_at: null,
+          closed_at: '2023-12-31',
+        },
+      ],
+    ]) {
+      const r = computeReport(base({ accounts, statements: [], bankTx: [], ledger: [] }));
+      expect(r.accounts).toEqual([]);
+      expect(r.complete).toBe(false);
+      expect(r.gaps).toEqual([
+        {
+          code: 'no_accounts',
+          blocking: true,
+          message:
+            'Za období není žádný sledovaný účet s doloženými zůstatky; podklad nemá z čeho vycházet.',
+          refs: [],
+        },
+      ]);
+    }
+  });
+
+  it('chybějící kurz u investic, mimořádných pohybů, převodů mezi rodinami i vlastních převodů blokuje', () => {
+    for (const type of ['investment', 'extraordinary', 'tenant_transfer', 'internal_transfer']) {
+      const r = computeReport(
+        base({
+          ledger: [...base().ledger, row('x', '2024-05-01', -100, type, null, 'EUR')],
+        }),
+      );
+      expect(r.gaps.map((g) => [g.code, g.blocking, g.message.split(' ')[0]])).toEqual([
+        ['fx_missing', true, '1'],
+      ]);
+      expect(r.complete).toBe(false);
+    }
+  });
+});
+
 describe('náklady opatrovníka a dorovnání', () => {
   it('částečné a meziroční proplacení nemění rok nákladu ani se nezapočte dvakrát', () => {
     const settlements = [

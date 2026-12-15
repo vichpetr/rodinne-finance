@@ -406,6 +406,11 @@ export function computeReport(input: ReportInput): GuardianshipReport {
       months: accountMonths,
     });
   }
+  if (!accounts.length)
+    gap(
+      'no_accounts',
+      'Za období není žádný sledovaný účet s doloženými zůstatky; podklad nemá z čeho vycházet.',
+    );
 
   const lineById = new Map(input.lines.map((l) => [l.id, l]));
   const lineOfCategory = new Map(input.mappings.map((m) => [m.category_id, m.line_id]));
@@ -441,6 +446,7 @@ export function computeReport(input: ReportInput): GuardianshipReport {
       untyped.push(row.id);
       continue;
     }
+    if (row.currency !== 'CZK' && row.amount_czk === null) fxMissing++;
     if (row.type === 'internal_transfer') {
       transfers.count++;
       transfers.totals.add(row.currency, row.amount, row.amount_czk);
@@ -462,7 +468,6 @@ export function computeReport(input: ReportInput): GuardianshipReport {
     if (!lineId) unmapped.push(row.id);
     const sign = kind === 'expense' ? -1 : 1;
     const czk = row.amount_czk === null ? null : row.amount_czk * sign;
-    if (row.currency !== 'CZK' && row.amount_czk === null) fxMissing++;
     const b = bucket(kind, lineId);
     b.bank.add(row.currency, row.amount * sign, czk);
     b.transactions.push(row.id);
