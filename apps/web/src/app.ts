@@ -1,5 +1,6 @@
 import { cashRoutes, legacyCashRedirect } from './cash/routes';
 import { catalogRoutes } from './catalog/routes';
+import { tagRoutes } from './tags/routes';
 import { documentRoutes } from './documents/routes';
 import { driveRoutes } from './drive/routes';
 import { investmentRoutes } from './investments/routes';
@@ -237,6 +238,7 @@ export function createApp(provider: IdentityProvider = google) {
   app.get('/t/:tenantId/', householdOverview);
 
   app.route('/t/:tenantId/kategorie', catalogRoutes());
+  app.route('/t/:tenantId/tagy', tagRoutes());
   app.route('/t/:tenantId/doklady', documentRoutes());
   app.route('/t/:tenantId/investice', investmentRoutes());
   app.route('/t/:tenantId/predplatna', subscriptionRoutes());

@@ -1,17 +1,18 @@
 import { assetVersion } from './styles';
 import { TOAST_TIMER } from './ui-script';
 
-export const SAVE_MODEL = `function createSaveModel(initial, send, changed, clock, makeId, userId) {
-  let confirmed = {...initial}, desired = {category_id: initial.category_id};
+export const SAVE_MODEL = `function createSaveModel(initial, send, changed, clock, makeId, userId, fields = ['category_id']) {
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  let confirmed = {...initial}, desired = Object.fromEntries(fields.map(k => [k, initial[k]]));
   let flight = null, timer = null, running = false, error = null, reload = false, acknowledged = 0;
-  const differs = () => Object.keys(desired).some(k => desired[k] !== confirmed[k]);
+  const differs = () => Object.keys(desired).some(k => !same(desired[k], confirmed[k]));
   const state = () => ({confirmed: {...confirmed}, desired: {...desired}, pending: !!flight || differs(), running, error, reload, acknowledged});
   const notify = () => changed(state());
   async function pump() {
     timer = null;
     if (running || error) return;
     if (!flight) {
-      const patch = Object.fromEntries(Object.entries(desired).filter(([k,v]) => confirmed[k] !== v));
+      const patch = Object.fromEntries(Object.entries(desired).filter(([k,v]) => !same(confirmed[k], v)));
       if (!Object.keys(patch).length) { notify(); return; }
       flight = {requestId: makeId(), userId, base: {...confirmed}, patch};
     }
@@ -91,32 +92,33 @@ export const TRANSACTION_JS = `(() => {
     return s && typeof s === 'object' && keys.every(k => Object.hasOwn(s,k) && (s[k] === null || typeof s[k] === 'string'));
   }
   const canonical = s => Object.fromEntries(['category_id','person_id','type','classified_by','rule_id','recurrence'].map(k => [k,s[k]]));
+  async function post(url, body, valid, canonical) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(),15000);
+    try {
+      const response = await fetch(url,{method:'POST',credentials:'same-origin',redirect:'manual',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(body),signal:controller.signal});
+      if(!response.headers.get('content-type')?.includes('application/json')) {
+        const e = new Error(response.status === 401 || response.status === 403 || response.status === 0 || response.status === 200 ? 'Přihlášení nebo oprávnění vypršelo. Obnovte stránku. Vaše volba není potvrzená.' : 'Server nevrátil potvrzení. Zkuste znovu.');
+        e.reload = [0,200,401,403,404].includes(response.status); throw e;
+      }
+      const result = await response.json();
+      if (!response.ok) {
+        const e = new Error(typeof result.error === 'string' ? result.error : 'Uložení bylo odmítnuto.');
+        e.definite = [400,403,404,409,429].includes(response.status);
+        e.reload = [401,403,404,409].includes(response.status); throw e;
+      }
+      if(result.ok !== true || result.requestId !== body.requestId || !valid(result.saved) || !valid(result.current)) throw new Error('Chybí platné potvrzení serveru. Zkuste znovu.');
+      return {saved: canonical(result.saved),current:canonical(result.current)};
+    } catch(e) { if(e.name === 'AbortError' || e instanceof TypeError) throw new Error('Spojení se přerušilo. Výsledek není potvrzený; zkuste znovu.'); throw e; }
+    finally { clearTimeout(timeout); }
+  }
   for (const form of root.querySelectorAll('form[data-save-row]')) {
     const selects = Array.from(form.querySelectorAll('select'));
     const status = form.querySelector('[data-save-status]');
     const retry = form.querySelector('[data-save-retry]');
     const refresh = form.querySelector('[data-save-refresh]');
     let lastAcknowledged = 0, lastError = null, dismissError = null;
-    const model = createSaveModel(JSON.parse(form.dataset.snapshot),async body => {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(),15000);
-      try {
-        const response = await fetch(form.action,{method:'POST',credentials:'same-origin',redirect:'manual',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(body),signal:controller.signal});
-        if(!response.headers.get('content-type')?.includes('application/json')) {
-          const e = new Error(response.status === 401 || response.status === 403 || response.status === 0 || response.status === 200 ? 'Přihlášení nebo oprávnění vypršelo. Obnovte stránku. Vaše volba není potvrzená.' : 'Server nevrátil potvrzení. Zkuste znovu.');
-          e.reload = [0,200,401,403,404].includes(response.status); throw e;
-        }
-        const result = await response.json();
-        if (!response.ok) {
-          const e = new Error(typeof result.error === 'string' ? result.error : 'Uložení bylo odmítnuto.');
-          e.definite = [400,403,404,409,429].includes(response.status);
-          e.reload = [401,403,404,409].includes(response.status); throw e;
-        }
-        if(result.ok !== true || result.requestId !== body.requestId || !validSnapshot(result.saved) || !validSnapshot(result.current)) throw new Error('Chybí platné potvrzení serveru. Zkuste znovu.');
-        return {saved: canonical(result.saved),current:canonical(result.current)};
-      } catch(e) { if(e.name === 'AbortError' || e instanceof TypeError) throw new Error('Spojení se přerušilo. Výsledek není potvrzený; zkuste znovu.'); throw e; }
-      finally { clearTimeout(timeout); }
-    },state => {
+    const model = createSaveModel(JSON.parse(form.dataset.snapshot),body => post(form.action, body, validSnapshot, canonical),state => {
       if (state.error) showState(status, 'error', 'Neuloženo: ' + state.error);
       else if (state.pending) showState(status, state.running ? 'saving' : 'pending', state.running ? 'Ukládám…' : 'Čeká na uložení…');
       else if (!state.acknowledged) status.hidden = true;
@@ -150,6 +152,57 @@ export const TRANSACTION_JS = `(() => {
     form.addEventListener('submit',e => {e.preventDefault();model.flush();});
     model.choose(selection());
     window.addEventListener('pageshow',() => model.choose(selection()));
+  }
+  const catalog = new Map(JSON.parse(root.dataset.tags || '[]').map(t => [t.id, t]));
+  const validTags = s => s && typeof s === 'object' && Array.isArray(s.tag_ids) && s.tag_ids.every(t => typeof t === 'string');
+  const canonicalTags = s => ({tag_ids: [...s.tag_ids].sort()});
+  for (const row of root.querySelectorAll('[data-tag-row]')) {
+    const chips = row.querySelector('[data-tag-chips]');
+    const add = row.querySelector('[data-tag-add]');
+    const status = row.querySelector('[data-save-status]');
+    const retry = row.querySelector('[data-save-retry]');
+    const refresh = row.querySelector('[data-save-refresh]');
+    let lastAcknowledged = 0, lastError = null, dismissError = null, current = [];
+    const render = ids => {
+      current = ids;
+      chips.replaceChildren(...ids.map(id => {
+        const tag = catalog.get(id) || {id, name: '?', archived: true};
+        const chip = document.createElement('span'); chip.className = 'chip chip-tag' + (tag.archived ? ' archived' : ''); chip.dataset.tagId = id;
+        chip.append(tag.name);
+        const remove = document.createElement('button'); remove.type = 'button'; remove.dataset.tagRemove = ''; remove.textContent = '×';
+        remove.setAttribute('aria-label', 'Odebrat tag ' + tag.name);
+        remove.addEventListener('click', () => model.choose({tag_ids: current.filter(t => t !== id)}));
+        chip.append(remove); return chip;
+      }));
+      add.replaceChildren(new Option('+ tag', ''), ...Array.from(catalog.values()).filter(t => !t.archived && !ids.includes(t.id)).map(t => new Option(t.name, t.id)));
+      add.value = '';
+    };
+    const model = createSaveModel(JSON.parse(row.dataset.snapshot), body => post(row.dataset.action, body, validTags, canonicalTags), state => {
+      if (state.error) showState(status, 'error', 'Neuloženo: ' + state.error);
+      else if (state.pending) showState(status, state.running ? 'saving' : 'pending', state.running ? 'Ukládám…' : 'Čeká na uložení…');
+      else if (!state.acknowledged) status.hidden = true;
+      else showState(status, 'saved', 'Uloženo');
+      retry.hidden = !state.error || state.reload; retry.disabled = state.running;
+      refresh.hidden = !state.reload;
+      if (JSON.stringify(state.desired.tag_ids) !== JSON.stringify(current)) render(state.desired.tag_ids);
+      if(state.error && state.error !== lastError) { if(dismissError) dismissError(); dismissError = toast(state.error,true,row); }
+      if(!state.error && lastError && dismissError) { dismissError(); dismissError = null; }
+      if(state.acknowledged > lastAcknowledged && !state.pending && !state.error) toast('Tagy pohybu byly uloženy.',false,row);
+      lastError = state.error; lastAcknowledged = state.acknowledged;
+    }, clock, makeId, root.dataset.user, ['tag_ids']);
+    models.push(model);
+    render(JSON.parse(row.dataset.snapshot).tag_ids);
+    add.disabled = false;
+    add.addEventListener('change', () => { if (add.value) model.choose({tag_ids: [...current, add.value].sort()}); });
+    add.addEventListener('blur', () => model.flush());
+    retry.addEventListener('click', () => model.retry());
+    refresh.addEventListener('click', e => {
+      e.preventDefault();
+      if(!confirm('Obnovit stránku? Neuložené volby se zahodí a načte se aktuální stav.')) return;
+      leaving = true;
+      history.replaceState(history.state,'',refresh.href);
+      location.reload();
+    });
   }
   const unsaved = () => models.some(m => m.state().pending || m.state().error);
   window.addEventListener('beforeunload',e => {if(!leaving && unsaved()) {e.preventDefault();e.returnValue='';}});

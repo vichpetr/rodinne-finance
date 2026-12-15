@@ -99,14 +99,18 @@ export function filterForm(action: string, fields: string[], active: boolean): s
 /** Odkazy na předchozí a další stranu, filtry v adrese zůstanou. */
 export function pager(
   action: string,
-  query: Record<string, string>,
+  query: Record<string, string | string[]>,
   page: number,
   total: number,
   hash = '',
 ): string {
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const href = (p: number) => {
-    const q = new URLSearchParams(Object.entries(query).filter(([, v]) => v !== ''));
+    const q = new URLSearchParams(
+      Object.entries(query).flatMap(([k, v]) =>
+        (Array.isArray(v) ? v : [v]).filter((x) => x !== '').map((x) => [k, x]),
+      ),
+    );
     if (p > 1) q.set('strana', String(p));
     const s = q.toString();
     return escape(`${s ? `${action}?${s}` : action}${hash}`);

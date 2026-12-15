@@ -102,6 +102,8 @@ const ENTITIES: Record<
     systemColumns?: readonly string[];
     /** Historické sloupce, které smí obnovit jen vrácení dřívější sady. */
     undoColumns?: readonly string[];
+    /** Akce, které smí provést jen vrácení dřívější sady (např. smazání nově založeného tagu). */
+    undoActions?: readonly Action[];
   }
 > = {
   ...DOCUMENT_ENTITIES,
@@ -201,6 +203,18 @@ const ENTITIES: Record<
   // Měsíční souhrn e-mailem (RFIN-29): nastavuje jen vlastník, docs/monthly-summary.md.
   monthly_summary_settings: { module: 'transactions', columns: ['enabled', 'wait_days'] },
   monthly_summary_recipients: { module: 'transactions', columns: ['user_id'] },
+  // Tagy pohybů (RFIN-53): nikdy se nemažou, smazání smí jen vrácení založení; docs/tags.md.
+  tags: {
+    module: 'transactions',
+    actions: ['insert', 'update'],
+    undoActions: ['delete'],
+    columns: ['name', 'name_key', 'archived'],
+  },
+  transaction_tags: {
+    module: 'transactions',
+    actions: ['insert', 'delete'],
+    columns: ['transaction_id', 'tag_id'],
+  },
   cash_entries: {
     module: 'transactions',
     columns: [
@@ -273,7 +287,10 @@ async function plan(
   for (const op of ops) {
     const spec = ENTITIES[op.entity];
     if (!spec) throw new ChangeError(`unknown entity ${op.entity}`);
-    if (!(spec.actions ?? ALL).includes(op.action)) {
+    if (
+      !(spec.actions ?? ALL).includes(op.action) &&
+      !(context.undo && spec.undoActions?.includes(op.action))
+    ) {
       throw new ChangeError(`${op.action} ${op.entity} is not allowed`);
     }
     scope.require(spec.module, 'write');
@@ -674,25 +691,59 @@ export async function applyTransactionSave(
   }
 }
 
+type SaveReceipt = {
+  requestId: string;
+  transactionId: string;
+  hash: string;
+  result: Row;
+  requestedAt: number;
+};
+
+/**
+ * Autosave tagů pohybu (RFIN-53): vazby přidá/odebere jedna sada s auditem a receiptem ve stejné dávce
+ * jako aktuální vlastník a CAS celé množiny tagů pohybu.
+ */
+export async function applyTagSave(
+  scope: TenantScope,
+  userId: string,
+  ops: Operation[],
+  expected: ChangeSnapshot[],
+  guards: D1PreparedStatement[],
+  receipt: SaveReceipt,
+): Promise<void> {
+  scope.require('transactions', 'write');
+  if (
+    ops.some(
+      (op) =>
+        op.entity !== 'transaction_tags' ||
+        (op.action === 'insert'
+          ? op.values.transaction_id !== receipt.transactionId
+          : op.action !== 'delete'),
+    )
+  )
+    throw new ChangeError('invalid tag autosave operation');
+  const id = ops.length ? crypto.randomUUID() : null;
+  const meta: ChangeMeta = { source: 'ui', userId, description: TAG_SAVE_DESCRIPTION };
+  const writes = id ? await plan(scope, id, meta, ops, meta.description!, undefined, false) : [];
+  await transactionSaveBatch(scope, userId, ops, expected, receipt, id, meta, writes, guards);
+}
+export const TAG_SAVE_DESCRIPTION = 'Úprava tagů pohybu';
+
 function transactionSaveBatch(
   scope: TenantScope,
   userId: string,
   ops: Operation[],
   expected: ChangeSnapshot[],
-  receipt: {
-    requestId: string;
-    transactionId: string;
-    hash: string;
-    result: Row;
-    requestedAt: number;
-  },
+  receipt: SaveReceipt,
   id: string | null,
   meta: ChangeMeta,
   writes: D1PreparedStatement[],
+  guards: D1PreparedStatement[] = [],
 ) {
   return scope.batch([
     currentOwnerGuard(scope, userId),
     ...expected.map((snapshot) => changeSnapshotGuard(scope, snapshot)),
+    ...guards,
     scope.prepare(
       `INSERT INTO change_sets(tenant_id,id,source) SELECT ?1,?2,NULL
       WHERE ?3 < (julianday('now')-2440587.5)*86400000-3600000

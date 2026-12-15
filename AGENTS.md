@@ -131,6 +131,17 @@ Jak s tím pracovat:
 - Vlastnické UI ukládá kategorii bez reloadu přes samostatný JSON endpoint s explicitním same-origin guardem, povinným klientským classification snapshotem a očekávaným user ID. Aktuální owner/disabled, CAS referencí, audit/učení a receipt jsou v jedné D1 dávce; stávající trusted callery zůstávají.
 - `transaction_save_receipts` obsahuje pouze potvrzení úprav, nejvýš 2000 na user/tenant, cleanup starších než 24 hodin při dalším zápisu. UUIDv7 má serverem kontrolovaný nejvýše hodinový čas v identitě, takže promazání neumožní starý replay po undo. Výsledek bez doručené odpovědi zůstává nejasný do ověření původního klíče. Detail kontraktu a migrace: docs/transaction-autosave.md.
 
+## Tagy (RFIN-53)
+
+- Tag je volitelné doplňkové označení bankovního pohybu vedle jedné kategorie (migrace 0037, `apps/web/src/tags/`);
+  nikdy nemění kategorii, typ, provenance, částky ani učení a nikdy není povinný. Žádné názvy tagů v kódu.
+- `tags` (jedinečnost `name_key` = NFC + `toLowerCase` normalizovaného názvu v rodině) se nemažou: archivovaný se
+  nenabízí k novému přiřazení, vazby zůstávají. `transaction_tags` má UNIQUE a složené FK na tag i pohyb téže rodiny.
+  Zápisy jen aktuální vlastník sadami s auditem a undo; autosave vazeb má stejný kontrakt jako autosave kategorie
+  (CAS celé množiny tagů pohybu v dávce). Filtr Pohybů je AND přes `EXISTS` (hotovost tagy nemá a s filtrem se
+  vylučuje); nový filtr nesmí řádky násobit JOINem. MCP tagy jen čte (`tags`, `tagIds`, `list_tags`), zápis přes
+  MCP je odložený. Kontrakt v docs/tags.md.
+
 ## Pravidelné platby (RFIN-21)
 
 - `transactions.recurrence_source` je původ pravidelnosti: `detected` smí měnit jen noční detekce (sady `system`

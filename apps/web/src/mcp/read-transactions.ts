@@ -3,6 +3,7 @@ import { RECONCILIATION_SQL } from '../statements/reconciliation';
 import { PERSON_SQL } from '../transactions';
 import type { TenantScope } from '../tenancy';
 import {
+  type PageInput,
   readText,
   omittedFields,
   minor,
@@ -16,6 +17,7 @@ import {
   type TransactionInput,
 } from './read-common';
 import { ToolError } from './tools';
+import { tagsOf } from '../tags/domain';
 
 type TransactionRow = {
   id: string;
@@ -69,6 +71,10 @@ async function transactions(args: TransactionInput, tenant: TenantScope, eitherM
       offset,
     )
     .all<TransactionRow>();
+  const tags = await tagsOf(
+    tenant,
+    rows.results.map((r) => r.id),
+  );
   return {
     ...paged(
       rows.results.map((r) => ({
@@ -95,6 +101,7 @@ async function transactions(args: TransactionInput, tenant: TenantScope, eitherM
         reconciliationState: r.reconciliation_state || 'legacy_unlinked',
         categoryMissing: r.category_id === null && !omittedFields(r).includes('category_id'),
         typeMissing: r.type === null && !omittedFields(r).includes('type'),
+        tags: (tags.get(r.id) ?? []).map((g) => ({ id: g.id, name: g.name, archived: g.archived })),
         omittedFields: omittedFields(r),
       })),
       args,
@@ -105,9 +112,38 @@ async function transactions(args: TransactionInput, tenant: TenantScope, eitherM
   };
 }
 
+export const listTags = readTool<PageInput & { archived?: boolean }>(
+  'list_tags',
+  'Katalog tagů rodiny (RFIN-53): volitelné doplňkové štítky bankovních pohybů vedle jedné hlavní kategorie. Tag nemění kategorii, typ ani částky. archived=false (výchozí) jsou tagy nabízené k přiřazení, archived=true jen historické. transactionCount počítá pohyby s tagem. Zápis tagů přes MCP zatím není podporovaný; spravuje je vlastník v aplikaci.',
+  'transactions',
+  { ...pageProperties, archived: { type: 'boolean' } },
+  async (args, { tenant }) => {
+    const { limit, offset } = pagination(args);
+    const rows = await tenant
+      .prepare(
+        `SELECT g.id, g.name, g.archived,
+          (SELECT count(*) FROM transaction_tags tt WHERE tt.tenant_id = ?1 AND tt.tag_id = g.id) AS transaction_count
+        FROM tags g WHERE g.tenant_id = ?1 AND g.archived = ?2 ORDER BY g.name_key, g.id LIMIT ?3 OFFSET ?4`,
+        Number(args.archived ?? false),
+        limit + 1,
+        offset,
+      )
+      .all<{ id: string; name: string; archived: number; transaction_count: number }>();
+    return paged(
+      rows.results.map((r) => ({
+        id: r.id,
+        name: r.name,
+        archived: r.archived === 1,
+        transactionCount: r.transaction_count,
+      })),
+      args,
+    );
+  },
+);
+
 export const listTransactions = readTool<TransactionInput>(
   'list_transactions',
-  'Pohyby rodiny. Částky jsou podepsané celé nejmenší jednotky měny; osoba (personId) je vždy aktuální vlastník účtu, null = vlastník neznámý. Datum včetně, limit 50 (max. 100), offset max. 10000. Živý výpis: po importu nebo opravě měnící filtr začněte znovu offset=0; nejde o snapshot. reconciliationState rozlišuje vazbu na výpis, čekající/nespárovaný alert a legacy_unlinked; confirmed není záruka úplných zůstatků.',
+  'Pohyby rodiny. Částky jsou podepsané celé nejmenší jednotky měny; osoba (personId) je vždy aktuální vlastník účtu, null = vlastník neznámý. Datum včetně, limit 50 (max. 100), offset max. 10000. Živý výpis: po importu nebo opravě měnící filtr začněte znovu offset=0; nejde o snapshot. tags jsou volitelné doplňkové štítky vedle jedné kategorie (archived=true se už nově nepřiřazuje); tagIds filtruje pohyby se všemi uvedenými tagy. reconciliationState rozlišuje vazbu na výpis, čekající/nespárovaný alert a legacy_unlinked; confirmed není záruka úplných zůstatků.',
   'transactions',
   { ...transactionProperties, ...pageProperties },
   (args, { tenant }) => transactions(args, tenant),

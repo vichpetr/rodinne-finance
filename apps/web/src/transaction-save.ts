@@ -22,18 +22,19 @@ export type SaveInput = {
 };
 const GUARDIANSHIP_SETTLED =
   'Pohyb je dorovnáním opatrovnictví, proto nemůže být vlastním převodem. Nejdřív dorovnání odpojte v Opatrovnictví. Vaše volba není uložená.';
+export const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 export class SaveError extends Error {
   constructor(
     message: string,
     readonly status: 400 | 403 | 404 | 409 | 429 | 500,
-    readonly current?: SaveSnapshot,
+    readonly current?: Record<string, unknown>,
   ) {
     super(message);
   }
 }
-const object = (v: unknown): v is Record<string, unknown> =>
+export const object = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
-const identifier = (v: unknown) =>
+export const identifier = (v: unknown) =>
   typeof v === 'string' &&
   v.length > 0 &&
   v.length <= 160 &&
@@ -44,9 +45,7 @@ export function parseSave(value: unknown): SaveInput {
     Object.keys(value).some((k) => !['requestId', 'userId', 'base', 'patch'].includes(k)) ||
     !identifier(value.userId) ||
     typeof value.requestId !== 'string' ||
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
-      value.requestId,
-    ) ||
+    !REQUEST_ID.test(value.requestId) ||
     !object(value.base) ||
     !object(value.patch)
   )
@@ -78,6 +77,54 @@ export const readSaveSnapshot = (scope: TenantScope, id: string) =>
 export const sameSnapshot = (a: SaveSnapshot, b: SaveSnapshot) =>
   SAVE_FIELDS.every((k) => a[k] === b[k]);
 
+/** Ověří aktuální oprávnění a vrátí uložený výsledek shodného pokusu (null, pokud receipt není). */
+export async function replayReceipt<T>(
+  scope: TenantScope,
+  userId: string,
+  requestId: string,
+  id: string,
+  hash: string,
+  readCurrent: () => Promise<T | null>,
+): Promise<(Record<string, unknown> & { current: T; replayed: true }) | null> {
+  try {
+    await guardTransactionSaveOwner(scope, userId);
+  } catch {
+    const owner = await scope
+      .prepare(
+        `SELECT 1 AS ok FROM memberships m JOIN users u ON u.id=m.user_id
+        WHERE m.tenant_id=?1 AND m.user_id=?2 AND m.role='owner' AND u.disabled=0`,
+        userId,
+      )
+      .first();
+    if (!owner) throw new SaveError('Oprávnění k úpravám již neplatí.', 403);
+    throw new SaveError('Oprávnění ani výsledek se nepodařilo ověřit. Zkuste znovu.', 500);
+  }
+  const receipt = await scope
+    .prepare(
+      'SELECT transaction_id,payload_hash,result FROM transaction_save_receipts WHERE tenant_id=?1 AND user_id=?2 AND request_id=?3',
+      userId,
+      requestId,
+    )
+    .first<{ transaction_id: string; payload_hash: string; result: string }>();
+  if (!receipt) return null;
+  if (receipt.transaction_id !== id || receipt.payload_hash !== hash)
+    throw new SaveError('Klíč požadavku již patří jiné změně.', 409);
+  const current = await readCurrent();
+  if (!current) throw new SaveError('Pohyb již není dostupný.', 404);
+  return { ...(JSON.parse(receipt.result) as Record<string, unknown>), current, replayed: true };
+}
+
+/** Čas v UUIDv7 klíči; přijme se jen nejvýš hodinu starý a nejvýš minutu v budoucnosti. */
+export function requestTime(requestId: string): number {
+  const requestedAt = parseInt(requestId.replaceAll('-', '').slice(0, 12), 16);
+  if (requestedAt < Date.now() - 3600000 || requestedAt > Date.now() + 60000)
+    throw new SaveError(
+      'Platnost pokusu vypršela. Obnovte stránku a zkontrolujte aktuální stav.',
+      409,
+    );
+  return requestedAt;
+}
+
 export async function saveTransaction(
   scope: TenantScope,
   userId: string,
@@ -97,42 +144,11 @@ export async function saveTransaction(
         .map((k) => [k, input.patch[k as keyof typeof input.patch]]),
     ]),
   );
-  const replay = async () => {
-    try {
-      await guardTransactionSaveOwner(scope, userId);
-    } catch {
-      const owner = await scope
-        .prepare(
-          `SELECT 1 AS ok FROM memberships m JOIN users u ON u.id=m.user_id
-        WHERE m.tenant_id=?1 AND m.user_id=?2 AND m.role='owner' AND u.disabled=0`,
-          userId,
-        )
-        .first();
-      if (!owner) throw new SaveError('Oprávnění k úpravám již neplatí.', 403);
-      throw new SaveError('Oprávnění ani výsledek se nepodařilo ověřit. Zkuste znovu.', 500);
-    }
-    const receipt = await scope
-      .prepare(
-        'SELECT transaction_id,payload_hash,result FROM transaction_save_receipts WHERE tenant_id=?1 AND user_id=?2 AND request_id=?3',
-        userId,
-        input.requestId,
-      )
-      .first<{ transaction_id: string; payload_hash: string; result: string }>();
-    if (!receipt) return null;
-    if (receipt.transaction_id !== id || receipt.payload_hash !== hash)
-      throw new SaveError('Klíč požadavku již patří jiné změně.', 409);
-    const current = await readSaveSnapshot(scope, id);
-    if (!current) throw new SaveError('Pohyb již není dostupný.', 404);
-    return { ...JSON.parse(receipt.result), current, replayed: true };
-  };
+  const replay = () =>
+    replayReceipt(scope, userId, input.requestId, id, hash, () => readSaveSnapshot(scope, id));
   const prior = await replay();
   if (prior) return prior;
-  const requestedAt = parseInt(input.requestId.replaceAll('-', '').slice(0, 12), 16);
-  if (requestedAt < Date.now() - 3600000 || requestedAt > Date.now() + 60000)
-    throw new SaveError(
-      'Platnost pokusu vypršela. Obnovte stránku a zkontrolujte aktuální stav.',
-      409,
-    );
+  const requestedAt = requestTime(input.requestId);
   const current = await readSaveSnapshot(scope, id);
   if (!current) throw new SaveError('Pohyb nebyl nalezen.', 404);
   if (!sameSnapshot(current, input.base))

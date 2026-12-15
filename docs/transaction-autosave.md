@@ -20,6 +20,19 @@ Receipt váže klíč na uživatele, rodinu, pohyb a hash kanonického původní
 
 Commit → undo → replay vrátí historicky uloženou a odlišnou současnou klasifikaci; klient vyžádá porovnání, nikdy ji znovu automaticky neprovede. Po odstranění starého receiptu už jeho původní klíč server odmítne kvůli stáří. Není zaručeno doručení odpovědi ani neomezené exactly-once chování. Nová výslovná volba s novým klíčem je nová oprava. Session či HTML odpověď nikdy neznamená potvrzené uložení; klient vyžaduje JSON, `ok:true`, shodný request ID a úplnou klasifikaci.
 
+## Tagy (RFIN-53)
+
+`POST /t/:tenantId/pohyby/:id/tagy` používá stejný kontrakt: nejvýš 8 KiB JSON, explicitní stejný Origin, aktuální
+vlastník, očekávaný user ID a UUIDv7 `requestId` se stejnou časovou kontrolou. Body má přesně `requestId`, `userId`,
+`base` a `patch`, kde `base` i `patch` jsou `{tag_ids: [...]}` (seřazená množina, bez duplicit, nejvýš 20). Server
+porovná `base` s aktuální množinou tagů pohybu (jinak 409 s `current`), nově přidané tagy musí existovat v rodině a
+nebýt archivované (jinak 400) a z rozdílu vytvoří vložení/smazání řádků `transaction_tags`. Ve stejné D1 dávce jsou
+guard aktuálního vlastníka, CAS celé množiny tagů (počet i členství), snapshot `archived = 0` přidaných tagů, sada
+„Úprava tagů pohybu“ s auditem a receipt v `transaction_save_receipts` (hash obsahuje doménu `tags`, takže klíč
+nelze zaměnit s uložením kategorie). Kategorie, typ, provenance ani učení se nemění. Replay, limit receiptů a
+chování klienta (fronta na řádek, Zkusit znovu, Obnovit a porovnat, varování při odchodu) jsou stejné jako u
+kategorie; klientský model porovnává množiny hodnotou. Undo vazeb nabízí stránka Tagy. Detail v docs/tags.md.
+
 ## Migrace a provoz
 
 `0017_transaction_autosave.sql` pouze přidává receipt tabulku, index stáří a limitující trigger. Existující pohyby, audit, pravidla ani jejich hodnoty nepřepisuje, není potřeba backfill. Tenant/user delete odstraní provozní receipty kaskádou. Před nasazením ověřit, že namespace nekoliduje s vlastními objekty; migrace se nasadí před novým Workerem. Záloha zahrnuje receipty stejným mechanismem jako ostatní tenantové tabulky. Při návratu ke staršímu Workeru tato aditivní tabulka nevadí, ale otevřená nová stránka přestane ukládat a bude potřebovat obnovení. Obnova databáze má stejné existující omezení pro OAuth jako ostatní restore a neprovádí se automaticky kvůli autosave.

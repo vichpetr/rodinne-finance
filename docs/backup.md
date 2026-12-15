@@ -68,7 +68,7 @@ Aplikace má dvě nezávislé zálohy:
 - Vynechané: `sessions`, `pdf_passwords`, `drive_backups`, `document_grants`, `mcp_*`,
   `transaction_save_receipts`, `category_catalog_rows`, `category_catalog_seals`, `category_catalog_restore`,
   `category_catalog_execution`. Globální tabulky (`users`, kurzy) a originály souborů z R2 (PDF výpisy, doklady)
-  v záloze nejsou.
+  v záloze nejsou. Tagy (`tags`, `transaction_tags`, RFIN-53) mají `tenant_id`, záloha je proto zahrnuje bez výjimky.
 - Komprimovaná velikost nad 50 MiB se odmítne se srozumitelnou chybou.
 
 ### Formát `.rfbak`

@@ -18,7 +18,12 @@ import {
 } from './read-catalog';
 import { listValuations, listValuationHoldings } from './read-investments';
 import { listRecurringSeries } from './read-recurrence';
-import { listTransactions, listUnclassified, summarizeTransactions } from './read-transactions';
+import {
+  listTags,
+  listTransactions,
+  listUnclassified,
+  summarizeTransactions,
+} from './read-transactions';
 import type { AttemptLog } from './attempts';
 import { registerFamilyTool, type AnyFamilyTool, type McpPrincipal } from './tools';
 
@@ -45,6 +50,7 @@ export const FAMILY_TOOLS: readonly AnyFamilyTool[] = [
   listAccounts,
   listPersons,
   listCategories,
+  listTags,
   listRules,
   listRuleSuggestions,
   listValuations,
