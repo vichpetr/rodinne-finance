@@ -83,7 +83,7 @@ export function periodPresets(
       ...monthRange([py, pm], [py, pm + 2], mode),
     },
     {
-      key: 'poslednich-12',
+      key: 'posledni-rok',
       label: 'Posledních 12 měsíců',
       ...(mode === 'month'
         ? monthRange(shiftMonth(y, m, -11), [y, m], mode)
