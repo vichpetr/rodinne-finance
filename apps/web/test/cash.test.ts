@@ -3,7 +3,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../src/app';
 import { applyChanges } from '../src/changes';
 import {
+  addDays,
   ATM_SQL,
+  LINK_DAYS_AFTER,
+  LINK_DAYS_BEFORE,
   atmText,
   editCash,
   entryState,
@@ -727,6 +730,71 @@ describe('párování s výběry z bankomatu', () => {
     await expect(
       env.DB.prepare("UPDATE cash_entries SET amount = amount - 1 WHERE id = 'x5'").run(),
     ).rejects.toThrow(/capacity/);
+  });
+
+  it('trigger hlídá stejné okno dat jako nabídka kandidátů', async () => {
+    const booked = day(-80);
+    await insertTx('w1', -100000, { date: booked });
+    const insert = (id: string, date: string) =>
+      env.DB.prepare(
+        "INSERT INTO cash_entries (id, tenant_id, occurred_at, amount, currency, person_id, withdrawal_transaction_id) VALUES (?1, 't1', ?2, -100, 'CZK', 'p-jana', 'w1')",
+      )
+        .bind(id, date)
+        .run();
+    await insert('d1', addDays(booked, -LINK_DAYS_BEFORE));
+    await insert('d2', addDays(booked, LINK_DAYS_AFTER));
+    await expect(insert('d3', addDays(booked, -LINK_DAYS_BEFORE - 1))).rejects.toThrow(/capacity/);
+    await expect(insert('d4', addDays(booked, LINK_DAYS_AFTER + 1))).rejects.toThrow(/capacity/);
+    await expect(
+      env.DB.prepare("UPDATE cash_entries SET occurred_at = ?1 WHERE id = 'd2'")
+        .bind(addDays(booked, LINK_DAYS_AFTER + 1))
+        .run(),
+    ).rejects.toThrow(/capacity/);
+  });
+
+  it('oprava data propojené útraty mimo okno výběru skončí českou chybou a nic nezmění', async () => {
+    const booked = day(-80);
+    await insertTx('w1', -100000, { date: booked });
+    await env.DB.prepare(
+      "INSERT INTO cash_entries (id, tenant_id, occurred_at, amount, currency, person_id, category_id, note, withdrawal_transaction_id) VALUES ('a', 't1', ?1, -5000, 'CZK', 'p-jana', 'c-jidlo', 'trh', 'w1')",
+    )
+      .bind(addDays(booked, 1))
+      .run();
+    const edit = async (datum: string) =>
+      post(
+        '/t/t1/hotovost/a',
+        {
+          datum,
+          castka: '50',
+          ucel: 'trh',
+          kategorie: 'c-jidlo',
+          osoba: 'p-jana',
+          stav: await stav('a'),
+        },
+        'owner',
+        { origin: BASE, accept: 'application/json' },
+      );
+    const late = await edit(addDays(booked, LINK_DAYS_AFTER + 1));
+    expect(late.status).toBe(400);
+    expect(await late.json()).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/nejpozději 60 dní po něm.*zrušte propojení/),
+    });
+    expect(
+      await env.DB.prepare(
+        "SELECT occurred_at, withdrawal_transaction_id AS w FROM cash_entries WHERE id = 'a'",
+      ).first(),
+    ).toEqual({
+      occurred_at: addDays(booked, 1),
+      w: 'w1',
+    });
+    expect(await count('SELECT count(*) AS n FROM change_sets')).toBe(0);
+    expect(await (await edit(addDays(booked, LINK_DAYS_AFTER))).json()).toMatchObject({ ok: true });
+    expect(
+      await env.DB.prepare("SELECT occurred_at FROM cash_entries WHERE id = 'a'").first(),
+    ).toEqual({
+      occurred_at: addDays(booked, LINK_DAYS_AFTER),
+    });
   });
 
   it('souběžné vyčerpání téhož výběru: projde jen jedno propojení, guard je ve stejné dávce', async () => {

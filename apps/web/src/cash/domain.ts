@@ -426,6 +426,23 @@ export type EditInput = {
 };
 
 /** Oprava data, částky, účelu, kategorie a osoby; směr (výdaj, příjem, předání) zůstává. Null = beze změny. */
+/** Datum propojené útraty musí zůstat v okně výběru; stejné okno hlídá trigger v D1 (migrace 0028). */
+async function checkLinkWindow(
+  scope: TenantScope,
+  withdrawalId: string,
+  date: string,
+): Promise<void> {
+  const w = await scope
+    .prepare('SELECT booked_at FROM transactions WHERE tenant_id = ?1 AND id = ?2', withdrawalId)
+    .first<{ booked_at: string }>();
+  if (!w) return;
+  const booked = w.booked_at.slice(0, 10);
+  if (date < addDays(booked, -LINK_DAYS_BEFORE) || date > addDays(booked, LINK_DAYS_AFTER))
+    throw new CashError(
+      `Útrata propojená s výběrem z bankomatu zaúčtovaným ${booked.split('-').reverse().join('. ')} může mít datum nejdřív ${LINK_DAYS_BEFORE} dny před ním a nejpozději ${LINK_DAYS_AFTER} dní po něm. Pro jiné datum nejdřív zrušte propojení s výběrem.`,
+    );
+}
+
 export async function editCash(
   scope: TenantScope,
   userId: string,
@@ -436,7 +453,11 @@ export async function editCash(
   const amount = entry.amount < 0 ? -input.amount : input.amount;
   const values: Record<string, unknown> = {};
   const expected: ChangeSnapshot[] = [entrySnapshot(entry)];
-  if (input.date !== entry.occurred_at) values.occurred_at = input.date;
+  if (input.date !== entry.occurred_at) {
+    values.occurred_at = input.date;
+    if (entry.withdrawal_transaction_id)
+      await checkLinkWindow(scope, entry.withdrawal_transaction_id, input.date);
+  }
   if (amount !== entry.amount) values.amount = amount;
   if (input.note !== (entry.note ?? '')) values.note = input.note;
   if (entry.recipient_person_id === null) {

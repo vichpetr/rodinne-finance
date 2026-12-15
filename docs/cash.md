@@ -81,7 +81,7 @@ neomezuje jako osoba bankovního pohybu (RFIN-51).
   zkrácený (nikdy „žádná shoda“). Bez kandidáta se útrata
   uloží bez propojení. Server kandidáta při uložení ověří znovu.
 - **Objem** hlídá trigger `cash_entries_withdrawal_insert/update` (migrace 0028): útrata je záporná, výběr téže rodiny
-  je záporný ve stejné měně, útrata není dřív než 3 dny před zaúčtováním výběru a součet všech útrat z výběru
+  je záporný ve stejné měně, útrata není dřív než 3 dny před zaúčtováním výběru ani později než 60 dní po něm (stejné okno jako nabídka kandidátů, shodu s `LINK_DAYS_*` hlídá test; oprava data propojené útraty mimo okno skončí českou chybou s radou nejdřív zrušit propojení) a součet všech útrat z výběru
   nepřesáhne jeho částku. Trigger běží uvnitř D1 dávky se sadou a auditem, takže při souběhu projde jen tolik útrat,
   kolik se vejde, a neplatí jen pro formulář, ale i pro vrácení sady (např. obnovení smazané propojené útraty)
   a případné budoucí zapisovatele. Trigger `cash_entries_valid_*` hlídá tvar záznamu (celé nenulové haléře, předání

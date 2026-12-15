@@ -39,14 +39,16 @@ BEGIN
   SELECT RAISE(ABORT, 'invalid cash entry');
 END;
 
--- Útrata z výběru: odchozí pohyb téže rodiny ve stejné měně, nejdřív 3 dny před zaúčtováním výběru,
--- a součet všech útrat z výběru nepřesáhne jeho částku.
+-- Útrata z výběru: odchozí pohyb téže rodiny ve stejné měně, nejdřív 3 dny před a nejpozději 60 dní po
+-- zaúčtování výběru (LINK_DAYS_BEFORE/AFTER v cash/domain.ts, shodu hlídá test), a součet všech útrat
+-- z výběru nepřesáhne jeho částku.
 CREATE TRIGGER cash_entries_withdrawal_insert BEFORE INSERT ON cash_entries
 WHEN NEW.withdrawal_transaction_id IS NOT NULL AND (
   NEW.amount >= 0 OR NOT EXISTS (
     SELECT 1 FROM transactions t WHERE t.tenant_id = NEW.tenant_id AND t.id = NEW.withdrawal_transaction_id
       AND t.amount < 0 AND t.currency = NEW.currency
       AND NEW.occurred_at >= date(substr(t.booked_at, 1, 10), '-3 days')
+      AND NEW.occurred_at <= date(substr(t.booked_at, 1, 10), '+60 days')
       AND (SELECT coalesce(sum(-c.amount), 0) FROM cash_entries c WHERE c.tenant_id = NEW.tenant_id
         AND c.withdrawal_transaction_id = NEW.withdrawal_transaction_id AND c.id <> NEW.id) - NEW.amount <= -t.amount))
 BEGIN
@@ -60,6 +62,7 @@ WHEN NEW.withdrawal_transaction_id IS NOT NULL AND (
     SELECT 1 FROM transactions t WHERE t.tenant_id = NEW.tenant_id AND t.id = NEW.withdrawal_transaction_id
       AND t.amount < 0 AND t.currency = NEW.currency
       AND NEW.occurred_at >= date(substr(t.booked_at, 1, 10), '-3 days')
+      AND NEW.occurred_at <= date(substr(t.booked_at, 1, 10), '+60 days')
       AND (SELECT coalesce(sum(-c.amount), 0) FROM cash_entries c WHERE c.tenant_id = NEW.tenant_id
         AND c.withdrawal_transaction_id = NEW.withdrawal_transaction_id AND c.id <> NEW.id) - NEW.amount <= -t.amount))
 BEGIN
