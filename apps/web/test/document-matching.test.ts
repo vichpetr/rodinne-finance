@@ -96,7 +96,13 @@ function mime(from: string, subject: string, parts: Part[]): string {
 }
 async function mail(
   parts: Part[],
-  o: { subject?: string; from?: string; to?: string; files?: R2Bucket } = {},
+  o: {
+    subject?: string;
+    from?: string;
+    to?: string;
+    files?: R2Bucket;
+    text?: (data: Uint8Array) => Promise<string>;
+  } = {},
 ) {
   const from = o.from ?? 'faktury@example.com';
   const bytes = new TextEncoder().encode(mime(from, o.subject ?? 'Faktura SYN', parts));
@@ -110,6 +116,8 @@ async function mail(
       setReject: (r: string) => void rejected.push(r),
     },
     { ...env, FILES: o.files ?? env.FILES },
+    undefined,
+    o.text,
   );
   return rejected;
 }
@@ -335,6 +343,17 @@ describe('decide', () => {
     });
     expect(decide(f, [c('a', -1000, { linked: 1 })])).toMatchObject({ reason: 'candidate_linked' });
   });
+  it('keeps a document without VS for review when the only payment carries a VS', () => {
+    expect(decide(f, [c('a', -1000, { vs: '777' })])).toMatchObject({
+      kind: 'review',
+      reason: 'vs_mismatch',
+      candidates: ['a'],
+    });
+    expect(decide(f, [c('a', -1000, { vs: '000' })])).toEqual({
+      kind: 'match',
+      transactionId: 'a',
+    });
+  });
 });
 
 describe('email document intake', () => {
@@ -512,6 +531,28 @@ describe('email document intake', () => {
     );
     expect(res.status).toBe(303);
     expect((await intakes())[0]).toMatchObject({ status: 'linked', inbound_email_id: row!.id });
+  });
+
+  it('validates a document before any PDF text extraction', async () => {
+    const seen: number[] = [];
+    const text = async (data: Uint8Array) => {
+      seen.push(data.length);
+      return '';
+    };
+    const active = minimalPdf([{ x: 10, y: 10, text: 'Synthetic /JavaScript action' }]);
+    await mail([{ name: 'doklad.pdf', type: 'application/pdf', data: active }], {
+      subject: 'Doklad',
+      text,
+    });
+    expect(seen).toEqual([]);
+    expect(await count('document_intakes')).toBe(0);
+    const r = await one<{ result: string }>('SELECT result FROM inbound_emails');
+    expect(JSON.parse(r!.result)[0]).toMatchObject({ status: 'error' });
+    await mail([{ name: 'doklad.pdf', type: 'application/pdf', data: pdf() }], {
+      subject: 'Doklad',
+      text,
+    });
+    expect(seen).toHaveLength(1);
   });
 
   it('isolates families: the inbox decides the tenant and candidates stay in it', async () => {

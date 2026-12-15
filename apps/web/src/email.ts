@@ -1,5 +1,6 @@
 import PostalMime from 'postal-mime';
 import { NO_FACTS, isIsdoc, parseIsdoc, parseSpd, type DocumentFacts } from './documents/facts';
+import { detect } from './documents/files';
 import { REASONS, receiveEmailDocument } from './documents/matching';
 import { errorSummary } from './log';
 import { ToolError } from './mcp/tools';
@@ -257,9 +258,11 @@ export async function importDocumentAttachments(
     try {
       let facts = shared;
       if (!facts) {
+        // Validace dokladu (velikost, struktura, stránky) před jakýmkoli čtením textu.
+        const mime = await detect(data);
         let text = '';
         try {
-          if (data[0] === 0x25) text = await (input.text ?? pdfText)(data);
+          if (mime === 'application/pdf') text = await (input.text ?? pdfText)(data);
         } catch {
           text = '';
         }

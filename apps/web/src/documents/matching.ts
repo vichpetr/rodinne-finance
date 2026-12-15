@@ -110,7 +110,8 @@ export function decide(
     return { kind: 'waiting' };
   }
   if (exact.length > 1) return review('ambiguous', exact);
-  if (exact.length === 1) return pick(exact[0]!);
+  if (exact.length === 1)
+    return vsOf(exact[0]!) === null ? pick(exact[0]!) : review('vs_mismatch', exact);
   return { kind: 'waiting' };
 }
 
