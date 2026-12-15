@@ -178,6 +178,7 @@ export async function householdOverview(c: Context<AppEnv>) {
     (items.length
       ? `<ul class="attention">${items.join('')}</ul>`
       : `<p class="muted">${icon('check', 16)} Nic nečeká na vaši pozornost.</p>`) +
+    (badges ? `<p><a href="${base}/ke-kontrole">Celý seznam ke kontrole</a></p>` : '') +
     '</section>';
 
   const monthName = `${MONTHS[Number(month.slice(5)) - 1]} ${month.slice(0, 4)}`;

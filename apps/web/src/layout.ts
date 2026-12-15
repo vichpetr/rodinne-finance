@@ -131,6 +131,7 @@ const NAV: { label: string; items: NavItem[] }[] = [
         show: txRead,
         badge: { key: 'unclassified', label: 'bez kategorie' },
       },
+      { label: 'Ke kontrole', icon: 'review', href: '/ke-kontrole', show: txRead },
       { label: 'Hotovost', icon: 'cash', href: '/hotovost', show: txRead },
       { label: 'Kategorie', icon: 'cat', href: '/kategorie', show: owner },
       { label: 'Pravidla', icon: 'rules', href: '/pravidla', show: txRead },

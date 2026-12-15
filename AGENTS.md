@@ -186,6 +186,15 @@ Jak s tím pracovat:
   názvy, kategorie ani podíly v kódu. Podíl je výslovný zlomek s dokladem, bez něj „nenastaveno“; nikdy odhad
   z popisu pohybu. Převody mezi vlastními účty nejsou nájemní příjem ani náklad. Kontrakt v docs/budget.md.
 
+## Ke kontrole (RFIN-28)
+
+- Seznam `/ke-kontrole` jen čte; nic nepotvrzuje, nepáruje ani neodmítá. Nová skupina musí odkazovat na stávající
+  detail či akci a použít stejnou podmínku pro počet i seznam. Stav oznámení bere z `RECONCILIATION_SQL`, příjem
+  e-mailem podle aktuálního výpisu se stejným otiskem (RFIN-48); tělo e-mailu ani klíč R2 se nezobrazují.
+- Chybějící výpis se tvrdí jen pro účet s výslovným `statement_expectations` (kalendářní četnost, začátek sledování,
+  lhůta); žádná výchozí četnost, backfill ani reálná nastavení v kódu či migracích. Pokrytí je sjednocení intervalů
+  nahraných výpisů, nikdy součet dnů. CSV bez zůstatků je neověřitelné, ne nesedící. Kontrakt v docs/review-list.md.
+
 ## Investiční evidence
 
 - `mcp_investments_v1` rozšiřuje schvalovací registry o produkty, produktové `valuations`, doložené toky/rozpisy, přesná mapování a potvrzené plány. Původní `mcp_classification_v1` a jeho trusted callery zůstávají podporované. Všechny externí zápisy mají immutable review, aktuální owner CAS a audit/undo ve stejné dávce. Podrobný kontrakt a rollout je v `docs/investments.md`.

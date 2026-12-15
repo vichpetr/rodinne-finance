@@ -167,6 +167,11 @@ const ENTITIES: Record<
       'valid_to',
     ],
   },
+  // Očekávané výpisy účtu (RFIN-28): nastavuje jen vlastník, docs/review-list.md.
+  statement_expectations: {
+    module: 'transactions',
+    columns: ['account_id', 'frequency', 'tracking_from', 'grace_days'],
+  },
   cash_entries: {
     module: 'transactions',
     columns: [

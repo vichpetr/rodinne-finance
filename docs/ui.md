@@ -211,3 +211,14 @@ se náhled i tlačítka skládají pod sebe. Metoda, limity a vliv na Přehledy 
 obdobím, účtem a osobou) čte každý s `transactions:read`; definice předplatných jen vlastník a člen. Detail nemovitosti
 `/rozpocet/nemovitosti/:id`. Nastavení (nemovitost, mapování) jen vlastník: obyčejné formuláře se snímkem `stav`,
 odebrání za `confirmAction`, po každé změně hláška s Vrátit a seznam posledních změn. Metoda a limity v docs/budget.md.
+
+## Ke kontrole (RFIN-28)
+
+`/t/:tenantId/ke-kontrole` (`apps/web/src/review/routes.ts`, menu Transakce › Ke kontrole, odkaz „Celý seznam ke
+kontrole“ v bloku Vyžaduje pozornost) čte každý s `transactions:read`; host bez tohoto modulu dostane 403 a položku
+v menu nevidí. Dlaždice s počty a stránkovaný seznam vybrané skupiny (filtry období, účtu a osoby), každá položka
+odkazuje na detail nebo na stávající akci; stránka nic nezapisuje. Skupina příjmu e-mailem jen pro vlastníka (stejně
+jako E-maily). Ke schválení zůstává místem rozhodnutí o návrzích; Ke kontrole na něj jen odkazuje. Nastavení
+očekávaných výpisů `/ke-kontrole/ocekavane-vypisy` mění jen vlastník: obyčejné formuláře se snímkem `stav`,
+zrušení za `confirmAction`, po každé změně hláška s Vrátit a seznam posledních změn. Metoda a meze v
+docs/review-list.md.
