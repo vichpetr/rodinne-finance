@@ -218,8 +218,9 @@ export async function proposeInvestmentMatches(
   let attempts = 0;
   // Rozpůlení jedné odmítnuté dvacítky na jednotlivé pohyby stojí nejvýš ~10 návrhů.
   const maxAttempts = maxSets + 40;
-  const propose = async (batch: Candidate[]): Promise<void> => {
-    if (flowsCreated() >= maxSets * FLOWS_PER_SET || attempts >= maxAttempts) return;
+  const propose = async (input: Candidate[]): Promise<void> => {
+    const batch = input.slice(0, maxSets * FLOWS_PER_SET - flowsCreated());
+    if (!batch.length || attempts >= maxAttempts) return;
     attempts++;
     try {
       const id = await proposeInvestment(scope, userId, {

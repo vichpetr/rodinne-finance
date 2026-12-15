@@ -1261,14 +1261,14 @@ describe('hromadné párování a čistý přírůstek', () => {
     for (let i = 0; i < 21; i++)
       await tx(`ok${i}`, -2000 - i, 'bank', null, `2026-02-${String(1 + i).padStart(2, '0')}`);
     const res = await proposeInvestmentMatches(scope(), 'owner', { ...period, maxSets: 1 });
-    expect(res.proposedFlows).toBe(21);
+    expect(res).toMatchObject({ proposedFlows: 20, remainingCandidates: 1 });
     expect(res.rejectedTransactionIds).toEqual(['bad']);
     const next = await proposeInvestmentMatches(scope(), 'owner', {
       ...period,
       skipTransactionIds: ['bad'],
     });
-    expect(next.skipped).toMatchObject({ skippedByCaller: 1, alreadyPending: 21 });
-    expect(next.createdSets).toHaveLength(0);
+    expect(next.skipped).toMatchObject({ skippedByCaller: 1, alreadyPending: 20 });
+    expect(next).toMatchObject({ proposedFlows: 1, remainingCandidates: 0 });
     await decideApproved(scope(), res.createdSets[0]!.changeSetId, 'owner', 'apply');
     expect((await productPerformance(scope())).items[0]).toMatchObject({ netGainState: 'known' });
     await apply([snapshot('Zdroj B', 200000)]);
