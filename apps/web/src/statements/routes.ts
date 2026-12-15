@@ -49,6 +49,7 @@ export const BANKS: Record<string, string> = {
   moneta: 'Moneta',
   partners: 'Partners',
   rb: 'Raiffeisenbank',
+  revolut: 'Revolut',
 };
 
 interface StatementRow {

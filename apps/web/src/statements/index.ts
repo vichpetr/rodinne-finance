@@ -13,6 +13,7 @@ import { parseMoneta } from './moneta';
 import { parsePartners } from './partners';
 import type { Line } from './pdf';
 import { parseRb } from './rb';
+import { parseRevolut } from './revolut';
 import type { BankId, ParsedStatement } from './types';
 
 export { StatementFormatError } from './common';
@@ -39,6 +40,7 @@ const PARSERS: Record<BankId, (lines: Line[]) => ParsedStatement> = {
   moneta: parseMoneta,
   partners: parsePartners,
   rb: parseRb,
+  revolut: parseRevolut,
 };
 
 const SIGNATURES: [BankId, RegExp][] = [
@@ -54,6 +56,7 @@ const SIGNATURES: [BankId, RegExp][] = [
   ['moneta', /MONETA Money Bank, a\. ?s\./],
   ['partners', /Partners Banka, a\.s\./],
   ['rb', /Raiffeisenbank a\.s\./],
+  ['revolut', /^(Revolut Ltd|Revolut Bank UAB)$/],
   ['fio', /Pohyby na účtu \d[\d-]*\/2010\b|Fio banka, a\.s\./],
 ];
 

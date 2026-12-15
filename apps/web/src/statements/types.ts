@@ -11,7 +11,8 @@ export type BankId =
   | 'mintos'
   | 'moneta'
   | 'partners'
-  | 'rb';
+  | 'rb'
+  | 'revolut';
 
 export interface ParsedTransaction {
   bookedAt: string;
