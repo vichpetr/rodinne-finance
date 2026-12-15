@@ -318,7 +318,7 @@ async function plan(
   statements.push(...paymentTypeGuards(scope, ops));
   statements.push(...(await paymentScheduleGuards(scope, ops)));
   statements.push(...(await participantPaymentGuards(scope, ops)));
-  if (!context.undo) statements.push(...documentMatchGuards(scope, ops));
+  const matchGuards = context.undo ? [] : documentMatchGuards(scope, ops, currentRows);
   for (const op of ops) {
     const spec = ENTITIES[op.entity]!;
     let id: string;
@@ -472,6 +472,8 @@ async function plan(
       ),
     );
   }
+  // Postcondition after this set's own link writes, so two targets in one set also conflict.
+  statements.push(...matchGuards);
   if (corrections.size) {
     const learning = await planLearning(scope, [...corrections.values()]);
     if (learning.operations.length) {
@@ -486,7 +488,11 @@ async function plan(
 }
 
 /** Potvrzené párování (RFIN-36) nesmí připojit doklad k pohybu, který už má aktivní jiný doklad. */
-function documentMatchGuards(scope: TenantScope, ops: Operation[]): D1PreparedStatement[] {
+function documentMatchGuards(
+  scope: TenantScope,
+  ops: Operation[],
+  rows: Map<string, Row | undefined>,
+): D1PreparedStatement[] {
   if (
     !ops.some(
       (op) =>
@@ -494,6 +500,16 @@ function documentMatchGuards(scope: TenantScope, ops: Operation[]): D1PreparedSt
     )
   )
     return [];
+  const targets = new Map<string, unknown>();
+  for (const op of ops) {
+    if (op.entity !== 'document_links' || op.action === 'delete' || op.values.active !== 1)
+      continue;
+    const row = op.action === 'insert' ? op.values : rows.get(`document_links:${op.id}`);
+    const transaction = String(row?.transaction_id);
+    if (targets.has(transaction) && targets.get(transaction) !== row?.document_id)
+      throw new ChangeError('one transaction cannot receive two matched documents');
+    targets.set(transaction, row?.document_id);
+  }
   return ops.flatMap((op) => {
     if (op.entity !== 'document_links' || op.action === 'delete' || op.values.active !== 1)
       return [];

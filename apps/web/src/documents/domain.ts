@@ -226,6 +226,7 @@ export async function proposeDocuments(
     ops.push({ action: 'update', entity: 'document_intakes', id, values });
     virtual.set('document_intakes:' + id, { ...current, ...values });
   }
+  const confirmed = new Set<string>();
   for (const op of parsed.value.operations) {
     if (op.kind === 'confirm_document_match') {
       const { row, up } = await intake(op.intakeId);
@@ -237,7 +238,9 @@ export async function proposeDocuments(
           up.document_id,
         )
         .first();
-      if (taken) throw new ToolError('Pohyb už má aktivní jiný doklad; párování nelze potvrdit.');
+      if (taken || confirmed.has(op.transactionId))
+        throw new ToolError('Pohyb už má aktivní jiný doklad; párování nelze potvrdit.');
+      confirmed.add(op.transactionId);
       await linkUpload(up, op.transactionId);
       decideIntake(op.intakeId, row, { status: 'linked' });
       continue;

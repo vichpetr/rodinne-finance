@@ -18,6 +18,7 @@ import { finalizeUpload, putPart, startUpload } from '../src/documents/upload';
 import { isDocumentEmail, receiveEmail } from '../src/email';
 import { runDocumentMatching } from '../src/maintenance';
 import { decideApproved } from '../src/mcp/approved-changes';
+import { applyChanges } from '../src/changes';
 import { reevaluateIntakes } from '../src/documents/matching';
 import { DOCUMENT_TOOLS } from '../src/documents/tools';
 import { TenantScope, type Module } from '../src/tenancy';
@@ -851,6 +852,73 @@ describe('matching UI', () => {
       target,
     );
     expect(foreign.status).toBe(409);
+  });
+
+  it('rejects two matched documents for one payment within a single set, at proposal and at apply', async () => {
+    await tx('tx1', -121000, { date: day() });
+    await mail([{ name: 'a.pdf', type: 'application/pdf', data: pdf() }], { subject: 'Doklad' });
+    await mail([{ name: 'b.pdf', type: 'application/pdf', data: pdf() }], { subject: 'Doklad' });
+    const [a, b] = await intakes();
+    const ops = [
+      { kind: 'confirm_document_match', intakeId: String(a!.id), transactionId: 'tx1' },
+      { kind: 'confirm_document_match', intakeId: String(b!.id), transactionId: 'tx1' },
+    ];
+    await expect(
+      proposeDocuments(scope(), { userId: 'owner' }, { reason: 'Dvojí výběr', operations: ops }),
+    ).rejects.toThrow(/jiný doklad/);
+    const doc = async (row: Record<string, unknown>) => {
+      const up = await one<Record<string, unknown>>(
+        'SELECT id,name,expected_hash,size,mime FROM document_uploads WHERE id=?1',
+        row.upload_id,
+      );
+      return [
+        {
+          action: 'insert' as const,
+          entity: 'documents',
+          values: {
+            id: row.document_id,
+            upload_id: up!.id,
+            name: up!.name,
+            sha256: up!.expected_hash,
+            size: up!.size,
+            mime: up!.mime,
+          },
+        },
+        {
+          action: 'insert' as const,
+          entity: 'document_links',
+          values: {
+            id: 'l-' + String(row.id),
+            document_id: row.document_id,
+            transaction_id: 'tx1',
+            active: 1,
+          },
+        },
+        {
+          action: 'update' as const,
+          entity: 'document_intakes',
+          id: String(row.id),
+          values: { status: 'linked' },
+        },
+      ];
+    };
+    await expect(
+      applyChanges(scope(), { source: 'ui', userId: 'owner' }, [
+        ...(await doc(a!)),
+        ...(await doc(b!)),
+      ]),
+    ).rejects.toThrow(/two matched documents/);
+    expect(await activeLinks('tx1')).toBe(0);
+    const single = await proposeDocuments(
+      scope(),
+      { userId: 'owner' },
+      {
+        reason: 'Jeden',
+        operations: [ops[0]!],
+      },
+    );
+    await decideApproved(scope(), single, 'owner', 'apply');
+    expect(await activeLinks('tx1')).toBe(1);
   });
 
   it('refuses to confirm a payment that already has another document, also at approval time', async () => {
