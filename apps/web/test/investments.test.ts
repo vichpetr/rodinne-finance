@@ -1179,6 +1179,30 @@ describe('hromadné párování a čistý přírůstek', () => {
     const again = await proposeInvestmentMatches(scope(), 'owner', period);
     expect(again.proposedFlows).toBe(0);
   });
+  it('převod mezi dvěma mapovanými produkty nechá ke kontrole', async () => {
+    await env.DB.prepare(
+      "INSERT INTO accounts(id,tenant_id,name,number,bank_code,kind,owner_person_id) VALUES('broker2','t1','Druhý broker','000000-3333333333','9903','investment','p1')",
+    ).run();
+    await apply([
+      product('A'),
+      product('B', { accountId: 'broker2' }),
+      {
+        ...rule('AO', 'out'),
+        accountId: 'broker',
+        counterpartyAccount: '000000-3333333333/9903',
+      },
+      {
+        ...rule('BI', 'in'),
+        productId: 'B',
+        accountId: 'broker2',
+        counterpartyAccount: '000000-2222222222/9902',
+      },
+    ]);
+    await tx('a-out', -5000, 'broker', null, '2026-02-02', 'CZK', '000000-3333333333/9903');
+    await tx('b-in', 5000, 'broker2', null, '2026-02-02', 'CZK', '000000-2222222222/9902');
+    const res = await proposeInvestmentMatches(scope(), 'owner', period);
+    expect(res).toMatchObject({ proposedFlows: 0, skipped: { ambiguous: 2 } });
+  });
   it('rozdělí kandidáty po 20 a respektuje maxSets; host ani člen nenavrhují', async () => {
     await apply([product(), rule('MO', 'out')]);
     for (let i = 0; i < 45; i++)

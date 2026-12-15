@@ -84,6 +84,7 @@ export async function proposeInvestmentMatches(
   const today = new Date().toISOString().slice(0, 10);
   const candidates: Candidate[] = [];
   const raw: { t: Row; rule: Row; amount: number }[] = [];
+  const matchedProducts = new Map<string, Set<string>>();
   for (const t of transactions) {
     const amount = minor(Number(t.amount))!;
     const date = String(t.booked_at).slice(0, 10);
@@ -96,6 +97,8 @@ export async function proposeInvestmentMatches(
         (r.valid_to === null || String(r.valid_to) >= date) &&
         r.direction === (amount < 0 ? 'out' : 'in'),
     );
+    if (matching.length)
+      matchedProducts.set(String(t.id), new Set(matching.map((r) => String(r.product_id))));
     if (!matching.length) {
       unmapped++;
       continue;
@@ -158,6 +161,15 @@ export async function proposeInvestmentMatches(
     if (other) {
       if (other.currency !== t.currency) {
         skipped.needsFx++;
+        continue;
+      }
+      // Legy mapované na různé produkty jsou převod mezi produkty; jeden tok by druhý produkt ztratil.
+      if (
+        [...(matchedProducts.get(String(other.id)) ?? [])].some(
+          (id) => id !== String(rule.product_id),
+        )
+      ) {
+        skipped.ambiguous++;
         continue;
       }
       const key = [String(t.id), String(other.id)].sort().join('|');
