@@ -112,7 +112,13 @@ const NAV: { label: string; items: NavItem[] }[] = [
         href: '/investice',
         show: (t) => t.can('investments', 'read'),
       },
-      { label: 'Předplatná', icon: 'subs', show: (t) => t.can('subscriptions', 'read') },
+      {
+        label: 'Předplatná',
+        icon: 'subs',
+        href: '/predplatna',
+        // Host je zatím nevidí ani s modulem; účastnický přístup přidá RFIN-33.
+        show: (t) => t.can('subscriptions', 'read') && t.membership.role !== 'guest',
+      },
       { label: 'Rozpočet', icon: 'budget', show: txRead },
     ],
   },

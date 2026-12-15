@@ -20,6 +20,8 @@ import {
 } from './rule-learning';
 import type { Module, TenantScope } from './tenancy';
 import { DOCUMENT_ENTITIES } from './document-policy';
+import { SUBSCRIPTION_ENTITIES } from './subscriptions/policy';
+import { externalGuards } from './subscriptions/external';
 import {
   CATEGORY_DIRECTIONS,
   categoryFitsAmount,
@@ -83,6 +85,7 @@ const ENTITIES: Record<
 > = {
   ...DOCUMENT_ENTITIES,
   ...INVESTMENT_ENTITIES,
+  ...SUBSCRIPTION_ENTITIES,
   category_roles: { module: 'transactions', columns: ['category_id'] },
   persons: { module: 'transactions', columns: ['name', 'user_id', 'active'] },
   accounts: {
@@ -245,6 +248,7 @@ async function plan(
     }
   }
   const directions = await categoryDirections(scope, ops, currentRows, context);
+  statements.push(...(await externalGuards(scope, meta, ops, currentRows)));
   for (const op of ops) {
     const spec = ENTITIES[op.entity]!;
     let id: string;
@@ -652,7 +656,7 @@ export function changeSnapshotGuard(
   );
 }
 
-function currentOwnerGuard(scope: TenantScope, userId: string): D1PreparedStatement {
+export function currentOwnerGuard(scope: TenantScope, userId: string): D1PreparedStatement {
   return scope.prepare(
     `INSERT INTO change_sets(tenant_id,id,source) SELECT ?1,?2,NULL WHERE NOT EXISTS (
     SELECT 1 FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.tenant_id=?1 AND m.user_id=?3 AND m.role='owner' AND u.disabled=0

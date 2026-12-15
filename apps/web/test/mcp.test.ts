@@ -332,6 +332,10 @@ beforeEach(async () => {
   writes = 0;
   await env.DB.batch(
     [
+      'DELETE FROM subscription_payments',
+      'DELETE FROM subscription_participants',
+      'DELETE FROM subscription_prices',
+      'DELETE FROM subscriptions',
       'DELETE FROM document_grants',
       'DELETE FROM document_links',
       'DELETE FROM document_expectations',
@@ -987,6 +991,55 @@ describe('guests and expiry', () => {
     await setModules('[]');
     expect((await rpc(token, 'tools/list')).status).toBe(401);
     expect(writes).toBe(0);
+  });
+
+  it('serves subscriptions to owner and member, never to a guest with the module', async () => {
+    const owner = (await connect('owner', { write: true })).tokens.access_token;
+    const proposed = await call(owner, 'propose_subscription_changes', {
+      reason: 'Syntetické předplatné',
+      operations: [
+        {
+          kind: 'set_subscription',
+          subscriptionId: 'sub',
+          name: 'Syntetická služba',
+          frequency: 'monthly',
+          validFrom: '2025-01-10',
+          accountId: 'a1',
+          counterpartyAccount: ACCOUNT,
+        },
+        {
+          kind: 'set_price',
+          subscriptionId: 'sub',
+          priceId: 'price',
+          validFrom: '2025-01-10',
+          amountMinor: 19900,
+          currency: 'CZK',
+        },
+      ],
+    });
+    expect(proposed.error).toBe(false);
+    const changeSetId = (JSON.parse(proposed.text) as { id: string }).id;
+    expect(await env.DB.prepare('SELECT count(*) AS n FROM subscriptions').first('n')).toBe(0);
+    expect((await call(owner, 'apply_changes', { changeSetId })).error).toBe(false);
+    const listed = await call(owner, 'list_subscriptions');
+    expect(listed.error).toBe(false);
+    expect(listed.text).toContain('Syntetická služba');
+    expect(listed.text).not.toContain(ACCOUNT);
+    const member = (await connect('member')).tokens.access_token;
+    expect((await call(member, 'get_subscription', { subscriptionId: 'sub' })).error).toBe(false);
+    expect(
+      (await call(member, 'propose_subscription_matches', { from: '2025-01-01', to: '2025-02-01' }))
+        .error,
+    ).toBe(true);
+    await setModules('["subscriptions"]');
+    const guest = (await connect('guest')).tokens.access_token;
+    for (const [name, args] of [
+      ['list_subscriptions', {}],
+      ['get_subscription', { subscriptionId: 'sub' }],
+    ] as const) {
+      const result = await call(guest, name, args);
+      expect(result).toEqual({ error: true, text: 'K této akci nemáte oprávnění.' });
+    }
   });
 
   it('narrows an owner grant after a downgrade to guest', async () => {

@@ -159,7 +159,7 @@ nikdy nepřipojí. Obecné lookupy zůstávají v transactions modulu.
 
 ## Rozšíření a současné limity
 
-Produktový registr, schvalované snímky, doložené toky a plány jsou popsané v [investičním kontraktu](investments.md). Další investiční výpočty přijdou v RFIN-31, předplatná v RFIN-32/33,
+Produktový registr, schvalované snímky, doložené toky a plány jsou popsané v [investičním kontraktu](investments.md). Předplatná (RFIN-32) jsou v [kontraktu předplatných](subscriptions.md); další investiční výpočty přijdou v RFIN-31, vyúčtování předplatných v RFIN-33,
 obálky v RFIN-34 a smlouvy v RFIN-38. Tyto nástroje
 se nyní neinzerují a nevracejí smyšlená prázdná portfolia ani nuly. Hotová část RFIN-24
 pokrývá existující model; úplný projektový rozsah se doplní s těmito doménovými úkoly.
@@ -285,3 +285,11 @@ Upload PDF/PNG přes `start_document_upload`, `upload_document_part`, `finalize_
 ## Bezpečný katalog kategorií
 
 `get_category_catalog`, `propose_category_catalog`, `list_category_catalog_references` a `propose_category_catalog_undo` rozšiřují transakční modul pouze pro vlastníka. Přesný old→new, finanční, learned identity, phantom/CAS,50k/bytebudget, ephemeral backup a fresh-inverse kontrakt je v [docs/categories.md](categories.md). `apply_changes` katalog provede až po výslovném potvrzení konkrétního review. Katalogové `revert_changes` jen vytvoří novou proposedRevertId pro další kontrolu/potvrzení. Katalog vrací u kategorie `direction` a počty kladných/záporných bankovních pohybů, ale směr nemění ani neodhaduje; nová kategorie z katalogu má `both`. Žádný direction backfill ani tagy.
+
+## Předplatná — modul subscriptions
+
+`list_subscriptions` a `get_subscription` (čtení, vlastník a člen; host ani s modulem nic) a schvalované
+`propose_subscription_changes` a `propose_subscription_matches` (mcp:write, aktuální vlastník) s politikou
+`mcp_subscriptions_v1`. Sady se potvrzují, odmítají a vracejí stejnými `apply_changes`/`reject_changes`/`revert_changes`;
+sadu týkající se jiné domácnosti jen v aplikaci. Očekávání nejsou zaplacené pohyby, hromadné párování navrhne jen
+jednoznačné shody. Kontrakt v [docs/subscriptions.md](subscriptions.md).

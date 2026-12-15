@@ -111,6 +111,42 @@ const LABELS: Record<string, string> = {
   bankCategory: 'Kategorie banky',
   amountMin: 'Částka od (nejmenší jednotky měny pohybu)',
   amountMax: 'Částka do (nejmenší jednotky měny pohybu)',
+  from: 'Od',
+  to: 'Do',
+};
+const SUBSCRIPTION_LABELS: Record<string, string> = {
+  name: 'Název',
+  frequency: 'Frekvence',
+  status: 'Stav předplatného',
+  valid_from: 'Platnost od',
+  valid_to: 'Platnost do',
+  pauses: 'Přerušení',
+  payer_person_id: 'Plátce',
+  account_id: 'Platící účet',
+  source_tenant_id: 'Platí jiná domácnost',
+  source_account_id: 'Účet jiné domácnosti',
+  counterparty_account: 'Protiúčet',
+  counterparty_name: 'Protistrana',
+  counterparty_key: 'Identita protistrany pro párování',
+  vs: 'Variabilní symbol',
+  note: 'Poznámka',
+  subscription_id: 'Předplatné',
+  amount: 'Částka',
+  currency: 'Měna',
+  person_id: 'Osoba v domácnosti',
+  share_numerator: 'Podíl – čitatel',
+  share_denominator: 'Podíl – jmenovatel',
+  share_amount: 'Pevný podíl',
+  period: 'Splatnost období',
+  transaction_tenant_id: 'Domácnost pohybu',
+  transaction_id: 'Pohyb',
+  booked_at: 'Datum pohybu',
+};
+const SUBSCRIPTION_TITLES: Record<string, string> = {
+  subscriptions: 'Definice předplatného',
+  subscription_prices: 'Cena předplatného',
+  subscription_participants: 'Účastník předplatného',
+  subscription_payments: 'Úhrada období předplatného',
 };
 const VALUES: Record<string, string> = {
   principal_deposit: 'Vklad vlastní jistiny',
@@ -155,6 +191,9 @@ const VALUES: Record<string, string> = {
   quarterly: 'Čtvrtletně',
   yearly: 'Ročně',
   irregular: 'Nepravidelně',
+  active: 'Aktivní',
+  paused: 'Přerušené',
+  ended: 'Ukončené',
   in: 'Příchozí',
   out: 'Odchozí',
   rule: 'Pravidlem',
@@ -204,6 +243,7 @@ function renderValue(
       'amountMinor',
       'bankAmountMinor',
       'counterAmountMinor',
+      'share_amount',
     ].includes(key) &&
     currency
   )
@@ -226,11 +266,13 @@ function renderValue(
         ? 'investment_products'
         : key === 'category_id' || key === 'categoryId' || key === 'parent_id'
           ? 'categories'
-          : key === 'person_id' || key === 'personId'
+          : key === 'person_id' || key === 'personId' || key === 'payer_person_id'
             ? 'persons'
             : key === 'accountId'
               ? 'accounts'
-              : null;
+              : key === 'subscription_id'
+                ? 'subscriptions'
+                : null;
   if (entity) {
     const ref = refs.find((r) => r.entity === entity && r.id === value);
     return escape(ref ? String(ref.name) : `ID ${String(value)}`);
@@ -257,6 +299,8 @@ function renderValue(
         'state',
         'verification',
         'evidence_state',
+        'frequency',
+        'status',
       ].includes(key) &&
       Object.hasOwn(VALUES, value)
       ? VALUES[value]!
@@ -269,34 +313,41 @@ function operationCard(
   result: Preview,
 ): string {
   const isDocument = op.entity.startsWith('document');
+  const subscription = op.entity.startsWith('subscription');
+  const fieldLabel = (key: string) =>
+    subscription && Object.hasOwn(SUBSCRIPTION_LABELS, key)
+      ? SUBSCRIPTION_LABELS[key]!
+      : label(key);
   const investment = op.entity.startsWith('investment_') || op.entity === 'valuations';
-  const title = isDocument
-    ? ({
-        documents: 'Ověřený originál dokladu',
-        document_links: 'Vazba dokladu na pohyb',
-        document_expectations: 'Očekávání dokladu',
-      }[op.entity] ?? 'Doklad')
-    : investment
-      ? (
-          {
-            investment_products: 'Investiční produkt',
-            valuations: 'Produktový snímek',
-            investment_flows: 'Doložený tok a rozpis',
-            investment_plans: 'Očekávaný plán',
-            investment_mapping_rules: 'Přesné mapovací pravidlo',
-          } as Record<string, string>
-        )[op.entity]!
-      : op.entity === 'categories'
-        ? 'Definice kategorie'
-        : op.entity === 'category_roles'
-          ? 'Role kategorie pro vlastní převody'
-          : op.entity === 'rule_suggestions'
-            ? 'Návrh naučeného pravidla'
-            : op.entity === 'transactions'
-              ? 'Zařazení pohybu'
-              : op.action === 'insert'
-                ? 'Nové ruční pravidlo'
-                : 'Úprava ručního pravidla';
+  const title = subscription
+    ? SUBSCRIPTION_TITLES[op.entity]!
+    : isDocument
+      ? ({
+          documents: 'Ověřený originál dokladu',
+          document_links: 'Vazba dokladu na pohyb',
+          document_expectations: 'Očekávání dokladu',
+        }[op.entity] ?? 'Doklad')
+      : investment
+        ? (
+            {
+              investment_products: 'Investiční produkt',
+              valuations: 'Produktový snímek',
+              investment_flows: 'Doložený tok a rozpis',
+              investment_plans: 'Očekávaný plán',
+              investment_mapping_rules: 'Přesné mapovací pravidlo',
+            } as Record<string, string>
+          )[op.entity]!
+        : op.entity === 'categories'
+          ? 'Definice kategorie'
+          : op.entity === 'category_roles'
+            ? 'Role kategorie pro vlastní převody'
+            : op.entity === 'rule_suggestions'
+              ? 'Návrh naučeného pravidla'
+              : op.entity === 'transactions'
+                ? 'Zařazení pohybu'
+                : op.action === 'insert'
+                  ? 'Nové ruční pravidlo'
+                  : 'Úprava ručního pravidla';
   const context = op.context;
   const account = result.references.find(
     (r) => r.entity === 'accounts' && r.id === context.account_id,
@@ -310,16 +361,18 @@ function operationCard(
     ? `<p>${escape(String(context.name ?? op.after?.name ?? 'Doklad nebo explicitní očekávání'))}</p>${bank ? `<p>Pohyb ${escape(String(bank.booked_at))}, ${escape(formatMinorAmount(bank.amount as number, String(bank.currency)))}; účet ${escape(String(bankAccount?.name ?? ''))}; protistrana ${escape(String(bank.counterparty_name ?? 'neuvedena'))}, ${escape(String(bank.counterparty_account ?? ''))}; variabilní symbol ${escape(String(bank.vs ?? 'neuveden'))}.</p>` : ''}`
     : op.entity === 'transactions'
       ? `<p>Datum zaúčtování: ${escape(String(context.booked_at))}; účet: ${escape(String(account?.name ?? context.account_id))}.</p><p>Částka: <strong>${escape(formatMinorAmount(context.amount as number, String(context.currency)))}</strong>; protistrana: ${escape(String(context.counterparty_name ?? 'neuvedena'))}.</p>`
-      : `<p>${escape(String(context.name ?? op.after?.name ?? title))}</p>`;
+      : subscription
+        ? `<p>${escape(String(result.references.find((r) => r.entity === 'subscriptions' && r.id === (context.subscription_id ?? op.id))?.name ?? context.name ?? op.after?.name ?? (op.entity === 'subscriptions' ? title : `Předplatné ${String(context.subscription_id)}`)))}</p>`
+        : `<p>${escape(String(context.name ?? op.after?.name ?? title))}</p>`;
   const keys = [...new Set([...Object.keys(op.before ?? {}), ...Object.keys(op.after ?? {})])];
   const rows = keys
     .filter((key) => !['id', 'learned', 'source_key', 'resolved_sources'].includes(key))
     .map((key) => {
       const cell = (value: string, side: string) =>
         isDocument
-          ? `<div class="document-cell-content" role="region" aria-label="${escape(side + ': ' + label(key))}" tabindex="0">${value}</div>`
+          ? `<div class="document-cell-content" role="region" aria-label="${escape(side + ': ' + fieldLabel(key))}" tabindex="0">${value}</div>`
           : value;
-      return `<tr><th>${escape(label(key))}</th><td>${cell(op.before === null ? 'Záznam dosud neexistuje' : renderValue(key, op.before[key], result.references, String(op.before?.currency ?? context.currency ?? '')), 'Před')}</td><td>${cell(op.after === null ? 'Záznam se odstraní' : renderValue(key, op.after[key], result.references, String(op.after?.currency ?? context.currency ?? '')), 'Po')}</td></tr>`;
+      return `<tr><th>${escape(fieldLabel(key))}</th><td>${cell(op.before === null ? 'Záznam dosud neexistuje' : renderValue(key, op.before[key], result.references, String(op.before?.currency ?? context.currency ?? '')), 'Před')}</td><td>${cell(op.after === null ? 'Záznam se odstraní' : renderValue(key, op.after[key], result.references, String(op.after?.currency ?? context.currency ?? '')), 'Po')}</td></tr>`;
     })
     .join('');
   return `<section class="card${investment ? ' investment-change' : ''}"><h2>${index}. ${title}</h2>${heading}<p class="muted">Tabulku lze posouvat vodorovně, také klávesnicí po zaměření.</p><div class="table-wrap${isDocument ? ' document-review' : ''}${investment ? ' investment-review-scroll' : ''}" role="region" aria-label="Před a po" tabindex="0"><table><thead><tr><th>Pole</th><th>Před</th><th>Po</th></tr></thead><tbody>${rows}</tbody></table></div><details><summary>Technický náhled a identifikátor</summary>${json(op)}</details></section>`;
@@ -374,7 +427,7 @@ export function changeRoutes() {
       await changePage(
         c,
         'Náhled změn',
-        `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/ke-schvaleni">← Ke schválení</a></p><h1>Náhled konkrétní sady</h1><p>${escape(result.id)} – ${escape(STATES[result.status] ?? result.status)}</p><p>Důvod: ${escape(result.reason ?? '')}</p><p>Autor: ${escape(result.authorUserId ?? 'neznámý')}; vytvořeno ${escape(result.createdAt)}; operací ${result.operationCount}.</p><p>Změny níže jsou neměnné. Při změně kontextu se schválení odmítne. Politika sady: ${result.module === 'investments' ? 'investiční evidence; změna hodnoty není výnos' : result.module === 'documents' ? 'doklady; odebrání vazby zachová originál a vrácení vazby neoživí staré přístupové odkazy' : 'klasifikace; potvrzené opravy se učí ve stejné auditované sadě'}.</p>${bankContext}${candidates}${result.operations.items.map((op, index) => operationCard(op, start + index + 1, result)).join('')}${result.referencesTruncated ? '<p>Část názvů odkazovaných záznamů není na této stránce zobrazena.</p>' : ''}${result.operations.nextOffset !== null ? `<a href="${base}?offset=${result.operations.nextOffset}">Další operace</a>` : ''}<p>Auditních záznamů: ${result.auditCount}. <a href="${base}/audit">Zobrazit audit</a></p>${actions}`,
+        `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/ke-schvaleni">← Ke schválení</a></p><h1>Náhled konkrétní sady</h1><p>${escape(result.id)} – ${escape(STATES[result.status] ?? result.status)}</p><p>Důvod: ${escape(result.reason ?? '')}</p><p>Autor: ${escape(result.authorUserId ?? 'neznámý')}; vytvořeno ${escape(result.createdAt)}; operací ${result.operationCount}.</p><p>Změny níže jsou neměnné. Při změně kontextu se schválení odmítne. Politika sady: ${result.module === 'subscriptions' ? 'předplatná; očekávaná platba není zaplacený pohyb a jedna úhrada se započte jen jednou' : result.module === 'investments' ? 'investiční evidence; změna hodnoty není výnos' : result.module === 'documents' ? 'doklady; odebrání vazby zachová originál a vrácení vazby neoživí staré přístupové odkazy' : 'klasifikace; potvrzené opravy se učí ve stejné auditované sadě'}.</p>${bankContext}${candidates}${result.operations.items.map((op, index) => operationCard(op, start + index + 1, result)).join('')}${result.referencesTruncated ? '<p>Část názvů odkazovaných záznamů není na této stránce zobrazena.</p>' : ''}${result.operations.nextOffset !== null ? `<a href="${base}?offset=${result.operations.nextOffset}">Další operace</a>` : ''}<p>Auditních záznamů: ${result.auditCount}. <a href="${base}/audit">Zobrazit audit</a></p>${actions}`,
       ),
     );
   });

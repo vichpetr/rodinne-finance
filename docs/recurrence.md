@@ -121,6 +121,8 @@ platbou.
 
 ### Rozhraní pro RFIN-32 (předplatná)
 
+Použití je popsané v [kontraktu předplatných](subscriptions.md).
+
 - Číst `recurring_series` přes `TenantScope.prepare` (`tenant_id = ?1`), typicky `status = 'active'` a
   `direction = 'out'`; pohyby řady přes `json_each(transaction_ids)`.
 - Předplatné navazovat na identitu (`account_id`, `direction`, `currency`, `counterparty_key`, `vs`, `recurrence`),

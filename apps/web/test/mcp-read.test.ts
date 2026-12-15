@@ -158,6 +158,8 @@ describe('MCP read contracts', () => {
         'get_document_upload',
         'propose_document_changes',
         'propose_investment_changes',
+        'propose_subscription_changes',
+        'propose_subscription_matches',
       ],
     );
     for (const tool of FAMILY_TOOLS) {

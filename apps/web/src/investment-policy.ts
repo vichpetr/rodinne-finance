@@ -1,5 +1,6 @@
 import { CATALOG_ENTITIES, CATALOG_POLICY } from './catalog/policy';
 import { DOCUMENT_ENTITIES, DOCUMENT_POLICY } from './document-policy';
+import { SUBSCRIPTION_ENTITIES, SUBSCRIPTION_POLICY } from './subscriptions/policy';
 export const INVESTMENT_POLICY = 'mcp_investments_v1' as const;
 export const INVESTMENT_ENTITIES = {
   investment_products: {
@@ -98,6 +99,10 @@ export const CHANGE_POLICIES = {
   [INVESTMENT_POLICY]: {
     module: 'investments' as const,
     entities: Object.keys(INVESTMENT_ENTITIES),
+  },
+  [SUBSCRIPTION_POLICY]: {
+    module: 'subscriptions' as const,
+    entities: Object.keys(SUBSCRIPTION_ENTITIES),
   },
   [CATALOG_POLICY]: {
     module: 'transactions' as const,

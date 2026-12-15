@@ -54,6 +54,14 @@ export class TenantScope {
     return this.db.batch(statements);
   }
 
+  /** Rozsah jiné rodiny téhož uživatele, jen podle jeho aktuálního členství (null bez přístupu). */
+  async forMembership(userId: string, tenantId: string): Promise<TenantScope | null> {
+    const membership = (await listMemberships(this.db, userId)).find(
+      (m) => m.tenantId === tenantId,
+    );
+    return membership ? new TenantScope(this.db, membership) : null;
+  }
+
   prepare(sql: string, ...params: unknown[]): D1PreparedStatement {
     if (!TENANT_PARAM.test(sql)) {
       throw new TenantAccessError('query must filter by tenant_id = ?1');
