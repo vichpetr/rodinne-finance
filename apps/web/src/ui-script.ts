@@ -11,6 +11,26 @@ export const TOAST_TIMER = `function toastTimer(remove, clock, duration) {
   return { pause(key) { pauses.add(key); stop(); }, resume(key) { pauses.delete(key); resume(); }, close() {stop(); remove();} };
 }`;
 
+/**
+ * Po autosave zapíše vrácená `fields` (jméno → text) do skrytých polí formuláře. Má-li pole `data-state-key`,
+ * dostanou novou hodnotu i skrytá pole se stejným klíčem v ostatních formulářích (např. propojení a smazání téhož
+ * záznamu), aby je server neodmítl jako zastaralé.
+ */
+export const APPLY_FIELDS = `function applyFields(form, fields, root) {
+  if (!fields || typeof fields !== 'object') return;
+  for (const [name, value] of Object.entries(fields)) {
+    if (typeof value !== 'string') continue;
+    for (const input of form.querySelectorAll('input[type="hidden"]')) {
+      if (input.name !== name) continue;
+      input.value = value;
+      const key = input.getAttribute('data-state-key');
+      if (key)
+        for (const other of root.querySelectorAll('input[type="hidden"][data-state-key]'))
+          if (other.getAttribute('data-state-key') === key && other.name === name) other.value = value;
+    }
+  }
+}`;
+
 const svg = (d: string) =>
   `<svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="${d}"></path></svg>`;
 
@@ -20,6 +40,7 @@ const svg = (d: string) =>
  */
 export const UI_JS = `(() => {
   const toastTimer = ${TOAST_TIMER};
+  const applyFields = ${APPLY_FIELDS};
   const clock = {now: () => Date.now(), setTimeout: (f,n) => setTimeout(f,n), clearTimeout: id => clearTimeout(id)};
   const ICON = ${JSON.stringify({ success: svg(ICONS.check), info: svg(ICONS.info), warning: svg(ICONS.warning), error: svg(ICONS.error) })};
   const TIMEOUT = {success: 5000, info: 5000, warning: 8000, error: null};
@@ -130,6 +151,7 @@ export const UI_JS = `(() => {
           throw new Error([0, 401, 403].includes(res.status) || res.type === 'opaqueredirect' ? 'Přihlášení nebo oprávnění se změnilo. Obnovte stránku.' : 'Server nevrátil potvrzení. Změna není potvrzená.');
         const data = await res.json();
         if (!res.ok || data.ok !== true) throw new Error(typeof data.error === 'string' ? data.error : 'Uložení bylo odmítnuto.');
+        applyFields(form, data.fields, document);
         s.error = null;
         if (s.dismiss) { s.dismiss(); s.dismiss = null; }
         if (!s.dirty) saveState(status, 'saved');

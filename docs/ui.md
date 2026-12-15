@@ -70,7 +70,8 @@ viditelně v textu.
   účet) skript odesílá po změně přes `fetch` s `Accept: application/json` na stejný existující POST endpoint, který
   zapisuje přes audit/sadu změn; bez JavaScriptu zůstává tlačítko Uložit a běžný POST s přesměrováním.
   Same-origin hlídá `csrf()` a pro JSON požadavky pod `/t/` navíc middleware v `app.ts` ještě před routou.
-  Odpověď je `{ok, kind, message}` nebo `{ok:false, error}` se stavem 400.
+  Odpověď je `{ok, kind, message}` nebo `{ok:false, error}` se stavem 400. Volitelné `fields` (jméno → text) skript
+  zapíše do skrytých polí formuláře (např. nový snímek `stav` u hotovosti, docs/cash.md).
 - U účtu se číslo, kód banky, IBAN a měna (mění párování výpisů a převodů) automaticky neukládají
   (`data-autosave-manual`): po jejich změně se autosave formuláře zastaví a uloží se tlačítkem.
 - Nové záznamy se dál zakládají zeleným tlačítkem.
@@ -196,3 +197,10 @@ na filtrovanou stránku.
   noční údržba a přepočet kurzů ji přeskočí a e-maily na její adresu pro výpisy se odmítnou jako neznámá adresa.
   Noční export celé D1 do R2 ji dál obsahuje. Obnovení vrací `archived_at` na NULL (auditováno).
 - Odkaz „Správa domácností“ je v přepínači domácnosti a na stránce výběru / bez domácnosti jen pro správce.
+
+## Hotovost (RFIN-22)
+
+`/t/:tenantId/hotovost` (`apps/web/src/cash/routes.ts`, menu Transakce) čte každý s `transactions:read`, zapisuje jen
+vlastník. Zápis je věta → náhled (GET, nic nezapisuje) → zelené Uložit; opravy existujících záznamů se ukládají
+automaticky (`data-autosave-form`), smazání je za `confirmAction`, po každé změně hláška s Vrátit. Na úzké obrazovce
+se náhled i tlačítka skládají pod sebe. Metoda, limity a vliv na Přehledy v docs/cash.md.

@@ -140,6 +140,16 @@ Jak s tím pracovat:
   názvy kategorií v kódu. `recurring_series` je odvozený read model bez auditu; nic z něj nejsou očekávané platby
   ani skutečné příjmy/výdaje. Kontrakt a rozhraní pro RFIN-32 v docs/recurrence.md.
 
+## Hotovost (RFIN-22)
+
+- Zápis hotovosti jednou větou je deterministický rozklad bez externí AI (`apps/web/src/cash/parse.ts`); neznámou nebo
+  nejednoznačnou osobu či částku nehádá. Každý zápis (vytvoření, oprava, propojení, smazání) je sada `applyChanges`
+  s auditem a undo; opakované odeslání blokuje `cash_entry_requests` ve stejné dávce. Kontrakt v docs/cash.md.
+- Objem, měnu a datum vazby útraty na výběr z bankomatu hlídá trigger na `cash_entries` (migrace 0028), tedy i pro
+  undo a každého budoucího zapisovatele; nový zapisovatel hotovosti ho nesmí obcházet ani duplikovat jinou logikou.
+- Přehledy čtou pohyby přes `LEDGER_SQL` (`reports.ts`): propojené útraty se odečtou od výběru, předání (kapesné) je
+  převod. Nový souhrn příjmů a výdajů, který má zahrnout hotovost, musí použít stejné pravidlo, jinak výdaj započte dvakrát.
+
 ## Předplatná (RFIN-32)
 
 - Politika `mcp_subscriptions_v1` (`subscriptions`, `subscription_prices`, `subscription_participants`,
