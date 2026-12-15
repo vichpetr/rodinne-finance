@@ -1,8 +1,10 @@
 import { CZK } from '../financial-summary';
 import { Where } from '../listing';
-import { LEDGER_SQL } from '../reports';
+import { addDays, MAX_RATE_AGE_DAYS, type FxRate } from '../networth/compute';
+import { addMonths, lastDay, LEDGER_SQL } from '../reports';
 import type { TenantScope } from '../tenancy';
 import type { Mapping, SourceRow } from './compute';
+import type { BudgetLoan, BudgetLoanPayment } from './loans';
 
 export type BudgetFilter = {
   /** První a poslední den období (YYYY-MM-DD), včetně. */
@@ -166,4 +168,43 @@ export async function rentalRows(
     rows: result.results.slice(0, RENTAL_ROW_LIMIT).map((r) => ({ ...r, cash: r.cash === 1 })),
     truncated: result.results.length > RENTAL_ROW_LIMIT,
   };
+}
+
+/**
+ * Úvěry (závazky) rodiny a jejich splátky do konce příštího měsíce pro sekci Splátky úvěrů (RFIN-64), s kurzy ČNB
+ * k dnešku. Volající musí mít modul `networth`; pohledávky se nenačítají.
+ */
+export async function loanBudgetData(scope: TenantScope, today: string) {
+  scope.require('networth', 'read');
+  const until = lastDay(addMonths(today.slice(0, 7), 1));
+  const [loans, payments] = await scope.batch([
+    scope.prepare(
+      `SELECT id, name, counterparty, direction, currency, opened_on, maturity_on, closed_on, installment_amount,
+         installment_day FROM loans WHERE tenant_id = ?1 AND direction = 'liability' ORDER BY name, id`,
+    ),
+    scope.prepare(
+      `SELECT p.id, p.loan_id, p.kind, p.paid_on, p.amount FROM loan_payments p
+       JOIN loans l ON l.tenant_id = ?1 AND l.id = p.loan_id AND l.direction = 'liability'
+       WHERE p.tenant_id = ?1 AND p.paid_on <= ?2 ORDER BY p.paid_on, p.id`,
+      until,
+    ),
+  ]);
+  const loanRows = loans!.results as BudgetLoan[];
+  const currencies = [...new Set(loanRows.map((l) => l.currency))].filter((c) => c !== 'CZK');
+  const rates = currencies.length
+    ? // Kurzy ČNB jsou veřejná data bez tenant_id; podmínka na rodinu jen splní kontrakt TenantScope.
+      (
+        await scope
+          .prepare(
+            `SELECT currency, rate_date, czk_per_unit FROM fx_rates
+             WHERE currency IN (SELECT value FROM json_each(?2)) AND rate_date >= ?3 AND rate_date <= ?4
+               AND EXISTS (SELECT 1 FROM memberships WHERE tenant_id = ?1)`,
+            JSON.stringify(currencies),
+            addDays(today, -MAX_RATE_AGE_DAYS),
+            today,
+          )
+          .all<FxRate>()
+      ).results
+    : [];
+  return { loans: loanRows, payments: payments!.results as BudgetLoanPayment[], rates };
 }

@@ -9,12 +9,14 @@ import type { AppEnv } from '../types';
 import { button, callout, infoTip } from '../ui';
 import {
   ASSET_KINDS,
+  closedLoanInterest,
   netWorthAt,
   normalizeRate,
   rateOn,
   seriesDates,
   type AssetKind,
   type LoanInput,
+  type LoanPayment,
 } from './compute';
 import { proposeNetWorth } from './domain';
 import {
@@ -59,6 +61,19 @@ const STOP_TEXT: Record<string, string> = {
 };
 
 const HELP = `<p>Čisté jmění k přesnému datu = doložená aktiva minus doložené závazky. Aktiva jsou konečné zůstatky posledních výpisů bankovních účtů, vybrané snímky investičních produktů (účetní ocenění jen u účtů bez produktů), ručně potvrzená ocenění dalšího majetku a doložená jistina pohledávek. Závazky jsou doložená jistina úvěrů.</p><p>Každá položka má datum a stáří. Chybí-li k datu údaj, je neznámý – nikdy nula ani dnešní hodnota zpětně – a výsledek je jen známý mezisoučet. Měny se sčítají jen kurzem ČNB k datu. Úvěrové a investiční účty se ze zůstatků výpisů nepočítají a obálky se nepřičítají znovu.</p><p>Změny se navrhují a provedou až po výslovném potvrzení v náhledu sady (lze je vrátit).</p>`;
+
+/** Úrok za celý uzavřený úvěr: doložený z rozpisů, jinak označený odhad, jinak neznámý (nikdy nula). */
+function closedInterestHtml(loan: LoanInput, payments: LoanPayment[]): string {
+  const label = loan.direction === 'liability' ? 'Zaplacené úroky celkem' : 'Přijaté úroky celkem';
+  const r = closedLoanInterest(loan, payments);
+  const value =
+    r.kind === 'documented'
+      ? `${money(r.amount, loan.currency)} <span class="muted">(součet úroků z doložených rozpisů všech ${r.payments} plateb)</span>`
+      : r.kind === 'estimate'
+        ? `${money(r.amount, loan.currency)} <span class="muted">(odhad: součet splátek − původní jistina, včetně poplatků; ${r.payments} evidovaných plateb)</span>`
+        : `neznámé <span class="muted">(${r.reason === 'no_payments' ? 'žádná evidovaná platba' : r.reason === 'no_principal' ? 'rozpis nemají všechny platby a původní jistina není uvedena' : 'evidované platby nepokrývají původní jistinu – evidence je neúplná'})</span>`;
+  return `<dt>${label}</dt><dd>${value}</dd>`;
+}
 
 export class FormError extends Error {}
 
@@ -607,7 +622,14 @@ export function netWorthRoutes() {
       `<dl class="budget-summary"><dt>Směr</dt><dd>${l.direction === 'liability' ? 'úvěr (dlužíme)' : 'pohledávka (dluží nám)'}</dd><dt>Protistrana</dt><dd>${escape(l.counterparty)}</dd><dt>Měna</dt><dd>${escape(cur)}</dd>` +
       (l.personName ? `<dt>Osoba</dt><dd>${escape(l.personName)}</dd>` : '') +
       `<dt>Založeno</dt><dd>${escape(formatDate(l.openedOn) || 'neuvedeno')}</dd><dt>Původní jistina</dt><dd>${l.originalPrincipalMinor === null ? 'neuvedena' : money(l.originalPrincipalMinor, cur)}</dd>` +
-      `<dt>Pravidelná splátka</dt><dd>${l.installmentMinor === null ? 'neevidována' : `${money(l.installmentMinor, cur)}, ${l.installmentDay}. den v měsíci <span class="muted">(${escape(l.installmentSource ?? '')})</span>`}</dd></dl>` +
+      `<dt>Pravidelná splátka</dt><dd>${l.installmentMinor === null ? 'neevidována' : `${money(l.installmentMinor, cur)}, ${l.installmentDay}. den v měsíci <span class="muted">(${escape(l.installmentSource ?? '')})</span>`}</dd>` +
+      (l.closedOn
+        ? closedInterestHtml(
+            loan,
+            data.payments.filter((p) => p.loan_id === loan.id),
+          )
+        : '') +
+      `</dl>` +
       (l.note ? `<p>${escape(l.note)}</p>` : '') +
       `<h2>Refinanční podklad</h2>${refinancing}` +
       `<h2>Doložená jistina</h2>${balances ? `<div class="table-wrap"><table><thead><tr><th>K datu</th><th class="num">Jistina</th><th>Zdroj</th><th>Ověření</th>${isOwner ? '<th></th>' : ''}</tr></thead><tbody>${balances}</tbody></table></div>` : '<p class="muted">Zatím nedoložena – v čistém jmění je závazek neznámý.</p>'}` +

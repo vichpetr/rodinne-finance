@@ -82,6 +82,14 @@ Detail úvěru (a MCP `get_loan`) shrnuje zbývající doloženou jistinu s date
 s platností, konec fixace (a dny do něj), splatnost, splátky za 12 měsíců (počet, součet a součty doložených rozpisů)
 a podíl na pronajímané nemovitosti. Jen doložené údaje, žádné právní, daňové závěry ani doporučení.
 
+**Uzavřený úvěr (RFIN-64):** detail ukazuje zaplacené (u pohledávky přijaté) úroky celkem: součet úroků doložených
+rozpisů, mají-li rozpis všechny evidované platby; jinak odhad „součet splátek − původní jistina“ (včetně poplatků),
+výslovně označený. Bez plateb, bez původní jistiny nebo když platby jistinu nepokryjí je úrok „neznámé“, nikdy nula
+(`closedLoanInterest`). Jen stránka, MCP `get_loan` se nemění.
+
+**Rozpočet (RFIN-64):** sekce Splátky úvěrů v Rozpočtu čte evidovanou splátku a `loan_payments` (viz docs/budget.md);
+nic nezapisuje a kalendář nepoužívá.
+
 **Nemovitost (RFIN-27):** podíl úvěru je výslovný zlomek s dokladem v `loans`. Z doložené jistiny se podíl spočítá
 `splitShare` (polovina od nuly, zbytek dopočten). Detail nemovitosti v Rozpočtu ukazuje čtenáři s modulem jmění
 navázané úvěry a majetek; výsledek nemovitosti z mapování plateb se tím nemění (mapování `loan_*` zůstává).
