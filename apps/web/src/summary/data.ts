@@ -535,13 +535,21 @@ async function envelopeSection(scope: TenantScope, today: string, base: string) 
         ? ' Nedostatečné krytí: přidělení přesahuje doložený zůstatek účtu.'
         : v.coverage.state === 'unknown'
           ? ' Krytí nejde ověřit: chybí zůstatek z výpisu.'
-          : v.coverage.stale
-            ? ' Zůstatek účtu je starý.'
-            : '';
-    return `${safeText(e.name)} (vyčleněno ${amount(v.allocated, e.currency)}): ${planText(v.plan, e.currency)}${cover}`;
+          : '';
+    const notes = [
+      v.coverage.stale ? ' Zůstatek účtu je starý.' : '',
+      v.coverage.unverified && v.coverage.state !== 'unknown'
+        ? ' Zůstatek účtu není ověřený výpisem s úplnými zůstatky.'
+        : '',
+    ].join('');
+    return `${safeText(e.name)} (vyčleněno ${amount(v.allocated, e.currency)}): ${planText(v.plan, e.currency)}${cover}${notes}`;
   });
   const problem = views.some(
-    (v) => v.coverage.state === 'short' || v.coverage.state === 'unknown' || v.coverage.stale,
+    (v) =>
+      v.coverage.state === 'short' ||
+      v.coverage.state === 'unknown' ||
+      v.coverage.stale ||
+      v.coverage.unverified,
   );
   return section(
     'obalky',

@@ -7,6 +7,7 @@ import {
   type Operation,
 } from '../changes';
 import { formatDate } from '../layout';
+import { pragueDate } from '../recurrence/run';
 import type { TenantScope } from '../tenancy';
 import { COVERING_KINDS, ENVELOPE_KINDS, RESERVE_MONTHS, type EnvelopeKind } from './compute';
 import {
@@ -72,7 +73,16 @@ export type EnvelopeInput = {
 
 type EnvelopeValues = Omit<Envelope, 'id' | 'archived'>;
 
-function envelopeValues(input: EnvelopeInput, previous: Envelope | null): EnvelopeValues {
+export const MAX_TARGET_YEARS = 100;
+const MIN_TARGET_DATE = '1900-01-01';
+const maxTargetDate = (today: string) =>
+  `${String(Number(today.slice(0, 4)) + MAX_TARGET_YEARS).padStart(4, '0')}${today.slice(4, 10)}`;
+
+function envelopeValues(
+  input: EnvelopeInput,
+  previous: Envelope | null,
+  today: string,
+): EnvelopeValues {
   if (!(ENVELOPE_KINDS as readonly string[]).includes(input.kind))
     throw new EnvelopeError('Zvolte druh obálky.');
   const kind = input.kind as EnvelopeKind;
@@ -88,6 +98,10 @@ function envelopeValues(input: EnvelopeInput, previous: Envelope | null): Envelo
   const targetDate = input.targetDate.trim() || null;
   if (targetDate !== null && !validDate(targetDate))
     throw new EnvelopeError('Cílové datum musí být platné datum, nebo prázdné.');
+  if (targetDate !== null && (targetDate < MIN_TARGET_DATE || targetDate > maxTargetDate(today)))
+    throw new EnvelopeError(
+      `Cílové datum musí být mezi ${formatDate(MIN_TARGET_DATE)} a ${formatDate(maxTargetDate(today))} (nejvýš ${MAX_TARGET_YEARS} let dopředu).`,
+    );
   let reserveMonths: number | null = null;
   if (kind === 'reserve') {
     reserveMonths = Number(input.reserveMonths);
@@ -156,7 +170,7 @@ export async function createEnvelope(
   requestId: string,
 ): Promise<{ changeSetId: string; id: string }> {
   scope.require('transactions', 'write');
-  const values = envelopeValues(input, null);
+  const values = envelopeValues(input, null, pragueDate());
   const id = crypto.randomUUID();
   const changeSetId = await apply(
     scope,
@@ -231,7 +245,7 @@ export async function editEnvelope(
   input: EnvelopeInput & { archived: boolean },
 ): Promise<string | null> {
   scope.require('transactions', 'write');
-  const next = { ...envelopeValues(input, shown), archived: input.archived ? 1 : 0 };
+  const next = { ...envelopeValues(input, shown, pragueDate()), archived: input.archived ? 1 : 0 };
   const values: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(next)) if (shown[k as keyof Envelope] !== v) values[k] = v;
   if (!Object.keys(values).length) return null;
@@ -320,21 +334,26 @@ export async function setAllocation(
   const overview = await loadOverview(scope, today);
   const account = overview.accounts.find((a) => a.id === input.accountId);
   if (!account) throw new EnvelopeError('Účet v rodině není.');
-  if (!(COVERING_KINDS as readonly string[]).includes(account.kind) || account.closed_at)
-    throw new EnvelopeError(
-      'Obálku může krýt jen otevřený spořicí, běžný nebo jiný bankovní účet (ne úvěr, karta, investice ani hotovost).',
-    );
-  if (account.currency !== shown.currency)
-    throw new EnvelopeError(
-      `Účet je v ${account.currency}, obálka v ${shown.currency}. Měny se nepřepočítávají; zvolte účet ve stejné měně.`,
-    );
   const state = await accountAllocationState(scope, shown.id, account.id);
   if (input.shown !== allocationShown(state.total, state.own)) throw new EnvelopeError(STALE);
   if ((state.own ?? 0) === amount) return null;
+  // Snížení a uvolnění musí projít i u účtu, který mezitím přestal obálky krýt; podmínky platí jen pro navýšení.
+  const increase = amount > (state.own ?? 0);
+  if (
+    increase &&
+    (!(COVERING_KINDS as readonly string[]).includes(account.kind) || account.closed_at)
+  )
+    throw new EnvelopeError(
+      'Obálku může krýt jen otevřený spořicí, běžný nebo jiný bankovní účet (ne úvěr, karta, investice ani hotovost).',
+    );
+  if (increase && account.currency !== shown.currency)
+    throw new EnvelopeError(
+      `Účet je v ${account.currency}, obálka v ${shown.currency}. Měny se nepřepočítávají; zvolte účet ve stejné měně.`,
+    );
   const newTotal = BigInt(state.total) - BigInt(state.own ?? 0) + BigInt(amount);
   const balance = account.coverage.evidence.balance;
   const exceeds = balance === null || newTotal > BigInt(balance);
-  if (amount > (state.own ?? 0) && exceeds && !input.overcommit)
+  if (increase && exceeds && !input.overcommit)
     throw new EnvelopeError(
       balance === null
         ? 'Účet nemá doložený zůstatek z výpisu, krytí nejde ověřit. Pokud přesto chcete přidělit, potvrďte to zaškrtnutím.'
@@ -357,11 +376,15 @@ export async function setAllocation(
     [op],
     [
       snapshot(shown),
-      {
-        entity: 'accounts',
-        id: account.id,
-        values: { currency: account.currency, closed_at: null },
-      },
+      ...(increase
+        ? [
+            {
+              entity: 'accounts',
+              id: account.id,
+              values: { currency: account.currency, closed_at: null, kind: account.kind },
+            },
+          ]
+        : []),
       ...(state.ownId
         ? [
             {

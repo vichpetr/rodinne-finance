@@ -1,5 +1,7 @@
 import { addMonths, monthsBetween } from '../reports';
 
+const monthIndex = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7));
+
 /** Čistý výpočet obálek (RFIN-34) bez přístupu k datům. Peníze jsou celé haléře jako bigint. */
 
 export const ENVELOPE_KINDS = ['reserve', 'goal'] as const;
@@ -30,7 +32,7 @@ export function monthlyTerms(
   const first = `${addMonths(today.slice(0, 7), 1)}-01`;
   if (targetDate < first) return null;
   const last = `${targetDate.slice(0, 7)}-01`;
-  return { first, last, count: monthsBetween(first.slice(0, 7), last.slice(0, 7)).length };
+  return { first, last, count: monthIndex(last) - monthIndex(first) + 1 };
 }
 
 export type GoalPlan =

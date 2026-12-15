@@ -1,9 +1,9 @@
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../src/app';
-import { revertChangeSet } from '../src/changes';
+import { applyChanges, revertChangeSet } from '../src/changes';
 import { sha256Hex } from '../src/crypto';
-import { reserveWindow } from '../src/envelopes/compute';
+import { monthlyTerms, reserveWindow } from '../src/envelopes/compute';
 import {
   allocationShown,
   allocationSumGuard,
@@ -613,5 +613,92 @@ describe('obálky: oddělení rodin, MCP a souhrn', () => {
     expect(section.items.join(' ')).toContain('Rekonstrukce');
     expect(section.items.join(' ')).toContain('Nedostatečné krytí');
     expect(section.links[0]!.path).toBe('/t/t1/obalky');
+  });
+});
+
+describe('obálky: opravy z review', () => {
+  it('souhrn přizná neověřený (i čerstvý) zůstatek a sekci označí jako neúplnou', async () => {
+    await statement('csv', 't1-s', '2026-12-10', 100_000, { opening: null, difference: null });
+    const { id } = await createEnvelope(
+      scope(),
+      'owner',
+      goal({ name: 'Kolo' }),
+      crypto.randomUUID(),
+    );
+    await allocate(id, 't1-s', '100');
+    const s = await buildMonthlySummary(scope(), '2026-11', { today: TODAY, waitDays: 10 });
+    const section = s.sections.find((x) => x.key === 'obalky')!;
+    expect(section.status).toBe('incomplete');
+    expect(section.items.join(' ')).toContain('není ověřený');
+  });
+
+  it('měnu účtu s přidělením nejde změnit úpravou ani vrácením sady; uvolnění dál funguje', async () => {
+    await statement('st1', 't1-s', '2026-11-30', 100_000);
+    const { id } = await createEnvelope(scope(), 'owner', goal(), crypto.randomUUID());
+    await allocate(id, 't1-s', '100');
+    const res = await post('/t/t1/ucty/t1-s', {
+      name: 'Spořicí',
+      number: '000000-1111111111',
+      bank_code: '0000',
+      kind: 'savings',
+      currency: 'EUR',
+      tracked: 'on',
+    });
+    expect(res.status).toBe(400);
+    expect(await html(res)).toContain('Měnu účtu nejde změnit, dokud jsou na něm přidělené obálky');
+    expect(
+      await count("SELECT count(*) AS n FROM accounts WHERE id = 't1-s' AND currency = 'CZK'"),
+    ).toBe(1);
+    await expect(
+      env.DB.prepare("UPDATE accounts SET currency = 'EUR' WHERE id = 't1-s'").run(),
+    ).rejects.toThrow(/account currency has envelope allocations/);
+    // Úprava měny před přidělením a její pozdější vrácení: trigger zastaví i undo.
+    const edit = await applyChanges(scope(), { source: 'ui', userId: 'owner' }, [
+      { action: 'update', entity: 'accounts', id: 't1-e', values: { currency: 'CZK' } },
+    ]);
+    await allocate(id, 't1-e', '50', { overcommit: true });
+    await expect(revertChangeSet(scope(), edit, 'owner')).rejects.toThrow(
+      /account currency has envelope allocations/,
+    );
+    expect(
+      await count("SELECT count(*) AS n FROM accounts WHERE id = 't1-e' AND currency = 'CZK'"),
+    ).toBe(1);
+    expect(await allocate(id, 't1-e', '0')).toBeTruthy();
+    await revertChangeSet(scope(), edit, 'owner');
+    expect(
+      await count("SELECT count(*) AS n FROM accounts WHERE id = 't1-e' AND currency = 'EUR'"),
+    ).toBe(1);
+  });
+
+  it('cíl za víc než 240 měsíců seznam nerozbije a nesmyslné datum se odmítne', async () => {
+    expect(monthlyTerms(TODAY, '2060-01-31')).toEqual({
+      first: '2027-01-01',
+      last: '2060-01-01',
+      count: 397,
+    });
+    await createEnvelope(scope(), 'owner', goal({ targetDate: '2060-01-31' }), crypto.randomUUID());
+    const o = await loadOverview(scope(), TODAY);
+    expect(o.envelopes[0]!.plan).toMatchObject({ state: 'saving', terms: 397 });
+    expect((await get('/t/t1/obalky')).status).toBe(200);
+    await expect(
+      createEnvelope(scope(), 'owner', goal({ targetDate: '2999-01-01' }), crypto.randomUUID()),
+    ).rejects.toThrow('nejvýš 100 let');
+    await expect(
+      createEnvelope(scope(), 'owner', goal({ targetDate: '1800-01-01' }), crypto.randomUUID()),
+    ).rejects.toThrow('Cílové datum musí být mezi');
+  });
+
+  it('přidělení z uzavřeného nebo už nekrycího účtu jde snížit a uvolnit, ne navýšit', async () => {
+    await statement('st1', 't1-s', '2026-11-30', 100_000);
+    const { id } = await createEnvelope(scope(), 'owner', goal(), crypto.randomUUID());
+    await allocate(id, 't1-s', '300');
+    await env.DB.prepare(
+      "UPDATE accounts SET closed_at = '2026-12-01', kind = 'loan' WHERE id = 't1-s'",
+    ).run();
+    await expect(allocate(id, 't1-s', '400')).rejects.toThrow('otevřený spořicí');
+    expect(await allocate(id, 't1-s', '100')).toBeTruthy();
+    expect(await count('SELECT amount AS n FROM envelope_allocations')).toBe(10_000);
+    expect(await allocate(id, 't1-s', '0')).toBeTruthy();
+    expect(await count('SELECT count(*) AS n FROM envelope_allocations')).toBe(0);
   });
 });

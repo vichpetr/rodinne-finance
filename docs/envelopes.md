@@ -27,7 +27,10 @@ poznámka, archivace. Dosavadní vyčleněná částka = součet přidělení ob
 Přidělení je částka v měně účtu, která se musí rovnat měně obálky (žádný přepočet; hlídá trigger pro každého
 zapisovatele i undo). Krýt obálku může jen otevřený účet druhu spořicí, běžný nebo jiný (ne úvěr, kreditní karta,
 investice ani hotovost) stejné rodiny. Jeden účet může krýt více obálek; jedna obálka může mít přidělení z více
-účtů (nejvýš jedno na účet). 0 přidělení uvolní.
+účtů (nejvýš jedno na účet). 0 přidělení uvolní. Podmínky krytí (druh, otevřený účet, stejná měna) platí jen pro nové nebo navýšené
+přidělení; snížit a uvolnit jde i přidělení z účtu, který byl mezitím uzavřen nebo změnil druh. Měnu účtu
+s přidělením nejde změnit úpravou účtu ani vrácením sady (trigger `accounts_currency_envelopes`, úprava účtu
+vrátí českou chybu); nejdřív je třeba přidělení uvolnit.
 
 **Doložený zůstatek** účtu je konečný zůstatek posledního výpisu (podle konce období) se zůstatkem ve stavu
 importovaný nebo ke kontrole:
@@ -61,7 +64,8 @@ zaokrouhleno **nahoru na celé haléře** (všechny příspěvky cíl dosáhnou,
 | cíl v minulosti                            | `due` s `overdue`: cíl minul, zbytek jednorázově nebo upravit cíl |
 | jinak                                      | `saving`: počet termínů, první a poslední termín, příspěvek       |
 
-Nikdy se nedělí nulou ani nevrací záporný příspěvek. Měny se v součtech seznamu nesčítají (součty po měnách).
+Nikdy se nedělí nulou ani nevrací záporný příspěvek. Počet termínů se počítá přímo z měsíců (bez limitu Přehledů);
+cílové datum musí být mezi 1. 1. 1900 a dneškem + 100 let. Měny se v součtech seznamu nesčítají (součty po měnách).
 
 ## Rezerva z výdajů
 
@@ -99,5 +103,5 @@ Vše jde přes `applyChanges` (source `ui`) s `currentOwnerGuard` ve stejné D1 
 (`propose_changes`) zatím není; vyžadoval by novou politiku ve schvalovacím registru.
 
 Měsíční souhrn (RFIN-29) má sekci Obálky se stavem ke dni sestavení: u každé aktivní obálky vyčleněno, plán a
-upozornění na nedostatečné, neověřitelné nebo staré krytí (pak je sekce „neúplné“). Bez obálek „Žádná obálka není
+upozornění na nedostatečné, neověřitelné, neověřené nebo staré krytí (pak je sekce „neúplné“). Bez obálek „Žádná obálka není
 založená“. Celkovou úplnost souhrnu sekce neovlivňuje.

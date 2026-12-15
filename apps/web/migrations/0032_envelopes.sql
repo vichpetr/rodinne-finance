@@ -58,6 +58,12 @@ WHEN NEW.currency IS NOT OLD.currency AND EXISTS (SELECT 1 FROM envelope_allocat
   WHERE tenant_id = NEW.tenant_id AND envelope_id = NEW.id)
 BEGIN SELECT RAISE(ABORT, 'envelope currency has allocations'); END;
 
+-- Měnu účtu s přidělením nejde změnit (ani úpravou účtu, ani vrácením sady); jinak by přidělení bylo v cizí měně.
+CREATE TRIGGER accounts_currency_envelopes BEFORE UPDATE OF currency ON accounts
+WHEN NEW.currency IS NOT OLD.currency AND EXISTS (SELECT 1 FROM envelope_allocations
+  WHERE tenant_id = NEW.tenant_id AND account_id = NEW.id)
+BEGIN SELECT RAISE(ABORT, 'account currency has envelope allocations'); END;
+
 -- Archivovaná obálka nedrží žádné přidělení (nejdřív se uvolní); jinak by blokovala zůstatek neviditelně.
 CREATE TRIGGER envelopes_archive BEFORE UPDATE OF archived ON envelopes
 WHEN NEW.archived = 1 AND EXISTS (SELECT 1 FROM envelope_allocations
