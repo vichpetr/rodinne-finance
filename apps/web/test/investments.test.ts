@@ -1170,6 +1170,31 @@ describe('hromadné párování a čistý přírůstek', () => {
     await expect(proposeInvestmentMatches(scope('guest'), 'owner', period)).rejects.toThrow();
     await expect(proposeInvestmentMatches(scope('member'), 'owner', period)).rejects.toThrow();
   });
+  it('odmítnutý kandidát se izoluje i při maxSets 1 a rozpor snímků přírůstek nezná', async () => {
+    await apply([product(), rule('MO', 'out'), snapshot()]);
+    await tx('bad', -1000, 'bank', null, '2026-01-02');
+    await env.DB.prepare(
+      "INSERT INTO transactions(id,tenant_id,account_id,dedup_key,booked_at,amount,currency,counterparty_account) VALUES('bad-credit','t1','broker','bad-credit','2026-01-02',999,'CZK','000000-1111111111/9901')",
+    ).run();
+    for (let i = 0; i < 21; i++)
+      await tx(`ok${i}`, -2000 - i, 'bank', null, `2026-02-${String(1 + i).padStart(2, '0')}`);
+    const res = await proposeInvestmentMatches(scope(), 'owner', { ...period, maxSets: 1 });
+    expect(res.proposedFlows).toBe(21);
+    expect(res.rejectedTransactionIds).toEqual(['bad']);
+    const next = await proposeInvestmentMatches(scope(), 'owner', {
+      ...period,
+      skipTransactionIds: ['bad'],
+    });
+    expect(next.skipped).toMatchObject({ skippedByCaller: 1, alreadyPending: 21 });
+    expect(next.createdSets).toHaveLength(0);
+    await decideApproved(scope(), res.createdSets[0]!.changeSetId, 'owner', 'apply');
+    expect((await productPerformance(scope())).items[0]).toMatchObject({ netGainState: 'known' });
+    await apply([snapshot('Zdroj B', 200000)]);
+    expect((await productPerformance(scope())).items[0]).toMatchObject({
+      netGainMinor: null,
+      netGainState: 'snapshot_conflict',
+    });
+  });
   it('neověřený tok přírůstek nezná a stránka ukáže sekci přírůstku', async () => {
     await apply([product(), snapshot()]);
     await apply([flow('F', { verification: 'unverified', verifiedOn: null })]);

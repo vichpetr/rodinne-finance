@@ -48,12 +48,20 @@ export const INVESTMENT_TOOLS: readonly AnyFamilyTool[] = [
   {
     ...readTool<MatchInput>(
       'propose_investment_matches',
-      'Hromadně navrhne bankovní toky z jednoznačných kandidátů potvrzených mapovacích pravidel (set_mapping): vklad nebo výběr jistiny podle směru platby, nejvýš 20 toků v sadě a nejvýš maxSets sad (1–10, výchozí 5) na jedno volání. Přeskočí nejednoznačné shody, jinou měnu (FX), pojištění bez rozpisu, už spárované pohyby a pohyby v čekajících návrzích. Sady jen navrhne; každou konkrétní changeSetId musí vlastník výslovně schválit přes apply_changes nebo Ke schválení. Po schválení zavolejte znovu pro další sady. from/to povinné, nejvýš 3700 dní a 5000 prohledaných pohybů.',
+      'Hromadně navrhne bankovní toky z jednoznačných kandidátů potvrzených mapovacích pravidel (set_mapping): vklad nebo výběr jistiny podle směru platby, nejvýš 20 toků v sadě a nejvýš maxSets×20 toků (maxSets 1–10, výchozí 5) na jedno volání. Sadu odmítnutou validací půlí, takže mohou vzniknout menší sady; odmítnuté pohyby vrátí v rejectedTransactionIds a při dalším volání je předejte ve skipTransactionIds. Přeskočí nejednoznačné shody, jinou měnu (FX), pojištění bez rozpisu, už spárované pohyby a pohyby v čekajících návrzích. Sady jen navrhne; každou konkrétní changeSetId musí vlastník výslovně schválit přes apply_changes nebo Ke schválení. Po schválení zavolejte znovu pro další sady. from/to povinné, nejvýš 3700 dní a 5000 prohledaných pohybů.',
       'investments',
       {
         from: dateSchema,
         to: dateSchema,
         maxSets: { type: 'integer', minimum: 1, maximum: 10 },
+        skipTransactionIds: {
+          description:
+            'Pohyby, které už dřív vrátilo rejectedTransactionIds a mají se přeskočit (nejvýš 500).',
+          type: 'array',
+          maxItems: 500,
+          uniqueItems: true,
+          items: idSchema,
+        },
       },
       async () => null,
       ['from', 'to'],

@@ -12,12 +12,18 @@ import {
   requireInvestmentOwner,
 } from './domain';
 import type { Allocation } from './schema';
+import { SNAPSHOT_CONFLICT_COLUMNS, isOpenConflict } from './read';
 
 const FLOWS_PER_SET = 20;
 const MAX_SCAN = 5000;
 const MAX_FLOWS_READ = 20000;
 
-export type MatchInput = { from: string; to: string; maxSets?: number };
+export type MatchInput = {
+  from: string;
+  to: string;
+  maxSets?: number;
+  skipTransactionIds?: string[];
+};
 type Candidate = { op: Record<string, unknown>; transactionId: string };
 
 /**
@@ -37,6 +43,8 @@ export async function proposeInvestmentMatches(
   if ((Date.parse(to) - Date.parse(from)) / 86400000 > 3700) throw investmentError();
   const maxSets = input.maxSets ?? 5;
   if (!Number.isInteger(maxSets) || maxSets < 1 || maxSets > 10) throw investmentError();
+  const skip = new Set(input.skipTransactionIds ?? []);
+  if (skip.size > 500) throw investmentError();
 
   const [rulesResult, txResult, pendingResult] = await scope.batch([
     scope.prepare(
@@ -48,7 +56,7 @@ export async function proposeInvestmentMatches(
       nextDay(to),
     ),
     scope.prepare(
-      `SELECT coalesce(json_extract(j.value,'$.id'),json_extract(j.value,'$.values.id')) AS id,json_extract(j.value,'$.values.transaction_id') AS transaction_id FROM change_sets c, json_each(c.operations) j WHERE c.tenant_id=?1 AND c.status='proposed' AND json_extract(j.value,'$.entity')='investment_flows'`,
+      `SELECT coalesce(json_extract(j.value,'$.id'),json_extract(j.value,'$.values.id')) AS id,json_extract(j.value,'$.values.transaction_id') AS transaction_id,json_extract(j.value,'$.values.pair_transaction_id') AS pair_transaction_id FROM change_sets c, json_each(c.operations) j WHERE c.tenant_id=?1 AND c.status='proposed' AND json_extract(j.value,'$.entity')='investment_flows'`,
     ),
   ]);
   const rules = rulesResult!.results as Row[];
@@ -60,10 +68,17 @@ export async function proposeInvestmentMatches(
     (pendingResult!.results as Row[]).flatMap((r) => [
       String(r.id),
       ...(r.transaction_id ? [`tx:${String(r.transaction_id)}`] : []),
+      ...(r.pair_transaction_id ? [`tx:${String(r.pair_transaction_id)}`] : []),
     ]),
   );
 
-  const skipped = { ambiguous: 0, needsFx: 0, insurance: 0, alreadyPending: 0 };
+  const skipped = {
+    ambiguous: 0,
+    needsFx: 0,
+    insurance: 0,
+    alreadyPending: 0,
+    skippedByCaller: 0,
+  };
   let unmapped = 0;
   const today = new Date().toISOString().slice(0, 10);
   const candidates: Candidate[] = [];
@@ -94,6 +109,10 @@ export async function proposeInvestmentMatches(
     }
     if (rule.asset_type === 'insurance') {
       skipped.insurance++;
+      continue;
+    }
+    if (skip.has(String(t.id))) {
+      skipped.skippedByCaller++;
       continue;
     }
     const flowId = `fm-${String(t.id)}`;
@@ -134,10 +153,12 @@ export async function proposeInvestmentMatches(
     chunks.push(candidates.slice(i, i + FLOWS_PER_SET));
   const created: { changeSetId: string; flowCount: number }[] = [];
   const failed: string[] = [];
+  const flowsCreated = () => exactSum(created.map((c) => c.flowCount));
   let attempts = 0;
-  const maxAttempts = maxSets * 4;
+  // Rozpůlení jedné odmítnuté dvacítky na jednotlivé pohyby stojí nejvýš ~10 návrhů.
+  const maxAttempts = maxSets + 40;
   const propose = async (batch: Candidate[]): Promise<void> => {
-    if (created.length >= maxSets || attempts >= maxAttempts) return;
+    if (flowsCreated() >= maxSets * FLOWS_PER_SET || attempts >= maxAttempts) return;
     attempts++;
     try {
       const id = await proposeInvestment(scope, userId, {
@@ -156,7 +177,7 @@ export async function proposeInvestmentMatches(
     }
   };
   for (const chunk of chunks) {
-    if (created.length >= maxSets || attempts >= maxAttempts) break;
+    if (flowsCreated() >= maxSets * FLOWS_PER_SET || attempts >= maxAttempts) break;
     await propose(chunk);
   }
   const proposedFlows = exactSum(created.map((c) => c.flowCount));
@@ -192,6 +213,8 @@ type ProductRow = {
   closed_at: string | null;
   as_of: string | null;
   value: number | null;
+  conflicting_sources: number | null;
+  unreviewed_sources: number | null;
 };
 
 /**
@@ -203,7 +226,7 @@ export async function productPerformance(scope: TenantScope) {
   scope.require('investments', 'read');
   const [productsResult, flowsResult] = await scope.batch([
     scope.prepare(
-      `SELECT p.id,p.name,p.platform,ps.name AS person_name,p.currency,p.closed_at,v.as_of,v.value FROM investment_products p JOIN persons ps ON ps.tenant_id=p.tenant_id AND ps.id=p.person_id LEFT JOIN valuations v ON v.id=(SELECT x.id FROM valuations x WHERE x.tenant_id=p.tenant_id AND x.product_id=p.id AND x.currency=p.currency AND x.selected=1 AND x.state='valid' AND x.value IS NOT NULL ORDER BY x.as_of DESC,x.id LIMIT 1) WHERE p.tenant_id=?1 ORDER BY p.name,p.id LIMIT 1001`,
+      `SELECT p.id,p.name,p.platform,ps.name AS person_name,p.currency,p.closed_at,v.as_of,v.value,${SNAPSHOT_CONFLICT_COLUMNS} FROM investment_products p JOIN persons ps ON ps.tenant_id=p.tenant_id AND ps.id=p.person_id LEFT JOIN valuations v ON v.id=(SELECT x.id FROM valuations x WHERE x.tenant_id=p.tenant_id AND x.product_id=p.id AND x.currency=p.currency AND x.selected=1 AND x.state='valid' AND x.value IS NOT NULL ORDER BY x.as_of DESC,x.id LIMIT 1) WHERE p.tenant_id=?1 ORDER BY p.name,p.id LIMIT 1001`,
     ),
     scope.prepare(
       `SELECT f.occurred_at,f.currency,f.allocations,f.verification,f.evidence_state,${bankContextConflict('f')} AS bank_context_conflict FROM investment_flows f WHERE f.tenant_id=?1 ORDER BY f.occurred_at,f.id LIMIT ${MAX_FLOWS_READ + 1}`,
@@ -271,7 +294,9 @@ export async function productPerformance(scope: TenantScope) {
       payouts = exactSum([sum(state, 'dividend'), sum(state, 'interest'), sum(state, 'coupon')]),
       thirdParty = sum(state, 'third_party'),
       costs = exactSum([sum(state, 'fee'), sum(state, 'tax'), sum(state, 'insurance_risk')]);
-    const known = valueMinor !== null && state.eligible > 0;
+    const conflict =
+      valueMinor !== null && isOpenConflict(p.conflicting_sources, p.unreviewed_sources);
+    const known = valueMinor !== null && !conflict && state.eligible > 0;
     return {
       productId: p.id,
       name: p.name,
@@ -291,7 +316,13 @@ export async function productPerformance(scope: TenantScope) {
         ? exactSum([valueMinor, withdrawals, payouts, -contributions, -thirdParty, -costs])
         : null,
       netGainState:
-        valueMinor === null ? 'no_valuation' : state.eligible === 0 ? 'no_recorded_flows' : 'known',
+        valueMinor === null
+          ? 'no_valuation'
+          : conflict
+            ? 'snapshot_conflict'
+            : state.eligible === 0
+              ? 'no_recorded_flows'
+              : 'known',
       recordedFlowCount: state.eligible,
       unverifiedOrIncompleteFlows: state.ineligible,
       flowsAfterValuation: state.afterValuation,
