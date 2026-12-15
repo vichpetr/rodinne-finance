@@ -33,6 +33,7 @@ import {
   fitsSql,
   MISMATCH_LABEL,
 } from './category-direction';
+import { subtreeSql } from './category-tree';
 import type { AppEnv } from './types';
 
 /**
@@ -197,6 +198,7 @@ export function transactionRoutes() {
       kontrola: q('kontrola'),
       ucet: q('ucet'),
       kategorie: q('kategorie'),
+      podkategorie: q('podkategorie') === '1' ? '1' : '',
       osoba: q('osoba'),
       smer: q('smer'),
       typ: q('typ'),
@@ -238,7 +240,13 @@ export function transactionRoutes() {
     } else if (filter.kategorie === MISMATCH) {
       where.raw(MISMATCH_SQL);
       cash.push(CASH_MISMATCH_SQL);
-    } else if (filter.kategorie)
+    } else if (filter.kategorie && filter.podkategorie)
+      both(
+        filter.kategorie,
+        (p) => `t.category_id IN ${subtreeSql(p)}`,
+        (p) => `ce.category_id IN ${subtreeSql(p)}`,
+      );
+    else if (filter.kategorie)
       both(
         filter.kategorie,
         (p) => `t.category_id = ${p}`,
@@ -505,6 +513,7 @@ export function transactionRoutes() {
           ],
           filter.kategorie,
         ),
+        `<label class="check"><input type="checkbox" name="podkategorie" value="1"${filter.podkategorie ? ' checked' : ''}> včetně podkategorií</label>`,
         selectField(
           'osoba',
           'Osoba',

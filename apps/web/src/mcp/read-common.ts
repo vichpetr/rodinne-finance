@@ -1,4 +1,5 @@
 import { fromJsonSchema, type JsonSchemaType } from '@modelcontextprotocol/server';
+import { subtreeSql } from '../category-tree';
 import { Where } from '../listing';
 import { PERSON_SQL } from '../transactions';
 import { ToolError, type AnyFamilyTool, type ToolContext } from './tools';
@@ -25,6 +26,11 @@ export const transactionProperties = {
   personId: idSchema,
   categoryId: idSchema,
   categoryMissing: { type: 'boolean' },
+  includeDescendants: {
+    description:
+      'S categoryId vybere kategorii i všechny její podkategorie (celou větev stromu). Výchozí false = jen přesně categoryId.',
+    type: 'boolean',
+  },
   typeMissing: { type: 'boolean' },
   type: { type: 'string', enum: TYPES },
   recurrence: { type: 'string', enum: RECURRENCES },
@@ -48,6 +54,7 @@ export type TransactionInput = PageInput & {
   personId?: string;
   categoryId?: string;
   categoryMissing?: boolean;
+  includeDescendants?: boolean;
   typeMissing?: boolean;
   type?: (typeof TYPES)[number];
   recurrence?: (typeof RECURRENCES)[number];
@@ -142,7 +149,14 @@ export function transactionWhere(args: TransactionInput): Where {
   if (args.to) w.add((p) => `t.booked_at <= ${p}`, args.to);
   if (args.accountId) w.add((p) => `t.account_id = ${p}`, args.accountId);
   if (args.personId) w.add((p) => `${PERSON_SQL} = ${p}`, args.personId);
-  if (args.categoryId) w.add((p) => `t.category_id = ${p}`, args.categoryId);
+  if (args.includeDescendants && !args.categoryId)
+    throw new ToolError('includeDescendants vyžaduje categoryId.');
+  if (args.categoryId)
+    w.add(
+      (p) =>
+        args.includeDescendants ? `t.category_id IN ${subtreeSql(p)}` : `t.category_id = ${p}`,
+      args.categoryId,
+    );
   if (args.categoryMissing !== undefined)
     w.raw(`t.category_id IS ${args.categoryMissing ? '' : 'NOT '}NULL`);
   if (args.typeMissing !== undefined) w.raw(`t.type IS ${args.typeMissing ? '' : 'NOT '}NULL`);

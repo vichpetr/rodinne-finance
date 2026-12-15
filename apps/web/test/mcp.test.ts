@@ -1927,6 +1927,60 @@ describe('registered family read tools over OAuth and real MCP transport', () =>
     expect(pages.groups).toMatchObject({ hasMore: true, nextOffset: 1 });
     expect(pages.groups.items[0]?.groupId).toBe('2025-01');
   });
+  it('summarizes the category tree only on request and filters a subtree consistently (RFIN-61)', async () => {
+    const { tokens } = await connect();
+    await env.DB.prepare("UPDATE transactions SET category_id = 'cc' WHERE id = 'tx02'").run();
+    type TreeSummary = Summary & {
+      groupsOverlap?: boolean;
+      includeDescendants?: boolean;
+      groups: DataPage<{ groupId: string | null; parentId?: string | null; expense: Coverage }>;
+    };
+    const base = { from: '2025-01-01', to: '2025-01-31', type: 'expense' };
+    const summarize = (args: Record<string, unknown>) =>
+      readData<TreeSummary>(tokens.access_token, 'summarize_transactions', { ...base, ...args });
+    const byId = (s: TreeSummary) => new Map(s.groups.items.map((g) => [g.groupId, g]));
+
+    const flat = await summarize({ groupBy: 'category' });
+    expect(flat.groupsOverlap).toBeUndefined();
+    expect(flat.groups.items.every((g) => !('parentId' in g))).toBe(true);
+    expect(byId(flat).get('ce')?.expense).toMatchObject({ knownSubtotalMinor: -5000, count: 2 });
+    expect(byId(flat).get('cc')?.expense).toMatchObject({ knownSubtotalMinor: -12345, count: 1 });
+
+    const tree = await summarize({ groupBy: 'category', includeDescendants: true });
+    expect(tree).toMatchObject({ includeDescendants: true, groupsOverlap: true });
+    expect(byId(tree).get('ce')).toMatchObject({
+      parentId: null,
+      expense: { knownSubtotalMinor: -17345, totalMinor: null, count: 3, missingFxCount: 1 },
+    });
+    expect(byId(tree).get('cc')).toMatchObject({
+      parentId: 'ce',
+      expense: { knownSubtotalMinor: -12345, count: 1 },
+    });
+    expect(tree.totals).toEqual(flat.totals);
+
+    const roots = await summarize({ groupBy: 'categoryRoot' });
+    expect(roots.groups.items.map((g) => g.groupId)).toEqual([null, 'ce']);
+    expect(byId(roots).get('ce')?.expense).toMatchObject({ knownSubtotalMinor: -17345, count: 3 });
+
+    expect((await summarize({ categoryId: 'ce' })).totals.expense.count).toBe(2);
+    const subtree = await summarize({ categoryId: 'ce', includeDescendants: true });
+    expect(subtree.totals.expense).toMatchObject({ knownSubtotalMinor: -17345, count: 3 });
+    const listed = await readData<DataPage<ReadTx>>(tokens.access_token, 'list_transactions', {
+      ...base,
+      categoryId: 'ce',
+      includeDescendants: true,
+    });
+    expect(listed.items.map((t) => t.id).sort()).toEqual(['tx02', 'tx03', 'tx04']);
+    const foreign = await summarize({ categoryId: 'cf', includeDescendants: true });
+    expect(foreign.totals.matchedTransactions).toBe(0);
+
+    for (const [name, args] of [
+      ['list_transactions', { includeDescendants: true }],
+      ['summarize_transactions', { includeDescendants: true, groupBy: 'month' }],
+      ['list_unclassified', { includeDescendants: false }],
+    ] as const)
+      expect((await call(tokens.access_token, name, args)).error, name).toBe(true);
+  });
   it('fails safely for unsafe totals even when individual stored amounts are safe', async () => {
     await env.DB.batch(
       ['big1', 'big2'].map((id) =>
