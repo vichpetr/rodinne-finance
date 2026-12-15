@@ -23,6 +23,8 @@ import { DOCUMENT_ENTITIES } from './document-policy';
 import { SUBSCRIPTION_ENTITIES } from './subscriptions/policy';
 import { externalGuards } from './subscriptions/external';
 import {
+  priceFingerprintGuard,
+  type PriceFingerprint,
   paymentScheduleGuards,
   paymentTypeGuards,
   scheduleGuards,
@@ -55,6 +57,8 @@ export type ChangeReview = {
   catalog?: CatalogDraft;
   snapshots: ChangeSnapshot[];
   operations: ReviewedOperation[];
+  /** Cenová historie předplatných, nad kterou hromadné párování vyhodnotilo jednoznačnost (RFIN-32). */
+  priceFingerprints?: PriceFingerprint[];
 };
 type PlanContext = {
   generated: boolean;
@@ -693,6 +697,7 @@ export async function proposeChanges(
   expected: ChangeSnapshot[] = [],
   policy?: ChangePolicy,
   catalog?: CatalogDraft,
+  priceFingerprints: PriceFingerprint[] = [],
 ): Promise<string> {
   if (!requested.length || requested.length > MAX_OPERATIONS)
     throw new ChangeError(`1–${MAX_OPERATIONS} operations required`);
@@ -715,6 +720,7 @@ export async function proposeChanges(
     operations: [],
     ...(policy ? { policy } : {}),
     ...(catalog ? { catalog } : {}),
+    ...(priceFingerprints.length ? { priceFingerprints } : {}),
   };
   await plan(
     scope,
@@ -733,6 +739,7 @@ export async function proposeChanges(
     ...(meta.userId ? [currentOwnerGuard(scope, meta.userId)] : []),
     ...(catalog ? [epochGuard(scope, catalog.revision)] : []),
     ...review.snapshots.map((snapshot) => changeSnapshotGuard(scope, snapshot)),
+    ...priceFingerprints.map((expected) => priceFingerprintGuard(scope, expected)),
     scope.prepare(
       `INSERT INTO change_sets (id, tenant_id, author_user_id, source, description, status, operations, review)
       VALUES (?2, ?1, ?3, ?4, ?5, 'proposed', ?6, ?7)`,
@@ -830,6 +837,9 @@ export async function applyProposed(
           values: { status: 'proposed', operations: set.operations, review: set.review },
         }),
         ...review.snapshots.map((snapshot) => changeSnapshotGuard(scope, snapshot)),
+        ...(review.priceFingerprints ?? []).map((expected) =>
+          priceFingerprintGuard(scope, expected),
+        ),
         scope.prepare(
           `UPDATE change_sets SET status = 'applied', applied_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), decided_by = ?3, decided_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
            WHERE tenant_id = ?1 AND id = ?2 AND status = 'proposed'`,

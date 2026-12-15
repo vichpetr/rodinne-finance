@@ -5,6 +5,7 @@ import { opaqueId, ownData } from '../mcp/write-validation';
 import { counterpartyKey } from '../recurrence/detect';
 import { parseAccount } from '../statements/common';
 import { TenantAccessError, type TenantScope } from '../tenancy';
+import { priceFingerprints, type PriceFingerprint } from './collections';
 import { SUBSCRIPTION_POLICY } from './policy';
 import {
   loadSubscriptions,
@@ -142,6 +143,7 @@ export async function proposeSubscription(
   input: unknown,
   sourceKind: ProposalSource = 'mcp',
   maxOperations = MAX_INPUT_OPERATIONS,
+  priceGuards: PriceFingerprint[] = [],
 ): Promise<string> {
   requireSubscriptionOwner(scope);
   const all = (input as SubscriptionInput | null)?.operations;
@@ -684,6 +686,8 @@ export async function proposeSubscription(
       ops,
       [...expected.values()],
       SUBSCRIPTION_POLICY,
+      undefined,
+      priceGuards,
     );
   } catch (error) {
     if (error instanceof ToolError || error instanceof TenantAccessError) throw error;
@@ -711,6 +715,11 @@ export async function proposeMatches(
   const rows = (await loadSubscriptions(scope, args.subscriptionIds ?? null)).filter(
     (r) => sourceKind === 'ui' || r.source_tenant_id === null,
   );
+  // Jednoznačnost i kontrola částky platí pro cenovou historii přečtenou zde; schválení ji ověří znovu.
+  const fingerprints = await priceFingerprints(
+    scope,
+    rows.map((r) => r.id),
+  );
   const views = await reconcileSubscriptions(scope, rows, {
     from: args.from,
     to: args.to,
@@ -718,7 +727,7 @@ export async function proposeMatches(
     userId,
     allowOther: sourceKind === 'ui',
   });
-  const operations: SubscriptionOp[] = views
+  const operations: Extract<SubscriptionOp, { kind: 'link_payment' }>[] = views
     .filter((v) => !v.truncated)
     .flatMap((v) =>
       v.periods
@@ -741,5 +750,6 @@ export async function proposeMatches(
     { reason: 'Párování jednoznačných úhrad předplatných', operations },
     sourceKind,
     MAX_MATCH_OPERATIONS,
+    fingerprints.filter((f) => operations.some((op) => op.subscriptionId === f.subscriptionId)),
   );
 }

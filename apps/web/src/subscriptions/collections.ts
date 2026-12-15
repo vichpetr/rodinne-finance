@@ -225,3 +225,37 @@ export async function paymentScheduleGuards(
     ),
   );
 }
+
+const PRICES_FINGERPRINT = `SELECT coalesce(json_group_array(x), '[]') AS fp FROM (
+  SELECT id || ':' || valid_from || ':' || amount || ':' || currency AS x
+  FROM subscription_prices WHERE tenant_id = ?1 AND subscription_id = ?3 ORDER BY id)`;
+
+export type PriceFingerprint = { subscriptionId: string; fingerprint: string };
+
+export async function priceFingerprints(
+  scope: TenantScope,
+  subscriptionIds: string[],
+): Promise<PriceFingerprint[]> {
+  if (!subscriptionIds.length) return [];
+  const results = await scope.batch(
+    subscriptionIds.map((id) => scope.prepare(PRICES_FINGERPRINT.replace('?3', '?2'), id)),
+  );
+  return subscriptionIds.map((subscriptionId, i) => ({
+    subscriptionId,
+    fingerprint: (results[i]!.results[0] as { fp: string }).fp,
+  }));
+}
+
+/** Cenová historie předplatného se od návrhu nezměnila (ani vložením nové ceny); jinak selže celá dávka. */
+export function priceFingerprintGuard(
+  scope: TenantScope,
+  expected: PriceFingerprint,
+): D1PreparedStatement {
+  // The NOT NULL failure aborts the whole batch, as with changeSnapshotGuard.
+  return scope.prepare(
+    `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?2, NULL WHERE (${PRICES_FINGERPRINT}) IS NOT ?4`,
+    crypto.randomUUID(),
+    expected.subscriptionId,
+    expected.fingerprint,
+  );
+}

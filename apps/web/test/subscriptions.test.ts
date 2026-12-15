@@ -484,6 +484,16 @@ describe('párování s platbami', () => {
     expect(bad.status).toBe(400);
   });
 
+  it('hromadné párování neprojde, když se cena období po návrhu změní', async () => {
+    const id = await proposeMatches(scope(), 'owner', { ...opts, to: '2025-01-31' });
+    await apply([
+      { kind: 'remove_price', priceId: 'price1' },
+      price('price-eur', '2025-01-10', 799, 'EUR'),
+    ]);
+    await expect(decideApproved(scope(), id, 'owner', 'apply')).rejects.toBeInstanceOf(ToolError);
+    expect(await count('subscription_payments')).toBe(0);
+  });
+
   it('platba v jiné měně se spáruje jen výslovně a není změnou ceny', async () => {
     await apply([
       { kind: 'link_payment', subscriptionId: 'video', transactionId: 'apr', period: '2025-04-10' },
