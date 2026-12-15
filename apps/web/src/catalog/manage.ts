@@ -8,6 +8,7 @@ import {
   type Row,
 } from '../changes';
 import { escape } from '../layout';
+import { transferCategories } from '../pairing';
 import { ToolError } from '../mcp/tools';
 import { button, iconLink, linkButton } from '../ui';
 import type { TenantScope } from '../tenancy';
@@ -348,13 +349,35 @@ export async function updateCategory(scope: TenantScope, userId: string, a: Dire
   const changeSetId = await applyChanges(
     scope,
     { source: 'ui', userId, description: describe(tree, a) },
-    [{ action: 'update', entity: 'categories', id: a.id, values: op.values }],
+    [
+      { action: 'update', entity: 'categories', id: a.id, values: op.values },
+      ...(kind === 'transfer' && 'name' in op.values ? await pinTransferRoles(scope) : []),
+    ],
     [],
     [currentOwnerGuard(scope, userId), structureGuard(scope, fingerprint)],
   ).catch((error: unknown) => {
     throw friendlyDirect(error);
   });
   return { changeSetId, kind: op.kind, message: op.message };
+}
+
+/**
+ * Bez category_roles odvozuje párování role převodů z názvů (pairing.transferCategories).
+ * Přejmenování převodové kategorie proto nejdřív zapíše dosavadní volbu výslovně, aby se párování nezměnilo.
+ */
+async function pinTransferRoles(scope: TenantScope): Promise<Operation[]> {
+  const configured = await scope
+    .prepare('SELECT count(*) AS n FROM category_roles WHERE tenant_id=?1')
+    .first<number>('n');
+  if (configured) return [];
+  const roles = await transferCategories(scope);
+  return (['tracked', 'untracked'] as const)
+    .filter((id) => roles[id] !== null)
+    .map((id) => ({
+      action: 'insert' as const,
+      entity: 'category_roles',
+      values: { id, category_id: roles[id] },
+    }));
 }
 
 function friendlyDirect(error: unknown): Error {
@@ -369,8 +392,9 @@ function friendlyDirect(error: unknown): Error {
 export function isDirectCategorySet(operations: string | null): boolean {
   if (!operations) return false;
   const ops = JSON.parse(operations) as Operation[];
-  if (ops.length !== 1) return false;
-  const op = ops[0]!;
+  const op = ops[0];
+  if (!op || ops.slice(1).some((o) => o.action !== 'insert' || o.entity !== 'category_roles'))
+    return false;
   if (op.action !== 'update' || op.entity !== 'categories') return false;
   const keys = Object.keys(op.values).join();
   return keys === 'name' || keys === 'parent_id';

@@ -259,6 +259,37 @@ describe('category tree management', () => {
     ).toBeNull();
   });
 
+  it('pins inferred transfer roles before renaming a transfer category, and undo unpins them', async () => {
+    await sql(
+      `INSERT INTO categories(id,tenant_id,name,kind,sort) VALUES
+        (?1,?3,'Interní převod','transfer',10),
+        (?2,?3,'Převod na nesledovaný účet','transfer',11)`,
+      id('tr'),
+      id('untr'),
+      tenant,
+    );
+    const roles = () =>
+      scope
+        .prepare('SELECT id,category_id FROM category_roles WHERE tenant_id=?1 ORDER BY id')
+        .all<{ id: string; category_id: string }>()
+        .then((r) => r.results);
+    const res = await post('/upravit', { akce: 'rename', id: id('untr'), nazev: 'Mimo rodinu' });
+    expect(res.status).toBe(303);
+    expect(await roles()).toEqual([
+      { id: 'tracked', category_id: id('tr') },
+      { id: 'untracked', category_id: id('untr') },
+    ]);
+    // Další přejmenování už role jen ponechá.
+    await post('/upravit', { akce: 'rename', id: id('tr'), nazev: 'Mezi účty' });
+    expect(await roles()).toHaveLength(2);
+    const first = flashOf(res)!.id;
+    await post('/upravit', { akce: 'rename', id: id('tr'), nazev: 'Interní převod' });
+    const undo = await post(`/vratit/${first}`, { druh: 'transfer' });
+    expect(undo.status).toBe(303);
+    expect((await category('untr'))?.name).toBe('Převod na nesledovaný účet');
+    expect(await roles()).toEqual([]);
+  });
+
   it('rejects duplicate names case-insensitively after NFKC normalization', async () => {
     const clash = await post('/upravit', {
       akce: 'rename',
