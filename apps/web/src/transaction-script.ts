@@ -119,6 +119,7 @@ export const TRANSACTION_JS = `(() => {
     },state => {
       if (state.error) showState(status, 'error', 'Neuloženo: ' + state.error);
       else if (state.pending) showState(status, state.running ? 'saving' : 'pending', state.running ? 'Ukládám…' : 'Čeká na uložení…');
+      else if (!state.acknowledged) status.hidden = true;
       else showState(status, 'saved', 'Uloženo');
       retry.hidden = !state.error || state.reload; retry.disabled = state.running;
       refresh.hidden = !state.reload;
@@ -126,7 +127,7 @@ export const TRANSACTION_JS = `(() => {
       if(!state.error && lastError && dismissError) { dismissError(); dismissError = null; }
       if(state.acknowledged > lastAcknowledged && !state.pending && !state.error) {
         toast('Změna pohybu byla uložena.',false,form);
-        const note = form.parentElement.querySelector('[data-classified-note]'); if(note) note.textContent = ({user:'ručně',mcp:'přes Clauda',rule:'pravidlem',import:'z importu'})[state.confirmed.classified_by] || '';
+        const note = form.parentElement.querySelector('[data-classified-note]'); if(note) note.textContent = ({user:'ručně',mcp:'přes MCP',rule:'pravidlem',import:'z importu'})[state.confirmed.classified_by] || '';
       }
       lastError = state.error; lastAcknowledged = state.acknowledged;
     },clock,makeId,root.dataset.user);

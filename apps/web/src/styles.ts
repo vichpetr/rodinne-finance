@@ -281,7 +281,8 @@ fieldset.rule-part { border: 1px solid var(--border); border-radius: var(--radiu
 fieldset.rule-part legend { font-weight: 600; padding: 0 4px; }
 form.stack label > span:has(.tip) { display: inline-flex; align-items: center; gap: 2px; min-height: 0; }
 body.app main { flex: 1; min-width: 0; max-width: none; margin: 0; padding: 22px 32px 80px; }
-body.app main > * { max-width: 1400px; }
+body.app main > * { max-width: none; }
+body.app main p { max-width: 140ch; }
 .crumbs { font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; }
 .crumbs a { color: var(--muted); }
 .crumbs .sep { margin: 0 2px; }
@@ -418,6 +419,7 @@ details.confirm[open] { display: block; }
 .save-state[data-state='saved'] { color: var(--ok); }
 .save-state[data-state='error'] { color: var(--error); }
 .save-state .icon { margin: 0; }
+@media (max-width: 1100px) { .col-person { display: none; } }
 input[type='file'] { font: inherit; }
 .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
 table { width: 100%; border-collapse: collapse; }
@@ -480,7 +482,8 @@ a.tile-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 .recent-imports { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
 figure.chart { margin: 16px 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; }
 figure.chart figcaption { font-weight: 600; margin-bottom: 4px; }
-figure.chart svg { width: 100%; height: auto; display: block; }
+figure.chart svg { width: 100%; height: auto; max-height: 520px; display: block; }
+.report-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 760px), 1fr)); gap: 0 16px; }
 figure.chart .grid { stroke: var(--grid); stroke-width: 1; }
 figure.chart .grid.zero { stroke: var(--muted); }
 figure.chart .tick { fill: var(--muted); font-size: 10px; }

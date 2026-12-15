@@ -114,14 +114,14 @@ describe('pohyby', () => {
     expect((await list('?osoba=p1')).ids).toEqual(['x2', 'x1']);
     expect((await list('?osoba=bez')).ids).toEqual(['x3']);
     const { html } = await list('?id=x3');
-    expect(html).toContain('Osoba: vlastník účtu neznámý');
+    expect(html).toContain('data-owner>vlastník účtu neznámý</td>');
     expect(html).not.toContain('name="person_id"');
     expect(html).not.toContain('Karel Testový</div>');
     await env.DB.prepare("UPDATE accounts SET owner_person_id = 'p2' WHERE id = 'a1'").run();
     expect((await list('?osoba=p2')).ids).toEqual(['x2', 'x1']);
     expect((await list('?osoba=p1')).ids).toEqual([]);
-    expect((await list('?id=x1')).html).toContain('Osoba: Karel Testový');
-    expect((await list('?id=x1', 'member')).html).toContain('Osoba: Karel Testový');
+    expect((await list('?id=x1')).html).toContain('data-owner>Karel Testový</td>');
+    expect((await list('?id=x1', 'member')).html).toContain('data-owner>Karel Testový</td>');
     expect((await list('?osoba=q1')).ids).toEqual([]);
   });
 

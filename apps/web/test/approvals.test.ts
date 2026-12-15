@@ -121,7 +121,7 @@ describe('stránka Ke schválení', () => {
     const html = await res.text();
     expect(html).toContain('Návrh zařazení Alfa');
     expect(html).toContain('obchod alfa');
-    expect(html).toContain('Návrh od Clauda');
+    expect(html).toContain('Návrh přes MCP');
     expect(html).toContain('Pravidlo z oprav');
     expect(html).toContain(`action="/t/t1/zmeny/${pending}/potvrdit"`);
     expect(html).toContain(`action="/t/t1/zmeny/${pending}/odmitnout"`);
