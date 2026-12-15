@@ -17,6 +17,8 @@ import {
   jtAccount,
   jtCosts,
   revolut,
+  revolutPnl,
+  revolutTrading,
   jtEmpty,
   kb,
   mintos,
@@ -42,6 +44,8 @@ describe('detectBank', () => {
     ['jt', jtAccount],
     ['jt', jtCosts],
     ['revolut', revolut],
+    ['revolut', revolutTrading],
+    ['revolut', revolutPnl],
     ['csas', csasMu],
     ['kb', kb],
     ['mintos', mintos],
@@ -885,6 +889,69 @@ describe('Revolut', () => {
         'Služba Beta · Kurz Revolutu 1,00€ = 1,07$ (kurz ECB * 1,00€ = 1,08$) (42,80$)',
       ],
     ]);
+  });
+});
+
+describe('Revolut – akcie', () => {
+  it('reads positions, cash and cash movements of the trading account', () => {
+    const st = parseStatement(revolutTrading);
+    expect(st).toMatchObject({
+      bank: 'revolut',
+      accountNumber: '12345678-USD/REVOLUT',
+      currency: 'USD',
+      periodFrom: '2019-10-08',
+      periodTo: '2026-12-15',
+      openingBalance: 0,
+      closingBalance: 525,
+    });
+    expect(checkBalance(st)).toEqual({ status: 'ok', difference: 0 });
+    expect(st.valuations).toEqual([
+      {
+        asOf: '2026-12-15',
+        currency: 'USD',
+        value: 120575,
+        cash: 525,
+        costs: null,
+        holdings: [
+          {
+            name: 'Alfa Corp',
+            isin: 'US0000000018',
+            units: '10',
+            price: '100.05',
+            priceDate: null,
+            value: 100050,
+          },
+          {
+            name: 'Beta Software Inc',
+            isin: 'US0000000026',
+            units: '2',
+            price: '100',
+            priceDate: null,
+            value: 20000,
+          },
+        ],
+      },
+    ]);
+    expect(st.transactions.map((t) => [t.bookedAt, t.amount, t.kind, t.message])).toEqual([
+      ['2019-10-08', 150000, 'Cash top-up', null],
+      ['2019-10-09', -100123, 'Trade - Market', 'ALFA nákup 10 ks za US$100 poplatky US$1.23'],
+      ['2019-10-10', 34999, 'Trade - Market', 'BETA prodej 3.5 ks za US$100.00 poplatky US$0.01'],
+      ['2019-10-31', -2, 'Custody fee', null],
+      ['2020-02-14', 424, 'Dividend', 'ALFA'],
+      ['2024-06-25', -84773, 'Cash withdrawal', null],
+    ]);
+    expect(new Set(st.transactions.map((t) => t.bankTxId)).size).toBe(6);
+  });
+
+  it('keeps the profit and loss statement as a summary', () => {
+    const st = parseStatement(revolutPnl);
+    expect(st).toMatchObject({
+      accountNumber: '12345678-USD/REVOLUT',
+      periodTo: '2026-12-14',
+      transactions: [],
+      summary:
+        'Zisky a ztráty: výnosy z prodejů US$1,000.00, hrubý zisk US$100.00, ostatní příjmy (dividendy) US$4.24',
+    });
   });
 });
 

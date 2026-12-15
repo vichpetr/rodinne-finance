@@ -1,5 +1,6 @@
 import { clean, isDate, joinText, parseDate, parseMoney, StatementFormatError } from './common';
 import type { Line } from './pdf';
+import { parseRevolutPnl, parseRevolutTrading } from './revolut-trading';
 import type { ParsedStatement, ParsedTransaction } from './types';
 
 const MONTHS = [
@@ -82,6 +83,13 @@ function finish(d: Draft): ParsedTransaction {
  * účtu nemění. Účet se pozná podle prvního IBANu a měny výpisu.
  */
 export function parseRevolut(lines: Line[]): ParsedStatement {
+  if (lines.some((l) => / Profit and Loss Statement$/.test(l.text))) return parseRevolutPnl(lines);
+  if (lines.some((l) => l.text.startsWith('Account Statement'))) return parseRevolutTrading(lines);
+  if (lines.some((l) => /Costs and Charges Report$/.test(l.text))) {
+    throw new StatementFormatError(
+      'Přehled nákladů Revolut nemá číslo účtu ani pohyby; aplikace ho nepotřebuje',
+    );
+  }
   const currency = /^Výpis v ([A-Z]{3})$/.exec(
     lines.find((l) => l.text.startsWith('Výpis v '))?.text ?? '',
   )?.[1];

@@ -171,13 +171,17 @@ function prefill(
 ): Partial<AccountRow> {
   const { number, bankCode } = statement.account;
   const bank = BANKS[statement.bank ?? ''] ?? statement.bank ?? '';
+  // Účet bez českého kódu banky v podobě <IBAN>-<měna> (Revolut) je běžný účet v té měně.
+  const ibanAccount = /^([A-Z]{2}\d{2}[0-9A-Z]{8,30})-([A-Z]{3})$/.exec(number);
+  const currency = /-([A-Z]{3})$/.exec(number)?.[1];
   return {
     name: `${bank} ${number}`.trim(),
     number,
     bank_code: bankCode,
+    ...(ibanAccount ? { iban: ibanAccount[1]! } : {}),
     // Banky mají čtyřmístný kód; ostatní (investiční společnosti, portfolia) jsou investiční účty.
-    kind: /^\d{4}$/.test(bankCode) ? 'current' : 'investment',
-    currency: 'CZK',
+    kind: /^\d{4}$/.test(bankCode) || ibanAccount ? 'current' : 'investment',
+    currency: currency ?? 'CZK',
     owner_person_id: persons.find((p) => p.user_id === userId)?.id ?? null,
   };
 }
