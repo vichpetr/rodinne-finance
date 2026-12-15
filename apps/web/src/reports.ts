@@ -335,6 +335,92 @@ export async function monthTotals(tenant: TenantScope, month: string): Promise<M
   }
 }
 
+/** Rozdíly typových součtů dvou období; neúplné nebo prázdné období rozdíl nevyčísluje. */
+function kindDifferences(total: Summary, previous: Summary): string[] {
+  const labels = {
+    income: 'Příjmy',
+    expense: 'Výdaje',
+    investment: 'Investice',
+    extraordinary: 'Mimořádné pohyby',
+  };
+  return KINDS.map((kind) => {
+    if (
+      missing(total, [kind]) ||
+      missing(previous, [kind]) ||
+      total.untyped ||
+      previous.untyped ||
+      !total.count ||
+      !previous.count
+    )
+      return `${labels[kind]}: rozdíl nelze úplně vyčíslit.`;
+    const sign = kind === 'expense' || kind === 'investment' ? -1 : 1;
+    try {
+      return `${labels[kind]}: rozdíl známých dostupných částek ${czk(sumMinor([known(total, kind), -known(previous, kind)]) * sign)}.`;
+    } catch {
+      return `${labels[kind]}: rozdíl přesahuje bezpečný rozsah.`;
+    }
+  });
+}
+
+export type MonthFigures = {
+  count: number;
+  income: string;
+  expense: string;
+  balance: string;
+  investment: string;
+  extraordinary: string;
+  savingRate: string;
+  untyped: number;
+  uncategorized: number;
+  missingFx: number;
+  sourceWaiting: number;
+  sourceMissing: number;
+  sourceConfirmed: number;
+  cashCount: number;
+};
+
+function figures(r: Summary): MonthFigures {
+  return {
+    count: n(r, 'count'),
+    income: valueText(r, 'income'),
+    expense: valueText(r, 'expense', -1),
+    balance: balanceText(r),
+    investment: valueText(r, 'investment', -1),
+    extraordinary: valueText(r, 'extraordinary'),
+    savingRate: savingRate(r),
+    untyped: n(r, 'untyped'),
+    uncategorized: n(r, 'uncategorized'),
+    missingFx: missing(r),
+    sourceWaiting: n(r, 'source_waiting'),
+    sourceMissing: n(r, 'source_missing'),
+    sourceConfirmed: n(r, 'source_confirmed'),
+    cashCount: n(r, 'cash_count'),
+  };
+}
+
+/**
+ * Měsíc celé domácnosti a stejný měsíc předchozího roku stejným výpočtem jako Přehledy (měsíční souhrn, RFIN-29).
+ * Null, když částky nejde bezpečně vyčíslit v celých haléřích.
+ */
+export async function monthComparison(
+  tenant: TenantScope,
+  month: string,
+): Promise<{ current: MonthFigures; previous: MonthFigures; differences: string[] } | null> {
+  const previousMonth = addMonths(month, -12);
+  try {
+    const [current, previous] = await tenant.batch([
+      summaryStatement(tenant, withPeriod(new Where(), month, month)),
+      summaryStatement(tenant, withPeriod(new Where(), previousMonth, previousMonth)),
+    ]);
+    const a = current!.results[0] as Summary | undefined;
+    const b = previous!.results[0] as Summary | undefined;
+    if (!a || !b || a.unsafe || b.unsafe) return null;
+    return { current: figures(a), previous: figures(b), differences: kindDifferences(a, b) };
+  } catch {
+    return null;
+  }
+}
+
 export function reportRoutes() {
   const app = new Hono<AppEnv>();
   app.get('/', async (c) => {
@@ -507,29 +593,7 @@ export function reportRoutes() {
       () => '',
       (r) => r.name!,
     );
-    const differences = KINDS.map((kind) => {
-      const labels = {
-        income: 'Příjmy',
-        expense: 'Výdaje',
-        investment: 'Investice',
-        extraordinary: 'Mimořádné pohyby',
-      };
-      if (
-        missing(total, [kind]) ||
-        missing(previous, [kind]) ||
-        total.untyped ||
-        previous.untyped ||
-        !total.count ||
-        !previous.count
-      )
-        return `${labels[kind]}: rozdíl nelze úplně vyčíslit.`;
-      const sign = kind === 'expense' || kind === 'investment' ? -1 : 1;
-      try {
-        return `${labels[kind]}: rozdíl známých dostupných částek ${czk(sumMinor([known(total, kind), -known(previous, kind)]) * sign)}.`;
-      } catch {
-        return `${labels[kind]}: rozdíl přesahuje bezpečný rozsah.`;
-      }
-    }).join(' ');
+    const differences = kindDifferences(total, previous).join(' ');
     const years = rows(6).slice(0, 20);
     const yearNav = `<nav class="pager">${yearOffset ? `<a href="${escape(href({ rokyOffset: String(yearOffset - 20) }))}#roky">Novější roky</a>` : ''}${rows(6).length > 20 ? `<a href="${escape(href({ rokyOffset: String(yearOffset + 20) }))}#roky">Starší roky</a>` : ''}</nav>`;
     return c.html(

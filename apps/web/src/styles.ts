@@ -325,6 +325,11 @@ h2 { font-size: 1.15rem; margin: 24px 0 8px; }
   margin-bottom: 16px;
 }
 .muted { color: var(--muted); }
+.summary-preview h1 { font-size: 1.3rem; }
+.summary-preview h2 { font-size: 1.05rem; margin: 18px 0 6px; }
+.summary-intro { color: var(--muted); }
+.summary-badge { font-weight: normal; color: var(--warn); }
+.summary-unavailable .summary-badge { color: var(--muted); }
 .dropzone {
   display: flex;
   flex-direction: column;
