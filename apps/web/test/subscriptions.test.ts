@@ -421,6 +421,22 @@ describe('párování s platbami', () => {
     expect(await count('subscription_payments')).toBe(0);
   });
 
+  it('vrácení odpárování neobnoví úhradu mimo aktuální rozvrh', async () => {
+    await apply([
+      { kind: 'link_payment', subscriptionId: 'video', transactionId: 'feb', period: '2025-02-10' },
+    ]);
+    const paymentId = (await env.DB.prepare('SELECT id FROM subscription_payments').first())!
+      .id as string;
+    const unlink = await apply([{ kind: 'unlink_payment', paymentId }]);
+    await apply([
+      { kind: 'set_status', subscriptionId: 'video', status: 'ended', on: '2025-01-31' },
+    ]);
+    await expect(decideApproved(scope(), unlink, 'owner', 'revert')).rejects.toBeInstanceOf(
+      ToolError,
+    );
+    expect(await count('subscription_payments')).toBe(0);
+  });
+
   it('platba v jiné měně se spáruje jen výslovně a není změnou ceny', async () => {
     await apply([
       { kind: 'link_payment', subscriptionId: 'video', transactionId: 'apr', period: '2025-04-10' },

@@ -90,6 +90,26 @@ const SCHEDULE = [
   'source_account_id',
 ];
 
+function checkPayment(scope: TenantScope, subscription: Row, payment: Row): void {
+  const terms = {
+    frequency: subscription.frequency as Frequency,
+    validFrom: String(subscription.valid_from),
+    validTo: (subscription.valid_to as string | null) ?? null,
+    status: subscription.status as Status,
+    pauses: JSON.parse(String(subscription.pauses)) as Pause[],
+    prices: [],
+  };
+  const period = String(payment.period);
+  if (!isPeriod(terms, period) || !isExpected(terms, period))
+    throw new ChangeError(`linked payment ${period} is outside the schedule`);
+  if (
+    payment.transaction_tenant_id !==
+      ((subscription.source_tenant_id as string | null) ?? scope.tenantId) ||
+    payment.account_id !== (subscription.account_id ?? subscription.source_account_id)
+  )
+    throw new ChangeError('linked payment is not from the paying account');
+}
+
 /**
  * Změna rozvrhu (konec, přerušení, frekvence, začátek) i platící rodiny či účtu se ověří nad aktuálně spárovanými úhradami při návrhu,
  * schválení i vrácení: úhrada spárovaná po návrhu nesmí zůstat mimo očekávané období. Otisk úhrad ve stejné
@@ -119,23 +139,7 @@ export async function scheduleGuards(
       else if (other.action === 'insert' && other.values.subscription_id === op.id)
         linked.set(String(other.values.id ?? crypto.randomUUID()), other.values);
     }
-    const payingTenant = (next.source_tenant_id as string | null) ?? scope.tenantId;
-    const payingAccount = next.account_id ?? next.source_account_id;
-    const terms = {
-      frequency: next.frequency as Frequency,
-      validFrom: String(next.valid_from),
-      validTo: (next.valid_to as string | null) ?? null,
-      status: next.status as Status,
-      pauses: JSON.parse(String(next.pauses)) as Pause[],
-      prices: [],
-    };
-    for (const payment of linked.values()) {
-      const period = String(payment.period);
-      if (!isPeriod(terms, period) || !isExpected(terms, period))
-        throw new ChangeError(`linked payment ${period} is outside the new schedule`);
-      if (payment.transaction_tenant_id !== payingTenant || payment.account_id !== payingAccount)
-        throw new ChangeError('linked payment is not from the paying account');
-    }
+    for (const payment of linked.values()) checkPayment(scope, next, payment);
     // The NOT NULL failure aborts the whole batch, as with changeSnapshotGuard.
     statements.push(
       scope.prepare(
@@ -172,4 +176,52 @@ export function paymentTypeGuards(scope: TenantScope, ops: Operation[]): D1Prepa
         JSON.stringify([...SKIPPED_TYPES]),
       ),
     );
+}
+
+/**
+ * Každá vkládaná úhrada (nové párování i obnova vrácením sady) musí sedět do aktuálního rozvrhu a platícího účtu
+ * předplatného. CAS rozvrhových sloupců předplatného ve stejné D1 dávce odmítne souběžnou změnu rozvrhu.
+ */
+export async function paymentScheduleGuards(
+  scope: TenantScope,
+  ops: Operation[],
+): Promise<D1PreparedStatement[]> {
+  const inserts = ops.filter(
+    (op): op is Extract<Operation, { action: 'insert' }> =>
+      op.entity === 'subscription_payments' && op.action === 'insert',
+  );
+  if (!inserts.length) return [];
+  const ids = [...new Set(inserts.map((op) => String(op.values.subscription_id)))];
+  const stored = await scope
+    .prepare(
+      `SELECT id, ${SCHEDULE.join(', ')} FROM subscriptions WHERE tenant_id = ?1
+       AND id IN (SELECT value FROM json_each(?2))`,
+      JSON.stringify(ids),
+    )
+    .all<Row>();
+  const before = new Map(stored.results.map((r) => [String(r.id), r]));
+  const effective = new Map<string, Row | null>(before);
+  for (const op of ops) {
+    if (op.entity !== 'subscriptions') continue;
+    if (op.action === 'insert') effective.set(String(op.values.id), op.values);
+    else if (op.action === 'update')
+      effective.set(op.id, { ...effective.get(op.id), ...op.values });
+    else effective.set(op.id, null);
+  }
+  for (const op of inserts) {
+    const subscription = effective.get(String(op.values.subscription_id));
+    if (!subscription) throw new ChangeError('subscription of the payment not found');
+    checkPayment(scope, subscription, op.values);
+  }
+  return [...before.values()].map((row) =>
+    // The NOT NULL failure aborts the whole batch, as with changeSnapshotGuard.
+    scope.prepare(
+      `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?2, NULL WHERE NOT EXISTS (
+        SELECT 1 FROM subscriptions WHERE tenant_id = ?1 AND id = ?3
+        ${SCHEDULE.map((key, i) => `AND ${key} IS ?${i + 4}`).join(' ')})`,
+      crypto.randomUUID(),
+      row.id,
+      ...SCHEDULE.map((key) => row[key]),
+    ),
+  );
 }

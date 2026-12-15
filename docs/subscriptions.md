@@ -29,7 +29,9 @@ celé nejmenší jednotky uvedené měny (bezpečný integer), zobrazení přes 
   účastníků ve stejné D1 dávce odmítne souběžnou změnu). Stejně se změna rozvrhu (konec, přerušení, frekvence,
   začátek) při schválení i vrácení ověří proti aktuálně spárovaným úhradám s otiskem jejich kolekce: úhrada
   spárovaná po návrhu nesmí zůstat mimo očekávané období. Totéž platí pro změnu platící rodiny či účtu: každá
-  spárovaná úhrada musí pocházet z nového platícího účtu. Vlastní pohyb spárovaný jako úhrada se ve stejné dávce
+  spárovaná úhrada musí pocházet z nového platícího účtu. Naopak každá vkládaná úhrada (nové párování i obnova
+  vrácením sady) musí sedět do aktuálního rozvrhu a platícího účtu předplatného; CAS jeho rozvrhových sloupců je
+  ve stejné dávce. Vlastní pohyb spárovaný jako úhrada se ve stejné dávce
   ověří, že není `internal_transfer`/`tenant_transfer` (pohyb jiné rodiny hlídá `externalGuards`). Pevné podíly a zbytek se nesčítají napříč měnami.
 - `subscription_payments`: potvrzená úhrada období `period` (datum splatnosti) skutečným pohybem
   `transaction_tenant_id` + `transaction_id` se zmrazeným podkladem `account_id`, `booked_at`, `amount` (< 0),
