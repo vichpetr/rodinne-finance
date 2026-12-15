@@ -12,6 +12,7 @@ import { adminRoutes } from './admin';
 import { householdOverview } from './overview';
 import { reportRoutes } from './reports';
 import { recurrenceRoutes } from './recurrence/routes';
+import { subscriptionRoutes } from './subscriptions/routes';
 import { transactionRoutes } from './transactions';
 import { Hono } from 'hono';
 import { csrf } from 'hono/csrf';
@@ -228,6 +229,7 @@ export function createApp(provider: IdentityProvider = google) {
   app.route('/t/:tenantId/kategorie', catalogRoutes());
   app.route('/t/:tenantId/doklady', documentRoutes());
   app.route('/t/:tenantId/investice', investmentRoutes());
+  app.route('/t/:tenantId/predplatna', subscriptionRoutes());
   app.route('/t/:tenantId/ke-schvaleni', approvalRoutes());
   app.route('/t/:tenantId/zmeny', changeRoutes());
   app.route('/t/:tenantId/vypisy', statementRoutes());

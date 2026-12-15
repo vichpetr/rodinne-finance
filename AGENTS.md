@@ -141,6 +141,21 @@ Jak s tím pracovat:
   názvy kategorií v kódu. `recurring_series` je odvozený read model bez auditu; nic z něj nejsou očekávané platby
   ani skutečné příjmy/výdaje. Kontrakt a rozhraní pro RFIN-32 v docs/recurrence.md.
 
+## Předplatná (RFIN-32)
+
+- Politika `mcp_subscriptions_v1` (`subscriptions`, `subscription_prices`, `subscription_participants`,
+  `subscription_payments`; migrace 0026): každý zápis včetně UI formulářů je neměnný návrh, který aktuální vlastník
+  výslovně potvrdí v náhledu sady nebo přes `apply_changes`; audit a undo ve stejné dávce. Ceny se nepřepisují (nový
+  řádek s datem platnosti), očekávané platby se jen počítají a nejsou zaplacené pohyby. Kontrakt v docs/subscriptions.md.
+- Úhrada je jen skutečný pohyb; `UNIQUE (transaction_tenant_id, transaction_id)` a trigger proti pohybu brání
+  dvojímu započtení i vymyšlené platbě. Nejednoznačné shody a jiné měny se nikdy nepřiřazují hromadně; neznámý kurz
+  není změna ceny.
+- Platba z účtu/karty jiné spravované rodiny: jen vlastnické UI a jen vlastník obou rodin; zdrojová rodina se čte
+  a hlídá výhradně přes její `TenantScope` (`forMembership`, `externalGuards` ve stejné D1 dávce, owner guard pro
+  každou operaci na takovém předplatném, jeho ceně, účastníkovi či úhradě). MCP takovou vazbu nenavrhne, sadu nevypíše, nepřečte ani o ní
+  nerozhodne a nedostane ID pohybu či účtu jiné rodiny.
+- Host předplatná zatím nevidí ani s modulem; řádkový přístup účastníků a vyúčtování přidá RFIN-33.
+
 ## Investiční evidence
 
 - `mcp_investments_v1` rozšiřuje schvalovací registry o produkty, produktové `valuations`, doložené toky/rozpisy, přesná mapování a potvrzené plány. Původní `mcp_classification_v1` a jeho trusted callery zůstávají podporované. Všechny externí zápisy mají immutable review, aktuální owner CAS a audit/undo ve stejné dávce. Podrobný kontrakt a rollout je v `docs/investments.md`.

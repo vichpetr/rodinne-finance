@@ -32,6 +32,7 @@ const MODULES: Record<string, string> = {
   mcp_classification_v1: 'Zařazení pohybů a pravidla',
   mcp_documents_v1: 'Doklady',
   mcp_investments_v1: 'Investiční evidence',
+  mcp_subscriptions_v1: 'Předplatná',
   [CATALOG_POLICY]: 'Katalog kategorií',
 };
 const LABELS: Record<string, string> = {

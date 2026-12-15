@@ -14,7 +14,17 @@ const CARD =
 
 const lastFour = (value: string) => `****${value.replace(/[^A-Za-z0-9]/g, '').slice(-4)}`;
 
+// Kanonické UUID je identifikátor, ne účet; poslední skupina by jinak mohla vypadat jako IBAN („ab1234567890“).
+const UUID = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![0-9a-z])/i;
+
 export function maskText(text: string): string {
+  return text
+    .split(UUID)
+    .map((part, i) => (i % 2 === 1 ? part : maskPart(part)))
+    .join('');
+}
+
+function maskPart(text: string): string {
   return text
     .replace(IBAN, (m) => (m.replace(/\D/g, '').length >= 10 ? lastFour(m) : m))
     .replace(CZ_ACCOUNT, (m, prefix: string | undefined, number: string, _s, code: string) => {

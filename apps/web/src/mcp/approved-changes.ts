@@ -2,6 +2,8 @@ import { CATALOG_POLICY } from '../catalog/policy';
 import { proposeCatalogUndo } from '../catalog/undo';
 import { DOCUMENT_POLICY } from '../document-policy';
 import { CHANGE_POLICIES } from '../investment-policy';
+import { SUBSCRIPTION_POLICY } from '../subscriptions/policy';
+import { touchesOtherTenant } from '../subscriptions/external';
 import {
   applyProposed,
   CategoryDirectionError,
@@ -362,21 +364,30 @@ export type ApprovedSet = {
   review: string;
   operations: string;
 };
+/** MCP nečte ani neuvidí v seznamu sady s účtem či pohybem jiné rodiny; úplný náhled je jen v aplikaci. */
+export type PreviewChannel = 'mcp' | 'ui';
+const FOREIGN_SQL = `EXISTS (SELECT 1 FROM json_each(review, '$.operations') o, json_each(o.value) r
+  WHERE r.key IN ('before', 'after') AND r.type = 'object' AND (json_extract(r.value, '$.source_tenant_id') IS NOT NULL
+    OR coalesce(json_extract(r.value, '$.transaction_tenant_id'), ?1) <> ?1))
+  OR EXISTS (SELECT 1 FROM json_each(review, '$.snapshots') s WHERE json_extract(s.value, '$.entity') = 'subscriptions'
+    AND json_extract(s.value, '$.values.source_tenant_id') IS NOT NULL)`;
 export async function loadApprovedSet(
   scope: TenantScope,
   id: string,
+  channel: PreviewChannel = 'mcp',
 ): Promise<{ set: ApprovedSet; review: ChangeReview }> {
   requireOwner(scope);
   opaqueId(id);
   const set = await scope
     .prepare(
       `SELECT id,status,source,author_user_id,description,created_at,applied_at,reverted_at,decided_by,decided_at,review,operations
-    FROM change_sets WHERE tenant_id = ?1 AND id = ?2 AND source IN ('mcp','ui') AND json_extract(review,'$.policy') IN (?3,?4,?5,?6)`,
+    FROM change_sets WHERE tenant_id = ?1 AND id = ?2 AND source IN ('mcp','ui') AND json_extract(review,'$.policy') IN (?3,?4,?5,?6,?7)`,
       id,
       APPROVAL_POLICY,
       DOCUMENT_POLICY,
       'mcp_investments_v1',
       CATALOG_POLICY,
+      SUBSCRIPTION_POLICY,
     )
     .first<ApprovedSet>();
   if (!set)
@@ -384,6 +395,14 @@ export async function loadApprovedSet(
   const review = JSON.parse(set.review) as ChangeReview;
   if (review.version !== 1 || !Array.isArray(review.operations))
     throw new ToolError('Sada nemá podporovaný bezpečný náhled.');
+  if (
+    channel === 'mcp' &&
+    touchesOtherTenant(scope.tenantId, [
+      ...review.operations.flatMap((op) => [op.before, op.after]),
+      ...review.snapshots.filter((s) => s.entity === 'subscriptions').map((s) => s.values),
+    ])
+  )
+    throw new ToolError('Schvalovaná sada nebyla nalezena nebo nemá podporovaný bezpečný náhled.');
   const policy = review.policy && CHANGE_POLICIES[review.policy];
   if (!policy) throw new ToolError('Nepodporovaná politika sady.');
   scope.require(policy.module, 'read');
@@ -404,14 +423,20 @@ function displayValues(row: Row | null): Row | null {
         'fx_evidence',
         'insurance_evidence',
         'evidence',
+        'pauses',
       ].includes(key) && typeof value === 'string'
         ? JSON.parse(value)
         : value,
     ]),
   );
 }
-export async function getApprovedPreview(scope: TenantScope, id: string, args: PageInput = {}) {
-  const { set, review } = await loadApprovedSet(scope, id);
+export async function getApprovedPreview(
+  scope: TenantScope,
+  id: string,
+  args: PageInput = {},
+  channel: PreviewChannel = 'mcp',
+) {
+  const { set, review } = await loadApprovedSet(scope, id, channel);
   const pageArgs = { ...args, limit: args.limit ?? 25 };
   const { limit, offset } = pagination(pageArgs);
   const auditCount = await scope
@@ -444,6 +469,7 @@ export async function getApprovedPreview(scope: TenantScope, id: string, args: P
           'documents',
           'investment_products',
           'investment_plans',
+          'subscriptions',
         ].includes(s.entity) &&
         s.values !== null &&
         (wanted.has(s.id) || (review.policy === DOCUMENT_POLICY && s.entity === 'accounts')),
@@ -461,7 +487,8 @@ export async function getApprovedPreview(scope: TenantScope, id: string, args: P
         references.push({ entity: 'documents', id: op.id, name: row.name, kind: null });
     }
   const bankReferences =
-    review.policy === 'mcp_investments_v1' && scope.can('transactions', 'read')
+    (review.policy === 'mcp_investments_v1' || review.policy === SUBSCRIPTION_POLICY) &&
+    scope.can('transactions', 'read')
       ? review.snapshots
           .filter((s) => s.entity === 'transactions' && s.values !== null && wanted.has(s.id))
           .map((s) => {
@@ -567,12 +594,14 @@ export async function listApprovedSets(
   const rows = await scope
     .prepare(
       `SELECT id,status,source,author_user_id,description,created_at,json_array_length(operations) AS operation_count,json_extract(review,'$.policy') AS policy
-    FROM change_sets WHERE tenant_id = ?1 AND source IN ('mcp','ui') AND json_extract(review,'$.policy') IN (?2,?5,'mcp_documents_v1','mcp_category_catalog_v1')
-    ${args.status ? 'AND status = ?6' : ''} ORDER BY created_at DESC,id LIMIT ?3 OFFSET ?4`,
+    FROM change_sets WHERE tenant_id = ?1 AND source IN ('mcp','ui') AND json_extract(review,'$.policy') IN (?2,?5,?6,'mcp_documents_v1','mcp_category_catalog_v1')
+    AND NOT (${FOREIGN_SQL})
+    ${args.status ? 'AND status = ?7' : ''} ORDER BY created_at DESC,id LIMIT ?3 OFFSET ?4`,
       APPROVAL_POLICY,
       limit + 1,
       offset,
       'mcp_investments_v1',
+      SUBSCRIPTION_POLICY,
       ...(args.status ? [args.status] : []),
     )
     .all<{
@@ -604,10 +633,10 @@ export async function decideApproved(
   source: 'ui' | 'mcp' = 'mcp',
 ): Promise<{ id: string; revertId?: string; proposedRevertId?: string }> {
   requireOwner(scope);
-  const { review } = await loadApprovedSet(scope, id);
+  const { review } = await loadApprovedSet(scope, id, source);
   scope.require(CHANGE_POLICIES[review.policy!].module, 'write');
   try {
-    if (action === 'apply') await applyProposed(scope, id, userId);
+    if (action === 'apply') await applyProposed(scope, id, userId, source);
     else if (action === 'reject') await rejectProposed(scope, id, userId);
     else if (review.policy === CATALOG_POLICY)
       return { id, proposedRevertId: await proposeCatalogUndo(scope, userId, id, source) };
@@ -631,6 +660,8 @@ export async function decideApproved(
               ].includes(s.entity) &&
               !review.operations.some((op) => op.entity === s.entity && op.id === s.id),
           ),
+          [],
+          source,
         ),
       };
     return { id };

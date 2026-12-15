@@ -1,6 +1,7 @@
 import { CATALOG_TOOLS } from '../catalog/tools';
 import { DOCUMENT_TOOLS } from '../documents/tools';
 import { INVESTMENT_TOOLS } from '../investments/tools';
+import { SUBSCRIPTION_TOOLS } from '../subscriptions/tools';
 import { WRITE_TOOLS } from './write-tools';
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
 import {
@@ -26,6 +27,7 @@ export const FAMILY_TOOLS: readonly AnyFamilyTool[] = [
   ...CATALOG_TOOLS,
   ...DOCUMENT_TOOLS,
   ...INVESTMENT_TOOLS,
+  ...SUBSCRIPTION_TOOLS,
   listTransactions,
   listUnclassified,
   summarizeTransactions,

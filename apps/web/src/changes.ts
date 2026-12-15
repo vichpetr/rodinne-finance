@@ -20,6 +20,17 @@ import {
 } from './rule-learning';
 import type { Module, TenantScope } from './tenancy';
 import { DOCUMENT_ENTITIES } from './document-policy';
+import { SUBSCRIPTION_ENTITIES } from './subscriptions/policy';
+import { externalGuards } from './subscriptions/external';
+import {
+  matchContextGuards,
+  onePerRow,
+  type MatchContext,
+  paymentScheduleGuards,
+  paymentTypeGuards,
+  scheduleGuards,
+  shareGuards,
+} from './subscriptions/collections';
 import {
   CATEGORY_DIRECTIONS,
   categoryFitsAmount,
@@ -47,6 +58,8 @@ export type ChangeReview = {
   catalog?: CatalogDraft;
   snapshots: ChangeSnapshot[];
   operations: ReviewedOperation[];
+  /** Kontext účtů, nad kterým hromadné párování předplatných vyhodnotilo jednoznačnost (RFIN-32). */
+  matchContexts?: MatchContext[];
 };
 type PlanContext = {
   generated: boolean;
@@ -62,7 +75,13 @@ export type Operation =
   | { action: 'update'; entity: string; id: string; values: Row }
   | { action: 'delete'; entity: string; id: string };
 
-export type ChangeMeta = { source: Source; userId: string | null; description?: string };
+export type ChangeMeta = {
+  source: Source;
+  userId: string | null;
+  description?: string;
+  /** Kanál rozhodnutí; vrácení má source 'system', ale MCP pravidla platí i pro něj. */
+  channel?: 'mcp' | 'ui' | undefined;
+};
 
 export const MAX_OPERATIONS = 500;
 
@@ -83,6 +102,7 @@ const ENTITIES: Record<
 > = {
   ...DOCUMENT_ENTITIES,
   ...INVESTMENT_ENTITIES,
+  ...SUBSCRIPTION_ENTITIES,
   category_roles: { module: 'transactions', columns: ['category_id'] },
   persons: { module: 'transactions', columns: ['name', 'user_id', 'active'] },
   accounts: {
@@ -245,6 +265,12 @@ async function plan(
     }
   }
   const directions = await categoryDirections(scope, ops, currentRows, context);
+  onePerRow(ops);
+  statements.push(...(await externalGuards(scope, meta, ops, currentRows)));
+  statements.push(...(await shareGuards(scope, ops, currentRows)));
+  statements.push(...(await scheduleGuards(scope, ops, currentRows)));
+  statements.push(...paymentTypeGuards(scope, ops));
+  statements.push(...(await paymentScheduleGuards(scope, ops)));
   for (const op of ops) {
     const spec = ENTITIES[op.entity]!;
     let id: string;
@@ -673,6 +699,7 @@ export async function proposeChanges(
   expected: ChangeSnapshot[] = [],
   policy?: ChangePolicy,
   catalog?: CatalogDraft,
+  matchContexts: MatchContext[] = [],
 ): Promise<string> {
   if (!requested.length || requested.length > MAX_OPERATIONS)
     throw new ChangeError(`1–${MAX_OPERATIONS} operations required`);
@@ -695,6 +722,7 @@ export async function proposeChanges(
     operations: [],
     ...(policy ? { policy } : {}),
     ...(catalog ? { catalog } : {}),
+    ...(matchContexts.length ? { matchContexts } : {}),
   };
   await plan(
     scope,
@@ -713,6 +741,7 @@ export async function proposeChanges(
     ...(meta.userId ? [currentOwnerGuard(scope, meta.userId)] : []),
     ...(catalog ? [epochGuard(scope, catalog.revision)] : []),
     ...review.snapshots.map((snapshot) => changeSnapshotGuard(scope, snapshot)),
+    ...(await matchContextGuards(scope, meta.userId, matchContexts)),
     scope.prepare(
       `INSERT INTO change_sets (id, tenant_id, author_user_id, source, description, status, operations, review)
       VALUES (?2, ?1, ?3, ?4, ?5, 'proposed', ?6, ?7)`,
@@ -743,6 +772,7 @@ export async function applyProposed(
   scope: TenantScope,
   changeSetId: string,
   userId: string,
+  channel?: 'mcp' | 'ui',
 ): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     const set = await scope
@@ -774,7 +804,7 @@ export async function applyProposed(
     const writes = await plan(
       scope,
       changeSetId,
-      { source: set.source, userId },
+      { source: set.source, userId, channel },
       ops,
       set.description,
       context,
@@ -809,6 +839,7 @@ export async function applyProposed(
           values: { status: 'proposed', operations: set.operations, review: set.review },
         }),
         ...review.snapshots.map((snapshot) => changeSnapshotGuard(scope, snapshot)),
+        ...(await matchContextGuards(scope, userId, review.matchContexts ?? [])),
         scope.prepare(
           `UPDATE change_sets SET status = 'applied', applied_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), decided_by = ?3, decided_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
            WHERE tenant_id = ?1 AND id = ?2 AND status = 'proposed'`,
@@ -902,6 +933,7 @@ export async function revertChangeSet(
   userId: string,
   expected: ChangeSnapshot[] = [],
   guards: D1PreparedStatement[] = [],
+  channel?: 'mcp' | 'ui',
 ): Promise<string> {
   const set = await scope
     .prepare('SELECT status,review FROM change_sets WHERE tenant_id = ?1 AND id = ?2', changeSetId)
@@ -966,7 +998,7 @@ export async function revertChangeSet(
   }
 
   const revertId = crypto.randomUUID();
-  const meta: ChangeMeta = { source: 'system', userId };
+  const meta: ChangeMeta = { source: 'system', userId, channel };
   const writes = await plan(
     scope,
     revertId,
