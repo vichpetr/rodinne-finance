@@ -45,6 +45,10 @@ export type ParticipantRow = {
   currency: string | null;
   valid_from: string;
   valid_to: string | null;
+  counterparty_account: string | null;
+  counterparty_name: string | null;
+  counterparty_key: string | null;
+  vs: string | null;
 };
 export type PaymentRow = {
   id: string;
@@ -60,11 +64,13 @@ export type PaymentRow = {
 
 export const SUBSCRIPTION_COLUMNS =
   'id, name, frequency, status, valid_from, valid_to, pauses, payer_person_id, account_id, source_tenant_id, source_account_id, counterparty_account, counterparty_name, counterparty_key, vs, note';
+export const PARTICIPANT_COLUMNS =
+  'id, subscription_id, name, person_id, share_numerator, share_denominator, share_amount, currency, valid_from, valid_to, counterparty_account, counterparty_name, counterparty_key, vs';
 const MOVE_LIMIT = 5000;
 const REACH = Math.max(...Object.values(DAY_TOLERANCE));
 
 /**
- * Předplatná čte vlastník a člen. Host je nedostane ani s modulem: řádkový přístup účastníků přidá RFIN-33.
+ * Plný čtenář předplatných (vlastník, člen). Host čte jen předplatná, kterých je účastníkem (`subscriptionAccess`).
  */
 export function requireSubscriptionReader(scope: TenantScope): void {
   scope.require('subscriptions', 'read');
@@ -131,8 +137,7 @@ export async function loadParticipants(
 ): Promise<ParticipantRow[]> {
   const rows = await scope
     .prepare(
-      `SELECT id, subscription_id, name, person_id, share_numerator, share_denominator, share_amount, currency,
-         valid_from, valid_to FROM subscription_participants
+      `SELECT ${PARTICIPANT_COLUMNS} FROM subscription_participants
        WHERE tenant_id = ?1 AND subscription_id IN (SELECT value FROM json_each(?2)) ORDER BY valid_from, name, id`,
       JSON.stringify(ids),
     )

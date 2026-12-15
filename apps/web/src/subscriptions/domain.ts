@@ -5,9 +5,13 @@ import { opaqueId, ownData } from '../mcp/write-validation';
 import { counterpartyKey, DAY_TOLERANCE } from '../recurrence/detect';
 import { parseAccount } from '../statements/common';
 import { TenantAccessError, type TenantScope } from '../tenancy';
-import { matchContexts, onePerRow, type MatchContext } from './collections';
+import { incomingContexts, matchContexts, onePerRow, type MatchContext } from './collections';
 import { SUBSCRIPTION_POLICY } from './policy';
+import { loadIncoming, participantOf } from './settlement-read';
+import { isPayer, owedCurrencies } from './settlement';
 import {
+  PARTICIPANT_COLUMNS,
+  type ParticipantRow,
   loadSubscriptions,
   pausesOf,
   reconcileSubscriptions,
@@ -85,6 +89,17 @@ const SUBSCRIPTION_GUARD = [
   'source_account_id',
   'counterparty_key',
   'vs',
+] as const;
+const PARTICIPANT_GUARD = [
+  'name',
+  'subscription_id',
+  'person_id',
+  'share_numerator',
+  'share_denominator',
+  'share_amount',
+  'currency',
+  'valid_from',
+  'valid_to',
 ] as const;
 const TX_SNAPSHOT = [
   'account_id',
@@ -201,10 +216,19 @@ export async function proposeSubscription(
   );
   const participantRows = new Map(
     (
-      await byIds<Row>(
-        'subscription_participants',
-        'id, subscription_id, name, person_id, share_numerator, share_denominator, share_amount, currency, valid_from, valid_to',
-        [...ids('set_participant', 'participantId'), ...ids('remove_participant', 'participantId')],
+      await byIds<Row>('subscription_participants', PARTICIPANT_COLUMNS, [
+        ...ids('set_participant', 'participantId'),
+        ...ids('remove_participant', 'participantId'),
+        ...ids('link_participant_payment', 'participantId'),
+      ])
+    ).map((r) => [r.id, r]),
+  );
+  const participantPaymentRows = new Map(
+    (
+      await byIds<{ subscription_id: string; participant_id: string }>(
+        'subscription_participant_payments',
+        'id, subscription_id, participant_id',
+        ids('unlink_participant_payment', 'participantPaymentId'),
       )
     ).map((r) => [r.id, r]),
   );
@@ -217,7 +241,12 @@ export async function proposeSubscription(
       )
     ).map((r) => [r.id, r]),
   );
-  for (const r of [...priceRows.values(), ...participantRows.values(), ...paymentRows.values()])
+  for (const r of [
+    ...priceRows.values(),
+    ...participantRows.values(),
+    ...paymentRows.values(),
+    ...participantPaymentRows.values(),
+  ])
     if (!existing.has(String(r.subscription_id)))
       existing.set(
         String(r.subscription_id),
@@ -290,6 +319,20 @@ export async function proposeSubscription(
   const payments = new Map(
     (dbPayments as { id: string; subscription_id: string; period: string }[]).map((p) => [p.id, p]),
   );
+  const participantPayments = new Map(
+    (allIds.length
+      ? (
+          await scope
+            .prepare(
+              'SELECT id, subscription_id, participant_id FROM subscription_participant_payments WHERE tenant_id = ?1 AND subscription_id IN (SELECT value FROM json_each(?2))',
+              JSON.stringify(allIds),
+            )
+            .all<{ id: string; subscription_id: string; participant_id: string }>()
+        ).results
+      : []
+    ).map((p) => [p.id, p]),
+  );
+  const claimedIncoming = new Set<string>();
 
   const ops: Operation[] = [];
   const expected = new Map<string, ChangeSnapshot>();
@@ -462,10 +505,16 @@ export async function proposeSubscription(
           throw fail('Zlomek podílu musí být kladný a nejvýš celek.');
         if (fixed && (!op.shareAmountMinor || !op.currency))
           throw fail('Pevný podíl potřebuje částku i měnu.');
+        const party = counterpartyAccount(op.counterpartyAccount);
+        const partyName = text(op.counterpartyName, 200);
         const values: Row = {
           subscription_id: op.subscriptionId,
           name,
           person_id: op.personId ?? null,
+          counterparty_account: party,
+          counterparty_name: partyName,
+          counterparty_key: counterpartyKey(party, partyName),
+          vs: text(op.vs, 10),
           share_numerator: ratio ? op.shareNumerator! : null,
           share_denominator: ratio ? op.shareDenominator! : null,
           share_amount: fixed ? op.shareAmountMinor! : null,
@@ -473,6 +522,8 @@ export async function proposeSubscription(
           valid_from: validFrom,
           valid_to: validTo,
         };
+        if (touched.has(`link:${op.participantId}`))
+          throw fail('Platbu účastníka spárujte v samostatné sadě po změně účastníka.');
         const before = participantRows.get(op.participantId);
         if (before && shares.has(op.participantId)) {
           if (before.subscription_id !== op.subscriptionId) throw fail(BAD_REF);
@@ -510,6 +561,8 @@ export async function proposeSubscription(
         const share = shares.get(op.participantId);
         if (!share) throw fail(BAD_REF);
         guardSubscription(share.subscription_id);
+        if ([...participantPayments.values()].some((p) => p.participant_id === op.participantId))
+          throw fail('Účastník má spárované platby; nejdřív odeberte jejich párování.');
         ops.push({ action: 'delete', entity: 'subscription_participants', id: op.participantId });
         shares.delete(op.participantId);
         break;
@@ -635,6 +688,85 @@ export async function proposeSubscription(
         payments.delete(op.paymentId);
         break;
       }
+      case 'link_participant_payment': {
+        const before = participantRows.get(op.participantId);
+        if (!before || !shares.has(op.participantId)) throw fail(BAD_REF);
+        if (touched.has(`participant:${op.participantId}`))
+          throw fail('Platbu účastníka spárujte v samostatné sadě po změně účastníka.');
+        const subscriptionId = String(before.subscription_id);
+        const row = live(subscriptionId);
+        guardSubscription(subscriptionId);
+        const participant = participantOf(before as ParticipantRow);
+        if (isPayer(participant, row.payer_person_id))
+          throw fail('Plátce předplatného svůj podíl nikomu nedluží; jeho platby se nepárují.');
+        const tx = await scope
+          .prepare(
+            'SELECT id, account_id, booked_at, amount, currency, counterparty_name, counterparty_account, vs, type FROM transactions WHERE tenant_id = ?1 AND id = ?2',
+            op.transactionId,
+          )
+          .first<TxRow>();
+        if (!tx) throw fail('Pohyb neexistuje nebo nepatří této domácnosti.');
+        if (tx.amount <= 0 || SKIPPED_TYPES.has(tx.type ?? ''))
+          throw fail('Platbou účastníka může být jen příchozí platba, nikoli vlastní převod.');
+        if (!owedCurrencies(termsOf(row, pricesOf(subscriptionId)), participant).has(tx.currency))
+          throw fail(
+            'Platba je v měně, ve které účastník nic nedluží; kurz se neodhaduje. Zadejte cenu nebo podíl v této měně.',
+          );
+        if (claimedIncoming.has(tx.id)) throw fail('Stejná platba účastníka je v sadě dvakrát.');
+        claimedIncoming.add(tx.id);
+        touched.add(`link:${op.participantId}`);
+        const taken = await scope
+          .prepare(
+            'SELECT 1 FROM subscription_participant_payments WHERE tenant_id = ?1 AND transaction_id = ?2',
+            tx.id,
+          )
+          .first();
+        if (taken) throw fail('Tato platba už je započtená u účastníka.');
+        expected.set(`transactions:${tx.id}`, {
+          entity: 'transactions',
+          id: tx.id,
+          values: Object.fromEntries(TX_SNAPSHOT.map((k) => [k, tx[k]])),
+        });
+        expected.set(`subscription_participants:${op.participantId}`, {
+          entity: 'subscription_participants',
+          id: op.participantId,
+          values: Object.fromEntries(PARTICIPANT_GUARD.map((k) => [k, before[k]])),
+        });
+        const id = crypto.randomUUID();
+        ops.push({
+          action: 'insert',
+          entity: 'subscription_participant_payments',
+          values: {
+            id,
+            subscription_id: subscriptionId,
+            participant_id: op.participantId,
+            transaction_id: tx.id,
+            account_id: tx.account_id,
+            booked_at: tx.booked_at,
+            amount: tx.amount,
+            currency: tx.currency,
+          },
+        });
+        participantPayments.set(id, {
+          id,
+          subscription_id: subscriptionId,
+          participant_id: op.participantId,
+        });
+        break;
+      }
+      case 'unlink_participant_payment': {
+        const payment = participantPayments.get(op.participantPaymentId);
+        if (!payment || !participantPaymentRows.has(op.participantPaymentId)) throw fail(BAD_REF);
+        live(payment.subscription_id);
+        guardSubscription(payment.subscription_id);
+        ops.push({
+          action: 'delete',
+          entity: 'subscription_participant_payments',
+          id: op.participantPaymentId,
+        });
+        participantPayments.delete(op.participantPaymentId);
+        break;
+      }
       case 'remove_subscription': {
         if (!existing.has(op.subscriptionId) || !virtual.get(op.subscriptionId))
           throw fail(BAD_REF);
@@ -647,6 +779,12 @@ export async function proposeSubscription(
         for (const p of paymentsOf(op.subscriptionId)) {
           ops.push({ action: 'delete', entity: 'subscription_payments', id: p.id });
           payments.delete(p.id);
+        }
+        for (const p of [...participantPayments.values()].filter(
+          (p) => p.subscription_id === op.subscriptionId,
+        )) {
+          ops.push({ action: 'delete', entity: 'subscription_participant_payments', id: p.id });
+          participantPayments.delete(p.id);
         }
         for (const s of [...shares.values()].filter(
           (s) => s.subscription_id === op.subscriptionId,
@@ -770,13 +908,72 @@ export async function proposeMatches(
     { reason: 'Párování jednoznačných úhrad předplatných', operations },
     sourceKind,
     MAX_MATCH_OPERATIONS,
-    contexts.filter((c) =>
-      views.some(
-        (v) =>
-          operations.some((op) => op.subscriptionId === v.row.id) &&
-          (v.row.source_tenant_id ?? scope.tenantId) === c.payingTenantId &&
-          (v.row.account_id ?? v.row.source_account_id) === c.accountId,
-      ),
+    contexts.filter(
+      (c) =>
+        (c.kind === 'account' || c.kind === 'moves') &&
+        views.some(
+          (v) =>
+            operations.some((op) => op.subscriptionId === v.row.id) &&
+            (v.row.source_tenant_id ?? scope.tenantId) === c.payingTenantId &&
+            (v.row.account_id ?? v.row.source_account_id) === c.accountId,
+        ),
     ),
+  );
+}
+
+/**
+ * Navrhne započtení jen jednoznačných příchozích plateb účastníků (sedí jedinému účastníkovi, případně jedinému
+ * s přesnou částkou podílu). Nejednoznačné zůstávají ke kontrole; kontext účastníků i příchozích pohybů se ověří
+ * při návrhu i schválení ve stejné dávce.
+ */
+export async function proposeParticipantMatches(
+  scope: TenantScope,
+  userId: string,
+  args: { from: string; to: string },
+  sourceKind: ProposalSource = 'mcp',
+): Promise<string> {
+  requireSubscriptionOwner(scope);
+  if (!calendarDate(args.from) || !calendarDate(args.to) || args.from > args.to)
+    throw fail('Neplatné období párování.');
+  const contexts = await incomingContexts(scope, { from: args.from, to: addDays(args.to, 1) });
+  const view = await loadIncoming(scope, args);
+  const foreign = new Set(
+    sourceKind === 'ui'
+      ? []
+      : (await loadSubscriptions(scope))
+          .filter((s) => s.source_tenant_id !== null)
+          .map((s) => s.id),
+  );
+  const participantSubscription = new Map(
+    (
+      await scope
+        .prepare('SELECT id, subscription_id FROM subscription_participants WHERE tenant_id = ?1')
+        .all<{ id: string; subscription_id: string }>()
+    ).results.map((r) => [r.id, r.subscription_id]),
+  );
+  const operations: Extract<SubscriptionOp, { kind: 'link_participant_payment' }>[] =
+    view.candidates
+      .filter(
+        (c) =>
+          c.state === 'unique' &&
+          !foreign.has(participantSubscription.get(c.participantIds[0]!) ?? ''),
+      )
+      .map((c) => ({
+        kind: 'link_participant_payment' as const,
+        participantId: c.participantIds[0]!,
+        transactionId: c.move.id,
+      }))
+      .slice(0, MAX_MATCH_OPERATIONS);
+  if (!operations.length)
+    throw fail(
+      'Žádná jednoznačná platba účastníka k navržení; nejednoznačné platby zkontrolujte ve vyúčtování.',
+    );
+  return proposeSubscription(
+    scope,
+    userId,
+    { reason: 'Párování jednoznačných plateb účastníků předplatných', operations },
+    sourceKind,
+    MAX_MATCH_OPERATIONS,
+    contexts,
   );
 }

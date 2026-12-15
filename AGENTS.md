@@ -48,8 +48,7 @@ Jak s tím pracovat:
 - Doménové nástroje patří do `FAMILY_TOOLS` (`mcp/server.ts`); registruje je jen `registerFamilyTool` (scope, aktuální
   role a modul, maskování, uzavření záznamu o volání). Zápisy přes `applyChanges` se `source: 'mcp'`. Rodina je
   pevná pro celé připojení. Vlastník a člen čtou vše, host jen vybrané moduly (bez modulů se nepřipojí), zapisuje
-  jen aktuální vlastník. Až přibudou sdílená předplatná (RFIN-24/33), musí nástroje hosta omezit i na řádky,
-  kterých je účastníkem.
+  jen aktuální vlastník. Nástroje předplatných omezují hosta i na řádky, kterých je účastníkem (RFIN-33).
 - Stav v D1 rozhoduje (KV je eventually consistent): každý požadavek i obnova tokenu ověří `mcp_connections`
   (zrušení, stáří nejvýš 30 dní od souhlasu, zakázaný uživatel, role). Výměnu kódu (`code_redeemed_at`) a
   rozhodnutí souhlasového formuláře (`mcp_consent_claims`, maže se po dni) zabírá atomický zápis, takže projdou
@@ -154,7 +153,18 @@ Jak s tím pracovat:
   a hlídá výhradně přes její `TenantScope` (`forMembership`, `externalGuards` ve stejné D1 dávce, owner guard pro
   každou operaci na takovém předplatném, jeho ceně, účastníkovi či úhradě). MCP takovou vazbu nenavrhne, sadu nevypíše, nepřečte ani o ní
   nerozhodne a nedostane ID pohybu či účtu jiné rodiny.
-- Host předplatná zatím nevidí ani s modulem; řádkový přístup účastníků a vyúčtování přidá RFIN-33.
+
+## Vyúčtování předplatných a přístup hostů (RFIN-33)
+
+- Podíl účastníka je splatný se splatností každého období (roční jednou ročně) z ceny platné k ní; poměrný se
+  zaokrouhlí dolů, zbytek nese plátce, plátce sám nedluží. Zůstatky po měnách, kurz se nikdy neodhaduje.
+- Platba účastníka (`subscription_participant_payments`, migrace 0027) je jen skutečný příchozí pohyb vlastní rodiny
+  v dlužené měně; `UNIQUE (tenant_id, transaction_id)`, trigger, typový guard a snapshoty ve stejné dávce brání dvojímu
+  započtení i vymyšlené platbě. Hromadně jen jednoznačné shody s otiskem účastníků a příchozích pohybů v okně.
+- Host vidí předplatná jen s modulem a jen ta, kde je účastníkem (`persons.user_id` → `subscription_participants.person_id`,
+  `subscriptionAccess`/`visibleSubscriptions` v `settlement-read.ts`), a jen své účastníky a zůstatky; nikdy účty,
+  protistrany, VS, ID pohybů, kandidáty ani ostatní účastníky, a to ani s modulem pohybů. Host nezapisuje. Nové
+  čtení předplatných pro hosta musí jít přes tyto funkce; `requireSubscriptionReader` zůstává jen pro plné čtenáře.
 
 ## Investiční evidence
 

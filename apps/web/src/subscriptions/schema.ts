@@ -51,6 +51,10 @@ export type SubscriptionOp =
       currency?: string;
       validFrom: string;
       validTo?: string | null;
+      /** Identita účastníka v příchozích platbách (RFIN-33). */
+      counterpartyAccount?: string | null;
+      counterpartyName?: string | null;
+      vs?: string | null;
     }
   | { kind: 'remove_participant'; participantId: string }
   | {
@@ -61,7 +65,9 @@ export type SubscriptionOp =
     }
   | { kind: 'link_payment'; subscriptionId: string; transactionId: string; period: string }
   | { kind: 'unlink_payment'; paymentId: string }
-  | { kind: 'remove_subscription'; subscriptionId: string };
+  | { kind: 'remove_subscription'; subscriptionId: string }
+  | { kind: 'link_participant_payment'; participantId: string; transactionId: string }
+  | { kind: 'unlink_participant_payment'; participantPaymentId: string };
 export type SubscriptionInput = { reason: string; operations: SubscriptionOp[] };
 
 export const MAX_INPUT_OPERATIONS = 50;
@@ -109,6 +115,9 @@ const operations: JsonSchemaType[] = [
       currency,
       validFrom: dateSchema,
       validTo: nullable(dateSchema),
+      counterpartyAccount: nullable(str(100)),
+      counterpartyName: nullable(str()),
+      vs: nullable({ type: 'string', pattern: '^[0-9]{1,10}$' }),
     },
     ['kind', 'participantId', 'subscriptionId', 'name', 'validFrom'],
   ),
@@ -138,6 +147,18 @@ const operations: JsonSchemaType[] = [
   obj({ kind: { const: 'remove_subscription' }, subscriptionId: idSchema }, [
     'kind',
     'subscriptionId',
+  ]),
+  obj(
+    {
+      kind: { const: 'link_participant_payment' },
+      participantId: idSchema,
+      transactionId: idSchema,
+    },
+    ['kind', 'participantId', 'transactionId'],
+  ),
+  obj({ kind: { const: 'unlink_participant_payment' }, participantPaymentId: idSchema }, [
+    'kind',
+    'participantPaymentId',
   ]),
 ];
 

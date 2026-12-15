@@ -15,6 +15,7 @@ const ENTITIES = new Set([
   'subscription_prices',
   'subscription_participants',
   'subscription_payments',
+  'subscription_participant_payments',
 ]);
 
 /** Řádek předplatného (i cena, účastník, úhrada) smí sada změnit nejvýš jednou; jinak by kontroly viděly jiný stav. */
@@ -174,16 +175,17 @@ export async function scheduleGuards(
 }
 
 /**
- * Vlastní pohyb se smí spárovat jen jako skutečná platba, ne jako převod; ověřuje se ve stejné D1 dávce, takže
+ * Vlastní pohyb se smí spárovat jen jako skutečná platba (úhrada předplatného i příchozí platba účastníka), ne jako převod; ověřuje se ve stejné D1 dávce, takže
  * pozdější přeznačení pohybu na převod sadu odmítne. Pohyb jiné rodiny hlídá externalGuards.
  */
 export function paymentTypeGuards(scope: TenantScope, ops: Operation[]): D1PreparedStatement[] {
   return ops
     .filter(
       (op) =>
-        op.entity === 'subscription_payments' &&
         op.action === 'insert' &&
-        op.values.transaction_tenant_id === scope.tenantId,
+        ((op.entity === 'subscription_payments' &&
+          op.values.transaction_tenant_id === scope.tenantId) ||
+          op.entity === 'subscription_participant_payments'),
     )
     .map((op) =>
       // The NOT NULL failure aborts the whole batch, as with changeSnapshotGuard.
@@ -268,6 +270,8 @@ const MOVES_FINGERPRINT = `SELECT coalesce(json_group_array(x), '[]') AS fp FROM
  */
 export type MatchContext =
   | { kind: 'account'; payingTenantId: string; accountId: string; fingerprint: string }
+  | { kind: 'participants'; fingerprint: string }
+  | { kind: 'incoming'; from: string; to: string; fingerprint: string }
   | {
       kind: 'moves';
       payingTenantId: string;
@@ -276,6 +280,41 @@ export type MatchContext =
       to: string;
       fingerprint: string;
     };
+
+const PARTICIPANTS_FINGERPRINT = `SELECT coalesce(json_group_array(x), '[]') AS fp FROM (SELECT x FROM (
+  SELECT json_array('s', id, payer_person_id, frequency, status, valid_from, valid_to, pauses) AS x
+    FROM subscriptions WHERE tenant_id = ?1
+  UNION ALL SELECT json_array('u', id, subscription_id, person_id, share_numerator, share_denominator, share_amount,
+    currency, valid_from, valid_to, counterparty_key, vs) FROM subscription_participants WHERE tenant_id = ?1
+  UNION ALL SELECT json_array('p', id, subscription_id, valid_from, amount, currency)
+    FROM subscription_prices WHERE tenant_id = ?1
+  UNION ALL SELECT json_array('y', id, participant_id, transaction_id)
+    FROM subscription_participant_payments WHERE tenant_id = ?1) ORDER BY x)`;
+const INCOMING_FINGERPRINT = `SELECT coalesce(json_group_array(x), '[]') AS fp FROM (
+  SELECT json_array(id, account_id, booked_at, amount, currency, counterparty_name, counterparty_account, vs, type) AS x
+  FROM transactions WHERE tenant_id = ?1 AND amount > 0 AND booked_at >= ?3 AND booked_at < ?4 ORDER BY id)`;
+
+/**
+ * Kontext hromadného párování příchozích plateb účastníků: všichni účastníci rodiny (identita, podíly,
+ * platnost), předplatná, ceny a už spárované platby, a příchozí pohyby rodiny v okně `[from, to)`.
+ */
+export async function incomingContexts(
+  scope: TenantScope,
+  window: { from: string; to: string },
+): Promise<MatchContext[]> {
+  const [participants, incoming] = await scope.batch([
+    scope.prepare(PARTICIPANTS_FINGERPRINT),
+    scope.prepare(
+      INCOMING_FINGERPRINT.replace('?3', '?2').replace('?4', '?3'),
+      window.from,
+      window.to,
+    ),
+  ]);
+  return [
+    { kind: 'participants', fingerprint: (participants!.results[0] as { fp: string }).fp },
+    { kind: 'incoming', ...window, fingerprint: (incoming!.results[0] as { fp: string }).fp },
+  ];
+}
 
 async function payingScope(
   scope: TenantScope,
@@ -328,7 +367,28 @@ export async function matchContextGuards(
   const statements: D1PreparedStatement[] = [];
   for (const c of contexts) {
     // The NOT NULL failure aborts the whole batch, as with changeSnapshotGuard.
-    if (c.kind === 'account')
+    if (c.kind === 'participants')
+      statements.push(
+        scope.prepare(
+          `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?2, NULL WHERE (${PARTICIPANTS_FINGERPRINT}) IS NOT ?3`,
+          crypto.randomUUID(),
+          c.fingerprint,
+        ),
+      );
+    else if (c.kind === 'incoming')
+      statements.push(
+        scope.prepare(
+          `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?2, NULL WHERE (${INCOMING_FINGERPRINT.replace(
+            '?4',
+            '?5',
+          ).replace('?3', '?4')}) IS NOT ?3`,
+          crypto.randomUUID(),
+          c.fingerprint,
+          c.from,
+          c.to,
+        ),
+      );
+    else if (c.kind === 'account')
       statements.push(
         scope.prepare(
           `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?2, NULL WHERE (${ACCOUNT_FINGERPRINT.replaceAll(

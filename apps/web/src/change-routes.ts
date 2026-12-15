@@ -141,12 +141,14 @@ const SUBSCRIPTION_LABELS: Record<string, string> = {
   transaction_tenant_id: 'Domácnost pohybu',
   transaction_id: 'Pohyb',
   booked_at: 'Datum pohybu',
+  participant_id: 'Účastník',
 };
 const SUBSCRIPTION_TITLES: Record<string, string> = {
   subscriptions: 'Definice předplatného',
   subscription_prices: 'Cena předplatného',
   subscription_participants: 'Účastník předplatného',
   subscription_payments: 'Úhrada období předplatného',
+  subscription_participant_payments: 'Platba účastníka předplatného',
 };
 const VALUES: Record<string, string> = {
   principal_deposit: 'Vklad vlastní jistiny',
@@ -272,7 +274,9 @@ function renderValue(
               ? 'accounts'
               : key === 'subscription_id'
                 ? 'subscriptions'
-                : null;
+                : key === 'participant_id' || key === 'participantId'
+                  ? 'subscription_participants'
+                  : null;
   if (entity) {
     const ref = refs.find((r) => r.entity === entity && r.id === value);
     return escape(ref ? String(ref.name) : `ID ${String(value)}`);

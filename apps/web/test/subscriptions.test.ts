@@ -180,9 +180,19 @@ describe('evidence předplatného přes schvalované sady', () => {
     await expect(subscriptionDetail(guest, { subscriptionId: 'video' })).rejects.toBeInstanceOf(
       TenantAccessError,
     );
+    // Host, který není účastníkem, nedostane z MCP žádné předplatné.
     const context: ToolContext = { tenant: guest, userId: 'guest', connectionId: 'c' };
-    for (const tool of SUBSCRIPTION_TOOLS.filter((t) => t.access === 'read'))
-      await expect(tool.run({ subscriptionId: 'video' }, context)).rejects.toBeInstanceOf(
+    const tool = (name: string) => SUBSCRIPTION_TOOLS.find((t) => t.name === name)!;
+    expect(await tool('list_subscriptions').run({}, context)).toMatchObject({ items: [] });
+    await expect(
+      tool('get_subscription').run({ subscriptionId: 'video' }, context),
+    ).rejects.toBeInstanceOf(ToolError);
+    expect(await tool('get_subscription_settlement').run({}, context)).toMatchObject({
+      debts: [],
+      subscriptions: [],
+    });
+    for (const t of SUBSCRIPTION_TOOLS.filter((t) => t.access === 'write'))
+      await expect(t.run({ from: '2025-01-01', to: '2025-02-01' }, context)).rejects.toBeInstanceOf(
         TenantAccessError,
       );
   });
@@ -1040,9 +1050,13 @@ describe('stránka Předplatná', () => {
         )
       ).status,
     ).toBe(403);
-    expect((await get('/t/t1/predplatna', 'guest')).status).toBe(403);
-    const guestHome = await (await get('/t/t1/pripojeni', 'guest')).text();
-    expect(guestHome).not.toContain('Předplatná');
+    const guestList = await get('/t/t1/predplatna', 'guest');
+    expect(guestList.status).toBe(200);
+    const guestHtml = await guestList.text();
+    expect(guestHtml).toContain('Nejste účastníkem');
+    expect(guestHtml).not.toContain('Video služba');
+    expect((await get('/t/t1/predplatna/video', 'guest')).status).toBe(404);
+    expect((await get('/t/t1/predplatna/nove', 'guest')).status).toBe(403);
     expect((await get('/t/t2/predplatna/video', 'member')).status).toBe(404);
   });
 
