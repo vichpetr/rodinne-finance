@@ -154,6 +154,17 @@ pravidla (`enabled = 1`) v pořadí klasifikace (`priority`, `created_at`, `id`)
 - Staré adresy `/vypisy/email…` přesměrují: GET 303 na stejnou cestu pod `/emaily` včetně dotazu, ostatní metody 307
   (formulář ze staré otevřené stránky se pošle znovu na novou adresu se stejným tělem, oprávnění ověří cílová routa).
 
+## Textové hledání v seznamech (RFIN-47)
+
+- Pole `hledat` u Pohybů (protistrana, protiúčet, zpráva, VS), `hledat` u Výpisů (název souboru) a `od`/`hledat`
+  u E-mailů hledají doslovný podřetězec přes `containsSql` (`instr(lower(…), lower(?))` v `listing.ts`), ne přes
+  LIKE: D1 omezuje vzor LIKE/GLOB na 50 bajtů, takže delší text dřív skončil chybou 500. `%`, `_` a `\` jsou běžné
+  znaky; velikost písmen se sjednocuje jen u ASCII (jako dřív u LIKE), diakritika se nenormalizuje.
+- Server přijme po oříznutí mezer nejvýš 100 znaků (`SEARCH_MAX_LENGTH`, stejně jako `maxlength` formuláře, počítáno
+  v UTF-16 jako prohlížeč). Delší text nebo řídicí znaky se nezkracují ani neignorují: stránka vrátí 400 s hláškou
+  u filtrů, prázdným seznamem a zadanou hodnotou ve formuláři. Ostatní filtry a stránkování (odkazy drží text
+  v adrese) fungují s hledáním beze změny.
+
 ## Pravidelné platby (RFIN-21)
 
 `/t/:tenantId/pravidelne-platby` (`apps/web/src/recurrence/routes.ts`, menu Transakce) čte `recurring_series` pro

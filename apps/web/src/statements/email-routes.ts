@@ -14,11 +14,12 @@ import { escape, formatDate, formatDateTime, tenantPage } from '../layout';
 import { setFlash } from '../flash';
 import { button, callout, confirmAction, confirmed, iconButton, infoTip } from '../ui';
 import {
+  containsSql,
   filterForm,
-  likePattern,
   PAGE_SIZE,
   pageNumber,
   pager,
+  searchText,
   selectField,
   textField,
   Where,
@@ -104,28 +105,22 @@ export function emailSettingsRoutes() {
     const tenant = c.get('tenant');
     const base = emailsPath(tenant);
     const domain = c.env.EMAIL_DOMAIN;
+    const from = searchText(c.req.query('od'), 'Od');
+    const search = searchText(c.req.query('hledat'), 'Předmět nebo text');
+    const searchErrors = [from.error, search.error].filter((e) => e !== null);
     const filter = {
       stav: c.req.query('stav') ?? '',
-      od: (c.req.query('od') ?? '').trim(),
-      hledat: (c.req.query('hledat') ?? '').trim(),
+      od: from.value,
+      hledat: search.value,
     };
     const pageNo = pageNumber(c.req.query('strana'));
     const where = new Where();
     if (filter.stav === UNFINISHED) where.raw(UNFINISHED_SQL);
     else if (filter.stav) where.add((p) => `status = ${p}`, filter.stav);
-    if (filter.od) {
-      where.add(
-        (p) =>
-          `coalesce(header_from, '') LIKE ${p} ESCAPE '\\' OR envelope_from LIKE ${p} ESCAPE '\\'`,
-        likePattern(filter.od),
-      );
-    }
-    if (filter.hledat) {
-      where.add(
-        (p) =>
-          `coalesce(subject, '') LIKE ${p} ESCAPE '\\' OR coalesce(snippet, '') LIKE ${p} ESCAPE '\\'`,
-        likePattern(filter.hledat),
-      );
+    if (searchErrors.length) where.raw('0');
+    else {
+      if (filter.od) where.add((p) => containsSql(['header_from', 'envelope_from'], p), filter.od);
+      if (filter.hledat) where.add((p) => containsSql(['subject', 'snippet'], p), filter.hledat);
     }
     const [inbox, senders, inbound, total, passwords] = await Promise.all([
       tenant
@@ -254,7 +249,7 @@ export function emailSettingsRoutes() {
         c,
         'E-maily',
         `<h1>E-maily</h1><div class="card">${address}</div>` +
-          `<h2 id="prijate">Přijaté e-maily</h2>${filters}${inboundTable}${pages}` +
+          `<h2 id="prijate">Přijaté e-maily</h2>${filters}${searchErrors.map((e) => callout('error', `<p>${escape(e)}</p>`, true)).join('')}${inboundTable}${pages}` +
           `<h2 id="odesilatele">Povolení odesílatelé</h2><div class="card">${senderList}
            <form class="inline" method="post" action="${base}/odesilatele">
              <label>Adresa nebo doména <input name="pattern" placeholder="jan@example.com nebo @banka.cz" required></label>
@@ -264,6 +259,7 @@ export function emailSettingsRoutes() {
           `<h2 id="hesla">Hesla k zamčeným PDF ${infoTip('hesla', 'Některé banky posílají výpisy zamčené heslem. Aplikace uloženými hesly zkusí otevřít každé zamčené PDF a po uložení hesla znovu zpracuje výpisy, které dřív otevřít nešly.', 'Nápověda k heslům')}</h2><div class="card">${passwordList}${passwordForm}
            <p class="muted">Hesla se ukládají zašifrovaně a už se nezobrazí.</p></div>`,
       ),
+      searchErrors.length ? 400 : 200,
     );
   });
 
