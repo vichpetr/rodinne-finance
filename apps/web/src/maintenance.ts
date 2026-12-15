@@ -1,4 +1,5 @@
 import { fillAmountCzk, syncCnbRates } from './fx';
+import { errorSummary } from './log';
 import { pairInternalTransfers } from './pairing';
 import { detectRecurrence, type RecurrenceRun } from './recurrence/run';
 import { TenantScope } from './tenancy';
@@ -41,7 +42,7 @@ export async function runRecurrenceDetection(
         series: run.series,
       };
     } catch (error) {
-      result[scope.tenantId] = { error: (error as Error).message.slice(0, 200) };
+      result[scope.tenantId] = { error: errorSummary(error) };
     }
   }
   return result;

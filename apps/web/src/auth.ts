@@ -5,6 +5,7 @@ import { base64url, randomToken, sha256, sha256Hex, timingSafeEqual } from './cr
 import { driveCallback } from './drive/routes';
 import { LoginError, type IdentityProvider } from './google';
 import { page } from './layout';
+import { errorSummary } from './log';
 import type { AppEnv } from './types';
 
 const SESSION_COOKIE = 'session';
@@ -85,7 +86,7 @@ export function authRoutes(provider: IdentityProvider) {
         codeVerifier: verifier,
       });
     } catch (err) {
-      console.warn('login failed', err instanceof LoginError ? err.message : String(err));
+      console.warn('login failed', err instanceof LoginError ? err.message : errorSummary(err));
       return c.html(page('Přihlášení', loginAgain('Přihlášení se nepodařilo.')), 400);
     }
     if (!identity.nonce || !timingSafeEqual(identity.nonce, nonce)) {
