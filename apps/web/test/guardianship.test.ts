@@ -78,13 +78,20 @@ async function tx(
     .run();
 }
 
-async function statement(id: string, from: string, to: string, opening: number, closing: number) {
+async function statement(
+  id: string,
+  from: string,
+  to: string,
+  opening: number,
+  closing: number,
+  status = 'imported',
+) {
   await env.DB.prepare(
     `INSERT INTO statements (id, tenant_id, account_id, r2_key, sha256, source, period_from, period_to,
       opening_balance, closing_balance, status, balance_difference, processed_at)
-     VALUES (?1, 't1', 't1-b', ?1, ?1, 'upload', ?2, ?3, ?4, ?5, 'imported', 0, ?3)`,
+     VALUES (?1, 't1', 't1-b', ?1, ?1, 'upload', ?2, ?3, ?4, ?5, ?6, 0, ?3)`,
   )
-    .bind(id, from, to, opening, closing)
+    .bind(id, from, to, opening, closing, status)
     .run();
 }
 
@@ -537,6 +544,30 @@ describe('roční podklad', () => {
       'Účet Spořicí: výpisy nepokrývají 2025-01-01 až 2025-12-31; pohyby ani zůstatky za toto období nejsou doložené.',
     );
     expect(JSON.stringify(r)).not.toContain('t2-x');
+  });
+
+  it('období doložené jen výpisem ke kontrole nebo neúspěšným výpisem není pokryté', async () => {
+    await env.DB.prepare("DELETE FROM statements WHERE id = 'st1'").run();
+    await statement('jan', '2025-01-01', '2025-01-31', 500_000, 500_000);
+    await statement('pend', '2025-02-01', '2025-11-30', 500_000, 520_000, 'needs_review');
+    await statement('dec', '2025-12-01', '2025-12-31', 520_000, 520_000);
+    const main = (r: Awaited<ReturnType<typeof loadReport>>['report']) =>
+      r.gaps.filter((g) => g.message.startsWith('Účet Účet opatrovance'));
+    const r = (await loadReport(scope(), 2025, '2025-12-31', '2026-12-15')).report;
+    expect(r.accounts.find((a) => a.id === 't1-b')!.continuity.state).toBe('ok');
+    expect(main(r)).toEqual([
+      {
+        code: 'statement_pending',
+        blocking: true,
+        message:
+          'Účet Účet opatrovance: výpis čeká na kontrolu za 2025-02-01 až 2025-11-30; jeho pohyby nejsou naimportované, období není doložené.',
+        refs: ['pend'],
+      },
+    ]);
+    await env.DB.prepare("UPDATE statements SET status = 'failed' WHERE id = 'pend'").run();
+    const failed = (await loadReport(scope(), 2025, '2025-12-31', '2026-12-15')).report;
+    expect(main(failed).map((g) => g.code)).toEqual(['statement_coverage']);
+    expect(main(failed)[0]!.message).toContain('2025-02-01 až 2025-11-30');
   });
 
   it('cizí měna bez kurzu: součet v původní měně platí, přepočet na Kč je neznámý, ne nula', async () => {

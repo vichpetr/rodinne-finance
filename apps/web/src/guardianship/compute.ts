@@ -30,6 +30,8 @@ export type Statement = {
   opening_balance: number | null;
   closing_balance: number | null;
   verified: number;
+  /** Pohyby výpisu jsou naimportované; jen takový výpis dokládá období (jako pokrytí v RFIN-28). */
+  imported: number;
 };
 export type BankTx = {
   id: string;
@@ -322,19 +324,46 @@ export function computeReport(input: ReportInput): GuardianshipReport {
         .reduce((s, t) => s + BigInt(t.amount), 0n);
     const openedOn = account.opened_at?.slice(0, 10);
     const closedOn = account.closed_at?.slice(0, 10);
-    const holes = uncovered(
-      {
-        from: openedOn && openedOn > from ? openedOn : from,
-        to: closedOn && closedOn < asOf ? closedOn : asOf,
-      },
-      input.statements
-        .filter((st) => st.account_id === account.id && st.period_from && st.period_to)
-        .map((st) => ({ from: st.period_from!.slice(0, 10), to: st.period_to!.slice(0, 10) })),
+    const range = {
+      from: openedOn && openedOn > from ? openedOn : from,
+      to: closedOn && closedOn < asOf ? closedOn : asOf,
+    };
+    const ownStatements = input.statements.filter(
+      (st) => st.account_id === account.id && st.period_from && st.period_to,
     );
-    if (holes.length)
+    const interval = (st: Statement) => ({
+      from: st.period_from!.slice(0, 10),
+      to: st.period_to!.slice(0, 10),
+    });
+    const imported = ownStatements.filter((st) => st.imported);
+    const pending = ownStatements.filter((st) => !st.imported);
+    const span = (h: { from: string; to: string }) =>
+      h.from === h.to ? h.from : `${h.from} až ${h.to}`;
+    const missing: { from: string; to: string }[] = [];
+    const waiting: { from: string; to: string }[] = [];
+    for (const hole of uncovered(range, imported.map(interval))) {
+      const bare = uncovered(hole, pending.map(interval));
+      missing.push(...bare);
+      let cursor = hole.from;
+      for (const b of [...bare, { from: addDays(hole.to, 1), to: addDays(hole.to, 1) }]) {
+        if (b.from > cursor) waiting.push({ from: cursor, to: addDays(b.from, -1) });
+        cursor = addDays(b.to, 1);
+      }
+    }
+    if (waiting.length)
+      gap(
+        'statement_pending',
+        `Účet ${account.name}: výpis čeká na kontrolu za ${waiting.map(span).join(', ')}; jeho pohyby nejsou naimportované, období není doložené.`,
+        pending
+          .filter((st) =>
+            waiting.some((w) => interval(st).from <= w.to && interval(st).to >= w.from),
+          )
+          .map((st) => st.id),
+      );
+    if (missing.length)
       gap(
         'statement_coverage',
-        `Účet ${account.name}: výpisy nepokrývají ${holes.map((h) => (h.from === h.to ? h.from : `${h.from} až ${h.to}`)).join(', ')}; pohyby ani zůstatky za toto období nejsou doložené.`,
+        `Účet ${account.name}: výpisy nepokrývají ${missing.map(span).join(', ')}; pohyby ani zůstatky za toto období nejsou doložené.`,
       );
     const opening = balanceAt(input.statements, account.id, addDays(from, -1));
     const closing = balanceAt(input.statements, account.id, asOf);

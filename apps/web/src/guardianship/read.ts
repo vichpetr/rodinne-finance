@@ -139,7 +139,8 @@ export async function loadReport(
     scope.prepare(
       `SELECT id, account_id, period_from, period_to, opening_balance, closing_balance,
          CASE WHEN status = 'imported' AND opening_balance IS NOT NULL AND closing_balance IS NOT NULL
-           AND balance_difference = 0 THEN 1 ELSE 0 END AS verified
+           AND balance_difference = 0 THEN 1 ELSE 0 END AS verified,
+         CASE WHEN status = 'imported' THEN 1 ELSE 0 END AS imported
        FROM statements WHERE tenant_id = ?1 AND account_id IS NOT NULL AND status IN ('imported', 'needs_review')
          AND period_from IS NOT NULL AND period_to IS NOT NULL
          AND substr(period_to, 1, 10) >= ?2 AND substr(period_from, 1, 10) <= ?3

@@ -52,9 +52,11 @@ párování není, proto ani otisk vstupů.
   výpisu začínajícího prvním dnem; konečný obdobně k `asOf`. Ověřený jen importovaný výpis s oběma zůstatky a nulovou
   odchylkou; jinak `unverified`, žádný výpis `missing`, rozdílné hodnoty `conflict`. Kalendářní dny včetně
   přestupných let a konců měsíců.
-- Pokrytí: sjednocení období výpisů účtu (`gaps` z `review/coverage.ts`, RFIN-28) musí pokrýt rok do `asOf` v otevřeném
-  období účtu; každý nepokrytý úsek je blokující mezera `statement_coverage` s daty. Stačí čtvrtletní i roční výpisy,
-  měsíční se nevyžadují.
+- Pokrytí: sjednocení období naimportovaných výpisů účtu (`status = 'imported'`, stejně jako pokrytí v RFIN-28;
+  `gaps` z `review/coverage.ts`) musí pokrýt rok do `asOf` v otevřeném období účtu. Úsek bez výpisu je blokující
+  mezera `statement_coverage` s daty, úsek doložený jen výpisem ke kontrole (`needs_review`, pohyby nenaimportované)
+  blokující `statement_pending` („výpis čeká na kontrolu“). Takový výpis slouží jen k diagnostice zůstatků
+  (neověřený). Neúspěšné a duplicitní výpisy se nepočítají vůbec. Stačí čtvrtletní i roční výpisy.
 - Návaznost: konečný − počáteční − součet pohybů účtu v jeho měně, za rok i po měsících. Neznámý zůstatek je neznámý,
   nikdy nula; měsíc bez zůstatků není mezera, nesedící měsíc ano.
 - Příjmy a výdaje z `LEDGER_SQL` (hotovost a výběry jako v Přehledech) podle mapování kategorií; nenamapované jdou do

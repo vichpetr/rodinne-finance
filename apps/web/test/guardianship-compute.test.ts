@@ -49,6 +49,7 @@ function st(
   closing: number | null,
   verified = 1,
   account = 'a',
+  imported = 1,
 ): Statement {
   return {
     id,
@@ -58,6 +59,7 @@ function st(
     opening_balance: opening,
     closing_balance: closing,
     verified,
+    imported,
   };
 }
 
@@ -138,6 +140,51 @@ describe('doložené zůstatky a návaznost', () => {
           'Účet Účet A: výpisy nepokrývají 2024-02-01 až 2024-11-30; pohyby ani zůstatky za toto období nejsou doložené.',
         refs: [],
       },
+    ]);
+  });
+
+  it('výpis čekající na kontrolu období nedokládá, i se stejnými zůstatky na hranicích', () => {
+    const r = computeReport(
+      base({
+        statements: [
+          st('jan', '2024-01-01', '2024-01-31', 10_000, 10_000),
+          st('pend', '2024-02-01', '2024-11-30', 10_000, 10_000, 0, 'a', 0),
+          st('dec', '2024-12-01', '2024-12-31', 10_000, 10_000),
+        ],
+        bankTx: [],
+        ledger: [],
+      }),
+    );
+    expect(r.complete).toBe(false);
+    expect(r.gaps).toEqual([
+      {
+        code: 'statement_pending',
+        blocking: true,
+        message:
+          'Účet Účet A: výpis čeká na kontrolu za 2024-02-01 až 2024-11-30; jeho pohyby nejsou naimportované, období není doložené.',
+        refs: ['pend'],
+      },
+    ]);
+    const partly = computeReport(
+      base({
+        statements: [
+          st('jan', '2024-01-01', '2024-01-31', 10_000, 10_000),
+          st('pend', '2024-03-01', '2024-11-30', 10_000, 10_000, 0, 'a', 0),
+          st('dec', '2024-12-01', '2024-12-31', 10_000, 10_000),
+        ],
+        bankTx: [],
+        ledger: [],
+      }),
+    );
+    expect(partly.gaps.map((g) => [g.code, g.message.split(':')[1]])).toEqual([
+      [
+        'statement_pending',
+        ' výpis čeká na kontrolu za 2024-03-01 až 2024-11-30; jeho pohyby nejsou naimportované, období není doložené.',
+      ],
+      [
+        'statement_coverage',
+        ' výpisy nepokrývají 2024-02-01 až 2024-02-29; pohyby ani zůstatky za toto období nejsou doložené.',
+      ],
     ]);
   });
 
