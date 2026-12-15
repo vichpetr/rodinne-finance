@@ -252,3 +252,15 @@ describe('analýza skupiny', () => {
     expect(result.regular.map((r) => r.moves.length).sort()).toEqual([12, 12]);
   });
 });
+
+describe('dvě smlouvy ve stejný den', () => {
+  it('pozná obě řady i když se pořadí podle ID střídá', () => {
+    const moves: AccountMove[] = [];
+    for (let m = 1; m <= 12; m++) {
+      const date = `2024-${String(m).padStart(2, '0')}-10`;
+      const [x, y] = m % 2 ? [-10000, -50000] : [-50000, -10000];
+      moves.push(move(date, x), move(date, y));
+    }
+    expect(decisionsOf(moves, [2024]).every((d) => d === 'monthly')).toBe(true);
+  });
+});

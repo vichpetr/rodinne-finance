@@ -148,7 +148,7 @@ export function recurrenceRoutes() {
     const ids = [form.id ?? []].flat().map(String);
     const was = [form.was ?? []].flat().map(String);
     const checked = new Set([form.exempt ?? []].flat().map(String));
-    if (ids.length !== was.length || ids.length > 300 || was.some((w) => w !== '0' && w !== '1'))
+    if (ids.length !== was.length || ids.length > 5000 || was.some((w) => w !== '0' && w !== '1'))
       return c.text('Neplatný formulář', 400);
     const ops: { action: 'update'; entity: string; id: string; values: Record<string, unknown> }[] =
       [];

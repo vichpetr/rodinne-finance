@@ -114,7 +114,8 @@ function beyondReach(from: string, to: string, interval: Interval): boolean {
  * v jeho dosahu, se odloží; osamělý začátek s odloženými platbami se zahodí a hledá se od
  * první odložené, aby jedna platba navíc nerozbila celou řadu.
  */
-function chains(moves: PaymentMove[], interval: Interval): Chain[] {
+function chains(input: PaymentMove[], interval: Interval): Chain[] {
+  const moves = [...input];
   const result: Chain[] = [];
   let current: Chain | null = null;
   let aside: number[] = [];
@@ -132,7 +133,16 @@ function chains(moves: PaymentMove[], interval: Interval): Chain[] {
     if (b) {
       const k = fitsPeriods(a.date, b.date, interval);
       if (k !== null) {
-        current.moves.push(b);
+        if (!similarAmount(a.amount, b.amount)) {
+          // Dvě smlouvy u téže protistrany ve stejný den: řetěz pokračuje platbou s podobnou částkou,
+          // ne tou, která je v pořadí náhodou první.
+          for (let j = i + 1; j < moves.length && moves[j]!.date === b.date; j++)
+            if (similarAmount(a.amount, moves[j]!.amount)) {
+              [moves[i], moves[j]] = [moves[j]!, b];
+              break;
+            }
+        }
+        current.moves.push(moves[i]!);
         current.skips += k - 1;
         i++;
         continue;
