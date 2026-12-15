@@ -69,6 +69,7 @@ async function rejects(promise: Promise<unknown>, pattern: RegExp) {
 beforeEach(async () => {
   await env.DB.batch(
     [
+      'cash_entries',
       'transaction_save_receipts',
       'audit_log',
       'change_sets',
@@ -409,5 +410,200 @@ describe('owner direction settings', () => {
     expect(
       (await catalogInventory(scope('t2'))).categories.map((c) => [c.id, c.direction]),
     ).toEqual([['foreign', 'both']]);
+  });
+});
+
+describe('direction by category kind (RFIN-66)', () => {
+  const KIND = '/t/t1/kategorie/smer/podle-druhu';
+  const previewForm = async () => {
+    const html = await (await request(KIND)).text();
+    const fields = Object.fromEntries(
+      [...html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)"/g)].map((m) => [
+        m[1]!,
+        m[2]!,
+      ]),
+    );
+    return { html, fields };
+  };
+  beforeEach(async () => {
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO categories(id,tenant_id,name,kind,direction,archived) VALUES
+         ('gift','t1','Dar','income','both',0),
+         ('invest','t1','Fond','investment','both',0),
+         ('old','t1','Stará','expense','both',1)`,
+      ),
+      env.DB.prepare(
+        "UPDATE transactions SET category_id='misc' WHERE id IN ('in1','out1','zero')",
+      ),
+      env.DB.prepare(
+        "INSERT INTO cash_entries(id,tenant_id,occurred_at,amount,currency,category_id,note) VALUES('h1','t1','2026-01-04',2000,'CZK','misc','Vratka')",
+      ),
+    ]);
+  });
+
+  it('offers kind-matching categories in the cash form, both-direction ones in both', async () => {
+    const options = async (smer: string) =>
+      [
+        ...(await (await request(`/t/t1/pohyby/hotovost/novy?smer=${smer}`)).text()).matchAll(
+          /<option value="([^"]+)"/g,
+        ),
+      ]
+        .map((m) => m[1]!)
+        .filter((id) => ['salary', 'food', 'misc', 'gift', 'transfer', 'old'].includes(id))
+        .sort();
+    expect(await options('prijem')).toEqual(['gift', 'misc', 'salary', 'transfer']);
+    expect(await options('vydaj')).toEqual(['food', 'gift', 'misc', 'transfer']);
+  });
+
+  it('previews only both-direction income/expense categories with mismatch counts', async () => {
+    const { html, fields } = await previewForm();
+    expect(fields).toMatchObject({ count: '2', mismatched: '3', id_0: 'misc', id_1: 'gift' });
+    expect(html).not.toContain('value="salary"');
+    expect(html).not.toContain('value="invest"');
+    expect(html).not.toContain('value="old"');
+    expect(html).not.toContain('value="foreign"');
+    expect(html).toContain('U 1 kategorií je 3 pohybů');
+    expect(html).toContain('kategorie=nesedi');
+    expect(await (await request('/t/t1/kategorie/hromadne')).text()).toContain(KIND);
+  });
+
+  it('applies one audited set without touching assignments and can be undone', async () => {
+    const { fields } = await previewForm();
+    const response = await form(KIND, fields);
+    expect(response.status).toBe(303);
+    expect(
+      Object.fromEntries(
+        (
+          await env.DB.prepare(
+            "SELECT id, direction FROM categories WHERE tenant_id='t1' ORDER BY id",
+          ).all<{ id: string; direction: string }>()
+        ).results.map((r) => [r.id, r.direction]),
+      ),
+    ).toEqual({
+      food: 'expense',
+      gift: 'income',
+      invest: 'both',
+      misc: 'expense',
+      old: 'both',
+      salary: 'income',
+      transfer: 'both',
+    });
+    expect(await tx('in1')).toMatchObject({ category_id: 'misc' });
+    expect(await tx('zero')).toMatchObject({ category_id: 'misc' });
+    const sets = await env.DB.prepare(
+      "SELECT id, source FROM change_sets WHERE description LIKE 'Změna použitelnosti%'",
+    ).all<{ id: string; source: string }>();
+    expect(sets.results).toHaveLength(1);
+    expect(sets.results[0]!.source).toBe('ui');
+    const set = sets.results[0]!.id;
+    expect(
+      (
+        await env.DB.prepare(
+          'SELECT entity_id, before, after FROM audit_log WHERE change_set_id=?1 ORDER BY entity_id',
+        )
+          .bind(set)
+          .all()
+      ).results,
+    ).toEqual([
+      { entity_id: 'gift', before: '{"direction":"both"}', after: '{"direction":"income"}' },
+      { entity_id: 'misc', before: '{"direction":"both"}', after: '{"direction":"expense"}' },
+    ]);
+    // Nothing left to change.
+    expect((await previewForm()).html).toContain('Žádná kategorie ke změně');
+    expect((await form(`/t/t1/kategorie/smer/${set}/vratit`, {})).status).toBe(303);
+    expect(await direction('misc')).toBe('both');
+    expect(await direction('gift')).toBe('both');
+  });
+
+  it('refuses a stale preview and never touches explicitly set categories', async () => {
+    const { fields } = await previewForm();
+    await setDirection('gift', 'expense');
+    expect((await form(KIND, fields)).status).toBe(409);
+    expect(await direction('misc')).toBe('both');
+    expect(await direction('gift')).toBe('expense');
+    const fresh = (await previewForm()).fields;
+    expect(fresh).toMatchObject({ count: '1', id_0: 'misc' });
+    await env.DB.prepare("UPDATE transactions SET category_id='misc' WHERE id='in2'").run();
+    expect((await form(KIND, fresh)).status).toBe(409);
+    expect(await direction('misc')).toBe('both');
+  });
+
+  it('is owner-only and keeps the current-owner guard in the batch', async () => {
+    const { fields } = await previewForm();
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO users(id,email) VALUES('member','member@example.com')"),
+      env.DB.prepare(
+        "INSERT INTO memberships(tenant_id,user_id,role) VALUES('t1','member','member')",
+      ),
+    ]);
+    const token = crypto.randomUUID();
+    await env.DB.prepare(
+      "INSERT INTO sessions(id,user_id,expires_at) VALUES(?1,'member','2999-01-01')",
+    )
+      .bind(await sha256Hex(token))
+      .run();
+    const asMember = (path: string, init: RequestInit = {}) =>
+      app.request(
+        `${BASE}${path}`,
+        {
+          ...init,
+          headers: {
+            cookie: `__Host-session=${token}`,
+            origin: BASE,
+            'content-type': 'application/x-www-form-urlencoded',
+          },
+        },
+        env,
+      );
+    expect((await asMember(KIND)).status).not.toBe(200);
+    const denied = await asMember(KIND, {
+      method: 'POST',
+      body: new URLSearchParams(fields).toString(),
+    });
+    expect([403, 404, 409]).toContain(denied.status);
+    expect((await request('/t/t2/kategorie/smer/podle-druhu')).status).toBe(200);
+    expect(await direction('foreign')).toBe('both');
+
+    // Owner demoted after the request was authorised: the in-batch guard rejects the set.
+    let batches = 0;
+    const db = new Proxy(env.DB, {
+      get(target, prop) {
+        if (prop === 'batch')
+          return async (statements: D1PreparedStatement[]) => {
+            // The change set batch carries guards, snapshots, the set and its writes.
+            if (statements.length >= 4) {
+              batches++;
+              await target
+                .prepare(
+                  "UPDATE memberships SET role='member' WHERE tenant_id='t1' AND user_id='owner'",
+                )
+                .run();
+            }
+            return target.batch(statements);
+          };
+        const value = Reflect.get(target, prop) as unknown;
+        return typeof value === 'function'
+          ? (value as (...args: unknown[]) => unknown).bind(target)
+          : value;
+      },
+    });
+    const raced = await app.request(
+      `${BASE}${KIND}`,
+      {
+        method: 'POST',
+        headers: { cookie, origin: BASE, 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams(fields).toString(),
+      },
+      { ...env, DB: db },
+    );
+    expect(raced.status).toBe(409);
+    expect(batches).toBe(1);
+    expect(await direction('misc')).toBe('both');
+    expect(
+      await env.DB.prepare(
+        "SELECT count(*) n FROM change_sets WHERE description LIKE 'Změna použitelnosti%'",
+      ).first('n'),
+    ).toBe(0);
   });
 });

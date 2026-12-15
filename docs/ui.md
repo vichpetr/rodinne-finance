@@ -54,6 +54,12 @@ domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají je
   bez něj nic neudělá (smazání hesla k PDF, nová e-mailová adresa, odpojení Google Disku, zrušení přístupu
   připojené aplikace). Smazání kategorie má vlastní potvrzovací krok.
 
+## Kategorie podle směru (RFIN-52, RFIN-66)
+
+Výběr kategorie v řádku Pohybů a ve formuláři hotovosti ukazuje jen kategorie, které sedí ke znaménku částky
+(`categoryFitsAmount`), plus současnou nesedící s označením „(nesedí ke směru)“. Stránka `/kategorie/smer/podle-druhu`
+je náhled a potvrzení hromadného nastavení směru podle druhu kategorie, detail v docs/categories.md.
+
 ## Nápověda za ikonou „i“
 
 `infoTip` je `<button>` s `aria-describedby` na `role="tooltip"`. Bez JavaScriptu se ukáže najetím nebo fokusem,

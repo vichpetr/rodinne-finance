@@ -95,7 +95,7 @@ ${pending ? callout('warning', `<p>Čeká rozpracovaná hromadná přestavba kat
 <section class="cat-tree" aria-label="Strom kategorií"><div class="cat-row cat-header" aria-hidden="true"><span>Kategorie</span><span class="num">Pohyby</span><span class="num">Za 12 měsíců</span><span class="num">Akce</span></div>${treeOrEmpty()}</section>
 ${archived.length ? `<details class="cat-archived"><summary>Smazané kategorie se starými pohyby (${archived.length}), jen ke čtení</summary><ul>${archived.map((n) => `<li>${escape(n.name)} <span class="muted">· ${pohyby(n.count)}</span></li>`).join('')}</ul></details>` : ''}
 <p class="muted">Doplňkové označení pohybů: <a href="/t/${encodeURIComponent(scope.tenantId)}/tagy">tagy</a>.</p>
-<p class="muted">Pokročilé: <a href="${base}/hromadne">hromadná přestavba celého katalogu</a> · <a href="${base}/hromadne#smer">použitelnost kategorií pro příjmy a výdaje</a>.</p>
+<p class="muted">Pokročilé: <a href="${base}/hromadne">hromadná přestavba celého katalogu</a> · <a href="${base}/hromadne#smer">použitelnost kategorií pro příjmy a výdaje</a> · <a href="${base}/smer/podle-druhu">nastavit směr podle druhu</a>.</p>
 </div>`;
     function treeOrEmpty() {
       return treeHtml(tree, kind, base, { editing: c.req.query('prejmenovat'), visible });

@@ -7,6 +7,7 @@ import {
   applyChanges,
   applyProposed,
   ChangeError,
+  currentOwnerGuard,
   rejectProposed,
   revertChangeSet,
 } from '../changes';
@@ -26,7 +27,9 @@ import { proposeCatalogUndo } from './undo';
 import { manageRoutes } from './manage-routes';
 import { kinds, scroll, states, table } from './html';
 import { catalogPreviewBody } from './preview-page';
+import { kindDirectionPlan } from './direction-by-kind';
 const DIRECTION_DESCRIPTION = 'Změna použitelnosti kategorií (příjem/výdaj)';
+const STALE_DIRECTION = 'Kategorie se mezitím změnily. Obnovte stránku a zkuste to znovu.';
 const queryOffset = (s: string | undefined) => {
   const n = Number(s ?? 0);
   return Number.isInteger(n) && n >= 0 && n <= 2000 ? n : 0;
@@ -98,7 +101,7 @@ export function catalogRoutes() {
       )
       .join('');
     const directionSection = active.length
-      ? `<section id="smer"><h2>Použitelnost podle směru</h2><p>Určuje, které kategorie se nabízejí u příchozích (kladných) a odchozích (záporných) pohybů. Nesouvisí s druhem kategorie ani s typem pohybu. Změna neupraví existující přiřazení ani částky; pohyby, kterým kategorie přestane sedět, najdete v Pohybech filtrem „kategorie nesedí ke směru“.</p>${conflicts.length ? callout('warning', `<p>Kategorie s kladnými i zápornými pohyby: ${conflicts.length}. Před omezením zkontrolujte jejich pohyby, například vratky.</p>`) : ''}<form method="post" action="${base}/smer"><input type="hidden" name="count" value="${active.length}">${table('Použitelnost kategorií', '<th>Kategorie</th><th>Kladných pohybů</th><th>Záporných pohybů</th><th>Použitelnost</th>', directionRows)}${button('Uložit použitelnost', { icon: 'save' })}</form>${directionSets.results.length ? `<h3>Poslední změny použitelnosti</h3><ul>${directionSets.results.map((r) => `<li>${escape(r.applied_at ?? '')} – ${escape(states[r.status] ?? r.status)}${r.status === 'applied' ? `<form method="post" action="${base}/smer/${encodeURIComponent(r.id)}/vratit" class="inline">${button('Vrátit tuto změnu', { variant: 'secondary', icon: 'undo' })}</form>` : ''}</li>`).join('')}</ul>` : ''}</section>`
+      ? `<section id="smer"><h2>Použitelnost podle směru</h2><p>Určuje, které kategorie se nabízejí u příchozích (kladných) a odchozích (záporných) pohybů. Nesouvisí s druhem kategorie ani s typem pohybu. Změna neupraví existující přiřazení ani částky; pohyby, kterým kategorie přestane sedět, najdete v Pohybech filtrem „kategorie nesedí ke směru“.</p>${conflicts.length ? callout('warning', `<p>Kategorie s kladnými i zápornými pohyby: ${conflicts.length}. Před omezením zkontrolujte jejich pohyby, například vratky.</p>`) : ''}<p><a href="${base}/smer/podle-druhu">Nastavit směr podle druhu kategorie</a> <span class="muted">– příjmové kategorie jen pro příjem, výdajové jen pro výdaj; nejdřív uvidíte náhled.</span></p><form method="post" action="${base}/smer"><input type="hidden" name="count" value="${active.length}">${table('Použitelnost kategorií', '<th>Kategorie</th><th>Kladných pohybů</th><th>Záporných pohybů</th><th>Použitelnost</th>', directionRows)}${button('Uložit použitelnost', { icon: 'save' })}</form>${directionSets.results.length ? `<h3>Poslední změny použitelnosti</h3><ul>${directionSets.results.map((r) => `<li>${escape(r.applied_at ?? '')} – ${escape(states[r.status] ?? r.status)}${r.status === 'applied' ? `<form method="post" action="${base}/smer/${encodeURIComponent(r.id)}/vratit" class="inline">${button('Vrátit tuto změnu', { variant: 'secondary', icon: 'undo' })}</form>` : ''}</li>`).join('')}</ul>` : ''}</section>`
       : '';
     return c.html(
       await tenantPage(
@@ -136,10 +139,77 @@ export function catalogRoutes() {
         ops,
         expected,
       ).catch((error: unknown) => {
-        throw error instanceof ChangeError
-          ? new ToolError('Kategorie se mezitím změnily. Obnovte stránku a zkuste to znovu.')
-          : error;
+        throw error instanceof ChangeError ? new ToolError(STALE_DIRECTION) : error;
       });
+    return c.redirect(`/t/${encodeURIComponent(scope.tenantId)}/kategorie/hromadne#smer`, 303);
+  });
+  app.get('/smer/podle-druhu', async (c) => {
+    const scope = c.get('tenant'),
+      base = `/t/${encodeURIComponent(scope.tenantId)}/kategorie`,
+      plan = await kindDirectionPlan(scope),
+      mismatched = plan.reduce((n, r) => n + r.mismatched, 0),
+      affected = plan.filter((r) => r.mismatched > 0).length;
+    const rows = plan
+      .map(
+        (r, i) =>
+          `<tr><td>${scroll(r.path, 'Kategorie')}<input type="hidden" name="id_${i}" value="${escape(r.id)}"></td><td>${escape(kinds[r.kind] ?? r.kind)}</td><td>${escape(DIRECTION_LABELS.both)} → <strong>${escape(DIRECTION_LABELS[r.direction])}</strong></td><td class="num">${r.mismatched}${r.mismatched ? '<div class="error-text">Nesedící pohyby</div>' : ''}</td></tr>`,
+      )
+      .join('');
+    const body = plan.length
+      ? `<p>Po potvrzení se u ${plan.length} kategorií změní použitelnost. Mění se jen kategorie, které mají dnes „${escape(DIRECTION_LABELS.both)}“; výslovně nastavené kategorie, převody a investice zůstanou beze změny. Existující přiřazení pohybů, částky ani typy se nemění a změnu lze vrátit.</p>${
+          mismatched
+            ? callout(
+                'warning',
+                `<p>U ${affected} kategorií je ${mismatched} pohybů, kterým nový směr nebude sedět (například vratka v kategorii výdaje). Pohyby si kategorii ponechají a najdete je v Pohybech filtrem <a href="/t/${encodeURIComponent(scope.tenantId)}/pohyby?kategorie=nesedi">kategorie nesedí ke směru</a>. Pokud má kategorie sloužit oběma směrům, ponechte ji po změně ručně na „${escape(DIRECTION_LABELS.both)}“.</p>`,
+              )
+            : ''
+        }<form method="post" action="${base}/smer/podle-druhu"><input type="hidden" name="count" value="${plan.length}"><input type="hidden" name="mismatched" value="${mismatched}">${table('Změny použitelnosti', '<th>Kategorie</th><th>Druh</th><th>Použitelnost</th><th>Nesedících pohybů</th>', rows)}${button('Potvrdit změnu', { icon: 'save' })}</form>`
+      : `<p>Žádná kategorie ke změně: všechny příjmové a výdajové kategorie už mají směr nastavený.</p>`;
+    return c.html(
+      await tenantPage(
+        c,
+        'Nastavit směr podle druhu',
+        `<div class="catalog"><p><a href="${base}/hromadne#smer">← Použitelnost podle směru</a></p><h1>Nastavit směr podle druhu kategorie</h1>${body}</div>`,
+      ),
+    );
+  });
+  app.post('/smer/podle-druhu', async (c) => {
+    const scope = c.get('tenant'),
+      userId = c.get('user').id;
+    const data = new URLSearchParams(
+        new TextDecoder().decode(await boundedBody(c.req.raw, 64 * 1024)),
+      ),
+      count = Number(data.get('count'));
+    if (!Number.isInteger(count) || count < 1 || count > 200)
+      throw new ToolError('Neplatný počet kategorií.');
+    const ids = Array.from({ length: count }, (_, i) => data.get('id_' + i) ?? '');
+    const plan = await kindDirectionPlan(scope);
+    if (
+      plan.length !== count ||
+      plan.some((r, i) => r.id !== ids[i]) ||
+      String(plan.reduce((n, r) => n + r.mismatched, 0)) !== data.get('mismatched')
+    )
+      throw new ToolError(
+        'Kategorie nebo jejich pohyby se od náhledu změnily. Zkontrolujte nový náhled a potvrďte znovu.',
+      );
+    await applyChanges(
+      scope,
+      { source: 'ui', userId, description: DIRECTION_DESCRIPTION },
+      plan.map((r) => ({
+        action: 'update' as const,
+        entity: 'categories',
+        id: r.id,
+        values: { direction: r.direction },
+      })),
+      plan.map((r) => ({
+        entity: 'categories',
+        id: r.id,
+        values: { direction: 'both', kind: r.kind, archived: 0 },
+      })),
+      [currentOwnerGuard(scope, userId)],
+    ).catch((error: unknown) => {
+      throw error instanceof ChangeError ? new ToolError(STALE_DIRECTION) : error;
+    });
     return c.redirect(`/t/${encodeURIComponent(scope.tenantId)}/kategorie/hromadne#smer`, 303);
   });
   app.post('/smer/:id/vratit', async (c) => {
