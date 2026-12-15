@@ -178,12 +178,48 @@ export async function proposeGuardianship(
       cost: String(a.cost_id),
       amount: Number(a.amount),
     });
+  const touchedCosts = [...new Set([...live.values()].map((a) => a.cost))];
+  const [costAllocations, touchedCostRows] = await Promise.all([
+    scope
+      .prepare(
+        `SELECT ${ALLOCATION_COLUMNS} FROM guardianship_allocations WHERE tenant_id = ?1
+         AND cost_id IN (SELECT value FROM json_each(?2))`,
+        JSON.stringify(touchedCosts),
+      )
+      .all<Row & { id: string }>()
+      .then((r) => r.results),
+    byIds(scope, 'guardianship_costs', 'id, amount, currency', touchedCosts),
+  ]);
+  for (const a of costAllocations)
+    if (!live.has(a.id))
+      live.set(a.id, {
+        settlement: String(a.settlement_id),
+        cost: String(a.cost_id),
+        amount: Number(a.amount),
+      });
   const related = await byIds(
     scope,
     'guardianship_settlements',
     'id, amount',
     [...live.values()].map((a) => a.settlement),
   );
+  const signedOf = (settlement: string) =>
+    settlementDefs.get(settlement)?.amount ??
+    Number(related.get(settlement)?.amount ?? settlements.get(settlement)?.amount);
+  const costNet = (costId: string) =>
+    [...live.values()]
+      .filter((a) => a.cost === costId)
+      .reduce((sum, a) => sum + (signedOf(a.settlement) < 0 ? a.amount : -a.amount), 0);
+  const costAmount = (costId: string) =>
+    costDefs.get(costId)?.amount ??
+    Number(costs.get(costId)?.amount ?? touchedCostRows.get(costId)?.amount);
+  const OVER =
+    'Proplaceno by přesáhlo částku nákladu (nebo by vrácení přesáhlo proplacené); upravte částku.';
+  // Triggery kontrolují každý řádek zvlášť, proto musí sedět i stav po každé operaci sady.
+  const checkCost = (costId: string) => {
+    const net = costNet(costId);
+    if (net < 0 || net > costAmount(costId)) throw fail(OVER);
+  };
 
   const ops: Operation[] = [];
   const push = (op: Operation | null) => {
@@ -288,6 +324,7 @@ export async function proposeGuardianship(
             'Měnu nákladu s přiřazeným dorovnáním nejde změnit; nejdřív přiřazení odeberte.',
           );
         costDefs.set(op.costId, { currency: op.currency, amount: op.amountMinor });
+        if (mine.length) checkCost(op.costId);
         push(
           diff('guardianship_costs', op.costId, current, {
             incurred_on: op.incurredOn,
@@ -370,6 +407,7 @@ export async function proposeGuardianship(
             target('guardianship_allocations', id);
             ops.push({ action: 'delete', entity: 'guardianship_allocations', id });
             live.delete(id);
+            checkCost(a.cost);
           }
         ops.push({ action: 'delete', entity: 'guardianship_settlements', id: op.settlementId });
         break;
@@ -387,24 +425,12 @@ export async function proposeGuardianship(
           .reduce((sum, a) => sum + a.amount, 0);
         if (onSettlement + op.amountMinor > Math.abs(s.amount))
           throw fail('Přiřazení přesahuje nepřiřazenou část dorovnání.');
-        const net = (extra: { settlement: string; amount: number }[]) =>
-          extra.reduce((sum, a) => {
-            const amount =
-              settlementDefs.get(a.settlement)?.amount ??
-              Number(related.get(a.settlement)?.amount ?? settlements.get(a.settlement)?.amount);
-            return sum + (amount < 0 ? a.amount : -a.amount);
-          }, 0);
-        const mine = [...live.values()].filter((a) => a.cost === op.costId);
-        const after = net([...mine, { settlement: op.settlementId, amount: op.amountMinor }]);
-        if (after < 0 || after > c.amount)
-          throw fail(
-            'Proplaceno by přesáhlo částku nákladu (nebo by vrácení přesáhlo proplacené); upravte částku.',
-          );
         live.set(op.allocationId, {
           settlement: op.settlementId,
           cost: op.costId,
           amount: op.amountMinor,
         });
+        checkCost(op.costId);
         ops.push({
           action: 'insert',
           entity: 'guardianship_allocations',
@@ -422,6 +448,7 @@ export async function proposeGuardianship(
         target('guardianship_allocations', op.allocationId);
         if (!allocations.has(op.allocationId)) throw fail(BAD_REF);
         live.delete(op.allocationId);
+        checkCost(String(allocations.get(op.allocationId)!.cost_id));
         ops.push({ action: 'delete', entity: 'guardianship_allocations', id: op.allocationId });
         break;
       case 'set_narrative': {

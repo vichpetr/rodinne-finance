@@ -726,6 +726,14 @@ export async function decideApproved(
       throw new ToolError(
         'Sadu nelze provést: platnost sazby by se překrývala s jinou sazbou téhož úvěru (mezitím se sazby změnily). Nic se nezměnilo; sadu odmítněte a případně vytvořte nový návrh.',
       );
+    if (error instanceof Error && /guardianship cost over-reimbursed/.test(error.message))
+      throw new ToolError(
+        'Sadu nelze provést: proplaceno u nákladu opatrovníka by bylo záporné nebo vyšší než jeho částka (mezitím se přiřazení změnila). Nic se nezměnilo.',
+      );
+    if (error instanceof Error && /transaction has guardianship settlement/.test(error.message))
+      throw new ToolError(
+        'Sadu nelze provést: pohyb je dorovnáním opatrovnictví, takže ho nelze označit jako vlastní převod ani změnit účet, den, částku či měnu. Nejdřív dorovnání odpojte. Nic se nezměnilo.',
+      );
     if (error instanceof Error && /transaction already claimed/.test(error.message))
       throw new ToolError(
         'Sadu nelze provést: pohyb je mezitím započtený jinde (úhrada, splátka nebo investiční tok); jeden pohyb se celý nezapočte dvakrát. Nic se nezměnilo.',

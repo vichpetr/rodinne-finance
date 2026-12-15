@@ -7,6 +7,8 @@ import { loadReport } from '../src/guardianship/read';
 import type { GuardianshipOp } from '../src/guardianship/schema';
 import { GUARDIANSHIP_TOOLS } from '../src/guardianship/tools';
 import { decideApproved } from '../src/mcp/approved-changes';
+import { pairInternalTransfers } from '../src/pairing';
+import { readSaveSnapshot, saveTransaction, SaveError } from '../src/transaction-save';
 import { maskAccounts } from '../src/mcp/mask';
 import { ToolError, type ToolContext } from '../src/mcp/tools';
 import { TenantAccessError, TenantScope, type Module } from '../src/tenancy';
@@ -111,6 +113,7 @@ beforeEach(async () => {
     'guardianship_lines',
     'guardianship_narratives',
     'guardianship_settings',
+    'transaction_save_receipts',
     'contract_payments',
     'contracts',
     'cash_entries',
@@ -365,6 +368,117 @@ describe('dorovnání a částečné proplacení', () => {
         removal,
       ),
     ).toBe(1);
+  });
+});
+
+describe('meze proplacení a změny pohybu s dorovnáním', () => {
+  beforeEach(async () => {
+    await apply([ENABLE, COST()]);
+    await tx('big', '2025-10-05', -100_000);
+    await tx('ref', '2025-10-10', 50_000, { type: 'income' });
+    await tx('pay1', '2025-11-30', -60_000);
+  });
+  const allocate = (allocationId: string, settlementId: string, amountMinor: number) =>
+    ({ kind: 'allocate', allocationId, settlementId, costId: 'c1', amountMinor }) as const;
+
+  it('odebrání vratky ani odpojení nesmí nechat proplaceno nad částkou nákladu; dávky i vrácení drží meze', async () => {
+    await apply([
+      { kind: 'link_settlement', settlementId: 's-big', transactionId: 'big' },
+      { kind: 'link_settlement', settlementId: 's-ref', transactionId: 'ref' },
+      { kind: 'link_settlement', settlementId: 's-1', transactionId: 'pay1' },
+      allocate('a-big', 's-big', 100_000),
+      allocate('a-ref', 's-ref', 50_000),
+      allocate('a-1', 's-1', 50_000),
+    ]);
+    await expect(apply([{ kind: 'unallocate', allocationId: 'a-ref' }])).rejects.toThrow(
+      /Proplaceno by přesáhlo/,
+    );
+    await expect(apply([{ kind: 'unlink_settlement', settlementId: 's-ref' }])).rejects.toThrow(
+      /Proplaceno by přesáhlo/,
+    );
+    await expect(
+      env.DB.prepare("DELETE FROM guardianship_allocations WHERE id = 'a-ref'").run(),
+    ).rejects.toThrow(/over-reimbursed/);
+    await expect(
+      env.DB.prepare("UPDATE guardianship_allocations SET amount = 10000 WHERE id = 'a-ref'").run(),
+    ).rejects.toThrow(/over-reimbursed/);
+    await expect(
+      apply([
+        { kind: 'unallocate', allocationId: 'a-ref' },
+        { kind: 'unallocate', allocationId: 'a-1' },
+      ]),
+    ).rejects.toThrow(/Proplaceno by přesáhlo/);
+    const both = await apply([
+      { kind: 'unallocate', allocationId: 'a-1' },
+      { kind: 'unallocate', allocationId: 'a-ref' },
+    ]);
+    expect(await count('SELECT count(*) AS n FROM guardianship_allocations')).toBe(1);
+    await decideApproved(scope(), both, 'owner', 'revert', 'ui');
+    expect(await count('SELECT count(*) AS n FROM guardianship_allocations')).toBe(3);
+    await expect(
+      env.DB.prepare("UPDATE guardianship_costs SET amount = 90000 WHERE id = 'c1'").run(),
+    ).rejects.toThrow(/over-reimbursed/);
+  });
+
+  it('autosave nepřeklasifikuje pohyb s dorovnáním na vlastní převod a vrátí českou chybu', async () => {
+    await env.DB.prepare(
+      "INSERT INTO categories (id, tenant_id, name, kind) VALUES ('cat-transfer', 't1', 'Převod', 'transfer')",
+    ).run();
+    await apply([{ kind: 'link_settlement', settlementId: 's-1', transactionId: 'pay1' }]);
+    const base = (await readSaveSnapshot(scope(), 'pay1'))!;
+    const h = Date.now().toString(16).padStart(12, '0');
+    const requestId = `${h.slice(0, 8)}-${h.slice(8)}-7000-8000-000000000001`;
+    const error = await saveTransaction(scope(), 'owner', 'pay1', {
+      requestId,
+      userId: 'owner',
+      base,
+      patch: { category_id: 'cat-transfer' },
+    }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SaveError);
+    expect((error as SaveError).status).toBe(409);
+    expect((error as SaveError).message).toMatch(/dorovnáním opatrovnictví/);
+    expect(await readSaveSnapshot(scope(), 'pay1')).toMatchObject({
+      type: 'expense',
+      category_id: null,
+    });
+    await expect(
+      env.DB.prepare("UPDATE transactions SET amount = -1 WHERE id = 'pay1'").run(),
+    ).rejects.toThrow(/guardianship settlement/);
+  });
+
+  it('párování vlastních převodů pohyb s dorovnáním vynechá', async () => {
+    await apply([{ kind: 'link_settlement', settlementId: 's-1', transactionId: 'pay1' }]);
+    await tx('in1', '2025-11-30', 60_000, { account: 't1-s', type: 'income' });
+    await env.DB.batch([
+      env.DB.prepare(
+        "UPDATE transactions SET counterparty_account = '000000-1111111113/0000' WHERE id = 'pay1'",
+      ),
+      env.DB.prepare(
+        "UPDATE transactions SET counterparty_account = '000000-1111111112/0000' WHERE id = 'in1'",
+      ),
+    ]);
+    await pairInternalTransfers(scope(), 'owner');
+    const types = await env.DB.prepare(
+      "SELECT id, type FROM transactions WHERE id IN ('pay1', 'in1') ORDER BY id",
+    ).all<{ id: string; type: string }>();
+    expect(types.results).toEqual([
+      { id: 'in1', type: 'internal_transfer' },
+      { id: 'pay1', type: 'expense' },
+    ]);
+    expect(await count('SELECT count(*) AS n FROM guardianship_settlements')).toBe(1);
+  });
+
+  it('CSV částky podle desetinných míst měny (JPY bez, KWD tři)', async () => {
+    await apply([
+      COST({ costId: 'cj', currency: 'JPY', amountMinor: 1_000, purpose: 'Jenová' }),
+      COST({ costId: 'ck', currency: 'KWD', amountMinor: 1_234, purpose: 'Dinárová' }),
+    ]);
+    const text = await (await get('/t/t1/opatrovnictvi/2025/export.csv')).text();
+    expect(text).toContain('naklad_opatrovnika;Jenová;2025-10-01;JPY;1000;;cj;');
+    expect(text).toContain('proplaceno 0, zbývá 1000');
+    expect(text).toContain('naklad_opatrovnika;Dinárová;2025-10-01;KWD;1,234;;ck;');
+    expect(text).toContain('proplaceno 0,000, zbývá 1,234');
+    expect(text).toContain('naklad_opatrovnika;Léky;2025-10-01;CZK;1000,00;;c1;');
   });
 });
 

@@ -29,8 +29,13 @@ nikam neodesílá. Upozornění je na stránce, v tisku, v CSV i ve výstupu MCP
   znaménkem a měny; trigger ji porovná s pohybem, vlastní převod odmítne). `UNIQUE (tenant_id, transaction_id)`
   a triggery v obou směrech proti úhradám smluv, splátkám, předplatným, platbám účastníků a investičním tokům.
 - `guardianship_allocations`: rozpis dorovnání na náklady. Měna = nákladu = dorovnání; součet na dorovnání ≤ |částka|;
-  čisté proplacení nákladu (odchozí +, vratka −) v mezích 0 … částka nákladu. Vše triggery, takže drží i při souběžně
-  schválených sadách a při undo.
+  čisté proplacení nákladu (odchozí +, vratka −) v mezích 0 … částka nákladu po každém vložení, změně i smazání
+  přiřazení a po změně částky nákladu. Vše triggery, takže drží i při souběžně schválených sadách a při undo; trigger
+  kontroluje každý řádek, proto návrh ověřuje i stav po každé operaci sady (pořadí operací záleží).
+- Pohyb s dorovnáním nejde změnit na vlastní převod ani mu změnit účet, den, částku či měnu (trigger
+  `transaction_guardianship_settlement` na `transactions`); autosave vrátí českou chybu 409, párování vlastních
+  převodů takový pohyb vynechá. Nejdřív je třeba dorovnání odpojit. Úhrady smluv, splátky a úhrady předplatných
+  stejnou ochranu na straně pohybu zatím nemají (follow-up).
 - `guardianship_narratives`: slovní části za rok (titulek + text), jen ručně; z pohybů se nic neodvozuje.
 
 Zápisy jsou neměnné návrhy (`proposeGuardianship`, nejvýš 50 operací, jeden záznam nejvýš jednou v sadě) se snapshoty
@@ -65,7 +70,7 @@ párování není, proto ani otisk vstupů.
 ## Výstup
 
 Stránka je tisknutelná (tisk skryje menu a formuláře; sbalené zdroje se tisknou jen rozbalené). CSV má BOM,
-středníky, desetinnou čárku, `no-store`, přílohu a ochranu proti vzorcům. MCP výstup prochází společným maskováním.
+středníky, desetinnou čárku s počtem desetinných míst podle měny (JPY 0, KWD 3, sloupec Kč 2), `no-store`, přílohu a ochranu proti vzorcům. MCP výstup prochází společným maskováním.
 
 ## Nasazení a rollback
 

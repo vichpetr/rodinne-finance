@@ -141,7 +141,7 @@ BEGIN SELECT RAISE(ABORT, 'guardianship cost currency has allocations'); END;
 CREATE TRIGGER guardianship_cost_amount AFTER UPDATE OF amount ON guardianship_costs
 WHEN (SELECT coalesce(sum(CASE WHEN s.amount < 0 THEN a.amount ELSE -a.amount END), 0)
   FROM guardianship_allocations a JOIN guardianship_settlements s ON s.tenant_id = a.tenant_id AND s.id = a.settlement_id
-  WHERE a.tenant_id = NEW.tenant_id AND a.cost_id = NEW.id) > NEW.amount
+  WHERE a.tenant_id = NEW.tenant_id AND a.cost_id = NEW.id) NOT BETWEEN 0 AND NEW.amount
 BEGIN SELECT RAISE(ABORT, 'guardianship cost over-reimbursed'); END;
 
 -- Dorovnání odpovídá skutečnému pohybu rodiny (účet, den, částka se znaménkem, měna), ne vlastnímu převodu.
@@ -156,6 +156,13 @@ WHEN NOT EXISTS (SELECT 1 FROM transactions t WHERE t.tenant_id = NEW.tenant_id 
   AND t.account_id = NEW.account_id AND substr(t.booked_at, 1, 10) = NEW.paid_on AND t.amount = NEW.amount
   AND t.currency = NEW.currency AND coalesce(t.type, '') <> 'internal_transfer')
 BEGIN SELECT RAISE(ABORT, 'guardianship settlement does not match transaction'); END;
+
+-- Pohyb s dorovnáním nejde změnit tak, aby mu dorovnání přestalo odpovídat (vlastní převod, účet, den, částka, měna).
+CREATE TRIGGER transaction_guardianship_settlement BEFORE UPDATE OF type, account_id, booked_at, amount, currency ON transactions
+WHEN EXISTS (SELECT 1 FROM guardianship_settlements s WHERE s.tenant_id = OLD.tenant_id AND s.transaction_id = OLD.id
+  AND NOT (NEW.account_id = s.account_id AND substr(NEW.booked_at, 1, 10) = s.paid_on AND NEW.amount = s.amount
+    AND NEW.currency = s.currency AND coalesce(NEW.type, '') <> 'internal_transfer'))
+BEGIN SELECT RAISE(ABORT, 'transaction has guardianship settlement'); END;
 
 -- Jeden pohyb se nezapočte dvakrát: ne jako dorovnání a zároveň úhrada smlouvy, splátka, úhrada předplatného,
 -- platba účastníka nebo investiční tok (a naopak).
@@ -239,22 +246,25 @@ WHEN (SELECT sum(amount) FROM guardianship_allocations WHERE tenant_id = NEW.ten
 BEGIN SELECT RAISE(ABORT, 'guardianship settlement over-allocated'); END;
 
 CREATE TRIGGER guardianship_allocation_cost_insert AFTER INSERT ON guardianship_allocations
-WHEN (SELECT coalesce(sum(CASE WHEN s.amount < 0 THEN a.amount ELSE -a.amount END), 0)
-  FROM guardianship_allocations a JOIN guardianship_settlements s ON s.tenant_id = a.tenant_id AND s.id = a.settlement_id
-  WHERE a.tenant_id = NEW.tenant_id AND a.cost_id = NEW.cost_id)
-  NOT BETWEEN 0 AND (SELECT amount FROM guardianship_costs WHERE tenant_id = NEW.tenant_id AND id = NEW.cost_id)
+WHEN EXISTS (SELECT 1 FROM guardianship_costs c WHERE c.tenant_id = NEW.tenant_id AND c.id IN (NEW.cost_id)
+  AND (SELECT coalesce(sum(CASE WHEN s.amount < 0 THEN a.amount ELSE -a.amount END), 0)
+    FROM guardianship_allocations a
+    JOIN guardianship_settlements s ON s.tenant_id = a.tenant_id AND s.id = a.settlement_id
+    WHERE a.tenant_id = c.tenant_id AND a.cost_id = c.id) NOT BETWEEN 0 AND c.amount)
 BEGIN SELECT RAISE(ABORT, 'guardianship cost over-reimbursed'); END;
 
 CREATE TRIGGER guardianship_allocation_cost_update AFTER UPDATE ON guardianship_allocations
-WHEN (SELECT coalesce(sum(CASE WHEN s.amount < 0 THEN a.amount ELSE -a.amount END), 0)
-  FROM guardianship_allocations a JOIN guardianship_settlements s ON s.tenant_id = a.tenant_id AND s.id = a.settlement_id
-  WHERE a.tenant_id = NEW.tenant_id AND a.cost_id IN (NEW.cost_id, OLD.cost_id) GROUP BY a.cost_id
-  ORDER BY 1 DESC LIMIT 1)
-  > (SELECT max(amount) FROM guardianship_costs WHERE tenant_id = NEW.tenant_id AND id IN (NEW.cost_id, OLD.cost_id))
+WHEN EXISTS (SELECT 1 FROM guardianship_costs c WHERE c.tenant_id = NEW.tenant_id AND c.id IN (NEW.cost_id, OLD.cost_id)
+  AND (SELECT coalesce(sum(CASE WHEN s.amount < 0 THEN a.amount ELSE -a.amount END), 0)
+    FROM guardianship_allocations a
+    JOIN guardianship_settlements s ON s.tenant_id = a.tenant_id AND s.id = a.settlement_id
+    WHERE a.tenant_id = c.tenant_id AND a.cost_id = c.id) NOT BETWEEN 0 AND c.amount)
 BEGIN SELECT RAISE(ABORT, 'guardianship cost over-reimbursed'); END;
 
 CREATE TRIGGER guardianship_allocation_cost_delete AFTER DELETE ON guardianship_allocations
-WHEN (SELECT coalesce(sum(CASE WHEN s.amount < 0 THEN a.amount ELSE -a.amount END), 0)
-  FROM guardianship_allocations a JOIN guardianship_settlements s ON s.tenant_id = a.tenant_id AND s.id = a.settlement_id
-  WHERE a.tenant_id = OLD.tenant_id AND a.cost_id = OLD.cost_id) < 0
+WHEN EXISTS (SELECT 1 FROM guardianship_costs c WHERE c.tenant_id = OLD.tenant_id AND c.id IN (OLD.cost_id)
+  AND (SELECT coalesce(sum(CASE WHEN s.amount < 0 THEN a.amount ELSE -a.amount END), 0)
+    FROM guardianship_allocations a
+    JOIN guardianship_settlements s ON s.tenant_id = a.tenant_id AND s.id = a.settlement_id
+    WHERE a.tenant_id = c.tenant_id AND a.cost_id = c.id) NOT BETWEEN 0 AND c.amount)
 BEGIN SELECT RAISE(ABORT, 'guardianship cost over-reimbursed'); END;

@@ -20,6 +20,8 @@ export type SaveInput = {
   base: SaveSnapshot;
   patch: Partial<Pick<SaveSnapshot, 'category_id'>>;
 };
+const GUARDIANSHIP_SETTLED =
+  'Pohyb je dorovnáním opatrovnictví, proto nemůže být vlastním převodem. Nejdřív dorovnání odpojte v Opatrovnictví. Vaše volba není uložená.';
 export class SaveError extends Error {
   constructor(
     message: string,
@@ -180,7 +182,9 @@ export async function saveTransaction(
       expected,
       { requestId: input.requestId, transactionId: id, hash, requestedAt, result: { saved } },
     );
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && /transaction has guardianship settlement/.test(error.message))
+      throw new SaveError(GUARDIANSHIP_SETTLED, 409, current);
     const receipt = await replay();
     if (receipt) return receipt;
     const fresh = await readSaveSnapshot(scope, id);

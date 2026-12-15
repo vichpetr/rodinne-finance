@@ -361,12 +361,8 @@ function csvCell(value: string | number | null): string {
   return /[";\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
-const decimal = (minor: number | null) => {
-  if (minor === null) return null;
-  const v = BigInt(minor),
-    abs = v < 0n ? -v : v;
-  return `${v < 0n ? '-' : ''}${abs / 100n},${String(abs % 100n).padStart(2, '0')}`;
-};
+const decimal = (minor: number | null, currency: string) =>
+  minor === null ? null : minorInput(minor, currency);
 
 /** CSV pro tabulkový procesor: středník, desetinná čárka, každý řádek se zdroji. */
 export function reportCsv(data: ReportData): string {
@@ -397,7 +393,7 @@ export function reportCsv(data: ReportData): string {
         a.name,
         b.date,
         a.currency,
-        decimal(b.amountMinor),
+        decimal(b.amountMinor, a.currency),
         null,
         b.statementIds.join(' '),
         `${BALANCE_LABELS[b.state]}; návaznost ${CONTINUITY_LABELS[a.continuity.state]}`,
@@ -417,8 +413,8 @@ export function reportCsv(data: ReportData): string {
             l.name,
             null,
             a.currency,
-            decimal(a.amountMinor),
-            decimal(a.currency === 'CZK' ? a.amountMinor : a.czkMinor),
+            decimal(a.amountMinor, a.currency),
+            decimal(a.currency === 'CZK' ? a.amountMinor : a.czkMinor, 'CZK'),
             ids.join(' '),
             part,
           ]);
@@ -428,14 +424,23 @@ export function reportCsv(data: ReportData): string {
       ['mesic_vydaje', m.expense],
     ] as const)
       for (const a of amounts)
-        rows.push([section, null, m.month, a.currency, decimal(a.amountMinor), null, null, null]);
+        rows.push([
+          section,
+          null,
+          m.month,
+          a.currency,
+          decimal(a.amountMinor, a.currency),
+          null,
+          null,
+          null,
+        ]);
   for (const a of r.transfers.amounts)
     rows.push([
       'vlastni_prevody_vylouceno',
       null,
       null,
       a.currency,
-      decimal(a.amountMinor),
+      decimal(a.amountMinor, a.currency),
       null,
       r.transfers.transactions.join(' '),
       null,
@@ -446,10 +451,10 @@ export function reportCsv(data: ReportData): string {
       c.purpose,
       c.incurred_on,
       c.currency,
-      decimal(c.amount),
+      decimal(c.amount, c.currency),
       null,
       c.id,
-      `${c.payer}; ${c.source_ref}; proplaceno ${decimal(c.reimbursedMinor)}, zbývá ${decimal(c.openMinor)}`,
+      `${c.payer}; ${c.source_ref}; proplaceno ${decimal(c.reimbursedMinor, c.currency)}, zbývá ${decimal(c.openMinor, c.currency)}`,
     ]);
   for (const s of r.settlements)
     rows.push([
@@ -457,10 +462,10 @@ export function reportCsv(data: ReportData): string {
       s.direction === 'out' ? 'proplacení' : 'vrácení',
       s.paid_on,
       s.currency,
-      decimal(s.amount),
+      decimal(s.amount, s.currency),
       null,
       s.transaction_id,
-      `nepřiřazeno ${decimal(s.unallocatedMinor)}`,
+      `nepřiřazeno ${decimal(s.unallocatedMinor, s.currency)}`,
     ]);
   for (const n of data.narratives)
     rows.push(['slovni_cast', n.title, null, null, null, null, null, n.body]);
@@ -486,10 +491,12 @@ function digitsOf(currency: string): number {
 
 export function minorInput(amount: number, currency: string): string {
   const digits = digitsOf(currency);
-  if (!digits) return String(amount);
-  const scale = 10n ** BigInt(digits),
-    v = BigInt(amount);
-  return `${v / scale},${String(v % scale).padStart(digits, '0')}`;
+  const v = BigInt(amount),
+    abs = v < 0n ? -v : v,
+    sign = v < 0n ? '-' : '';
+  if (!digits) return `${sign}${abs}`;
+  const scale = 10n ** BigInt(digits);
+  return `${sign}${abs / scale},${String(abs % scale).padStart(digits, '0')}`;
 }
 
 async function currencyOf(scope: TenantScope, table: string, id: string): Promise<string> {
