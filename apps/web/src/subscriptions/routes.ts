@@ -222,8 +222,16 @@ function definitionOp(
 }
 
 function period(c: Context<AppEnv>, today: string): { from: string; to: string } | null {
-  const to = c.req.query('do') ?? today;
-  const from = c.req.query('od') ?? shiftMonths(to, -12);
+  return checkedPeriod(c.req.query('od'), c.req.query('do'), today);
+}
+
+function checkedPeriod(
+  od: string | undefined,
+  dateTo: string | undefined,
+  today: string,
+): { from: string; to: string } | null {
+  const to = dateTo ?? today;
+  const from = od ?? shiftMonths(to, -12);
   if (!calendarDate(from) || !calendarDate(to) || from > to || shiftMonths(from, 120) < to)
     return null;
   return { from, to };
@@ -393,11 +401,20 @@ export function subscriptionRoutes() {
   app.post('/parovani', async (c) => {
     const scope = owner(c);
     const today = pragueDate();
+    const body = await c.req.parseBody();
+    const field = (name: string) => (typeof body[name] === 'string' ? body[name] : undefined);
+    // Z detailu jen zobrazené předplatné a období; ze seznamu všechna za posledních 12 měsíců.
+    const subscriptionId = field('predplatne');
+    const range = subscriptionId
+      ? checkedPeriod(field('od') ?? '', field('do') ?? '', today)
+      : { from: shiftMonths(today, -12), to: today };
+    if (!range || subscriptionId === '')
+      return errorPage(c, 'Neplatné období párování.', base(scope.tenantId));
     try {
       const id = await proposeMatches(
         scope,
         c.get('user').id,
-        { from: shiftMonths(today, -12), to: today, today },
+        { ...range, today, ...(subscriptionId ? { subscriptionIds: [subscriptionId] } : {}) },
         'ui',
       );
       return c.redirect(changeUrl(scope.tenantId, id), 303);
@@ -588,7 +605,7 @@ export function subscriptionRoutes() {
         return `<tr${warn ? ' class="row-warn"' : ''}><td class="nowrap">${escape(formatDate(p.period))}</td><td class="num nowrap">${p.expected.amount !== null ? money(p.expected.amount, p.expected.currency!) : '<span class="muted">bez ceny</span>'}</td><td>${paid || '–'}</td><td>${PERIOD_STATE[p.state]}${candidates}</td><td>${checkText(p.check)}</td></tr>`;
       })
       .join('');
-    const periods = `<h2>Očekávané a uhrazené platby</h2><form class="inline filters" method="get"><label>Od<input type="date" name="od" value="${escape(range.from)}"></label><label>Do<input type="date" name="do" value="${escape(range.to)}"></label>${button('Zobrazit', { variant: 'secondary', icon: 'filter' })}</form>${view.sourceReadable ? '' : callout('info', '<p>Pohyby platícího účtu nejsou pro vás přístupné nebo účet není zadaný, proto se kandidátní platby nehledají.</p>')}${view.truncated ? callout('warning', '<p>Účet má v období příliš mnoho pohybů; jednoznačnost se nehlásí, zužte období.</p>') : ''}${view.periods.length ? `<div class="table-wrap" role="region" tabindex="0" aria-label="Období předplatného"><table><thead><tr><th>Splatnost</th><th class="num">Očekáváno</th><th>Uhrazeno</th><th>Stav</th><th>Kontrola částky</th></tr></thead><tbody>${periodRows}</tbody></table></div>` : '<p class="muted">V tomto období se žádná platba neočekává.</p>'}${isOwner && view.periods.some((p) => p.state === 'unique') ? `<form method="post" action="${base(scope.tenantId)}/parovani">${button('Navrhnout párování jednoznačných plateb', { variant: 'secondary', icon: 'link' })}</form>` : ''}`;
+    const periods = `<h2>Očekávané a uhrazené platby</h2><form class="inline filters" method="get"><label>Od<input type="date" name="od" value="${escape(range.from)}"></label><label>Do<input type="date" name="do" value="${escape(range.to)}"></label>${button('Zobrazit', { variant: 'secondary', icon: 'filter' })}</form>${view.sourceReadable ? '' : callout('info', '<p>Pohyby platícího účtu nejsou pro vás přístupné nebo účet není zadaný, proto se kandidátní platby nehledají.</p>')}${view.truncated ? callout('warning', '<p>Účet má v období příliš mnoho pohybů; jednoznačnost se nehlásí, zužte období.</p>') : ''}${view.periods.length ? `<div class="table-wrap" role="region" tabindex="0" aria-label="Období předplatného"><table><thead><tr><th>Splatnost</th><th class="num">Očekáváno</th><th>Uhrazeno</th><th>Stav</th><th>Kontrola částky</th></tr></thead><tbody>${periodRows}</tbody></table></div>` : '<p class="muted">V tomto období se žádná platba neočekává.</p>'}${isOwner && view.periods.some((p) => p.state === 'unique') ? `<form method="post" action="${base(scope.tenantId)}/parovani"><input type="hidden" name="predplatne" value="${escape(row.id)}"><input type="hidden" name="od" value="${escape(range.from)}"><input type="hidden" name="do" value="${escape(range.to)}">${button('Navrhnout párování jednoznačných plateb', { variant: 'secondary', icon: 'link' })}</form>` : ''}`;
     const seriesSection = view.series.length
       ? `<h2>Rozpoznaná pravidelná řada</h2><ul>${view.series
           .map(

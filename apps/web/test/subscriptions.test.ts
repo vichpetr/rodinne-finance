@@ -437,6 +437,53 @@ describe('párování s platbami', () => {
     expect(await count('subscription_payments')).toBe(0);
   });
 
+  it('tlačítko párování v detailu navrhne jen zobrazené předplatné a období', async () => {
+    await env.DB.prepare(
+      "INSERT INTO accounts (id, tenant_id, name, bank_code, number, kind) VALUES ('a2', 't1', 'Spořicí Alfa', '0000', '000000-3333333333', 'current')",
+    ).run();
+    await apply([
+      definition({ subscriptionId: 'video2', accountId: 'a2' }),
+      { ...price('price-b'), subscriptionId: 'video2' },
+    ]);
+    await tx('a2-jan', '2025-01-11', -19900, 't1', 'a2');
+    const page = await (
+      await get('/t/t1/predplatna/video?od=2025-01-01&do=2025-01-31', 'owner')
+    ).text();
+    expect(page).toContain('name="predplatne" value="video"');
+    expect(page).toContain('name="od" value="2025-01-01"');
+    const res = await post(
+      '/t/t1/predplatna/parovani',
+      [
+        ['predplatne', 'video'],
+        ['od', '2025-01-01'],
+        ['do', '2025-01-31'],
+      ],
+      'owner',
+    );
+    expect(res.status).toBe(303);
+    const set = await env.DB.prepare(
+      "SELECT operations FROM change_sets WHERE status = 'proposed'",
+    ).first<{
+      operations: string;
+    }>();
+    expect(
+      (JSON.parse(set!.operations) as { values: Record<string, unknown> }[]).map((op) => [
+        op.values.subscription_id,
+        op.values.transaction_id,
+      ]),
+    ).toEqual([['video', 'jan']]);
+    const bad = await post(
+      '/t/t1/predplatna/parovani',
+      [
+        ['predplatne', 'video'],
+        ['od', '2025-02-01'],
+        ['do', '2025-01-31'],
+      ],
+      'owner',
+    );
+    expect(bad.status).toBe(400);
+  });
+
   it('platba v jiné měně se spáruje jen výslovně a není změnou ceny', async () => {
     await apply([
       { kind: 'link_payment', subscriptionId: 'video', transactionId: 'apr', period: '2025-04-10' },
