@@ -4,6 +4,7 @@ import { claimFlash, formResult, toastOf, type Toast } from '../flash';
 import { escape, formatDate, page, tenantPage } from '../layout';
 import { filterForm, selectField } from '../listing';
 import { money } from '../recurrence/routes';
+import { propertyLinks } from '../networth/read';
 import { pragueDate } from '../recurrence/run';
 import { addMonths, lastDay, monthsBetween, safeMinor } from '../reports';
 import {
@@ -334,6 +335,26 @@ async function rentalData(scope: TenantScope, filter: BudgetFilter) {
   return { properties, mappings, rows, truncated, results };
 }
 
+/** Úvěry s výslovným podílem a majetek z Čistého jmění navázané na nemovitost; jen čtení. */
+async function propertyNetWorth(scope: TenantScope, propertyId: string, today: string) {
+  const links = await propertyLinks(scope, propertyId, today);
+  if (!links.loans.length && !links.assets.length) return '';
+  const jmeni = `/t/${encodeURIComponent(scope.tenantId)}/jmeni`;
+  const loans = links.loans
+    .map(
+      (l) =>
+        `<li><a href="${jmeni}/uvery/${encodeURIComponent(l.id)}">${escape(l.name)}</a>: podíl ${l.n}/${l.d} (${escape(l.evidence)})${l.part === null ? ' – jistina nedoložena' : ` – z doložené jistiny k ${escape(formatDate(l.as_of))} připadá ${escape(money(l.part, l.currency))}`}</li>`,
+    )
+    .join('');
+  const assets = links.assets
+    .map(
+      (a) =>
+        `<li><a href="${jmeni}/aktiva/${encodeURIComponent(a.id)}">${escape(a.name)}</a>: ${a.value === null ? 'bez ocenění' : `${escape(money(a.value, a.currency))} k ${escape(formatDate(a.as_of))}`}</li>`,
+    )
+    .join('');
+  return `<h2>V čistém jmění</h2><ul class="plain">${loans}${assets}</ul><p class="muted">Podíl úvěru je výslovně zadaný s dokladem; výsledek nemovitosti výše z něj nic nepřepočítává.</p>`;
+}
+
 export function budgetRoutes() {
   const app = new Hono<AppEnv>();
 
@@ -580,6 +601,7 @@ export function budgetRoutes() {
             )
           : '') +
         `<h2>Výsledek za období</h2>${table}` +
+        (scope.can('networth', 'read') ? await propertyNetWorth(scope, property.id, today) : '') +
         `<h2>Mapování</h2>${mappingTable(scope, mappings, options, lists.accounts, owner)}` +
         (owner ? mappingForm(scope, property, options, lists.accounts) : '') +
         (owner ? propertyEditForm(scope, property) : '') +

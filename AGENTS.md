@@ -220,6 +220,21 @@ Jak s tím pracovat:
   z výdajů (`LEDGER_SQL`, 12 ukončených měsíců) se vyčíslí jen z úplných dat a cílem je až po potvrzení vlastníkem.
   Kontrakt v docs/envelopes.md.
 
+## Čisté jmění, úvěry a pohledávky (RFIN-37)
+
+- Modul `networth`, migrace 0034 (`networth_assets`, `networth_asset_values`, `loans`, `loan_balances`, `loan_rates`,
+  `loan_payments`). Zápisy jen aktuální vlastník přes politiku `mcp_networth_v1` (i UI formuláře jsou neměnný návrh
+  potvrzený v náhledu sady), audit a undo ve stejné dávce. Úvěry a majetek se nemažou.
+- Čisté jmění k datu bere jen doložené údaje k tomu dni: zůstatek posledního výpisu, vybraný produktový snímek RFIN-30,
+  potvrzené ocenění a doloženou jistinu. Chybějící je neznámé (nikdy nula ani dnešní hodnota), výsledek je pak známý
+  mezisoučet. Úvěrové a investiční účty, produkty evidované jako pohledávka a účetní ocenění účtu s produkty se
+  nezapočítají dvakrát; obálky vůbec. Měny se sčítají zvlášť, Kč jen kurzem ČNB k datu.
+- Celá splátka není snížení jistiny; rozpis jen doložený a celý. Dopočtený kalendář je neověřený, nic nezapisuje
+  a nepřepisuje doloženou jistinu. Jeden pohyb je splátkou nejvýš jednou a nesmí být zároveň úhradou předplatného,
+  platbou účastníka ani investičním tokem (UNIQUE + triggery v obou směrech; nový zapisovatel je nesmí obcházet).
+- Host s modulem vidí banku a investice jen jako souhrn po měnách bez detailu, pokud nemá i jejich modul. Žádné reálné
+  protistrany, nemovitosti ani částky do repa. Kontrakt v docs/net-worth.md.
+
 ## Investiční evidence
 
 - `mcp_investments_v1` rozšiřuje schvalovací registry o produkty, produktové `valuations`, doložené toky/rozpisy, přesná mapování a potvrzené plány. Původní `mcp_classification_v1` a jeho trusted callery zůstávají podporované. Všechny externí zápisy mají immutable review, aktuální owner CAS a audit/undo ve stejné dávce. Podrobný kontrakt a rollout je v `docs/investments.md`.

@@ -1,6 +1,7 @@
 import { CATALOG_POLICY } from '../catalog/policy';
 import { proposeCatalogUndo } from '../catalog/undo';
 import { DOCUMENT_POLICY } from '../document-policy';
+import { NETWORTH_POLICY } from '../networth/policy';
 import { CHANGE_POLICIES } from '../investment-policy';
 import { SUBSCRIPTION_POLICY } from '../subscriptions/policy';
 import { touchesOtherTenant } from '../subscriptions/external';
@@ -381,13 +382,14 @@ export async function loadApprovedSet(
   const set = await scope
     .prepare(
       `SELECT id,status,source,author_user_id,description,created_at,applied_at,reverted_at,decided_by,decided_at,review,operations
-    FROM change_sets WHERE tenant_id = ?1 AND id = ?2 AND source IN ('mcp','ui') AND json_extract(review,'$.policy') IN (?3,?4,?5,?6,?7)`,
+    FROM change_sets WHERE tenant_id = ?1 AND id = ?2 AND source IN ('mcp','ui') AND json_extract(review,'$.policy') IN (?3,?4,?5,?6,?7,?8)`,
       id,
       APPROVAL_POLICY,
       DOCUMENT_POLICY,
       'mcp_investments_v1',
       CATALOG_POLICY,
       SUBSCRIPTION_POLICY,
+      NETWORTH_POLICY,
     )
     .first<ApprovedSet>();
   if (!set)
@@ -471,11 +473,20 @@ export async function getApprovedPreview(
           'investment_plans',
           'subscriptions',
           'subscription_participants',
+          'networth_assets',
+          'loans',
+          'rental_properties',
         ].includes(s.entity) &&
         s.values !== null &&
         (wanted.has(s.id) || (review.policy === DOCUMENT_POLICY && s.entity === 'accounts')),
     )
-    .map((s) => ({ entity: s.entity, id: s.id, name: s.values!.name, kind: s.values!.kind }));
+    .map((s) => ({
+      entity: s.entity,
+      id: s.id,
+      name: s.values!.name,
+      kind: s.values!.kind,
+      ...(typeof s.values!.currency === 'string' ? { currency: s.values!.currency } : {}),
+    }));
   if (review.policy === DOCUMENT_POLICY)
     for (const op of review.operations) {
       const row = op.after ?? op.before;
@@ -488,7 +499,9 @@ export async function getApprovedPreview(
         references.push({ entity: 'documents', id: op.id, name: row.name, kind: null });
     }
   const bankReferences =
-    (review.policy === 'mcp_investments_v1' || review.policy === SUBSCRIPTION_POLICY) &&
+    (review.policy === 'mcp_investments_v1' ||
+      review.policy === SUBSCRIPTION_POLICY ||
+      review.policy === NETWORTH_POLICY) &&
     scope.can('transactions', 'read')
       ? review.snapshots
           .filter((s) => s.entity === 'transactions' && s.values !== null && wanted.has(s.id))
@@ -595,14 +608,15 @@ export async function listApprovedSets(
   const rows = await scope
     .prepare(
       `SELECT id,status,source,author_user_id,description,created_at,json_array_length(operations) AS operation_count,json_extract(review,'$.policy') AS policy
-    FROM change_sets WHERE tenant_id = ?1 AND source IN ('mcp','ui') AND json_extract(review,'$.policy') IN (?2,?5,?6,'mcp_documents_v1','mcp_category_catalog_v1')
+    FROM change_sets WHERE tenant_id = ?1 AND source IN ('mcp','ui') AND json_extract(review,'$.policy') IN (?2,?5,?6,?7,'mcp_documents_v1','mcp_category_catalog_v1')
     AND NOT (${FOREIGN_SQL})
-    ${args.status ? 'AND status = ?7' : ''} ORDER BY created_at DESC,id LIMIT ?3 OFFSET ?4`,
+    ${args.status ? 'AND status = ?8' : ''} ORDER BY created_at DESC,id LIMIT ?3 OFFSET ?4`,
       APPROVAL_POLICY,
       limit + 1,
       offset,
       'mcp_investments_v1',
       SUBSCRIPTION_POLICY,
+      NETWORTH_POLICY,
       ...(args.status ? [args.status] : []),
     )
     .all<{
@@ -626,6 +640,15 @@ export async function listApprovedSets(
     args,
   );
 }
+// Vrácená evidence čistého jmění dědí měnu (a směr úvěru) rodiče; přejmenování vrácení neblokuje.
+function revertReference(s: ChangeSnapshot): ChangeSnapshot {
+  if (s.values === null) return s;
+  if (s.entity === 'networth_assets') return { ...s, values: { currency: s.values.currency } };
+  if (s.entity === 'loans')
+    return { ...s, values: { currency: s.values.currency, direction: s.values.direction } };
+  return s;
+}
+
 export async function decideApproved(
   scope: TenantScope,
   id: string,
@@ -648,19 +671,23 @@ export async function decideApproved(
           scope,
           id,
           userId,
-          review.snapshots.filter(
-            (s) =>
-              [
-                'accounts',
-                'persons',
-                'categories',
-                'documents',
-                'investment_products',
-                'investment_plans',
-                'transactions',
-              ].includes(s.entity) &&
-              !review.operations.some((op) => op.entity === s.entity && op.id === s.id),
-          ),
+          review.snapshots
+            .filter(
+              (s) =>
+                [
+                  'accounts',
+                  'persons',
+                  'categories',
+                  'documents',
+                  'investment_products',
+                  'investment_plans',
+                  'transactions',
+                  'networth_assets',
+                  'loans',
+                ].includes(s.entity) &&
+                !review.operations.some((op) => op.entity === s.entity && op.id === s.id),
+            )
+            .map((s) => revertReference(s)),
           [],
           source,
         ),
@@ -674,6 +701,10 @@ export async function decideApproved(
     if (error instanceof DerivedPersonError)
       throw new ToolError(
         'Sada mění osobu bankovního pohybu, kterou dnes určuje jen vlastník účtu, a proto ji nelze provést. Nic se nezměnilo; sadu odmítněte a případně vytvořte nový návrh bez osoby.',
+      );
+    if (error instanceof Error && /loan rates overlap/.test(error.message))
+      throw new ToolError(
+        'Sadu nelze provést: platnost sazby by se překrývala s jinou sazbou téhož úvěru (mezitím se sazby změnily). Nic se nezměnilo; sadu odmítněte a případně vytvořte nový návrh.',
       );
     if (
       error instanceof ChangeError ||

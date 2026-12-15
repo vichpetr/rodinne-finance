@@ -20,6 +20,7 @@ import {
 } from './rule-learning';
 import type { Module, TenantScope } from './tenancy';
 import { DOCUMENT_ENTITIES } from './document-policy';
+import { NETWORTH_ENTITIES } from './networth/policy';
 import { SUBSCRIPTION_ENTITIES } from './subscriptions/policy';
 import { externalGuards } from './subscriptions/external';
 import {
@@ -104,6 +105,7 @@ const ENTITIES: Record<
   ...DOCUMENT_ENTITIES,
   ...INVESTMENT_ENTITIES,
   ...SUBSCRIPTION_ENTITIES,
+  ...NETWORTH_ENTITIES,
   category_roles: { module: 'transactions', columns: ['category_id'] },
   persons: { module: 'transactions', columns: ['name', 'user_id', 'active'] },
   accounts: {
