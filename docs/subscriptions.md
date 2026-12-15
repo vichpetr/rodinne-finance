@@ -28,7 +28,9 @@ celé nejmenší jednotky uvedené měny (bezpečný integer), zobrazení přes 
   (kontrola přesně BigInt zlomky při návrhu i znovu při schválení a vrácení nad aktuálními účastníky; otisk kolekce
   účastníků ve stejné D1 dávce odmítne souběžnou změnu). Stejně se změna rozvrhu (konec, přerušení, frekvence,
   začátek) při schválení i vrácení ověří proti aktuálně spárovaným úhradám s otiskem jejich kolekce: úhrada
-  spárovaná po návrhu nesmí zůstat mimo očekávané období. Pevné podíly a zbytek se nesčítají napříč měnami.
+  spárovaná po návrhu nesmí zůstat mimo očekávané období. Totéž platí pro změnu platící rodiny či účtu: každá
+  spárovaná úhrada musí pocházet z nového platícího účtu. Vlastní pohyb spárovaný jako úhrada se ve stejné dávce
+  ověří, že není `internal_transfer`/`tenant_transfer` (pohyb jiné rodiny hlídá `externalGuards`). Pevné podíly a zbytek se nesčítají napříč měnami.
 - `subscription_payments`: potvrzená úhrada období `period` (datum splatnosti) skutečným pohybem
   `transaction_tenant_id` + `transaction_id` se zmrazeným podkladem `account_id`, `booked_at`, `amount` (< 0),
   `currency`. `UNIQUE (transaction_tenant_id, transaction_id)` platí globálně: jedna platba se započte jen jednou,

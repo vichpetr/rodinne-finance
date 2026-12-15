@@ -402,6 +402,25 @@ describe('párování s platbami', () => {
     expect(await count('subscription_payments')).toBe(1);
   });
 
+  it('pohyb přeznačený po návrhu na převod se jako úhrada nespáruje', async () => {
+    const id = await proposeSubscription(scope(), 'owner', {
+      reason: 'Párování',
+      operations: [
+        {
+          kind: 'link_payment',
+          subscriptionId: 'video',
+          transactionId: 'jan',
+          period: '2025-01-10',
+        },
+      ],
+    });
+    await env.DB.prepare(
+      "UPDATE transactions SET type = 'internal_transfer' WHERE id = 'jan'",
+    ).run();
+    await expect(decideApproved(scope(), id, 'owner', 'apply')).rejects.toBeInstanceOf(ToolError);
+    expect(await count('subscription_payments')).toBe(0);
+  });
+
   it('platba v jiné měně se spáruje jen výslovně a není změnou ceny', async () => {
     await apply([
       { kind: 'link_payment', subscriptionId: 'video', transactionId: 'apr', period: '2025-04-10' },
@@ -728,6 +747,38 @@ describe('předplatné placené kartou z jiné spravované rodiny', () => {
     ).rejects.toBeInstanceOf(ToolError);
     expect(await count('subscription_prices')).toBe(1);
     expect(await count('subscription_participants')).toBe(0);
+  });
+
+  it('změna platícího účtu navržená před spárováním úhrady jiné rodiny se při schválení odmítne', async () => {
+    await apply([shared, price()], 'ui');
+    const local = await proposeSubscription(
+      scope(),
+      'owner',
+      { reason: 'Platí se z vlastního účtu', operations: [definition()] },
+      'ui',
+    );
+    await apply(
+      [
+        {
+          kind: 'link_payment',
+          subscriptionId: 'video',
+          transactionId: 'b-jan',
+          period: '2025-01-10',
+        },
+      ],
+      'ui',
+    );
+    await expect(decideApproved(scope(), local, 'owner', 'apply', 'ui')).rejects.toBeInstanceOf(
+      ToolError,
+    );
+    expect(
+      await env.DB.prepare('SELECT account_id, source_tenant_id FROM subscriptions').first(),
+    ).toEqual({ account_id: null, source_tenant_id: 't2' });
+    const mcp = await subscriptionDetail(scope(), { subscriptionId: 'video', ...RANGE });
+    expect(JSON.stringify(mcp)).not.toContain('b-jan');
+    await expect(
+      proposeSubscription(scope(), 'owner', { reason: 'x', operations: [definition()] }, 'ui'),
+    ).rejects.toThrow('účet plátce');
   });
 
   async function reconcileUi() {

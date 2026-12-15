@@ -393,10 +393,12 @@ export async function proposeSubscription(
           ('frequency' in changed ||
             'valid_from' in changed ||
             'source_tenant_id' in changed ||
+            'account_id' in changed ||
+            'source_account_id' in changed ||
             (validTo !== null && linked.some((p) => p.period > validTo)))
         )
           throw fail(
-            'Předplatné má spárované úhrady: frekvenci, první splatnost ani domácnost plátce nelze změnit a konec nesmí předcházet spárovanému období. Založte nové předplatné nebo nejdřív odeberte párování.',
+            'Předplatné má spárované úhrady: frekvenci, první splatnost ani domácnost či účet plátce nelze změnit a konec nesmí předcházet spárovanému období. Založte nové předplatné nebo nejdřív odeberte párování.',
           );
         if ('frequency' in changed || 'valid_from' in changed)
           changedSchedule.add(op.subscriptionId);
