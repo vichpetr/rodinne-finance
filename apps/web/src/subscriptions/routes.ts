@@ -9,19 +9,44 @@ import { INTERVAL_LABELS } from '../recurrence/routes';
 import { TenantAccessError, type TenantScope } from '../tenancy';
 import type { AppEnv } from '../types';
 import { button, callout, confirmAction, confirmed, infoTip, linkButton } from '../ui';
-import { proposeMatches, proposeSubscription } from './domain';
+import { proposeMatches, proposeParticipantMatches, proposeSubscription } from './domain';
+import { monthSummary } from './settlement';
+import {
+  debtSummary,
+  loadIncoming,
+  loadSettlement,
+  paymentOf,
+  subscriptionAccess,
+  visibleSubscriptions,
+  type SubscriptionAccess,
+} from './settlement-read';
+import {
+  balanceText,
+  candidateSection,
+  debtTable,
+  monthTable,
+  personNames,
+  settlementSection,
+  shareText,
+} from './settlement-views';
 import {
   loadParticipants,
   loadSubscriptions,
   pausesOf,
   reconcileSubscriptions,
-  requireSubscriptionReader,
   sourceScope,
   type SubscriptionRow,
   type SubscriptionView,
 } from './read';
 import { DAY_TOLERANCE } from '../recurrence/detect';
-import { priceAt, ratioAmount, type AmountCheck, type Move, type PeriodResult } from './schedule';
+import {
+  MAX_PERIODS,
+  priceAt,
+  ratioAmount,
+  type AmountCheck,
+  type Move,
+  type PeriodResult,
+} from './schedule';
 import type { SubscriptionOp } from './schema';
 
 const STATUS: Record<string, string> = {
@@ -287,10 +312,94 @@ function candidateList(moves: Move[], owner: boolean, action: string, periodDate
     .join('')}</ul>`;
 }
 
+const IDENTITY_FIELDS = (p: {
+  counterparty_name?: string | null;
+  counterparty_account?: string | null;
+  vs?: string | null;
+}) =>
+  `<div class="row"><label>Platí z protiúčtu<input name="counterparty_account" value="${escape(p.counterparty_account ?? '')}" maxlength="100" placeholder="předčíslí-číslo/kód banky"></label><label>nebo jméno z výpisu<input name="counterparty_name" value="${escape(p.counterparty_name ?? '')}" maxlength="200"></label><label>VS (nepovinný)<input name="vs" value="${escape(p.vs ?? '')}" maxlength="10" pattern="[0-9]{1,10}"></label></div>`;
+
+function identityForm(
+  action: string,
+  p: { counterparty_name: string | null; counterparty_account: string | null; vs: string | null },
+): string {
+  return `<details><summary>Upravit</summary><form class="stack" method="post" action="${escape(action)}">${IDENTITY_FIELDS(p)}${button('Navrhnout změnu', { variant: 'secondary', icon: 'check' })}</form></details>`;
+}
+
+async function guestList(c: Context<AppEnv>, access: SubscriptionAccess, today: string) {
+  const scope = c.get('tenant');
+  const b = base(scope.tenantId);
+  const settlements = await loadSettlement(
+    scope,
+    await visibleSubscriptions(scope, access),
+    access,
+    today,
+  );
+  const names = await personNames(scope);
+  const rows = settlements
+    .flatMap((s) =>
+      s.participants.map((p) => {
+        const price = priceAt(s.terms.prices, today);
+        return `<tr><td><a href="${b}/${encodeURIComponent(s.subscription.id)}">${escape(s.subscription.name)}</a></td><td>${escape(INTERVAL_LABELS[s.subscription.frequency] ?? s.subscription.frequency)}</td><td class="num nowrap">${price ? money(price.amount, price.currency) : '<span class="muted">bez ceny</span>'}</td><td>${shareText(p, s, today)}</td><td>${escape(s.subscription.payer_person_id ? (names.get(s.subscription.payer_person_id) ?? '–') : '–')}</td><td>${p.payer ? '<span class="muted">jste plátce</span>' : p.balances.map((x) => balanceText(x.balance, x.currency)).join('<br>') || 'vyrovnáno'}</td></tr>`;
+      }),
+    )
+    .join('');
+  return c.html(
+    await tenantPage(
+      c,
+      'Předplatná',
+      `<h1>Předplatná</h1><p class="muted">Vidíte jen předplatná, kterých jste účastníkem, a jen své vlastní vyúčtování.</p><div class="actions">${linkButton('Vyúčtování', `${b}/vyuctovani`, { variant: 'secondary', icon: 'finance' })}</div>${
+        rows
+          ? `<div class="table-wrap" role="region" tabindex="0" aria-label="Předplatná"><table><thead><tr><th>Služba</th><th>Frekvence</th><th class="num">Aktuální cena</th><th>Váš podíl</th><th>Plátce</th><th>Zůstatek</th></tr></thead><tbody>${rows}</tbody></table></div>`
+          : '<p class="muted">Nejste účastníkem žádného předplatného této domácnosti.</p>'
+      }`,
+    ),
+  );
+}
+
+async function guestDetail(c: Context<AppEnv>, access: SubscriptionAccess) {
+  const scope = c.get('tenant');
+  const today = pragueDate();
+  const [row] = await visibleSubscriptions(scope, access, [c.req.param('id')!]);
+  if (!row) return c.notFound();
+  const [[s], names] = await Promise.all([
+    loadSettlement(scope, [row], access, today),
+    personNames(scope),
+  ]);
+  const price = priceAt(s!.terms.prices, today);
+  const own = s!.participants
+    .map((p) => {
+      const items = p.items
+        .slice(-MAX_PERIODS)
+        .map(
+          (i) =>
+            `<tr><td class="nowrap">${escape(formatDate(i.period))}</td><td class="num nowrap">${i.amount !== null ? money(i.amount, i.currency!) : '<span class="muted">bez ceny</span>'}</td></tr>`,
+        )
+        .reverse()
+        .join('');
+      const payments = p.payments
+        .map(
+          (x) =>
+            `<tr><td class="nowrap">${escape(formatDate(x.booked_at))}</td><td class="num nowrap">${money(x.amount, x.currency)}</td></tr>`,
+        )
+        .reverse()
+        .join('');
+      return `<div class="card"><h3>${escape(p.row.name)}</h3><dl><dt>Podíl</dt><dd>${shareText(p, s!, today)}</dd><dt>Účast</dt><dd>od ${escape(formatDate(p.row.valid_from))}${p.row.valid_to ? ` do ${escape(formatDate(p.row.valid_to))}` : ''}</dd><dt>Zůstatek</dt><dd>${p.payer ? 'jste plátce, nic nedlužíte' : p.balances.map((x) => `${escape(x.currency)}: podíly ${money(x.owed, x.currency)}, zaplaceno ${money(x.paid, x.currency)}, ${balanceText(x.balance, x.currency)}`).join('<br>') || 'zatím nic splatného'}</dd></dl>${items ? `<h4>Splatné podíly</h4><div class="table-wrap"><table><thead><tr><th>Splatnost</th><th class="num">Podíl</th></tr></thead><tbody>${items}</tbody></table></div>` : ''}${payments ? `<h4>Započtené platby</h4><div class="table-wrap"><table><thead><tr><th>Datum</th><th class="num">Částka</th></tr></thead><tbody>${payments}</tbody></table></div>` : ''}</div>`;
+    })
+    .join('');
+  return c.html(
+    await tenantPage(
+      c,
+      row.name,
+      `<p><a href="${base(scope.tenantId)}">← Předplatná</a></p><h1>${escape(row.name)}</h1><div class="card"><dl><dt>Stav</dt><dd>${STATUS[row.status]}</dd><dt>Frekvence</dt><dd>${escape(INTERVAL_LABELS[row.frequency] ?? row.frequency)}</dd><dt>Platnost</dt><dd>od ${escape(formatDate(row.valid_from))}${row.valid_to ? ` do ${escape(formatDate(row.valid_to))}` : ''}</dd><dt>Aktuální cena</dt><dd>${price ? money(price.amount, price.currency) : 'nezadaná'}</dd><dt>Plátce</dt><dd>${escape(row.payer_person_id ? (names.get(row.payer_person_id) ?? '–') : '–')}</dd></dl></div><h2>Vaše vyúčtování</h2><p class="muted">Podíl je splatný se splatností předplatného z ceny platné k té splatnosti. Zaplaceno je jen to, co vlastník domácnosti spároval s vaší skutečnou platbou. Částky v různých měnách se nesčítají.</p>${own}`,
+    ),
+  );
+}
+
 export function subscriptionRoutes() {
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
-    requireSubscriptionReader(c.get('tenant'));
+    c.get('tenant').require('subscriptions', 'read');
     await next();
   });
   app.onError((e, c) => {
@@ -322,6 +431,8 @@ export function subscriptionRoutes() {
     const scope = c.get('tenant');
     const user = c.get('user');
     const today = pragueDate();
+    const access = await subscriptionAccess(scope, user.id);
+    if (!access.full) return guestList(c, access, today);
     const rows = await loadSubscriptions(scope);
     const views = await reconcileSubscriptions(scope, rows, {
       from: shiftMonths(today, -12),
@@ -382,9 +493,7 @@ export function subscriptionRoutes() {
           )
           .join('')}</tbody></table></div>`
       : '';
-    const actions = isOwner
-      ? `<div class="actions">${linkButton('Nové předplatné', `${b}/nove`, { icon: 'plus' })}<form class="inline" method="post" action="${b}/parovani">${button('Navrhnout párování jednoznačných plateb', { variant: 'secondary', icon: 'link' })}</form></div>`
-      : '';
+    const actions = `<div class="actions">${isOwner ? `${linkButton('Nové předplatné', `${b}/nove`, { icon: 'plus' })}<form class="inline" method="post" action="${b}/parovani">${button('Navrhnout párování jednoznačných plateb', { variant: 'secondary', icon: 'link' })}</form>` : ''}${linkButton('Vyúčtování mezi účastníky', `${b}/vyuctovani`, { variant: 'secondary', icon: 'finance' })}</div>`;
     return c.html(
       await tenantPage(
         c,
@@ -396,6 +505,91 @@ export function subscriptionRoutes() {
           suggestions,
       ),
     );
+  });
+
+  app.get('/vyuctovani', async (c) => {
+    const scope = c.get('tenant');
+    const user = c.get('user');
+    const today = pragueDate();
+    const access = await subscriptionAccess(scope, user.id);
+    const month = c.req.query('mesic') ?? today.slice(0, 7);
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || month > today.slice(0, 7))
+      return c.text('Neplatný měsíc.', 400);
+    const b = base(scope.tenantId);
+    const [settlements, names] = await Promise.all([
+      visibleSubscriptions(scope, access).then((rows) =>
+        loadSettlement(scope, rows, access, today),
+      ),
+      personNames(scope),
+    ]);
+    const months = settlements.flatMap((s) =>
+      s.participants
+        .filter((p) => !p.payer)
+        .map((p) => ({
+          subscription: s,
+          participant: p,
+          lines: monthSummary(p.items, p.payments.map(paymentOf), month),
+        })),
+    );
+    const isOwner = scope.membership.role === 'owner';
+    let incoming = '';
+    if (access.full && scope.can('transactions', 'read')) {
+      const range = checkedPeriod(c.req.query('od'), c.req.query('do'), today) ?? {
+        from: shiftMonths(today, -3),
+        to: today,
+      };
+      const view = await loadIncoming(scope, range);
+      const participantNames = new Map(
+        settlements.flatMap((s) =>
+          s.participants.map((p) => [p.row.id, `${p.row.name} (${s.subscription.name})`] as const),
+        ),
+      );
+      const bySubscription = new Map(
+        settlements.flatMap((s) =>
+          s.participants.map((p) => [p.row.id, s.subscription.id] as const),
+        ),
+      );
+      incoming =
+        `<h2>Příchozí platby účastníků</h2><form class="inline filters" method="get"><input type="hidden" name="mesic" value="${escape(month)}"><label>Od<input type="date" name="od" value="${escape(range.from)}"></label><label>Do<input type="date" name="do" value="${escape(range.to)}"></label>${button('Zobrazit', { variant: 'secondary', icon: 'filter' })}</form>` +
+        (candidateSection(view.candidates, participantNames, {
+          owner: isOwner,
+          actionFor: (id) =>
+            `${b}/${encodeURIComponent(bySubscription.get(id) ?? '')}/ucastnici/${encodeURIComponent(id)}/platby`,
+          truncated: view.truncated,
+        }) ||
+          '<p class="muted">V období není žádná nespárovaná příchozí platba, která by seděla účastníkovi.</p>') +
+        (isOwner && view.candidates.some((x) => x.state === 'unique')
+          ? `<form method="post" action="${b}/vyuctovani/parovani"><input type="hidden" name="od" value="${escape(range.from)}"><input type="hidden" name="do" value="${escape(range.to)}">${button('Navrhnout započtení jednoznačných plateb', { variant: 'secondary', icon: 'link' })}</form>`
+          : '');
+    }
+    return c.html(
+      await tenantPage(
+        c,
+        'Vyúčtování předplatných',
+        `<p><a href="${b}">← Předplatná</a></p><h1>Vyúčtování předplatných</h1>` +
+          `<p class="muted">${access.full ? 'Podíly účastníků se počítají z ceny a frekvence předplatného; zaplaceno je jen to, co vlastník spároval se skutečnou příchozí platbou.' : 'Vidíte jen svá předplatná a své vlastní vyúčtování.'} Částky v různých měnách se nesčítají.</p>` +
+          `<h2>Kdo komu dluží</h2>${debtTable(debtSummary(settlements), names)}` +
+          `<h2>Měsíční přehled</h2><form class="inline filters" method="get"><label>Měsíc<input type="month" name="mesic" value="${escape(month)}" max="${escape(today.slice(0, 7))}"></label>${button('Zobrazit', { variant: 'secondary', icon: 'filter' })}</form>${monthTable(months, b)}` +
+          incoming,
+      ),
+    );
+  });
+
+  app.post('/vyuctovani/parovani', async (c) => {
+    const scope = owner(c);
+    const today = pragueDate();
+    const body = await c.req.parseBody();
+    const field = (name: string) => (typeof body[name] === 'string' ? body[name] : undefined);
+    const back = `${base(scope.tenantId)}/vyuctovani`;
+    const range = checkedPeriod(field('od') ?? '', field('do') ?? '', today);
+    if (!range) return errorPage(c, 'Neplatné období párování.', back);
+    try {
+      const id = await proposeParticipantMatches(scope, c.get('user').id, range, 'ui');
+      return c.redirect(changeUrl(scope.tenantId, id), 303);
+    } catch (error) {
+      if (error instanceof ToolError) return errorPage(c, error.message, back);
+      throw error;
+    }
   });
 
   app.post('/parovani', async (c) => {
@@ -515,6 +709,8 @@ export function subscriptionRoutes() {
   app.get('/:id', async (c) => {
     const scope = c.get('tenant');
     const user = c.get('user');
+    const access = await subscriptionAccess(scope, user.id);
+    if (!access.full) return guestDetail(c, access);
     const row = await load(c);
     if (!row) return c.notFound();
     const today = pragueDate();
@@ -526,11 +722,14 @@ export function subscriptionRoutes() {
       userId: user.id,
       allowOther: true,
     })) as [SubscriptionView];
-    const [participants, people, names] = await Promise.all([
+    const [participants, people, names, [settlement]] = await Promise.all([
       loadParticipants(scope, [row.id]),
       persons(scope),
       accountNames(scope, user.id, [row]),
+      loadSettlement(scope, [row], access, today),
     ]);
+    const incoming = scope.can('transactions', 'read') ? await loadIncoming(scope, range) : null;
+    const ownIds = new Set(participants.map((p) => p.id));
     const memberships = c.get('memberships') ?? [];
     const isOwner = scope.membership.role === 'owner';
     const own = `${base(scope.tenantId)}/${encodeURIComponent(row.id)}`;
@@ -563,7 +762,7 @@ export function subscriptionRoutes() {
         ? `<form class="inline filters" method="post" action="${own}/cena"><label>Nová cena<input name="price" inputmode="decimal" required placeholder="199,90"></label><label>Měna<input name="currency" value="${escape(current?.currency ?? 'CZK')}" maxlength="3" size="4" pattern="[A-Z]{3}" required></label><label>Platí od<input type="date" name="valid_from" value="${escape(view.next?.period ?? today)}" required></label>${button('Navrhnout novou cenu', { variant: 'secondary', icon: 'plus' })}</form>`
         : ''
     }`;
-    const shareText = (p: (typeof participants)[number]) => {
+    const participantShare = (p: (typeof participants)[number]) => {
       if (p.share_numerator !== null) {
         const part = current
           ? ratioAmount(current.amount, p.share_numerator, p.share_denominator!)
@@ -575,12 +774,12 @@ export function subscriptionRoutes() {
     const participantRows = participants
       .map(
         (p) =>
-          `<tr><td>${escape(p.name)}${p.person_id ? `<div class="muted">${personName(p.person_id)}</div>` : ''}</td><td>${shareText(p)}</td><td>${escape(formatDate(p.valid_from))}${p.valid_to ? ` – ${escape(formatDate(p.valid_to))}` : ''}</td>${isOwner ? `<td><form class="inline" method="post" action="${own}/ucastnici/${encodeURIComponent(p.id)}/odebrat">${button('Odebrat', { variant: 'reject', icon: 'trash' })}</form></td>` : ''}</tr>`,
+          `<tr><td>${escape(p.name)}${p.person_id ? `<div class="muted">${personName(p.person_id)}</div>` : ''}</td><td>${participantShare(p)}</td><td>${escape(formatDate(p.valid_from))}${p.valid_to ? ` – ${escape(formatDate(p.valid_to))}` : ''}</td><td>${p.counterparty_key ? `${escape(p.counterparty_name ?? '')}${p.counterparty_account ? ` · ${escape(p.counterparty_account)}` : ''}${p.vs ? ` · VS ${escape(p.vs)}` : ''}` : '<span class="muted">nezadáno</span>'}${isOwner ? identityForm(`${own}/ucastnici/${encodeURIComponent(p.id)}/identita`, p) : ''}</td>${isOwner ? `<td><form class="inline" method="post" action="${own}/ucastnici/${encodeURIComponent(p.id)}/odebrat">${button('Odebrat', { variant: 'reject', icon: 'trash' })}</form></td>` : ''}</tr>`,
       )
       .join('');
-    const participantSection = `<h2>Účastníci a podíly</h2><p class="muted">Podíl je přesný zlomek ceny, nebo pevná částka. Účastník nemusí patřit do domácnosti. Vyúčtování mezi účastníky doplní další verze.</p>${participants.length ? `<div class="table-wrap"><table><thead><tr><th>Účastník</th><th>Podíl</th><th>Platnost</th>${isOwner ? '<th></th>' : ''}</tr></thead><tbody>${participantRows}</tbody></table></div>` : '<p class="muted">Bez účastníků.</p>'}${
+    const participantSection = `<h2>Účastníci a podíly</h2><p class="muted">Podíl je přesný zlomek ceny, nebo pevná částka. Účastník nemusí patřit do domácnosti; host domácnosti propojený s osobou účastníka vidí jen své vyúčtování. Protiúčet nebo jméno a VS slouží k rozpoznání jeho příchozích plateb.</p>${participants.length ? `<div class="table-wrap"><table><thead><tr><th>Účastník</th><th>Podíl</th><th>Platnost</th><th>Platí z</th>${isOwner ? '<th></th>' : ''}</tr></thead><tbody>${participantRows}</tbody></table></div>` : '<p class="muted">Bez účastníků.</p>'}${
       isOwner
-        ? `<form class="card stack" method="post" action="${own}/ucastnici"><div class="row"><label>Jméno<input name="name" required maxlength="200"></label><label>Osoba v domácnosti<select name="person_id">${option('', '–', '')}${people.map((p) => option(p.id, p.name, '')).join('')}</select></label></div><div class="row"><label>Podíl – čitatel<input name="numerator" inputmode="numeric" pattern="[0-9]{1,7}"></label><label>jmenovatel<input name="denominator" inputmode="numeric" pattern="[0-9]{1,7}"></label><label>nebo pevná částka<input name="amount" inputmode="decimal"></label><label>Měna<input name="currency" maxlength="3" size="4" pattern="[A-Z]{3}"></label></div><div class="row"><label>Od<input type="date" name="valid_from" value="${escape(row.valid_from)}" required></label><label>Do (nepovinné)<input type="date" name="valid_to"></label></div><div class="actions">${button('Navrhnout účastníka', { variant: 'secondary', icon: 'plus' })}</div></form>`
+        ? `<form class="card stack" method="post" action="${own}/ucastnici"><div class="row"><label>Jméno<input name="name" required maxlength="200"></label><label>Osoba v domácnosti<select name="person_id">${option('', '–', '')}${people.map((p) => option(p.id, p.name, '')).join('')}</select></label></div><div class="row"><label>Podíl – čitatel<input name="numerator" inputmode="numeric" pattern="[0-9]{1,7}"></label><label>jmenovatel<input name="denominator" inputmode="numeric" pattern="[0-9]{1,7}"></label><label>nebo pevná částka<input name="amount" inputmode="decimal"></label><label>Měna<input name="currency" maxlength="3" size="4" pattern="[A-Z]{3}"></label></div><div class="row"><label>Od<input type="date" name="valid_from" value="${escape(row.valid_from)}" required></label><label>Do (nepovinné)<input type="date" name="valid_to"></label></div>${IDENTITY_FIELDS({})}<div class="actions">${button('Navrhnout účastníka', { variant: 'secondary', icon: 'plus' })}</div></form>`
         : ''
     }`;
     const periodRows = [...view.periods]
@@ -621,7 +820,19 @@ export function subscriptionRoutes() {
       await tenantPage(
         c,
         row.name,
-        `<p><a href="${base(scope.tenantId)}">← Předplatná</a></p><h1>${escape(row.name)}</h1>${header}${statusForm}${periods}${prices}${participantSection}${seriesSection}${danger}`,
+        `<p><a href="${base(scope.tenantId)}">← Předplatná</a></p><h1>${escape(row.name)}</h1>${header}${statusForm}${periods}${prices}${participantSection}${settlement ? settlementSection(settlement, { owner: isOwner, action: `${own}/ucastnici`, today, unmatched: participants.some((p) => !p.counterparty_key) }) : ''}${
+          incoming
+            ? candidateSection(
+                incoming.candidates.filter((x) => x.participantIds.some((id) => ownIds.has(id))),
+                new Map(participants.map((p) => [p.id, p.name])),
+                {
+                  owner: isOwner,
+                  actionFor: (id) => `${own}/ucastnici/${encodeURIComponent(id)}/platby`,
+                  truncated: incoming.truncated,
+                },
+              )
+            : ''
+        }${seriesSection}${danger}`,
       ),
     );
   });
@@ -717,6 +928,9 @@ export function subscriptionRoutes() {
       personId: s('person_id') || null,
       validFrom: s('valid_from'),
       validTo: s('valid_to') || null,
+      counterpartyAccount: s('counterparty_account') || null,
+      counterpartyName: s('counterparty_name') || null,
+      vs: s('vs') || null,
     };
     if (s('numerator') || s('denominator')) {
       if (!/^\d{1,7}$/.test(s('numerator')) || !/^\d{1,7}$/.test(s('denominator')))
@@ -743,6 +957,80 @@ export function subscriptionRoutes() {
       {
         reason: `Odebrání účastníka předplatného ${row.name}`,
         operations: [{ kind: 'remove_participant', participantId: c.req.param('pid') }],
+      },
+      `${base(c.get('tenant').tenantId)}/${encodeURIComponent(row.id)}`,
+    );
+  });
+
+  app.post('/:id/ucastnici/:pid/identita', async (c) => {
+    owner(c);
+    const row = await load(c);
+    if (!row) return c.notFound();
+    const back = `${base(c.get('tenant').tenantId)}/${encodeURIComponent(row.id)}`;
+    const p = (await loadParticipants(c.get('tenant'), [row.id])).find(
+      (x) => x.id === c.req.param('pid'),
+    );
+    if (!p) return c.notFound();
+    const form = await c.req.parseBody();
+    const s = (k: string) => String(form[k] ?? '').trim();
+    return propose(
+      c,
+      {
+        reason: `Platby účastníka ${p.name} (${row.name})`,
+        operations: [
+          {
+            kind: 'set_participant',
+            participantId: p.id,
+            subscriptionId: row.id,
+            name: p.name,
+            personId: p.person_id,
+            ...(p.share_numerator !== null
+              ? { shareNumerator: p.share_numerator, shareDenominator: p.share_denominator! }
+              : { shareAmountMinor: p.share_amount!, currency: p.currency! }),
+            validFrom: p.valid_from,
+            validTo: p.valid_to,
+            counterpartyAccount: s('counterparty_account') || null,
+            counterpartyName: s('counterparty_name') || null,
+            vs: s('vs') || null,
+          },
+        ],
+      },
+      back,
+    );
+  });
+
+  app.post('/:id/ucastnici/:pid/platby', async (c) => {
+    owner(c);
+    const row = await load(c);
+    if (!row) return c.notFound();
+    const form = await c.req.parseBody();
+    return propose(
+      c,
+      {
+        reason: `Platba účastníka předplatného ${row.name}`,
+        operations: [
+          {
+            kind: 'link_participant_payment',
+            participantId: c.req.param('pid'),
+            transactionId: String(form.transaction ?? ''),
+          },
+        ],
+      },
+      `${base(c.get('tenant').tenantId)}/${encodeURIComponent(row.id)}`,
+    );
+  });
+
+  app.post('/:id/ucastnici/platby/:ppid/odebrat', async (c) => {
+    owner(c);
+    const row = await load(c);
+    if (!row) return c.notFound();
+    return propose(
+      c,
+      {
+        reason: `Odebrání platby účastníka předplatného ${row.name}`,
+        operations: [
+          { kind: 'unlink_participant_payment', participantPaymentId: c.req.param('ppid') },
+        ],
       },
       `${base(c.get('tenant').tenantId)}/${encodeURIComponent(row.id)}`,
     );

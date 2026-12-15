@@ -6,7 +6,7 @@ domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají je
 
 - **Menu** (`NAV` v `layout.ts`) má skupiny Přehledy, Transakce a Domácnost. Viditelnost položky kopíruje
   kontrolu přístupu její routy (role, moduly hosta), takže menu nikdy nevede na 403. Položky bez stránky
-  (Rozpočet) jsou neaktivní „připravujeme“. Předplatná host zatím nevidí ani s modulem (RFIN-32/33). Aktivní položka je nejdelší shoda prefixu cesty
+  (Rozpočet) jsou neaktivní „připravujeme“. Předplatná host s modulem vidí jen ta, kde je účastníkem (RFIN-33). Aktivní položka je nejdelší shoda prefixu cesty
   (`also` přidává další prefixy, např. detail sady `/zmeny/:id` patří pod Ke schválení).
 - **Odznaky** počítá jeden dotaz přes `TenantScope.prepare`, jen při `transactions:read`: pohyby bez kategorie,
   výpisy ve stavu `failed`; vlastníkovi navíc čekající sady změn (`proposed` s politikou z `CHANGE_POLICIES`)

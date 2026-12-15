@@ -121,26 +121,80 @@ rodiny se v MCP ani členům bez přístupu ke zdrojové rodině neukazují.
 
 ## Čtení a přístup
 
-- Vlastník a člen čtou vše (stránka, `list_subscriptions`, `get_subscription`). Host předplatná nedostane ani
-  s modulem `subscriptions` (menu je skryté, stránka 403, MCP odmítne): řádkový přístup účastníků a vyúčtování
-  přidá RFIN-33.
+- Vlastník a člen čtou vše (stránka, `list_subscriptions`, `get_subscription`). Host jen předplatná, kde je
+  účastníkem, a jen své vyúčtování (viz Přístup hostů).
 - Kandidátní pohyby a rozpoznané řady jen při čtení pohybů v rodině, ze které se platí. MCP výstup prochází
   globálním maskováním; `counterpartyAccount` je maskovaný podle názvu pole.
 - `get_subscription`: rozsah `from`/`to` (výchozí posledních 12 měsíců, nejvýš 3660 dní). `list_subscriptions`:
   stránkování 1–100, souhrn posledních 12 měsíců.
 
-## Rozhraní pro RFIN-33 (vyúčtování)
+## Vyúčtování mezi účastníky (RFIN-33)
 
-- Podíl účastníka v období: poměrný `share_numerator/share_denominator` × cena období (`priceAt`), přesně
-  (`ratioAmount` vrací celé minor units a příznak beze zbytku; zaokrouhlení a zbytek určí RFIN-33), nebo pevná
-  `share_amount` v `currency`. Platnost účasti `valid_from`/`valid_to` proti splatnosti.
-- Měsíční rozpočítání: cena období ÷ 1/3/12 podle `frequency`; zbytek po podílech nese plátce
-  (`payer_person_id`). Zaplaceno je jen to, co má `subscription_payments`; očekávání je odhad.
-- Přístup účastníka: `subscription_participants.person_id` → `persons.user_id` umožní řádkový filtr hosta na
-  předplatná, jichž je účastníkem (viz AGENTS.md); bez zdrojových bankovních údajů.
+Kód: čistý výpočet `subscriptions/settlement.ts`, čtení a přístup `settlement-read.ts`, zobrazení
+`settlement-views.ts`, stránka `/t/:tenantId/predplatna/vyuctovani`. Migrace 0027.
+
+- **Podíl** vzniká ke dni splatnosti každého očekávaného období (stejné `expectations` jako u předplatného) v době
+  účasti `[valid_from, min(valid_to, dnes)]`. Roční předplatné je tedy splatné jednou ročně celým ročním podílem,
+  nerozpočítává se na měsíce; čtvrtletní čtvrtletně. Poměrný podíl je `floor(cena × n / d)` z ceny platné k
+  splatnosti (`ratioAmount`), zbytek po zaokrouhlení nese plátce; pevný podíl je pevná částka v jeho měně. Období
+  bez ceny nic nedluží a ukáže se jako „bez ceny“.
+- **Dluh** vzniká splatností, bez ohledu na to, zda už je spárovaná odchozí úhrada služby (`subscription_payments`):
+  plátce službu platit má a účastník mu dluží svůj podíl.
+- **Plátce** (`payer_person_id`) je věřitel. Účastník se stejnou osobou jako plátce nedluží nic a jeho platby se
+  nepárují.
+- **Zůstatek** = všechny splatné podíly (bez zobrazovacího limitu 240 období) − všechny započtené platby, zvlášť pro každou měnu (kladný = účastník dluží plátci,
+  záporný = přeplatek). Kurz se nikdy neodhaduje a částky v různých měnách se nesčítají. Souhrn „kdo komu
+  dluží“ sčítá zůstatky přes předplatná podle dlužníka (osoba, jinak jméno), plátce a měny; nuly vynechá.
+- **Měsíční přehled** (`month` = YYYY-MM): podíly se splatností v měsíci, platby zaúčtované v měsíci a zůstatek ke
+  konci měsíce. Budoucí měsíce se nezobrazují.
+- **Platba účastníka** je jen skutečný příchozí pohyb vlastní rodiny (kladná částka, ne
+  `internal_transfer`/`tenant_transfer`) v měně, kterou účastník dluží (pevný podíl v jeho měně, poměrný v měnách cen
+  platných k očekávaným obdobím jeho účasti, nejdál rok dopředu). `subscription_participant_payments`
+  (`subscription_id`, `participant_id`, `transaction_id`, zmrazené `account_id`, `booked_at`, `amount` > 0,
+  `currency`); `UNIQUE (tenant_id, transaction_id)` brání dvojímu započtení (i dvěma čekajícím sadám), trigger při
+  každém insertu (i při vrácení sady) ověří, že pohyb existuje se stejným účtem, částkou, měnou a datem a že
+  účastník patří předplatnému. Platba se neváže na období: zůstatek je průběžný jako ve Splitwise.
+- **Identita účastníka** (`counterparty_account`, `counterparty_name`, `counterparty_key`, volitelně `vs`) slouží
+  k rozpoznání příchozích plateb stejně jako u předplatného (`counterpartyKey`). Bez ní se automaticky nepáruje.
+  Kandidát je pohyb s touto identitou (a VS), v dlužené měně, nejdřív 31 dní před začátkem a nejpozději 92 dní po
+  konci účasti. Jednoznačný je, když sedí jedinému účastníkovi rodiny (mimo plátce), nebo mezi více jen jedinému
+  s přesnou částkou podílu k datu platby; jinak je nejednoznačný a nikdy se nepřiřadí hromadně. Nad 5000
+  příchozích pohybů v okně se jednoznačnost nehlásí.
+- **Zápisy** jdou politikou `mcp_subscriptions_v1` jako neměnné návrhy: `link_participant_payment`,
+  `unlink_participant_payment`, identita v `set_participant`; schvaluje aktuální vlastník, audit a undo ve stejné
+  dávce. Snapshot pohybu, účastníka (podíl, platnost, osoba, jméno) a předplatného se ověří při schválení; typ
+  pohybu hlídá guard ve stejné dávce. Každá vkládaná platba účastníka (ruční, hromadná i obnova vrácením sady) se
+  při návrhu, schválení i vrácení znovu ověří nad aktuálním plátcem, cenami a účastníkem (není plátce, dluží v měně
+  platby) a jejich otisk je ve stejné dávce. Hromadné párování (`propose_participant_payment_matches`, tlačítko na
+  stránce vyúčtování) ukládá otisk všech účastníků, cen, předplatných a spárovaných plateb rodiny a příchozích
+  pohybů v okně; jakákoli změna mezi návrhem a schválením schválení odmítne. Účastníka se spárovanými platbami
+  nejde odebrat; odstranění předplatného je odebere s ním (vratně). Platbu účastníka předplatného placeného jinou
+  rodinou navrhne a rozhodne jen vlastnické UI (stejně jako ostatní operace takového předplatného).
+
+### Přístup hostů
+
+- Host vidí předplatná jen s modulem `subscriptions` a jen ta, kde je účastníkem: osoba rodiny propojená s jeho
+  přihlášením (`persons.user_id`, nastavuje vlastník na stránce Domácnost) je `person_id` některého účastníka.
+  Ostatní předplatná jsou pro něj neexistující (404, MCP „nebylo nalezeno“), seznam je prázdný.
+- Z předplatného dostane jen název, frekvenci, stav, platnost, aktuální cenu a jméno plátce, a jen své účastníky:
+  podíl, splatné podíly, data a částky svých započtených plateb a zůstatky. Nikdy účet, kartu, protistranu, VS,
+  identitu pro párování, ID pohybů, ostatní účastníky ani jejich platby, kandidátní pohyby, rozpoznané řady ani
+  sady změn. Platí to i pro hosta s modulem pohybů.
+- Host je jen ke čtení (stránky, `list_subscriptions`, `get_subscription`, `get_subscription_settlement`); každý
+  zápis i návrh vyžaduje aktuálního vlastníka.
+
+## Čtení a přístup – nástroje
+
+- `get_subscription_settlement`: vyúčtování, souhrn dluhů a měsíční přehled; vlastník a člen s přístupem k
+  pohybům navíc nespárované příchozí platby účastníků v období `from`/`to` se stavem unique/ambiguous.
+- `propose_participant_payment_matches`: návrh jen jednoznačných plateb účastníků v období (aktuální vlastník,
+  `mcp:write`). Jednotlivou platbu navrhne `propose_subscription_changes` s `link_participant_payment`.
 
 ## Nasazení a rollback
 
-Migrace 0026 jen přidá prázdné tabulky, index a trigger; žádná existující data se nemění a nic se nebackfilluje.
-Není nový secret ani binding. Rollback Workeru může schéma ponechat: starý Worker nové tabulky ignoruje a sady
-politiky `mcp_subscriptions_v1` neobslouží, dokud se nový Worker znovu nenasadí. Down migrace se nespouští.
+Migrace 0026 jen přidá prázdné tabulky, index a trigger; migrace 0027 přidá k účastníkům prázdné sloupce identity a
+prázdnou tabulku `subscription_participant_payments` s triggerem. Existující data se nemění a nic se
+nebackfilluje. Není nový secret ani binding. Rollback Workeru může schéma ponechat: Worker před 0026 nové tabulky
+ignoruje a sady politiky `mcp_subscriptions_v1` neobslouží. Worker RFIN-32 (před 0027) nezná platby účastníků:
+sady s nimi neobslouží, odstranění předplatného se spárovanými platbami účastníků odmítne cizí klíč (celá dávka se
+vrátí) a hostům předplatná znovu skryje. Down migrace se nespouští.

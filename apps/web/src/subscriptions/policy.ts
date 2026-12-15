@@ -38,6 +38,10 @@ export const SUBSCRIPTION_ENTITIES = {
       'currency',
       'valid_from',
       'valid_to',
+      'counterparty_account',
+      'counterparty_name',
+      'counterparty_key',
+      'vs',
     ],
   },
   subscription_payments: {
@@ -46,6 +50,20 @@ export const SUBSCRIPTION_ENTITIES = {
       'subscription_id',
       'period',
       'transaction_tenant_id',
+      'transaction_id',
+      'account_id',
+      'booked_at',
+      'amount',
+      'currency',
+    ],
+    actions: ['insert', 'delete'] as const,
+  },
+  // Příchozí platba účastníka na jeho podíl (RFIN-33); jen pohyb této rodiny.
+  subscription_participant_payments: {
+    module: 'subscriptions' as const,
+    columns: [
+      'subscription_id',
+      'participant_id',
       'transaction_id',
       'account_id',
       'booked_at',

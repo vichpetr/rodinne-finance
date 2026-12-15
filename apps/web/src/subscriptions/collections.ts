@@ -1,5 +1,6 @@
 import { ChangeError, type Operation, type Row } from '../changes';
 import type { TenantScope } from '../tenancy';
+import { isPayer, owedCurrencies, type Participant } from './settlement';
 import {
   isExpected,
   isPeriod,
@@ -8,6 +9,7 @@ import {
   type Frequency,
   type Pause,
   type Status,
+  type Terms,
 } from './schedule';
 
 const ENTITIES = new Set([
@@ -15,6 +17,7 @@ const ENTITIES = new Set([
   'subscription_prices',
   'subscription_participants',
   'subscription_payments',
+  'subscription_participant_payments',
 ]);
 
 /** Řádek předplatného (i cena, účastník, úhrada) smí sada změnit nejvýš jednou; jinak by kontroly viděly jiný stav. */
@@ -174,16 +177,17 @@ export async function scheduleGuards(
 }
 
 /**
- * Vlastní pohyb se smí spárovat jen jako skutečná platba, ne jako převod; ověřuje se ve stejné D1 dávce, takže
+ * Vlastní pohyb se smí spárovat jen jako skutečná platba (úhrada předplatného i příchozí platba účastníka), ne jako převod; ověřuje se ve stejné D1 dávce, takže
  * pozdější přeznačení pohybu na převod sadu odmítne. Pohyb jiné rodiny hlídá externalGuards.
  */
 export function paymentTypeGuards(scope: TenantScope, ops: Operation[]): D1PreparedStatement[] {
   return ops
     .filter(
       (op) =>
-        op.entity === 'subscription_payments' &&
         op.action === 'insert' &&
-        op.values.transaction_tenant_id === scope.tenantId,
+        ((op.entity === 'subscription_payments' &&
+          op.values.transaction_tenant_id === scope.tenantId) ||
+          op.entity === 'subscription_participant_payments'),
     )
     .map((op) =>
       // The NOT NULL failure aborts the whole batch, as with changeSnapshotGuard.
@@ -268,6 +272,8 @@ const MOVES_FINGERPRINT = `SELECT coalesce(json_group_array(x), '[]') AS fp FROM
  */
 export type MatchContext =
   | { kind: 'account'; payingTenantId: string; accountId: string; fingerprint: string }
+  | { kind: 'participants'; fingerprint: string }
+  | { kind: 'incoming'; from: string; to: string; fingerprint: string }
   | {
       kind: 'moves';
       payingTenantId: string;
@@ -276,6 +282,41 @@ export type MatchContext =
       to: string;
       fingerprint: string;
     };
+
+const PARTICIPANTS_FINGERPRINT = `SELECT coalesce(json_group_array(x), '[]') AS fp FROM (SELECT x FROM (
+  SELECT json_array('s', id, payer_person_id, frequency, status, valid_from, valid_to, pauses) AS x
+    FROM subscriptions WHERE tenant_id = ?1
+  UNION ALL SELECT json_array('u', id, subscription_id, person_id, share_numerator, share_denominator, share_amount,
+    currency, valid_from, valid_to, counterparty_key, vs) FROM subscription_participants WHERE tenant_id = ?1
+  UNION ALL SELECT json_array('p', id, subscription_id, valid_from, amount, currency)
+    FROM subscription_prices WHERE tenant_id = ?1
+  UNION ALL SELECT json_array('y', id, participant_id, transaction_id)
+    FROM subscription_participant_payments WHERE tenant_id = ?1) ORDER BY x)`;
+const INCOMING_FINGERPRINT = `SELECT coalesce(json_group_array(x), '[]') AS fp FROM (
+  SELECT json_array(id, account_id, booked_at, amount, currency, counterparty_name, counterparty_account, vs, type) AS x
+  FROM transactions WHERE tenant_id = ?1 AND amount > 0 AND booked_at >= ?3 AND booked_at < ?4 ORDER BY id)`;
+
+/**
+ * Kontext hromadného párování příchozích plateb účastníků: všichni účastníci rodiny (identita, podíly,
+ * platnost), předplatná, ceny a už spárované platby, a příchozí pohyby rodiny v okně `[from, to)`.
+ */
+export async function incomingContexts(
+  scope: TenantScope,
+  window: { from: string; to: string },
+): Promise<MatchContext[]> {
+  const [participants, incoming] = await scope.batch([
+    scope.prepare(PARTICIPANTS_FINGERPRINT),
+    scope.prepare(
+      INCOMING_FINGERPRINT.replace('?3', '?2').replace('?4', '?3'),
+      window.from,
+      window.to,
+    ),
+  ]);
+  return [
+    { kind: 'participants', fingerprint: (participants!.results[0] as { fp: string }).fp },
+    { kind: 'incoming', ...window, fingerprint: (incoming!.results[0] as { fp: string }).fp },
+  ];
+}
 
 async function payingScope(
   scope: TenantScope,
@@ -328,7 +369,28 @@ export async function matchContextGuards(
   const statements: D1PreparedStatement[] = [];
   for (const c of contexts) {
     // The NOT NULL failure aborts the whole batch, as with changeSnapshotGuard.
-    if (c.kind === 'account')
+    if (c.kind === 'participants')
+      statements.push(
+        scope.prepare(
+          `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?2, NULL WHERE (${PARTICIPANTS_FINGERPRINT}) IS NOT ?3`,
+          crypto.randomUUID(),
+          c.fingerprint,
+        ),
+      );
+    else if (c.kind === 'incoming')
+      statements.push(
+        scope.prepare(
+          `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?2, NULL WHERE (${INCOMING_FINGERPRINT.replace(
+            '?4',
+            '?5',
+          ).replace('?3', '?4')}) IS NOT ?3`,
+          crypto.randomUUID(),
+          c.fingerprint,
+          c.from,
+          c.to,
+        ),
+      );
+    else if (c.kind === 'account')
       statements.push(
         scope.prepare(
           `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?2, NULL WHERE (${ACCOUNT_FINGERPRINT.replaceAll(
@@ -358,6 +420,113 @@ export async function matchContextGuards(
           c.to,
         ),
       );
+  }
+  return statements;
+}
+
+const eligibility = (subscription: string, participant: string) => `SELECT json_array(
+  (SELECT json_array(payer_person_id, frequency, status, valid_from, valid_to, pauses) FROM subscriptions
+    WHERE tenant_id = ?1 AND id = ${subscription}),
+  (SELECT coalesce(json_group_array(x), '[]') FROM (SELECT json_array(id, valid_from, amount, currency) AS x
+    FROM subscription_prices WHERE tenant_id = ?1 AND subscription_id = ${subscription} ORDER BY id)),
+  (SELECT json_array(subscription_id, person_id, share_numerator, share_denominator, share_amount, currency,
+    valid_from, valid_to) FROM subscription_participants WHERE tenant_id = ?1 AND id = ${participant})) AS fp`;
+
+/**
+ * Každá vkládaná platba účastníka (ruční i hromadné párování, obnova vrácením sady) se při návrhu, schválení
+ * i vrácení ověří nad aktuálním předplatným, cenami a účastníkem (včetně změn téže sady): účastník patří
+ * předplatnému, není jeho plátcem a dluží v měně platby. Otisk těchto řádků ve stejné D1 dávce odmítne souběžnou
+ * změnu ceny, plátce nebo účastníka mezi čtením a zápisem.
+ */
+export async function participantPaymentGuards(
+  scope: TenantScope,
+  ops: Operation[],
+): Promise<D1PreparedStatement[]> {
+  const inserts = ops.filter(
+    (op): op is Extract<Operation, { action: 'insert' }> =>
+      op.entity === 'subscription_participant_payments' && op.action === 'insert',
+  );
+  // Stejný den jako pragueDate(); recurrence/run importuje changes, proto bez něj.
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Prague' }).format(new Date());
+  const statements: D1PreparedStatement[] = [];
+  for (const op of inserts) {
+    const subscriptionId = String(op.values.subscription_id);
+    const participantId = String(op.values.participant_id);
+    const [subs, prices, participants, fingerprint] = await scope.batch([
+      scope.prepare(
+        'SELECT id, frequency, status, valid_from, valid_to, pauses, payer_person_id FROM subscriptions WHERE tenant_id = ?1 AND id = ?2',
+        subscriptionId,
+      ),
+      scope.prepare(
+        'SELECT id, subscription_id, valid_from, amount, currency FROM subscription_prices WHERE tenant_id = ?1 AND subscription_id = ?2',
+        subscriptionId,
+      ),
+      scope.prepare(
+        'SELECT id, subscription_id, person_id, share_numerator, share_denominator, share_amount, currency, valid_from, valid_to FROM subscription_participants WHERE tenant_id = ?1 AND id = ?2',
+        participantId,
+      ),
+      scope.prepare(eligibility('?2', '?3'), subscriptionId, participantId),
+    ]);
+    let subscription = subs!.results[0] as Row | undefined;
+    let participant = participants!.results[0] as Row | undefined;
+    const priceRows = new Map((prices!.results as Row[]).map((r) => [String(r.id), r]));
+    for (const other of ops) {
+      const id = other.action === 'insert' ? String(other.values.id) : other.id;
+      if (other.entity === 'subscriptions' && id === subscriptionId)
+        subscription = other.action === 'delete' ? undefined : { ...subscription, ...other.values };
+      else if (other.entity === 'subscription_participants' && id === participantId)
+        participant = other.action === 'delete' ? undefined : { ...participant, ...other.values };
+      else if (other.entity === 'subscription_prices') {
+        if (other.action === 'delete') priceRows.delete(id);
+        else if (other.values.subscription_id === subscriptionId || priceRows.has(id))
+          priceRows.set(id, { ...priceRows.get(id), ...other.values });
+      }
+    }
+    if (!subscription || !participant || participant.subscription_id !== subscriptionId)
+      throw new ChangeError('participant of the payment not found');
+    const p: Participant = {
+      id: participantId,
+      subscriptionId,
+      name: '',
+      personId: (participant.person_id as string | null) ?? null,
+      numerator: (participant.share_numerator as number | null) ?? null,
+      denominator: (participant.share_denominator as number | null) ?? null,
+      amount: (participant.share_amount as number | null) ?? null,
+      currency: (participant.currency as string | null) ?? null,
+      validFrom: String(participant.valid_from),
+      validTo: (participant.valid_to as string | null) ?? null,
+      counterpartyKey: null,
+      vs: null,
+    };
+    if (isPayer(p, (subscription.payer_person_id as string | null) ?? null))
+      throw new ChangeError('the payer does not owe a share');
+    const terms: Terms = {
+      frequency: subscription.frequency as Frequency,
+      validFrom: String(subscription.valid_from),
+      validTo: (subscription.valid_to as string | null) ?? null,
+      status: subscription.status as Status,
+      pauses: JSON.parse(String(subscription.pauses)) as Pause[],
+      prices: [...priceRows.values()]
+        .filter((r) => r.subscription_id === subscriptionId)
+        .map((r) => ({
+          id: String(r.id),
+          validFrom: String(r.valid_from),
+          amount: Number(r.amount),
+          currency: String(r.currency),
+        })),
+    };
+    if (!owedCurrencies(terms, p, today).has(String(op.values.currency)))
+      throw new ChangeError('participant does not owe in the payment currency');
+    // The NOT NULL failure aborts the whole batch, as with changeSnapshotGuard.
+    statements.push(
+      scope.prepare(
+        `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?2, NULL WHERE (${eligibility('?4', '?5')}) IS NOT ?3`,
+        crypto.randomUUID(),
+        (fingerprint!.results[0] as { fp: string }).fp,
+        subscriptionId,
+        participantId,
+      ),
+    );
   }
   return statements;
 }

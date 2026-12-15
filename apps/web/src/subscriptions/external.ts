@@ -37,7 +37,11 @@ export async function externalGuards(
     typeof value === 'string' && (!own || value !== scope.tenantId) ? value : null;
   const parents = new Set<string>();
   for (const op of ops) {
-    if (op.entity === 'subscription_prices' || op.entity === 'subscription_participants') {
+    if (
+      op.entity === 'subscription_prices' ||
+      op.entity === 'subscription_participants' ||
+      op.entity === 'subscription_participant_payments'
+    ) {
       const before = op.action === 'insert' ? undefined : current.get(`${op.entity}:${op.id}`);
       for (const id of [
         before?.subscription_id,

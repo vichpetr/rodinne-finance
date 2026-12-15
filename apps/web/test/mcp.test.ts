@@ -332,6 +332,7 @@ beforeEach(async () => {
   writes = 0;
   await env.DB.batch(
     [
+      'DELETE FROM subscription_participant_payments',
       'DELETE FROM subscription_payments',
       'DELETE FROM subscription_participants',
       'DELETE FROM subscription_prices',
@@ -993,7 +994,7 @@ describe('guests and expiry', () => {
     expect(writes).toBe(0);
   });
 
-  it('serves subscriptions to owner and member, never to a guest with the module', async () => {
+  it('serves subscriptions to owner and member, to a guest only as a participant', async () => {
     const owner = (await connect('owner', { write: true })).tokens.access_token;
     const proposed = await call(owner, 'propose_subscription_changes', {
       reason: 'Syntetické předplatné',
@@ -1031,15 +1032,72 @@ describe('guests and expiry', () => {
       (await call(member, 'propose_subscription_matches', { from: '2025-01-01', to: '2025-02-01' }))
         .error,
     ).toBe(true);
-    await setModules('["subscriptions"]');
-    const guest = (await connect('guest')).tokens.access_token;
+    await setModules('["documents"]');
+    const noModule = (await connect('guest')).tokens.access_token;
     for (const [name, args] of [
       ['list_subscriptions', {}],
       ['get_subscription', { subscriptionId: 'sub' }],
+      ['get_subscription_settlement', {}],
+    ] as const)
+      expect((await call(noModule, name, args)).error).toBe(true);
+    await setModules('["subscriptions"]');
+    const guest = (await connect('guest')).tokens.access_token;
+    const outsider = await call(guest, 'list_subscriptions');
+    expect(outsider.error).toBe(false);
+    expect(outsider.text).not.toContain('Syntetická služba');
+    expect(await call(guest, 'get_subscription', { subscriptionId: 'sub' })).toEqual({
+      error: true,
+      text: 'Předplatné nebylo nalezeno.',
+    });
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO persons (id, tenant_id, name, user_id) VALUES ('p-guest', 't1', 'Host Testový', 'guest'), ('p-owner', 't1', 'Plátce Testový', 'owner')",
+      ),
+      env.DB.prepare("UPDATE subscriptions SET payer_person_id = 'p-owner' WHERE id = 'sub'"),
+      env.DB.prepare(
+        `INSERT INTO subscription_participants (tenant_id, id, subscription_id, name, person_id, share_numerator, share_denominator, valid_from, counterparty_name, counterparty_key)
+         VALUES ('t1', 'part-guest', 'sub', 'Host Testový', 'p-guest', 1, 2, '2025-01-10', 'HOST TESTOVY', 'name:host testovy'),
+                ('t1', 'part-other', 'sub', 'Jiná Účastnice', NULL, 1, 4, '2025-01-10', 'JINA UCASTNICE', 'name:jina ucastnice')`,
+      ),
+    ]);
+    for (const [name, args] of [
+      ['list_subscriptions', {}],
+      ['get_subscription', { subscriptionId: 'sub' }],
+      ['get_subscription_settlement', {}],
     ] as const) {
       const result = await call(guest, name, args);
-      expect(result).toEqual({ error: true, text: 'K této akci nemáte oprávnění.' });
+      expect(result.error).toBe(false);
+      expect(result.text).toContain('Syntetická služba');
+      expect(result.text).toContain('Host Testový');
+      expect(result.text).toContain('Plátce Testový');
+      for (const hidden of [
+        'Jiná Účastnice',
+        'part-other',
+        ACCOUNT,
+        '"a1"',
+        'HOST TESTOVY',
+        'p-owner',
+      ])
+        expect(result.text).not.toContain(hidden);
     }
+    const settlement = JSON.parse((await call(guest, 'get_subscription_settlement', {})).text) as {
+      incomingCandidates?: unknown;
+      subscriptions: { participants: { balances: { balanceMinor: number }[] }[] }[];
+    };
+    expect(settlement.incomingCandidates).toBeUndefined();
+    expect(settlement.subscriptions[0]!.participants).toHaveLength(1);
+    expect(settlement.subscriptions[0]!.participants[0]!.balances[0]!.balanceMinor).toBeGreaterThan(
+      0,
+    );
+    expect(
+      (
+        await call(guest, 'propose_participant_payment_matches', {
+          from: '2025-01-01',
+          to: '2025-02-01',
+        })
+      ).error,
+    ).toBe(true);
+    expect(writes).toBe(0);
   });
 
   it('narrows an owner grant after a downgrade to guest', async () => {

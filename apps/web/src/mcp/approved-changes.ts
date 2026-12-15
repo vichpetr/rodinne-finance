@@ -470,6 +470,7 @@ export async function getApprovedPreview(
           'investment_products',
           'investment_plans',
           'subscriptions',
+          'subscription_participants',
         ].includes(s.entity) &&
         s.values !== null &&
         (wanted.has(s.id) || (review.policy === DOCUMENT_POLICY && s.entity === 'accounts')),
