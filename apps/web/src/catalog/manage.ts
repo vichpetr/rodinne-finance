@@ -8,6 +8,7 @@ import {
   type Row,
 } from '../changes';
 import { escape } from '../layout';
+import { errorSummary } from '../log';
 import { inferTransferRoles, transferCategories } from '../pairing';
 import { ToolError } from '../mcp/tools';
 import { button, iconLink, linkButton } from '../ui';
@@ -411,7 +412,7 @@ function friendlyDirect(error: unknown): Error {
   if (error instanceof ToolError) return error;
   if (error instanceof Error && /constraint|changed/i.test(error.message))
     return new ToolError('Kategorie se mezitím změnily. Obnovte stránku a zkuste to znovu.');
-  console.error('category update failed', error);
+  console.error('category update failed', errorSummary(error));
   return new ToolError(UNCONFIRMED);
 }
 
@@ -457,14 +458,14 @@ export async function applyOrReject(
       if (status === 'applied') return;
       if (status !== undefined && status !== 'proposed') {
         if (error instanceof ToolError) throw error;
-        console.error('catalog quick change failed', error);
+        console.error('catalog quick change failed', errorSummary(error));
         throw new ToolError(
           'Úpravu kategorie se nepodařilo provést, nic se nezměnilo. Obnovte stránku a zkuste to znovu.',
         );
       }
       if (attempt < 3) await deps.reject(scope, id, userId).catch(() => undefined);
     }
-    console.error('catalog quick change left a pending proposal', id, error);
+    console.error('catalog quick change left a pending proposal', id, errorSummary(error));
     throw new ToolError(STUCK);
   }
 }

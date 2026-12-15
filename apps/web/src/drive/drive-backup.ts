@@ -1,3 +1,4 @@
+import { errorSummary } from '../log';
 import { TenantScope } from '../tenancy';
 import type { Bindings } from '../types';
 import { encryptBackup, fromBase64, toBase64 } from './backup-format';
@@ -228,7 +229,7 @@ export async function runDriveBackup(
 }
 
 function describe(error: unknown): string {
-  return error instanceof Error ? `${error.name}: ${error.message}` : 'unknown error';
+  return error instanceof DriveError ? `DriveError: ${error.message}` : errorSummary(error);
 }
 
 /**

@@ -2,6 +2,7 @@ import { app } from './app';
 import { runBackup } from './backup';
 import { runDriveBackups } from './drive/drive-backup';
 import { receiveEmail } from './email';
+import { errorSummary } from './log';
 import { runMaintenance, runRates, runRecurrenceDetection } from './maintenance';
 import { createGateway } from './mcp/gateway';
 import type { Bindings } from './types';
@@ -17,7 +18,7 @@ export default {
   async scheduled(controller, env, ctx) {
     const rates = () => runRates(env).then((r) => console.log('rates done', JSON.stringify(r)));
     if (controller.cron !== NIGHTLY) {
-      ctx.waitUntil(rates());
+      ctx.waitUntil(rates().catch((err) => console.error('rates failed', errorSummary(err))));
       return;
     }
     ctx.waitUntil(
@@ -26,16 +27,17 @@ export default {
         .then(() =>
           runDriveBackups(env)
             .then((r) => console.log('drive backups done', JSON.stringify(r)))
-            .catch((err) => console.error('drive backups failed', err)),
+            .catch((err) => console.error('drive backups failed', errorSummary(err))),
         )
         .then(() => runMaintenance(env))
         .then((r) => console.log('maintenance done', JSON.stringify(r)))
         .then(() =>
           runRecurrenceDetection(env)
             .then((r) => console.log('recurrence done', JSON.stringify(r)))
-            .catch((err) => console.error('recurrence failed', err)),
+            .catch((err) => console.error('recurrence failed', errorSummary(err))),
         )
-        .then(rates),
+        .then(rates)
+        .catch((err) => console.error('nightly failed', errorSummary(err))),
     );
   },
 } satisfies ExportedHandler<Bindings>;

@@ -1,5 +1,6 @@
 import { applyChanges, type Operation } from '../changes';
 import { sha256Hex } from '../crypto';
+import { errorSummary } from '../log';
 import type { Snapshot } from '../rule-learning';
 import type { TenantScope } from '../tenancy';
 import {
@@ -234,7 +235,7 @@ export async function detectRecurrence(
       changed += chunk.length;
     } catch (error) {
       // A concurrent edit fails the CAS guard of this chunk only; the next run recomputes it.
-      console.warn('recurrence chunk skipped', scope.tenantId, (error as Error).message);
+      console.warn('recurrence chunk skipped', scope.tenantId, errorSummary(error));
     }
   }
   await syncSeries(scope, series);

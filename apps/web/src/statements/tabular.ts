@@ -48,10 +48,19 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
-function checkXlsxArchive(data: Uint8Array): void {
+const MAX_XLSX_EXPANDED = 50 * 1024 * 1024;
+
+const invalidXlsx = () =>
+  new StatementFormatError('Neplatný nebo příliš velký XLSX archiv po rozbalení');
+
+type ZipEntry = { method: number; compressed: number; size: number; local: number };
+
+/**
+ * Centrální adresář ZIPu přesně tak, jak ho čte SheetJS: konec adresáře hledá od konce souboru
+ * a pro položky bere počet záznamů na disku, proto obojí musí sedět s jediným platným koncem.
+ */
+function xlsxEntries(data: Uint8Array): ZipEntry[] {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-  const invalid = () =>
-    new StatementFormatError('Neplatný nebo příliš velký XLSX archiv po rozbalení');
   let end = -1;
   for (let i = data.length - 22; i >= Math.max(0, data.length - 65_557); i--) {
     if (
@@ -62,30 +71,89 @@ function checkXlsxArchive(data: Uint8Array): void {
       break;
     }
   }
-  if (end < 0) throw invalid();
+  if (end < 0) throw invalidXlsx();
+  for (let i = data.length - 4; i > end; i--)
+    if (view.getUint32(i, true) === 0x06054b50) throw invalidXlsx();
   const count = view.getUint16(end + 10, true);
   const directorySize = view.getUint32(end + 12, true);
   let offset = view.getUint32(end + 16, true);
   if (
     count === 0 ||
     count > 256 ||
+    view.getUint16(end + 8, true) !== count ||
     offset + directorySize !== end ||
     view.getUint16(end + 4, true) !== 0 ||
     view.getUint16(end + 6, true) !== 0
   )
-    throw invalid();
+    throw invalidXlsx();
+  const entries: ZipEntry[] = [];
   let expanded = 0;
   for (let i = 0; i < count; i++) {
-    if (offset + 46 > end || view.getUint32(offset, true) !== 0x02014b50) throw invalid();
-    expanded += view.getUint32(offset + 24, true);
-    if (expanded > 50 * 1024 * 1024) throw invalid();
+    if (offset + 46 > end || view.getUint32(offset, true) !== 0x02014b50) throw invalidXlsx();
+    const size = view.getUint32(offset + 24, true);
+    expanded += size;
+    if (expanded > MAX_XLSX_EXPANDED) throw invalidXlsx();
+    entries.push({
+      method: view.getUint16(offset + 10, true),
+      compressed: view.getUint32(offset + 20, true),
+      size,
+      local: view.getUint32(offset + 42, true),
+    });
     offset +=
       46 +
       view.getUint16(offset + 28, true) +
       view.getUint16(offset + 30, true) +
       view.getUint16(offset + 32, true);
   }
-  if (offset !== end) throw invalid();
+  if (offset !== end) throw invalidXlsx();
+  return entries;
+}
+
+function checkXlsxArchive(data: Uint8Array): void {
+  xlsxEntries(data);
+}
+
+async function inflatedSize(bytes: Uint8Array, limit: number): Promise<number | null> {
+  const reader = new Blob([bytes])
+    .stream()
+    .pipeThrough(new DecompressionStream('deflate-raw'))
+    .getReader();
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return size;
+      size += value.byteLength;
+      if (size > limit) {
+        await reader.cancel();
+        return null;
+      }
+    }
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Velikosti v ZIPu jsou jen tvrzení odesílatele a čistě JS inflate v SheetJS je nehlídá. Před
+ * parsováním proto každou položku nativně rozbalí a ověří, že dá přesně deklarovanou velikost.
+ */
+export async function verifyXlsxArchive(data: Uint8Array): Promise<void> {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  for (const entry of xlsxEntries(data)) {
+    const { local } = entry;
+    if (local + 30 > data.length || view.getUint32(local, true) !== 0x04034b50) throw invalidXlsx();
+    if (view.getUint16(local + 8, true) !== entry.method) throw invalidXlsx();
+    const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    if (start + entry.compressed > data.length) throw invalidXlsx();
+    if (entry.method === 0) {
+      if (entry.compressed !== entry.size) throw invalidXlsx();
+      continue;
+    }
+    if (entry.method !== 8) throw invalidXlsx();
+    const size = await inflatedSize(data.subarray(start, start + entry.compressed), entry.size);
+    if (size !== entry.size) throw invalidXlsx();
+  }
 }
 
 function decodeCsv(data: Uint8Array): string {

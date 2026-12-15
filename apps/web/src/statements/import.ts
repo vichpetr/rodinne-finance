@@ -18,7 +18,7 @@ import {
   type AlertCandidate,
 } from './alert-matching';
 import { loadPasswords } from './passwords';
-import { parseTabularStatement, statementFormat } from './tabular';
+import { parseTabularStatement, statementFormat, verifyXlsxArchive } from './tabular';
 import type { ParsedStatement, ParsedTransaction } from './types';
 
 export const MAX_STATEMENT_BYTES = 10 * 1024 * 1024;
@@ -99,6 +99,7 @@ export async function importStatement(
   let parsed: ParsedStatement;
   try {
     if (format !== 'pdf') {
+      if (format === 'xlsx') await verifyXlsxArchive(data);
       parsed = parseTabularStatement(data, input.filename!);
     } else {
       let lines: Line[];

@@ -17,7 +17,9 @@ import { transactionRoutes } from './transactions';
 import { Hono } from 'hono';
 import { csrf } from 'hono/csrf';
 import { HTTPException } from 'hono/http-exception';
+import { routePath } from 'hono/route';
 import { secureHeaders } from 'hono/secure-headers';
+import { errorSummary } from './log';
 import { rateLimit } from './rate-limit';
 import { statementRoutes } from './statements/routes';
 import { emailSettingsRoutes } from './statements/email-routes';
@@ -90,7 +92,7 @@ export function createApp(provider: IdentityProvider = google) {
   app.onError((err, c) => {
     if (err instanceof HTTPException) return err.getResponse();
     if (err instanceof TenantAccessError) return c.text('Přístup odepřen', 403);
-    console.error(err);
+    console.error('request failed', c.req.method, routePath(c, -1), errorSummary(err));
     return c.text('Interní chyba', 500);
   });
 

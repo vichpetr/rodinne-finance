@@ -1,4 +1,5 @@
 import PostalMime from 'postal-mime';
+import { errorSummary } from './log';
 import { parseAlert } from './statements/alerts';
 import {
   importAlert,
@@ -12,6 +13,8 @@ import { TenantScope } from './tenancy';
 import type { Bindings } from './types';
 
 export const MAX_EMAIL_BYTES = 25 * 1024 * 1024;
+/** Banka posílá výpisy po jednom nebo několika; víc příloh se neukládá ani nezpracuje. */
+export const MAX_EMAIL_ATTACHMENTS = 20;
 const TEXT_CHARS = 20_000;
 const RAW_KEEP_BYTES = 1024 * 1024;
 
@@ -140,7 +143,8 @@ export async function importAttachments(
         message: r.message,
       });
     } catch (err) {
-      if (!(err instanceof StatementInputError)) console.error('email import failed', err);
+      if (!(err instanceof StatementInputError))
+        console.error('email import failed', errorSummary(err));
       results.push({
         filename,
         sha256,
@@ -235,6 +239,13 @@ export async function receiveEmail(
   const pdfs = email.attachments.filter(isStatementAttachment);
   const base = { headerFrom, subject: email.subject ?? null, attachments: pdfs.length };
   const snippet = bodyText(email.text, email.html).slice(0, TEXT_CHARS) || null;
+  if (pdfs.length > MAX_EMAIL_ATTACHMENTS) {
+    await record('error', {
+      ...base,
+      snippet: `Zpráva má ${pdfs.length} příloh s výpisy, zpracuje se nejvýš ${MAX_EMAIL_ATTACHMENTS}. Výpisy pošlete ve více zprávách nebo je nahrajte ručně.`,
+    });
+    return;
+  }
   // Zprávy bez importu (např. upozornění na pohyb) se uschovají celé, aby šly zpracovat později.
   const keepRaw = () =>
     raw.byteLength <= RAW_KEEP_BYTES
