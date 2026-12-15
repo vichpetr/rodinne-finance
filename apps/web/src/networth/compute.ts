@@ -54,6 +54,8 @@ export type ProductValuation = {
   selected: number;
   source_ref: string | null;
   verification: string;
+  /** Otevřený rozpor zdrojů podle investic (`isOpenConflict`): výběr ho neřeší, dokud nový zdroj nezkontroluje. */
+  open_conflict?: boolean;
 };
 export type AccountValuation = {
   id: string;
@@ -401,12 +403,15 @@ function productItems(input: NetWorthInput, date: string, items: Item[], exclude
         ? currencies[0]!
         : null;
     const candidates = currency ? rows.filter((r) => r.currency === currency) : [];
-    const chosen =
-      candidates.find((r) => r.selected === 1) ??
-      (candidates.length &&
-      candidates.every((r) => r.state === candidates[0]!.state && r.value === candidates[0]!.value)
-        ? candidates[0]
-        : undefined);
+    const chosen = candidates.some((r) => r.open_conflict)
+      ? undefined
+      : (candidates.find((r) => r.selected === 1) ??
+        (candidates.length &&
+        candidates.every(
+          (r) => r.state === candidates[0]!.state && r.value === candidates[0]!.value,
+        )
+          ? candidates[0]
+          : undefined));
     const asOf = rows[0]!.as_of;
     if (!chosen) {
       items.push(

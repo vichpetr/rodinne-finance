@@ -84,15 +84,23 @@ export async function products(scope: TenantScope, args: ReadInvestmentInput = {
     args,
   );
 }
+/**
+ * Sloupce rozporu produktového snímku `v` (stejný produkt, den a měna): počet odlišných zdrojů a zda některý
+ * zdroj chybí v `resolved_sources` vybraného snímku. Sdílí je přehled investic i čisté jmění.
+ */
+export const SNAPSHOT_CONFLICT_COLUMNS = `(SELECT count(*) FROM valuations c WHERE c.tenant_id=v.tenant_id AND c.product_id=v.product_id AND c.as_of=v.as_of AND c.currency=v.currency AND (c.state!=v.state OR c.value IS NOT v.value OR c.quantity IS NOT v.quantity OR c.price IS NOT v.price OR c.price_currency IS NOT v.price_currency OR c.unit IS NOT v.unit)) AS conflicting_sources,
+    EXISTS(SELECT 1 FROM valuations c WHERE c.tenant_id=v.tenant_id AND c.product_id=v.product_id AND c.as_of=v.as_of AND c.currency=v.currency AND NOT EXISTS(
+      SELECT 1 FROM valuations chosen,json_each(coalesce(chosen.resolved_sources,'[]')) resolved WHERE chosen.tenant_id=v.tenant_id AND chosen.product_id=v.product_id AND chosen.as_of=v.as_of AND chosen.currency=v.currency AND chosen.selected=1 AND resolved.value=c.id)) AS unreviewed_sources`;
+export const isOpenConflict = (conflictingSources: unknown, unreviewedSources: unknown) =>
+  Number(conflictingSources) > 0 && Boolean(unreviewedSources);
+
 export async function snapshots(scope: TenantScope, args: ReadInvestmentInput = {}) {
   scope.require('investments', 'read');
   const w = filter(args, 'v.', 'v.as_of');
   const rows = await scope
     .prepare(
       `SELECT v.*,p.name AS product_name,
-    (SELECT count(*) FROM valuations c WHERE c.tenant_id=v.tenant_id AND c.product_id=v.product_id AND c.as_of=v.as_of AND c.currency=v.currency AND (c.state!=v.state OR c.value IS NOT v.value OR c.quantity IS NOT v.quantity OR c.price IS NOT v.price OR c.price_currency IS NOT v.price_currency OR c.unit IS NOT v.unit)) AS conflicting_sources,
-    EXISTS(SELECT 1 FROM valuations c WHERE c.tenant_id=v.tenant_id AND c.product_id=v.product_id AND c.as_of=v.as_of AND c.currency=v.currency AND NOT EXISTS(
-      SELECT 1 FROM valuations chosen,json_each(coalesce(chosen.resolved_sources,'[]')) resolved WHERE chosen.tenant_id=v.tenant_id AND chosen.product_id=v.product_id AND chosen.as_of=v.as_of AND chosen.currency=v.currency AND chosen.selected=1 AND resolved.value=c.id)) AS unreviewed_sources,
+    ${SNAPSHOT_CONFLICT_COLUMNS},
     (SELECT prev.value FROM valuations prev WHERE prev.tenant_id=v.tenant_id AND prev.product_id=v.product_id AND prev.currency=v.currency AND prev.selected=1 AND prev.as_of<v.as_of ORDER BY prev.as_of DESC LIMIT 1) AS previous_value
     FROM valuations v JOIN investment_products p ON p.tenant_id=v.tenant_id AND p.id=v.product_id
     WHERE v.tenant_id=?1${w.sql()} ORDER BY v.as_of DESC,v.id${bounds(args)}`,
@@ -112,7 +120,7 @@ export async function snapshots(scope: TenantScope, args: ReadInvestmentInput = 
         valueChangeMinor: change,
         valueChangeIsProfit: false,
         sourcesDisagree: Number(r.conflicting_sources) > 0,
-        openConflict: Number(r.conflicting_sources) > 0 && Boolean(r.unreviewed_sources),
+        openConflict: isOpenConflict(r.conflicting_sources, r.unreviewed_sources),
         chosen: Boolean(r.selected),
         quantityText: r.quantity,
         priceText: r.price,

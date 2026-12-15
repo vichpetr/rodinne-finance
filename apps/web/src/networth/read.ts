@@ -1,4 +1,5 @@
 import { splitShare } from '../budget/compute';
+import { isOpenConflict, SNAPSHOT_CONFLICT_COLUMNS } from '../investments/read';
 import { safeMinor } from '../reports';
 import type { TenantScope } from '../tenancy';
 import {
@@ -92,8 +93,9 @@ export async function loadNetWorthData(scope: TenantScope, dates: string[]): Pro
       'SELECT id, name, currency, account_id, closed_at FROM investment_products WHERE tenant_id = ?1 ORDER BY name, id',
     ),
     scope.prepare(
-      `SELECT id, product_id, as_of, currency, value, state, selected, source_ref, verification
-       FROM valuations WHERE tenant_id = ?1 AND product_id IS NOT NULL ORDER BY as_of, id`,
+      `SELECT v.id, v.product_id, v.as_of, v.currency, v.value, v.state, v.selected, v.source_ref, v.verification,
+       ${SNAPSHOT_CONFLICT_COLUMNS}
+       FROM valuations v WHERE v.tenant_id = ?1 AND v.product_id IS NOT NULL ORDER BY v.as_of, v.id`,
     ),
     scope.prepare(
       `SELECT id, account_id, as_of, currency, value FROM valuations
@@ -125,7 +127,12 @@ export async function loadNetWorthData(scope: TenantScope, dates: string[]): Pro
     accounts: accounts!.results as AccountInput[],
     statements: statements!.results as StatementBalance[],
     products: products!.results as ProductInput[],
-    productValuations: productValuations!.results as ProductValuation[],
+    productValuations: (
+      productValuations!.results as (ProductValuation & Record<string, unknown>)[]
+    ).map(({ conflicting_sources, unreviewed_sources, ...v }) => ({
+      ...v,
+      open_conflict: isOpenConflict(conflicting_sources, unreviewed_sources),
+    })),
     accountValuations: accountValuations!.results as AccountValuation[],
     assets: assets!.results as Asset[],
     assetValues: assetValues!.results as AssetValue[],

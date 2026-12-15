@@ -91,6 +91,8 @@ beforeEach(async () => {
     'networth_assets',
     'subscription_payments',
     'subscriptions',
+    'valuations',
+    'investment_products',
     'rental_properties',
     'audit_log',
     'change_sets',
@@ -509,6 +511,35 @@ describe('čisté jmění: výpočet a přístup', () => {
       },
     ]);
   }
+
+  it('nový rozdílný zdroj po výběru snímku znovu otevře rozpor jako v investicích', async () => {
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO investment_products (id, tenant_id, name, platform, asset_type, person_id, currency)
+         VALUES ('fund', 't1', 'Fond', 'Platforma', 'fund', 'p1', 'CZK')`,
+      ),
+      env.DB.prepare(
+        `INSERT INTO valuations (id, tenant_id, product_id, as_of, value, currency, source, source_ref, source_date, source_key, selected, resolved_sources)
+         VALUES ('va', 't1', 'fund', '2026-11-30', 10000, 'CZK', 'manual', 'a', '2026-11-30', 'a', 0, NULL),
+                ('vb', 't1', 'fund', '2026-11-30', 20000, 'CZK', 'manual', 'b', '2026-11-30', 'b', 1, '["va","vb"]')`,
+      ),
+    ]);
+    const before = (await netWorthOn(scope(), '2026-12-01')).view;
+    expect(before.items.find((i) => i.refId === 'fund')).toMatchObject({
+      state: 'ok',
+      amountMinor: 20000,
+    });
+    await env.DB.prepare(
+      `INSERT INTO valuations (id, tenant_id, product_id, as_of, value, currency, source, source_ref, source_date, source_key)
+       VALUES ('vc', 't1', 'fund', '2026-11-30', 30000, 'CZK', 'manual', 'c', '2026-11-30', 'c')`,
+    ).run();
+    const after = (await netWorthOn(scope(), '2026-12-01')).view;
+    expect(after.items.find((i) => i.refId === 'fund')).toMatchObject({
+      state: 'conflict',
+      amountMinor: null,
+    });
+    expect(after.complete).toBe(false);
+  });
 
   it('k přesnému datu: úvěrový účet se nepočítá, chybějící historie není nula', async () => {
     await seed();
