@@ -70,7 +70,13 @@ export type Operation =
   | { action: 'update'; entity: string; id: string; values: Row }
   | { action: 'delete'; entity: string; id: string };
 
-export type ChangeMeta = { source: Source; userId: string | null; description?: string };
+export type ChangeMeta = {
+  source: Source;
+  userId: string | null;
+  description?: string;
+  /** Kanál rozhodnutí; vrácení má source 'system', ale MCP pravidla platí i pro něj. */
+  channel?: 'mcp' | 'ui' | undefined;
+};
 
 export const MAX_OPERATIONS = 500;
 
@@ -757,6 +763,7 @@ export async function applyProposed(
   scope: TenantScope,
   changeSetId: string,
   userId: string,
+  channel?: 'mcp' | 'ui',
 ): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     const set = await scope
@@ -788,7 +795,7 @@ export async function applyProposed(
     const writes = await plan(
       scope,
       changeSetId,
-      { source: set.source, userId },
+      { source: set.source, userId, channel },
       ops,
       set.description,
       context,
@@ -916,6 +923,7 @@ export async function revertChangeSet(
   userId: string,
   expected: ChangeSnapshot[] = [],
   guards: D1PreparedStatement[] = [],
+  channel?: 'mcp' | 'ui',
 ): Promise<string> {
   const set = await scope
     .prepare('SELECT status,review FROM change_sets WHERE tenant_id = ?1 AND id = ?2', changeSetId)
@@ -980,7 +988,7 @@ export async function revertChangeSet(
   }
 
   const revertId = crypto.randomUUID();
-  const meta: ChangeMeta = { source: 'system', userId };
+  const meta: ChangeMeta = { source: 'system', userId, channel };
   const writes = await plan(
     scope,
     revertId,

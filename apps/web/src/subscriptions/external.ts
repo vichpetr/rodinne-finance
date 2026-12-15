@@ -109,11 +109,26 @@ export async function externalGuards(
         .all<{ source_tenant_id: string }>()
     : { results: [] };
   for (const row of stored.results) owners.add(row.source_tenant_id);
-  if (!owners.size) return [];
-  if (!meta.userId || meta.source === 'mcp')
+  // MCP rozhoduje (i o vrácení) podle aktuálního plátce, ne podle historického snapshotu sady.
+  const viaMcp = meta.source === 'mcp' || meta.channel === 'mcp';
+  if (owners.size && (!meta.userId || viaMcp))
     throw new ChangeError('other household requires its owner in the app');
-  const scopes = new Map<string, TenantScope>();
   const statements: D1PreparedStatement[] = [];
+  for (const op of ops)
+    if (op.entity === 'subscriptions' && op.action !== 'insert') parents.add(op.id);
+  if (viaMcp && parents.size)
+    // The NOT NULL failure aborts the whole batch, as with changeSnapshotGuard.
+    statements.push(
+      scope.prepare(
+        `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?2, NULL WHERE EXISTS (
+          SELECT 1 FROM subscriptions WHERE tenant_id = ?1 AND id IN (SELECT value FROM json_each(?3))
+            AND source_tenant_id IS NOT NULL)`,
+        crypto.randomUUID(),
+        JSON.stringify([...parents]),
+      ),
+    );
+  if (!owners.size || !meta.userId) return statements;
+  const scopes = new Map<string, TenantScope>();
   for (const tenantId of owners) {
     if (tenantId === scope.tenantId) throw new ChangeError('invalid source household');
     const other = await scope.forMembership(meta.userId, tenantId);

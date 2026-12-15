@@ -107,7 +107,9 @@ rodiny nebo patří předplatnému placenému jinou rodinou (i přerušení, odp
 Kdo vlastnictví zdrojové rodiny ztratí, takové předplatné neupraví ani nesmaže; musí to udělat vlastník obou rodin.
 MCP připojení je pevně k jedné rodině (RFIN-23), proto MCP takovou vazbu nenavrhne, nespáruje a sadu, která se
 týká jiné rodiny (i jen ceny či účastníka takového předplatného), nevypíše (`list_change_sets`), nepřečte (`get_change_set`), nepotvrdí, neodmítne ani nevrátí;
-úplný náhled je jen v aplikaci. Rodina předplatného si ukládá jen zmrazenou částku, datum a měnu úhrady; ID pohybu a účtu jiné
+úplný náhled je jen v aplikaci. Kanál rozhodnutí (`ChangeMeta.channel`) se nese i do schválení a vrácení (vrácení má
+source `system`), takže MCP nevrátí ani dřívější sadu, jejíž předplatné mezitím začala platit jiná rodina; podmínku
+hlídá i guard ve stejné D1 dávce. Rodina předplatného si ukládá jen zmrazenou částku, datum a měnu úhrady; ID pohybu a účtu jiné
 rodiny se v MCP ani členům bez přístupu ke zdrojové rodině neukazují.
 
 ## Čtení a přístup

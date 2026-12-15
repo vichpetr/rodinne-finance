@@ -844,6 +844,18 @@ describe('předplatné placené kartou z jiné spravované rodiny', () => {
     ).rejects.toThrow('účet plátce');
   });
 
+  it('MCP nevrátí dřívější změnu ceny, když předplatné nyní platí jiná rodina', async () => {
+    await apply([definition(), price()]);
+    const priceSet = await apply([price('price2', '2025-03-10', 24900)]);
+    await apply([shared], 'ui');
+    await expect(
+      decideApproved(scope(), priceSet, 'owner', 'revert', 'mcp'),
+    ).rejects.toBeInstanceOf(ToolError);
+    expect(await count('subscription_prices')).toBe(2);
+    await decideApproved(scope(), priceSet, 'owner', 'revert', 'ui');
+    expect(await count('subscription_prices')).toBe(1);
+  });
+
   async function reconcileUi() {
     const { reconcileSubscriptions, loadSubscriptions } = await import('../src/subscriptions/read');
     const rows = await loadSubscriptions(scope());

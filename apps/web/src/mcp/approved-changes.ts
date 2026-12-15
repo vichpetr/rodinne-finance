@@ -636,7 +636,7 @@ export async function decideApproved(
   const { review } = await loadApprovedSet(scope, id, source);
   scope.require(CHANGE_POLICIES[review.policy!].module, 'write');
   try {
-    if (action === 'apply') await applyProposed(scope, id, userId);
+    if (action === 'apply') await applyProposed(scope, id, userId, source);
     else if (action === 'reject') await rejectProposed(scope, id, userId);
     else if (review.policy === CATALOG_POLICY)
       return { id, proposedRevertId: await proposeCatalogUndo(scope, userId, id, source) };
@@ -660,6 +660,8 @@ export async function decideApproved(
               ].includes(s.entity) &&
               !review.operations.some((op) => op.entity === s.entity && op.id === s.id),
           ),
+          [],
+          source,
         ),
       };
     return { id };
