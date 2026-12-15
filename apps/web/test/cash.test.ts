@@ -515,6 +515,59 @@ describe('hotovost v Pohybech místo samostatné stránky', () => {
 });
 
 describe('oprava zachová historickou osobu a kategorii', () => {
+  it('výslovná volba „neuvedena“ osobu záznamu odebere auditovanou sadou, chybějící pole ji nemění', async () => {
+    await addCash({});
+    const id = await lastEntry();
+    const edit = (extra: Record<string, string>, headers?: Record<string, string>) =>
+      stav(id).then((current) =>
+        post(
+          `${CASH}/${id}`,
+          {
+            datum: TODAY,
+            castka: '250',
+            popis: 'Trh',
+            kategorie: 'c-jidlo',
+            stav: current,
+            ...extra,
+          },
+          'owner',
+          headers,
+        ),
+      );
+    expect(await (await edit({}, json)).json()).toMatchObject({ ok: true, kind: 'info' });
+    expect(
+      await env.DB.prepare('SELECT person_id FROM cash_entries WHERE id = ?1').bind(id).first(),
+    ).toEqual({ person_id: 'p-jana' });
+    const cleared = await edit({ osoba: '' });
+    expect(flashOf(cleared)?.k).toBe('cash_updated');
+    expect(
+      await env.DB.prepare('SELECT person_id FROM cash_entries WHERE id = ?1').bind(id).first(),
+    ).toEqual({ person_id: null });
+    const audit = await env.DB.prepare(
+      "SELECT before, after FROM audit_log WHERE entity = 'cash_entries' AND action = 'update'",
+    ).first<{ before: string; after: string }>();
+    expect(JSON.parse(audit!.after)).toEqual({ person_id: null });
+    expect(JSON.parse(audit!.before)).toMatchObject({ person_id: 'p-jana' });
+    await post(`${CASH}/sady/${flashOf(cleared)!.id}/vratit`, {});
+    expect(
+      await env.DB.prepare('SELECT person_id FROM cash_entries WHERE id = ?1').bind(id).first(),
+    ).toEqual({ person_id: 'p-jana' });
+    const stale = (await loadEntry(scope(), id))!;
+    await env.DB.prepare('UPDATE cash_entries SET note = ?2 WHERE id = ?1').bind(id, 'jinde').run();
+    await expect(
+      editCash(scope(), 'owner', stale, {
+        date: TODAY,
+        amount: 25000,
+        note: 'Trh',
+        categoryId: 'c-jidlo',
+        personId: null,
+      }),
+    ).rejects.toThrow();
+    expect(
+      await env.DB.prepare('SELECT person_id FROM cash_entries WHERE id = ?1').bind(id).first(),
+    ).toEqual({ person_id: 'p-jana' });
+  });
+
   it('neaktivní osoba a kategorie se změněným směrem zůstanou při opravě jiného pole', async () => {
     await env.DB.batch([
       env.DB.prepare(
@@ -812,6 +865,26 @@ describe('starší vazba na výběr z bankomatu (RFIN-22) zůstává hlídaná v
 });
 
 describe('přehledy: výběr a útrata jen jednou', () => {
+  it('součty v Pohybech odečtou propojenou útratu od výběru stejně jako Přehledy', async () => {
+    await insertTx('w1', -100000, { date: ATM_DAY });
+    await insertTx('w-eur', -10000, { date: ATM_DAY, currency: 'EUR', czk: -250000 });
+    await env.DB.prepare(
+      `INSERT INTO cash_entries (id, tenant_id, occurred_at, amount, currency, person_id, category_id, withdrawal_transaction_id)
+       VALUES ('l1', 't1', ?1, -25000, 'CZK', 'p-jana', 'c-jidlo', 'w1'), ('l2', 't1', ?1, -4000, 'EUR', 'p-jana', 'c-jidlo', 'w-eur')`,
+    )
+      .bind(ATM_DAY)
+      .run();
+    expect(await monthTotals(scope(), MONTH)).toMatchObject({ expense: czk(350000) });
+    const all = await (await get('/t/t1/pohyby')).text();
+    expect(all).toContain(`výdaje ${formatAmount(-350000)}`);
+    expect(await (await get('/t/t1/pohyby?ucet=t1-a')).text()).toContain(
+      `výdaje ${formatAmount(-100000 + 25000 - 250000 + 100000)}`,
+    );
+    expect(await (await get('/t/t1/pohyby?ucet=hotovost')).text()).toContain(
+      `výdaje ${formatAmount(-25000 - 100000)}`,
+    );
+  });
+
   it('nezávisle spočtený souhrn bankovních i hotovostních pohybů sedí s přehledem a filtrem osob', async () => {
     await insertTx('w1', -100000);
     await insertTx('shop', -50000, { kind: 'Platba kartou' });

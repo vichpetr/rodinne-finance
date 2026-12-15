@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { cashCzkSql, LINKED_CASH_JOIN } from './cash/ledger';
 import { callout } from './ui';
 import { escape, page, tenantPage } from './layout';
 import { filterForm, selectField, Where } from './listing';
@@ -249,10 +250,7 @@ function categoryTable(
   return `<div class="table-wrap"><table class="bars"><thead><tr><th class="report-label">Kategorie</th><th class="num">Celkem</th><th class="num">Měsíčně</th><th class="num">Podíl</th><th class="num">Pohyby</th><th>Úplnost</th><th class="bar-col"><span class="sr-only">Graf</span></th></tr></thead><tbody>${rows.map((r) => `<tr><td class="report-label"><a class="report-name" href="${escape(link(r.group_id))}">${escape(r.name ?? 'Bez kategorie')}</a></td><td class="num">${escape(valueText(r, kind, sign))}</td><td class="num">${escape(czk(averageMinor(known(r, kind) * sign, months)))}${missing(r) ? ' (známý mezisoučet)' : ''}</td><td class="num">${escape(!missing(total) && known(total, kind) !== 0 ? percent(known(r, kind), known(total, kind)) : '–')}</td><td class="num">${r.count}</td><td>${rowQuality(r)}</td><td class="bar-col"><span class="hbar ${kind === 'expense' ? 's-expense' : 's-income'}" style="width:${((Math.abs(known(r, kind)) / max) * 100).toFixed(1)}%"></span></td></tr>`).join('')}</tbody></table></div>`;
 }
 
-/** Kč hodnota hotovostní položky: koruny přímo, cizí měna kurzem propojeného výběru, jinak neznámá. */
-const CASH_CZK = `CASE WHEN c.currency = 'CZK' THEN c.amount
-  WHEN w.amount_czk IS NOT NULL AND w.currency = c.currency AND w.amount < 0
-  THEN CAST(round(w.amount_czk * 1.0 * c.amount / w.amount) AS INTEGER) END`;
+const CASH_CZK = cashCzkSql('c', 'w');
 
 /**
  * Bankovní pohyby a hotovost v jednom tvaru (RFIN-22, docs/cash.md). Útraty propojené s výběrem z bankomatu
@@ -264,12 +262,7 @@ export const LEDGER_SQL = `SELECT t.id, t.account_id, t.booked_at, t.currency, t
     CASE WHEN l.native IS NULL THEN t.amount_czk WHEN t.amount_czk IS NULL OR l.czk IS NULL THEN NULL
       ELSE t.amount_czk + l.czk END AS amount_czk,
     ${PERSON_SQL} AS effective_person_id, (${RECONCILIATION_SQL}) AS reconciliation_state
-  FROM transactions t LEFT JOIN (
-    SELECT c.withdrawal_transaction_id AS id, sum(-c.amount) AS native,
-      CASE WHEN count(${CASH_CZK}) = count(*) THEN sum(-(${CASH_CZK})) END AS czk
-    FROM cash_entries c JOIN transactions w ON w.tenant_id = ?1 AND w.id = c.withdrawal_transaction_id
-    WHERE c.tenant_id = ?1 AND c.recipient_person_id IS NULL GROUP BY c.withdrawal_transaction_id
-  ) l ON l.id = t.id AND t.type IN ('expense', 'investment', 'extraordinary')
+  FROM transactions t ${LINKED_CASH_JOIN}
   WHERE t.tenant_id = ?1
   UNION ALL
   SELECT c.id, w.account_id, c.occurred_at, c.currency, c.category_id,

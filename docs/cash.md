@@ -16,7 +16,8 @@ v Pohybech. Žádná externí AI, žádné nové přihlašování ani secret. MC
   přihlášeného uživatele podle `persons.user_id`, jinak „neuvedena“; jen aktivní osoba rodiny).
 - `POST /pohyby/hotovost` ověří vstup a zapíše sadu; při chybě vrátí na formulář s vyplněnými poli a českou hláškou.
   Po uložení vede na Pohyby s hláškou „Vrátit“.
-- Oprava `GET/POST /pohyby/hotovost/:id` (datum, částka, popis, kategorie, osoba; směr a měna se nemění) a smazání
+- Oprava `GET/POST /pohyby/hotovost/:id` (datum, částka, popis, kategorie, osoba – volba „neuvedena“ osobu
+  odebere, chybějící pole ji nemění; směr a měna se nemění) a smazání
   `POST /pohyby/hotovost/:id/smazat` (za `confirmAction`). Vrácení `POST /pohyby/hotovost/sady/:id/vratit` přijme jen
   sadu s popisem hotovosti. Člen ani host formuláře neotevře (403).
 - Částku čte `parseMoneyInput`: desetinná čárka i tečka (nejvýš 2 místa), mezera jako oddělovač tisíců, volitelně
@@ -36,7 +37,9 @@ Filtry: účet (volba „Hotovost“ = jen hotovost, konkrétní účet hotovost
 a „nesedí ke směru“), osoba (u hotovosti osoba záznamu, „neznámá“ = bez osoby), směr, typ (výdaj/příjem podle
 znaménka, předání = vlastní převod; „bez typu“ a ostatní bankovní typy hotovost vylučují), od/do (`occurred_at`),
 hledání v popisu a `id`. Filtr kontroly výpisu hotovost vylučuje. Součty pod filtrem zahrnují hotovost v CZK
-(předání ne, cizí měna hotovosti se do CZK nepřepočítává).
+(předání ne) a používají stejný odečet propojených útrat od výběru i stejný Kč přepočet hotovosti jako `LEDGER_SQL`
+(sdílené `cash/ledger.ts`), takže výběr s propojenou útratou dává v Pohybech i Přehledech stejný výdaj. Nepropojená
+hotovost v cizí měně Kč hodnotu nemá a do součtu nevstupuje.
 
 ## Data a audit
 

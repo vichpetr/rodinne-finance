@@ -274,7 +274,7 @@ export function cashRoutes() {
         amount,
         note,
         categoryId: str(form.kategorie) || null,
-        personId: str(form.osoba) || null,
+        personId: form.osoba === undefined ? undefined : str(form.osoba) || null,
       });
       if (wantsJson(c)) {
         const t = messageOf(saved ? 'cash_updated' : 'cash_unchanged');

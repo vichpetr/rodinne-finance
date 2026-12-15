@@ -256,7 +256,8 @@ export type EditInput = {
   amount: number;
   note: string;
   categoryId: string | null;
-  personId: string | null;
+  /** Null = výslovně bez osoby; undefined = pole formulář neposlal, osoba se nemění. */
+  personId?: string | null | undefined;
 };
 
 /** Datum propojené útraty musí zůstat v okně výběru; stejné okno hlídá trigger v D1 (migrace 0028). */
@@ -302,9 +303,9 @@ export async function editCash(
       expected.push(categorySnapshot(c));
       values.category_id = c.id;
     }
-    // Empty or unchanged person keeps the historical (possibly inactive) one; only a new choice must be active.
-    if (input.personId && input.personId !== entry.person_id) {
-      expected.push(activePerson(input.personId));
+    // Unchanged person keeps the historical (possibly inactive) one; only a new choice must be active.
+    if (input.personId !== undefined && input.personId !== entry.person_id) {
+      if (input.personId) expected.push(activePerson(input.personId));
       values.person_id = input.personId;
     }
   }

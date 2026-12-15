@@ -12,6 +12,7 @@ import { escape, formatDate, tenantPage } from './layout';
 import { setFlash } from './flash';
 import { callout, infoTip, label as withIcon, linkButton } from './ui';
 import { cashBase, cashKind, cashToasts } from './cash/routes';
+import { cashCzkSql, LINKED_CASH_JOIN } from './cash/ledger';
 import {
   containsSql,
   filterForm,
@@ -90,6 +91,13 @@ interface TxRow {
 /** Hodnota filtru účtu: jen hotovostní pohyby (RFIN-65). */
 const CASH = 'hotovost';
 const CASH_MISMATCH_SQL = `(ce.category_id IS NOT NULL AND EXISTS (SELECT 1 FROM categories k WHERE k.tenant_id = ?1 AND k.id = ce.category_id AND NOT ${fitsSql('k', 'ce.amount')}))`;
+/**
+ * Kč hodnota bankovního pohybu v součtech Pohybů: uložený přepočet (koruny i bez něj) po odečtu propojených
+ * hotovostních útrat stejně jako `LEDGER_SQL`, takže výběr z bankomatu a útrata nejsou dva výdaje.
+ */
+const BANK_CZK = `(CASE WHEN l.native IS NULL THEN coalesce(t.amount_czk, CASE WHEN t.currency = 'CZK' THEN t.amount END)
+  WHEN l.czk IS NULL THEN NULL
+  ELSE coalesce(t.amount_czk, CASE WHEN t.currency = 'CZK' THEN t.amount END) + l.czk END)`;
 const CASH_TYPE_SQL = `CASE WHEN ce.recipient_person_id IS NOT NULL THEN 'internal_transfer' WHEN ce.amount < 0 THEN 'expense' ELSE 'income' END`;
 
 export interface CategoryOption {
@@ -314,14 +322,15 @@ export function transactionRoutes() {
         .prepare(
           `SELECT sum(n) AS n, sum(income) AS income, sum(expense) AS expense FROM (
            SELECT count(*) AS n,
-             coalesce(sum(CASE WHEN t.amount > 0 THEN coalesce(t.amount_czk, CASE WHEN t.currency = 'CZK' THEN t.amount END) END), 0) AS income,
-             coalesce(sum(CASE WHEN t.amount < 0 THEN coalesce(t.amount_czk, CASE WHEN t.currency = 'CZK' THEN t.amount END) END), 0) AS expense
-           FROM transactions t WHERE t.tenant_id = ?1${where.sql()}
+             coalesce(sum(CASE WHEN t.amount > 0 THEN ${BANK_CZK} END), 0) AS income,
+             coalesce(sum(CASE WHEN t.amount < 0 THEN ${BANK_CZK} END), 0) AS expense
+           FROM transactions t ${LINKED_CASH_JOIN} WHERE t.tenant_id = ?1${where.sql()}
            UNION ALL
            SELECT count(*),
-             coalesce(sum(CASE WHEN ce.amount > 0 AND ce.currency = 'CZK' THEN ce.amount END), 0),
-             coalesce(sum(CASE WHEN ce.amount < 0 AND ce.currency = 'CZK' AND ce.recipient_person_id IS NULL THEN ce.amount END), 0)
-           FROM cash_entries ce WHERE ce.tenant_id = ?1${cashWhere})`,
+             coalesce(sum(CASE WHEN ce.amount > 0 THEN ${cashCzkSql('ce', 'cw')} END), 0),
+             coalesce(sum(CASE WHEN ce.amount < 0 AND ce.recipient_person_id IS NULL THEN ${cashCzkSql('ce', 'cw')} END), 0)
+           FROM cash_entries ce LEFT JOIN transactions cw ON cw.tenant_id = ?1 AND cw.id = ce.withdrawal_transaction_id
+           WHERE ce.tenant_id = ?1${cashWhere})`,
           ...where.params,
         )
         .first<{ n: number; income: number; expense: number }>(),
