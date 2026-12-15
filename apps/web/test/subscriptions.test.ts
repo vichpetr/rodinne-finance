@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../src/app';
+import { proposeChanges } from '../src/changes';
 import { sha256Hex } from '../src/crypto';
 import { decideApproved, getApprovedPreview, listApprovedSets } from '../src/mcp/approved-changes';
 import { ToolError, type ToolContext } from '../src/mcp/tools';
@@ -263,6 +264,46 @@ describe('evidence předplatného přes schvalované sady', () => {
       (await env.DB.prepare('SELECT status FROM change_sets WHERE id = ?1').bind(second).first())!
         .status,
     ).toBe('proposed');
+  });
+
+  it('sada nezmění stejný řádek dvakrát (návrh ani ručně sestavená sada)', async () => {
+    await apply([definition(), price()]);
+    const share = (numerator: number) => ({
+      kind: 'set_participant',
+      participantId: 'u1',
+      subscriptionId: 'video',
+      name: 'Účastník u1',
+      validFrom: '2025-01-10',
+      shareNumerator: numerator,
+      shareDenominator: 3,
+    });
+    await apply([share(1)]);
+    await expect(apply([share(2), { ...share(3), name: 'Jiné jméno' }])).rejects.toThrow('víckrát');
+    await expect(
+      proposeChanges(
+        scope(),
+        { source: 'mcp', userId: 'owner' },
+        [
+          {
+            action: 'update',
+            entity: 'subscription_participants',
+            id: 'u1',
+            values: { share_numerator: 2 },
+          },
+          {
+            action: 'update',
+            entity: 'subscription_participants',
+            id: 'u1',
+            values: { share_numerator: 4, share_denominator: 3 },
+          },
+        ],
+        [],
+        'mcp_subscriptions_v1',
+      ),
+    ).rejects.toThrow('more than once');
+    expect(
+      await env.DB.prepare('SELECT share_numerator FROM subscription_participants').first(),
+    ).toEqual({ share_numerator: 1 });
   });
 
   it('přerušení a ukončení zastaví očekávání; obnovení je znovu otevře', async () => {

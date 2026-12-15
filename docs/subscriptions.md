@@ -25,7 +25,8 @@ celé nejmenší jednotky uvedené měny (bezpečný integer), zobrazení přes 
 - `subscription_participants`: `name` (volný text, i člověk mimo domácnost, bez přihlášení), volitelně `person_id`,
   podíl buď přesný zlomek `share_numerator/share_denominator` (0 < n ≤ d ≤ 1 000 000), nebo pevná částka
   `share_amount` + `currency`; `valid_from`/`valid_to`. Součet poměrných podílů v žádném dni nepřesáhne celek
-  (kontrola přesně BigInt zlomky při návrhu i znovu při schválení a vrácení nad aktuálními účastníky; otisk kolekce
+  (kontrola přesně BigInt zlomky; každý řádek předplatného, ceny, účastníka i úhrady smí sada změnit nejvýš jednou,
+  což hlídá návrh i plánovač, při návrhu i znovu při schválení a vrácení nad aktuálními účastníky; otisk kolekce
   účastníků ve stejné D1 dávce odmítne souběžnou změnu). Stejně se změna rozvrhu (konec, přerušení, frekvence,
   začátek) při schválení i vrácení ověří proti aktuálně spárovaným úhradám s otiskem jejich kolekce: úhrada
   spárovaná po návrhu nesmí zůstat mimo očekávané období. Totéž platí pro změnu platící rodiny či účtu: každá

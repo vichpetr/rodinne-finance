@@ -10,6 +10,26 @@ import {
   type Status,
 } from './schedule';
 
+const ENTITIES = new Set([
+  'subscriptions',
+  'subscription_prices',
+  'subscription_participants',
+  'subscription_payments',
+]);
+
+/** Řádek předplatného (i cena, účastník, úhrada) smí sada změnit nejvýš jednou; jinak by kontroly viděly jiný stav. */
+export function onePerRow(ops: Operation[]): void {
+  const seen = new Set<string>();
+  for (const op of ops) {
+    if (!ENTITIES.has(op.entity)) continue;
+    const id = op.action === 'insert' ? op.values.id : op.id;
+    if (typeof id !== 'string') continue;
+    const key = `${op.entity}:${id}`;
+    if (seen.has(key)) throw new ChangeError(`${key} changed more than once in one set`);
+    seen.add(key);
+  }
+}
+
 const FINGERPRINT = `SELECT coalesce(json_group_array(x), '[]') AS fp FROM (
   SELECT id || ':' || coalesce(share_numerator, '') || '/' || coalesce(share_denominator, '') || ':' || valid_from
     || ':' || coalesce(valid_to, '') AS x

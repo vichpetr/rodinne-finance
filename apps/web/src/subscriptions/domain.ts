@@ -5,7 +5,7 @@ import { opaqueId, ownData } from '../mcp/write-validation';
 import { counterpartyKey, DAY_TOLERANCE } from '../recurrence/detect';
 import { parseAccount } from '../statements/common';
 import { TenantAccessError, type TenantScope } from '../tenancy';
-import { matchContexts, type MatchContext } from './collections';
+import { matchContexts, onePerRow, type MatchContext } from './collections';
 import { SUBSCRIPTION_POLICY } from './policy';
 import {
   loadSubscriptions,
@@ -679,6 +679,13 @@ export async function proposeSubscription(
     if (over) throw fail(`Součet poměrných podílů přesahuje celek ke dni ${over}.`);
   }
   if (ops.length > 500) throw fail('Sada by měla víc než 500 operací; rozdělte ji.');
+  try {
+    onePerRow(ops);
+  } catch {
+    throw fail(
+      'Sada mění stejné předplatné, cenu, účastníka nebo úhradu víckrát. Každý záznam změňte v sadě jen jednou, další změnu navrhněte samostatně.',
+    );
+  }
   try {
     return await proposeChanges(
       scope,

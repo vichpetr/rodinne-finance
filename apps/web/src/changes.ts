@@ -24,6 +24,7 @@ import { SUBSCRIPTION_ENTITIES } from './subscriptions/policy';
 import { externalGuards } from './subscriptions/external';
 import {
   matchContextGuards,
+  onePerRow,
   type MatchContext,
   paymentScheduleGuards,
   paymentTypeGuards,
@@ -264,6 +265,7 @@ async function plan(
     }
   }
   const directions = await categoryDirections(scope, ops, currentRows, context);
+  onePerRow(ops);
   statements.push(...(await externalGuards(scope, meta, ops, currentRows)));
   statements.push(...(await shareGuards(scope, ops, currentRows)));
   statements.push(...(await scheduleGuards(scope, ops, currentRows)));
