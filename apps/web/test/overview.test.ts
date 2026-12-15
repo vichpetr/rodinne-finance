@@ -136,7 +136,7 @@ describe('přehled domácnosti', () => {
 
   it('počítá položky pozornosti jen v aktuální domácnosti (vlastník)', async () => {
     expect(items(await overview('owner'))).toEqual([
-      ['/t/t1/ke-schvaleni', '3 položky ke schválení (1 od Clauda, 2 pravidla z oprav)'],
+      ['/t/t1/ke-schvaleni', '3 položky ke schválení (1 sada změn, 2 pravidla z oprav)'],
       ['/t/t1/vypisy?stav=failed', '1 výpis se nepodařilo zpracovat'],
       ['/t/t1/vypisy?stav=needs_review', '1 výpis čeká na schválení účtu'],
       [
@@ -145,7 +145,7 @@ describe('přehled domácnosti', () => {
       ],
     ]);
     expect(items(await overview('owner2', 't2'))).toEqual([
-      ['/t/t2/ke-schvaleni', '3 položky ke schválení (2 od Clauda, 1 pravidlo z oprav)'],
+      ['/t/t2/ke-schvaleni', '3 položky ke schválení (2 sady změn, 1 pravidlo z oprav)'],
       ['/t/t2/vypisy?stav=failed', '2 výpisy se nepodařilo zpracovat'],
       ['/t/t2/vypisy?stav=needs_review', '1 výpis čeká na schválení účtu'],
       [

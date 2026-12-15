@@ -24,7 +24,7 @@ const MONTHS = [
 const SOURCES: Record<string, string> = {
   email: 'e-mailem',
   upload: 'nahráno ručně',
-  mcp: 'přes Clauda',
+  mcp: 'přes MCP',
 };
 
 /** Tvar slova podle počtu: 1 / 2–4 / ostatní. */
@@ -113,7 +113,9 @@ export async function householdOverview(c: Context<AppEnv>) {
   const items: string[] = [];
   if (badges?.pending) {
     const parts = [
-      badges.pendingChanges ? `${num(badges.pendingChanges)} od Clauda` : '',
+      badges.pendingChanges
+        ? plural(badges.pendingChanges, 'sada změn', 'sady změn', 'sad změn')
+        : '',
       badges.pendingRules
         ? plural(badges.pendingRules, 'pravidlo z oprav', 'pravidla z oprav', 'pravidel z oprav')
         : '',

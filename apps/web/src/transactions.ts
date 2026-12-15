@@ -138,7 +138,7 @@ export const formatAmount = (cents: number, currency = 'CZK') =>
 const CLASSIFIED: Record<string, string> = {
   rule: 'pravidlem',
   user: 'ručně',
-  mcp: 'přes Clauda',
+  mcp: 'přes MCP',
   import: 'z importu',
 };
 
@@ -258,14 +258,13 @@ export function transactionRoutes() {
     const categoryCell = (t: TxRow) => {
       const by = t.classified_by ? CLASSIFIED[t.classified_by] : null;
       const byNote = by ? `<div class="muted">${escape(by)}</div>` : '';
-      const owner = `<div class="muted" data-owner>Osoba: ${escape(t.owner_person_id ? (t.owner_name ?? '?') : UNKNOWN_OWNER)}</div>`;
       const current = t.category_id ? categories.find((k) => k.id === t.category_id) : undefined;
       const mismatch =
         current && !categoryFitsAmount(current.direction, t.amount)
           ? `<div class="error-text" data-direction-mismatch>Kategorie ${MISMATCH_LABEL} pohybu</div>`
           : '';
       if (!canEdit) {
-        return `${escape(t.category_id ? (label.get(t.category_id) ?? '?') : '–')}${mismatch}${byNote}${owner}`;
+        return `${escape(t.category_id ? (label.get(t.category_id) ?? '?') : '–')}${mismatch}${byNote}`;
       }
       const rowCategories = [...categories];
       if (t.category_id && !rowCategories.some((k) => k.id === t.category_id))
@@ -290,10 +289,10 @@ export function transactionRoutes() {
       const snapshot = Object.fromEntries(SAVE_FIELDS.map((k) => [k, t[k]]));
       return `<form class="tx-edit" data-save-row data-snapshot="${escape(JSON.stringify(snapshot))}" autocomplete="off" method="post" action="${base}/${encodeURIComponent(t.id)}/ulozit">
           <select disabled name="category_id" aria-label="Kategorie">${options}</select>
-          <span data-save-status class="save-state" data-state="saved">Uloženo</span>
+          <span data-save-status class="save-state" data-state="idle" hidden></span>
           <button hidden data-save-retry class="secondary" type="button">${withIcon('Zkusit znovu', 'refresh')}</button>
           <a hidden data-save-refresh href="${escape(`${base}?${back}#${encodeURIComponent(t.id)}`)}">Obnovit a porovnat</a>
-          <noscript>Pro automatické ukládání zapněte JavaScript.</noscript></form>${mismatch}<div class="muted" data-classified-note>${escape(by ?? '')}</div>${owner}`;
+          <noscript>Pro automatické ukládání zapněte JavaScript.</noscript></form>${mismatch}<div class="muted" data-classified-note>${escape(by ?? '')}</div>`;
     };
 
     const reconciliation = (t: TxRow) => {
@@ -307,14 +306,14 @@ export function transactionRoutes() {
     };
 
     const table = rows.results.length
-      ? `<div class="table-wrap"><table><thead><tr><th>Datum</th><th>Účet</th><th>Protistrana</th><th>Zpráva</th><th class="num">Částka</th><th>Kategorie a osoba</th></tr></thead><tbody>${rows.results
+      ? `<div class="table-wrap"><table><thead><tr><th>Datum</th><th>Účet</th><th>Protistrana</th><th>Zpráva</th><th class="num">Částka</th><th>Kategorie</th><th class="col-person">Osoba</th></tr></thead><tbody>${rows.results
           .map(
             (t) =>
               `<tr id="${escape(t.id)}"><td class="nowrap">${escape(formatDate(t.booked_at))}${reconciliation(t)}</td><td>${escape(t.account_name)}</td>` +
               `<td class="wrap">${escape(t.counterparty_name ?? '')}${t.counterparty_account ? `<div class="muted">${escape(t.counterparty_account)}</div>` : ''}</td>` +
               `<td class="wrap">${escape(t.message ?? '')}${t.vs ? `<div class="muted">VS ${escape(t.vs)}</div>` : ''}${t.kind ? `<div class="muted">${escape(t.kind)}</div>` : ''}</td>` +
               `<td class="num ${t.amount < 0 ? 'neg' : 'pos'}">${escape(formatAmount(t.amount, t.currency))}${t.currency !== 'CZK' && t.amount_czk !== null ? `<div class="muted">≈ ${escape(formatAmount(t.amount_czk))}</div>` : ''}</td>` +
-              `<td>${categoryCell(t)}</td></tr>`,
+              `<td>${categoryCell(t)}</td><td class="col-person" data-owner>${escape(t.owner_person_id ? (t.owner_name ?? '?') : UNKNOWN_OWNER)}</td></tr>`,
           )
           .join('')}</tbody></table></div>`
       : '<p class="muted">Žádné pohyby.</p>';

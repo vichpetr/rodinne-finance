@@ -14,7 +14,7 @@ export type ApprovalType = '' | 'claude' | 'pravidla';
 
 const TYPES: [ApprovalType, string][] = [
   ['', 'Vše'],
-  ['claude', 'Od Clauda'],
+  ['claude', 'Sady změn'],
   ['pravidla', 'Pravidla z oprav'],
 ];
 const SET_STATES: Record<string, string> = {
@@ -213,10 +213,10 @@ function setItem(
     actions.push(form('vratit', 'Vrátit', 'secondary'));
   const chip =
     r.source === 'mcp'
-      ? '<span class="chip chip-claude">Návrh od Clauda</span>'
+      ? '<span class="chip chip-claude">Návrh přes MCP</span>'
       : '<span class="chip chip-app">Návrh z aplikace</span>';
   const meta = [
-    r.source === 'mcp' ? 'Claude (MCP)' : 'Aplikace',
+    r.source === 'mcp' ? 'MCP (např. Claude)' : 'Aplikace',
     formatDateTime(r.created_at),
     `${ops} ${plural(ops, 'operace', 'operace', 'operací')}`,
   ];
@@ -301,7 +301,7 @@ export function approvalRoutes() {
         ? '<p class="muted">Nic nečeká na schválení.</p>'
         : '<p class="muted">Zatím žádné rozhodnuté položky.</p>';
     const intro = owner
-      ? '<p class="muted">Jedno místo pro vše, co čeká na vaše rozhodnutí: sady změn navržené Claudem i pravidla odvozená z vašich oprav. Nic se neprovede bez potvrzení; před potvrzením sady si otevřete její náhled.</p>'
+      ? '<p class="muted">Jedno místo pro vše, co čeká na vaše rozhodnutí: sady změn navržené přes MCP (např. Claudem) nebo v aplikaci i pravidla odvozená z vašich oprav. Nic se neprovede bez potvrzení; před potvrzením sady si otevřete její náhled.</p>'
       : callout(
           'info',
           '<p>Návrhy pravidel z oprav potvrzuje nebo odmítá vlastník domácnosti.</p>',
@@ -314,7 +314,7 @@ export function approvalRoutes() {
       await tenantPage(
         c,
         'Ke schválení',
-        `<div class="approvals"><h1>Ke schválení ${infoTip('navrhy', 'Oprava zařazení vytvoří návrh pravidla. Dvě shodné opravy různých pohybů jej potvrdí automaticky. Protichůdné návrhy zůstávají k ručnímu potvrzení. Pravidlo se použije na budoucí nezařazené pohyby. Sady změn od Clauda nemění data ani učení, dokud je výslovně nepotvrdíte.', 'Jak vznikají návrhy')}</h1>${intro}<div class="approvals-bar">${tabs}${filter}</div>${items ? `<ul class="approval-list">${items}</ul>` : empty}${pager(href, query, page, total)}</div>`,
+        `<div class="approvals"><h1>Ke schválení ${infoTip('navrhy', 'Oprava zařazení vytvoří návrh pravidla. Dvě shodné opravy různých pohybů jej potvrdí automaticky. Protichůdné návrhy zůstávají k ručnímu potvrzení. Pravidlo se použije na budoucí nezařazené pohyby. Sady změn navržené přes MCP nemění data ani učení, dokud je výslovně nepotvrdíte.', 'Jak vznikají návrhy')}</h1>${intro}<div class="approvals-bar">${tabs}${filter}</div>${items ? `<ul class="approval-list">${items}</ul>` : empty}${pager(href, query, page, total)}</div>`,
         { toasts: toasts(c, type) },
       ),
     );

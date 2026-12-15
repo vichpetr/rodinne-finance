@@ -512,7 +512,7 @@ export function reportRoutes() {
       <h2>Úplnost podkladů</h2><p>${escape(quality(total))}</p>
       <p class="muted">Řádkové stavy: „výpis“ je navázání na výpis, „čeká“ je čekající alert, „nespárováno“ je alert po pokrytí výpisem. Oba druhy alertů jsou předběžné; „zdroj neprokázán“ označuje starší pohyby bez vazby. „Chybí přepočet“ počítá chybějící přepočty zahrnutých typů do Kč. Zdrojové počty zahrnují i převody a pohyby bez typu.</p>
       <p class="muted">Přehled dostupných dat, nikoli potvrzení úplné historie. Vazba na výpis nepotvrzuje kontrolu všech zůstatků ani přítomnost všech výpisů. U starších pohybů bez vazby není zdrojový stav prokázaný. Přepočty měn a stav zdrojů jsou oddělené informace.</p>
-      ${monthChart(
+      <div class="report-charts">${monthChart(
         months,
         [
           { name: 'Příjmy', cls: 's-income', values: income },
@@ -520,7 +520,7 @@ export function reportRoutes() {
         ],
         'Příjmy a výdaje po měsících',
       )}
-      ${monthChart(months, [{ name: 'Bilance', cls: 's-income', negCls: 's-expense', values: balance }], 'Bilance po měsících (přebytek nahoru, schodek dolů)')}
+      ${monthChart(months, [{ name: 'Bilance', cls: 's-income', negCls: 's-expense', values: balance }], 'Bilance po měsících (přebytek nahoru, schodek dolů)')}</div>
       <p class="muted">Grafy ukazují pouze známé částky. Měsíc bez dostupných pohybů není důkazem nulové aktivity; chybějící přepočty a zdroje uvádí tabulka.</p>
       <h2>Měsíce v číslech</h2>${moneyTable(
         monthly,
