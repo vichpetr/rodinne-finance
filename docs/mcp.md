@@ -335,3 +335,13 @@ sazby, splátky, refinanční podklad, neověřený kalendář s předpoklady) a
 Schvalovaný `propose_networth_changes` (mcp:write, aktuální vlastník, nejvýš 20 operací) s politikou `mcp_networth_v1`;
 potvrzení, odmítnutí a vrácení stejnými `apply_changes`/`reject_changes`/`revert_changes`. Kontrakt v
 [docs/net-worth.md](net-worth.md).
+
+## Smlouvy a pojistky — modul contracts
+
+`list_contracts`, `get_contract {contractId, from?, to?}` (údaje se zdrojem, historie částek, potvrzené termíny,
+termíny na 12 měsíců s podkladem a s modulem `transactions` stav úhrad po splatnostech s kandidáty) a
+`list_contract_deadlines {days?}` (výročí, konce období a poslední dny pro výpověď s obdobím a podkladem) čte každý
+s modulem `contracts`. `contractIdentifier` (číslo smlouvy) se nemaskuje jako účet, jen jako IBAN; protiúčet plateb
+ano. Schvalované `propose_contract_changes` a `propose_contract_matches` (mcp:write, aktuální vlastník, nejvýš 20
+operací) s politikou `mcp_contracts_v1`; potvrzení, odmítnutí a vrácení stejnými
+`apply_changes`/`reject_changes`/`revert_changes`. Kontrakt v [docs/contracts.md](contracts.md).

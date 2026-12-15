@@ -2,6 +2,8 @@
 
 const ACCOUNT_KEY = /(^|_)(number|account|iban|card|account_number|counterparty_account)$/i;
 const ACCOUNT_CAMEL_KEY = /(Account|AccountNumber|CardNumber)$/;
+// Číslo smlouvy či pojistky (RFIN-38) je obecný identifikátor, ne platební účet; maskuje se jen jako IBAN.
+const CONTRACT_ID_KEY = /^contract_?[Ii]dentifier$/;
 
 // Se seskupením po čtyřech (jen číslice, nebo velká písmena), jinak vcelku.
 const IBAN =
@@ -46,6 +48,8 @@ function maskAccountValue(value: string): string {
 function walk(value: unknown, key: string): unknown {
   const account = ACCOUNT_KEY.test(key) || ACCOUNT_CAMEL_KEY.test(key);
   if (typeof value === 'string') {
+    if (CONTRACT_ID_KEY.test(key))
+      return value.replace(IBAN, (m) => (m.replace(/\D/g, '').length >= 10 ? lastFour(m) : m));
     return account ? maskAccountValue(value) : maskText(value);
   }
   if (typeof value === 'number') return account ? maskAccountValue(String(value)) : value;

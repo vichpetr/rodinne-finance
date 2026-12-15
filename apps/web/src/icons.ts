@@ -6,6 +6,7 @@ export const ICONS = {
   subs: 'M17 2l4 4-4 4M3 11V9a3 3 0 013-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 01-3 3H3',
   budget: 'M12 3v9h9M21 12a9 9 0 11-9-9',
   envelope: 'M4 8h16v11H4zM4 8l2-4h12l2 4M9 13h6',
+  contract: 'M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17l2 2 4-4',
   scale: 'M12 3v18M7 21h10M5 7h14M5 7l-3 7a3 3 0 006 0zM19 7l-3 7a3 3 0 006 0z',
   tx: 'M7 7h13l-3-3M17 17H4l3 3',
   cash: 'M3 7h18v10H3zM12 15a3 3 0 100-6 3 3 0 000 6zM6 10v4M18 10v4',

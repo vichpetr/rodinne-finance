@@ -172,6 +172,8 @@ describe('MCP read contracts', () => {
         'propose_subscription_matches',
         'propose_participant_payment_matches',
         'propose_networth_changes',
+        'propose_contract_changes',
+        'propose_contract_matches',
       ],
     );
     for (const tool of FAMILY_TOOLS) {

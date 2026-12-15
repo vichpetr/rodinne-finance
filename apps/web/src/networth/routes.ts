@@ -60,7 +60,7 @@ const STOP_TEXT: Record<string, string> = {
 
 const HELP = `<p>Čisté jmění k přesnému datu = doložená aktiva minus doložené závazky. Aktiva jsou konečné zůstatky posledních výpisů bankovních účtů, vybrané snímky investičních produktů (účetní ocenění jen u účtů bez produktů), ručně potvrzená ocenění dalšího majetku a doložená jistina pohledávek. Závazky jsou doložená jistina úvěrů.</p><p>Každá položka má datum a stáří. Chybí-li k datu údaj, je neznámý – nikdy nula ani dnešní hodnota zpětně – a výsledek je jen známý mezisoučet. Měny se sčítají jen kurzem ČNB k datu. Úvěrové a investiční účty se ze zůstatků výpisů nepočítají a obálky se nepřičítají znovu.</p><p>Změny se navrhují a provedou až po výslovném potvrzení v náhledu sady (lze je vrátit).</p>`;
 
-class FormError extends Error {}
+export class FormError extends Error {}
 
 /** Částka z formuláře („1 250 000,50“) na nejmenší jednotky; povolí nulu. */
 export function parseMinor(raw: string, currency: string, label: string): number {

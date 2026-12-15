@@ -2,6 +2,7 @@ import { CATALOG_POLICY } from '../catalog/policy';
 import { proposeCatalogUndo } from '../catalog/undo';
 import { DOCUMENT_POLICY } from '../document-policy';
 import { NETWORTH_POLICY } from '../networth/policy';
+import { CONTRACTS_POLICY } from '../contracts/policy';
 import { CHANGE_POLICIES } from '../investment-policy';
 import { SUBSCRIPTION_POLICY } from '../subscriptions/policy';
 import { touchesOtherTenant } from '../subscriptions/external';
@@ -382,7 +383,7 @@ export async function loadApprovedSet(
   const set = await scope
     .prepare(
       `SELECT id,status,source,author_user_id,description,created_at,applied_at,reverted_at,decided_by,decided_at,review,operations
-    FROM change_sets WHERE tenant_id = ?1 AND id = ?2 AND source IN ('mcp','ui') AND json_extract(review,'$.policy') IN (?3,?4,?5,?6,?7,?8)`,
+    FROM change_sets WHERE tenant_id = ?1 AND id = ?2 AND source IN ('mcp','ui') AND json_extract(review,'$.policy') IN (?3,?4,?5,?6,?7,?8,?9)`,
       id,
       APPROVAL_POLICY,
       DOCUMENT_POLICY,
@@ -390,6 +391,7 @@ export async function loadApprovedSet(
       CATALOG_POLICY,
       SUBSCRIPTION_POLICY,
       NETWORTH_POLICY,
+      CONTRACTS_POLICY,
     )
     .first<ApprovedSet>();
   if (!set)
@@ -476,6 +478,7 @@ export async function getApprovedPreview(
           'networth_assets',
           'loans',
           'rental_properties',
+          'contracts',
         ].includes(s.entity) &&
         s.values !== null &&
         (wanted.has(s.id) || (review.policy === DOCUMENT_POLICY && s.entity === 'accounts')),
@@ -501,7 +504,8 @@ export async function getApprovedPreview(
   const bankReferences =
     (review.policy === 'mcp_investments_v1' ||
       review.policy === SUBSCRIPTION_POLICY ||
-      review.policy === NETWORTH_POLICY) &&
+      review.policy === NETWORTH_POLICY ||
+      review.policy === CONTRACTS_POLICY) &&
     scope.can('transactions', 'read')
       ? review.snapshots
           .filter((s) => s.entity === 'transactions' && s.values !== null && wanted.has(s.id))
@@ -608,15 +612,16 @@ export async function listApprovedSets(
   const rows = await scope
     .prepare(
       `SELECT id,status,source,author_user_id,description,created_at,json_array_length(operations) AS operation_count,json_extract(review,'$.policy') AS policy
-    FROM change_sets WHERE tenant_id = ?1 AND source IN ('mcp','ui') AND json_extract(review,'$.policy') IN (?2,?5,?6,?7,'mcp_documents_v1','mcp_category_catalog_v1')
+    FROM change_sets WHERE tenant_id = ?1 AND source IN ('mcp','ui') AND json_extract(review,'$.policy') IN (?2,?5,?6,?7,?8,'mcp_documents_v1','mcp_category_catalog_v1')
     AND NOT (${FOREIGN_SQL})
-    ${args.status ? 'AND status = ?8' : ''} ORDER BY created_at DESC,id LIMIT ?3 OFFSET ?4`,
+    ${args.status ? 'AND status = ?9' : ''} ORDER BY created_at DESC,id LIMIT ?3 OFFSET ?4`,
       APPROVAL_POLICY,
       limit + 1,
       offset,
       'mcp_investments_v1',
       SUBSCRIPTION_POLICY,
       NETWORTH_POLICY,
+      CONTRACTS_POLICY,
       ...(args.status ? [args.status] : []),
     )
     .all<{
@@ -646,6 +651,7 @@ function revertReference(s: ChangeSnapshot): ChangeSnapshot {
   if (s.entity === 'networth_assets') return { ...s, values: { currency: s.values.currency } };
   if (s.entity === 'loans')
     return { ...s, values: { currency: s.values.currency, direction: s.values.direction } };
+  if (s.entity === 'contracts') return { ...s, values: { currency: s.values.currency } };
   return s;
 }
 
@@ -684,6 +690,7 @@ export async function decideApproved(
                   'transactions',
                   'networth_assets',
                   'loans',
+                  'contracts',
                 ].includes(s.entity) &&
                 !review.operations.some((op) => op.entity === s.entity && op.id === s.id),
             )
@@ -705,6 +712,10 @@ export async function decideApproved(
     if (error instanceof Error && /loan rates overlap/.test(error.message))
       throw new ToolError(
         'Sadu nelze provést: platnost sazby by se překrývala s jinou sazbou téhož úvěru (mezitím se sazby změnily). Nic se nezměnilo; sadu odmítněte a případně vytvořte nový návrh.',
+      );
+    if (error instanceof Error && /transaction already claimed/.test(error.message))
+      throw new ToolError(
+        'Sadu nelze provést: pohyb je mezitím započtený jinde (úhrada, splátka nebo investiční tok); jeden pohyb se celý nezapočte dvakrát. Nic se nezměnilo.',
       );
     if (
       error instanceof ChangeError ||

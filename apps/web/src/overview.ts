@@ -66,6 +66,7 @@ export async function householdOverview(c: Context<AppEnv>) {
     if (tenant.can('documents', 'read')) return c.redirect(`${base}/doklady`);
     if (tenant.can('investments', 'read')) return c.redirect(`${base}/investice`, 303);
     if (tenant.can('networth', 'read')) return c.redirect(`${base}/jmeni`, 303);
+    if (tenant.can('contracts', 'read')) return c.redirect(`${base}/smlouvy`, 303);
     return c.html(
       await tenantPage(
         c,
