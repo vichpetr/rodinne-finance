@@ -139,10 +139,14 @@ export function noticeDeadline(termEnd: string, value: number, unit: NoticeUnit)
   return addDays(termEnd, -(unit === 'weeks' ? value * 7 : value));
 }
 
+/**
+ * Nejzazší konec období, jehož odhad výpovědi může padnout do `to`. U měsíců celý cílový měsíc: 31. 3. minus
+ * měsíc je 28. 2., takže dotaz končící 28. 2. musí sáhnout až na konec března.
+ */
 function noticeReach(to: string, value: number, unit: NoticeUnit): string {
-  return unit === 'months'
-    ? addMonths(to, value)
-    : addDays(to, unit === 'weeks' ? value * 7 : value);
+  if (unit !== 'months') return addDays(to, unit === 'weeks' ? value * 7 : value);
+  const shifted = addMonths(to, value);
+  return `${shifted.slice(0, 8)}${pad(daysInMonth(+shifted.slice(0, 4), +shifted.slice(5, 7)))}`;
 }
 
 /** Hranice smluvních období (výroční dny) v [from, to]: od výročního dne po celých obdobích, v platnosti. */
@@ -432,10 +436,14 @@ export function reconcile(
   to: string,
   today: string,
 ): Reconciled[] {
+  // Pohyb v toleranci splatnosti z [from, to] může být kandidátem i splatnosti až o dvě tolerance dál.
+  const widest = Math.max(...Object.values(MATCH_TOLERANCE_DAYS));
+  const wideFrom = addDays(from, -2 * widest),
+    wideTo = addDays(to, 2 * widest);
   const plans = contracts.map((c) => {
-    const schedule = dueDates(c, from, to);
+    const schedule = dueDates(c, wideFrom, wideTo);
     const own = payments.filter(
-      (p) => p.contract_id === c.id && p.due_on >= from && p.due_on <= to,
+      (p) => p.contract_id === c.id && p.due_on >= wideFrom && p.due_on <= wideTo,
     );
     const dues = [...new Set([...(schedule ?? []), ...own.map((p) => p.due_on)])].sort();
     const tol = MATCH_TOLERANCE_DAYS[c.payment_frequency ?? 'one_off'];
@@ -460,41 +468,43 @@ export function reconcile(
   return plans.map(({ c, schedule, tol, raw }) => ({
     contractId: c.id,
     scheduleKnown: schedule !== null,
-    periods: raw.map(({ dueOn, payment, candidates }) => {
-      const amount = amountAt(
-        amounts.filter((a) => a.contract_id === c.id),
-        dueOn,
-      );
-      const expected = amount?.amount ?? null;
-      const list: Candidate[] = candidates.map((t) => ({
-        id: t.id,
-        exact: expected !== null && -t.amount === expected,
-        shared: (uses.get(t.id) ?? 0) > 1,
-      }));
-      const exact = list.filter((x) => x.exact);
-      let state: PeriodState;
-      let difference: number | null = null;
-      if (payment) {
-        if (expected === null || payment.amount === expected) state = 'paid';
-        else {
-          state = 'paid_different';
-          difference = payment.amount - expected;
-        }
-      } else if (!hasMatchKeys(c)) state = addDays(dueOn, tol) < today ? 'no_keys' : 'pending';
-      else if (exact.length === 1 && !exact[0]!.shared) state = 'unique';
-      else if (exact.length) state = 'ambiguous';
-      else if (list.length) state = expected === null ? 'unverifiable' : 'different';
-      else state = addDays(dueOn, tol) < today ? 'missing' : 'pending';
-      return {
-        dueOn,
-        expectedMinor: expected,
-        amountId: amount?.id ?? null,
-        state,
-        offSchedule: schedule !== null && !schedule.includes(dueOn),
-        payment,
-        differenceMinor: difference,
-        candidates: list,
-      };
-    }),
+    periods: raw
+      .filter((r) => r.dueOn >= from && r.dueOn <= to)
+      .map(({ dueOn, payment, candidates }) => {
+        const amount = amountAt(
+          amounts.filter((a) => a.contract_id === c.id),
+          dueOn,
+        );
+        const expected = amount?.amount ?? null;
+        const list: Candidate[] = candidates.map((t) => ({
+          id: t.id,
+          exact: expected !== null && -t.amount === expected,
+          shared: (uses.get(t.id) ?? 0) > 1,
+        }));
+        const exact = list.filter((x) => x.exact);
+        let state: PeriodState;
+        let difference: number | null = null;
+        if (payment) {
+          if (expected === null || payment.amount === expected) state = 'paid';
+          else {
+            state = 'paid_different';
+            difference = payment.amount - expected;
+          }
+        } else if (!hasMatchKeys(c)) state = addDays(dueOn, tol) < today ? 'no_keys' : 'pending';
+        else if (exact.length === 1 && !exact[0]!.shared) state = 'unique';
+        else if (exact.length) state = 'ambiguous';
+        else if (list.length) state = expected === null ? 'unverifiable' : 'different';
+        else state = addDays(dueOn, tol) < today ? 'missing' : 'pending';
+        return {
+          dueOn,
+          expectedMinor: expected,
+          amountId: amount?.id ?? null,
+          state,
+          offSchedule: schedule !== null && !schedule.includes(dueOn),
+          payment,
+          differenceMinor: difference,
+          candidates: list,
+        };
+      }),
   }));
 }

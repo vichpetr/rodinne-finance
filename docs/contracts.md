@@ -39,6 +39,7 @@ frekvence se nepočítá rozvrh (jen evidované úhrady), bez lhůty se neodhadu
   takže je o den opatrnější než počítání od posledního dne období.
 - **Přednost potvrzeného:** potvrzený konec období nahradí nejbližší dopočtené výročí (při stejné vzdálenosti
   dřívější). Potvrzený termín výpovědi nahradí odhad; bez něj se odhad počítá od potvrzeného konce.
+  Odhady výpovědi v přehledu se hledají od konců období až do konce měsíce `to` + lhůta (31. 3. minus měsíc je 28. 2., takže přehled končící 28. 2. ho najde).
 - Každý termín má podklad (`basis`): `confirmed` (potvrzeno), `contract` (konec platnosti ze smlouvy), `computed`
   (dopočtené výročí), `estimate` (odhad výpovědi), zdroj a vysvětlení. Přehled má vždy období `{from, to}` a výčet
   smluv bez podkladů pro termíny.
@@ -53,6 +54,9 @@ skutečnými pohyby rodiny. **Kandidát** je volný odchozí pohyb v měně smlo
 (protiúčet normalizovaný jako u importu, VS bez úvodních nul, název příjemce bez diakritiky a velikosti písmen)
 a má den v toleranci od splatnosti (měsíčně ±7, čtvrtletně ±10, pololetně ±14, ročně a jednorázově ±21 dní).
 Volný = ne už spárovaný jinou smlouvou, jako splátka úvěru, úhrada předplatného, platba účastníka ani investiční tok.
+Konkurenční splatnosti se hledají i mimo požadované období (o dvojnásobek největší tolerance na obě strany,
+u všech smluv), takže pohyb sedící i splatnosti těsně za hranicí období je `ambiguous`; vrací se jen splatnosti
+z období.
 
 | Stav             | Význam                                                                                    |
 | ---------------- | ----------------------------------------------------------------------------------------- |

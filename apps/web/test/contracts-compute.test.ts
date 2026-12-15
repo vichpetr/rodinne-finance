@@ -161,6 +161,39 @@ describe('termíny smlouvy', () => {
     expect(events.map((e) => [e.kind, e.date])).toEqual([['notice_deadline', '2026-01-18']]);
   });
 
+  it('odhad výpovědi se najde i u výročí za koncem měsíce (31. 3. minus měsíc = 28. 2.)', () => {
+    const c = contract({
+      valid_from: '2025-03-31',
+      anniversary_on: '2025-03-31',
+      notice_value: 1,
+      notice_unit: 'months',
+    });
+    expect(noticeDeadline('2026-03-31', 1, 'months')).toBe('2026-02-28');
+    const events = contractEvents(c, [], '2026-02-01', '2026-02-28');
+    expect(events.map((e) => [e.kind, e.date, e.termEnd])).toEqual([
+      ['notice_deadline', '2026-02-28', '2026-03-31'],
+    ]);
+    const leap = contractEvents(c, [], '2028-02-01', '2028-02-29');
+    expect(leap.map((e) => [e.kind, e.date, e.termEnd])).toEqual([
+      ['notice_deadline', '2028-02-29', '2028-03-31'],
+    ]);
+    const leapAnniversary = contract({
+      valid_from: '2024-02-29',
+      anniversary_on: '2024-02-29',
+      notice_value: 2,
+      notice_unit: 'months',
+    });
+    expect(
+      contractEvents(leapAnniversary, [], '2027-12-01', '2027-12-31').map((e) => [
+        e.date,
+        e.termEnd,
+      ]),
+    ).toEqual([['2027-12-29', '2028-02-29']]);
+    expect(
+      contractEvents(c, [], '2026-02-01', '2026-02-27').filter((e) => e.kind === 'notice_deadline'),
+    ).toEqual([]);
+  });
+
   it('potvrzený termín ze smlouvy má přednost před dopočteným výročím a odhadem', () => {
     const events = contractEvents(
       contract(),
@@ -311,6 +344,37 @@ describe('částky a párování úhrad', () => {
       '2026-03-01',
     );
     expect(unknown!.periods[0]).toMatchObject({ state: 'unverifiable', expectedMinor: null });
+  });
+
+  it('konkurenční splatnost mimo požadované období dělá pohyb nejednoznačným', () => {
+    const late = contract({ id: 'c2', payment_anchor_on: '2026-02-03' });
+    const run = (from: string, to: string) =>
+      reconcile(
+        [contract(), late],
+        [amount('2025-01-01', 1000), { ...amount('2025-01-01', 1000, 'x'), contract_id: 'c2' }],
+        [],
+        [tx('edge', '2026-01-31', -1000)],
+        from,
+        to,
+        '2026-03-01',
+      );
+    const january = run('2026-01-01', '2026-01-31');
+    expect(january.map((r) => r.periods.map((p) => [p.dueOn, p.state]))).toEqual([
+      [['2026-01-31', 'ambiguous']],
+      [],
+    ]);
+    const [, february] = run('2026-02-01', '2026-02-28');
+    expect(february!.periods.map((p) => [p.dueOn, p.state])).toEqual([['2026-02-03', 'ambiguous']]);
+    const single = reconcile(
+      [contract()],
+      [amount('2025-01-01', 1000)],
+      [],
+      [tx('edge', '2026-01-31', -1000)],
+      '2026-01-01',
+      '2026-01-31',
+      '2026-03-01',
+    );
+    expect(single[0]!.periods.map((p) => [p.dueOn, p.state])).toEqual([['2026-01-31', 'unique']]);
   });
 
   it('bez klíčů párování je minulá splatnost neověřitelná, ne chybějící', () => {

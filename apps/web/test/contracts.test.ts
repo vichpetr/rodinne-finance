@@ -387,6 +387,38 @@ describe('úhrady skutečnými pohyby', () => {
     expect(detail.payments.periods[0]!.state).toBe('ambiguous');
   });
 
+  it('pohyb sedící i splatnosti jiné smlouvy za koncem období se hromadně nenavrhne', async () => {
+    await apply([
+      { ...CONTRACT, contractId: 'late', name: 'Druhá pojistka', paymentAnchorOn: '2026-01-25' },
+      { ...AMOUNT, amountId: 'amt2', contractId: 'late' },
+    ]);
+    await tx('edge', '2026-01-20', -50_000);
+    await expect(
+      proposeContractMatches(scope(), 'owner', {
+        from: '2026-01-01',
+        to: '2026-01-20',
+        today: '2026-03-31',
+      }),
+    ).rejects.toThrow(/Žádná jednoznačná shoda/);
+    const detail = (await tool('get_contract').run(
+      { contractId: 'home', from: '2026-01-01', to: '2026-01-20' },
+      ctx(),
+    )) as { payments: { periods: { dueOn: string; state: string }[] } };
+    expect(detail.payments.periods).toMatchObject([{ dueOn: '2026-01-15', state: 'ambiguous' }]);
+  });
+
+  it('nový kandidát za koncem období, ale v toleranci splatnosti, schválení odmítne', async () => {
+    await tx('jan', '2026-01-16', -50_000);
+    const id = await proposeContractMatches(scope(), 'owner', {
+      from: '2026-01-01',
+      to: '2026-01-16',
+      today: '2026-03-31',
+    });
+    await tx('later', '2026-01-21', -50_000);
+    await expect(decideApproved(scope(), id, 'owner', 'apply', 'ui')).rejects.toThrow(ToolError);
+    expect(await count('SELECT count(*) AS n FROM contract_payments')).toBe(0);
+  });
+
   it('nový pohyb v okně mezi návrhem a schválením schválení odmítne', async () => {
     await tx('jan', '2026-01-16', -50_000);
     const id = await proposeContractMatches(scope(), 'owner', {
