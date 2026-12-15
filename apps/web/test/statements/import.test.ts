@@ -5,6 +5,7 @@ import { flashCookie, flashOf } from '../helpers/flash';
 import { app } from '../../src/app';
 import { sha256Hex } from '../../src/crypto';
 import {
+  acceptStatementDifference,
   alreadyRecorded,
   importStatement,
   reprocessStatements,
@@ -398,6 +399,77 @@ describe('importStatement', () => {
     expect(result.message).toContain('nesedí');
     const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM transactions').first<{ n: number }>();
     expect(n!.n).toBe(0);
+  });
+
+  it('nahraje výpis i přes rozdíl zůstatků jen s přesně přijatým rozdílem a nechá ho neověřený', async () => {
+    const broken = airbank.map((l) =>
+      l.text.startsWith('Konečný zůstatek')
+        ? L(1, l.y, [60, 'Konečný zůstatek:'], [206, '999,00'])
+        : l,
+    );
+    const scope = await scopeFor('owner');
+    const pending = await importStatement(
+      scope,
+      env.FILES,
+      { data: PDF, filename: 'vypis.pdf', source: 'upload', userId: 'owner' },
+      fixture(broken),
+    );
+    const row = await env.DB.prepare('SELECT id, balance_difference AS d FROM statements').first<{
+      id: string;
+      d: number;
+    }>();
+    expect(row!.d).not.toBe(0);
+
+    const page = await (
+      await app.request(`${BASE}/t/t1/vypisy`, { headers: { cookie: await cookie('owner') } }, env)
+    ).text();
+    expect(page).toContain(`action="/t/t1/vypisy/${row!.id}/rozdil"`);
+    expect(page).toContain(`name="rozdil" value="${row!.d}"`);
+
+    expect(
+      await acceptStatementDifference(
+        scope,
+        env.FILES,
+        undefined,
+        'owner',
+        row!.id,
+        row!.d + 1,
+        fixture(broken),
+      ),
+    ).toBeNull();
+    const result = await acceptStatementDifference(
+      scope,
+      env.FILES,
+      undefined,
+      'owner',
+      row!.id,
+      row!.d,
+      fixture(broken),
+    );
+    expect(pending.status).toBe('needs_review');
+    expect(result).toMatchObject({ status: 'imported' });
+    const st = await env.DB.prepare(
+      'SELECT status, error, balance_difference AS d, change_set_id FROM statements',
+    ).first<{ status: string; error: string; d: number; change_set_id: string }>();
+    expect(st).toMatchObject({ status: 'imported', d: row!.d });
+    expect(st!.error).toMatch(/^Nahráno i přes rozdíl zůstatků -?\d+\.\d{2} CZK$/);
+    const cs = await env.DB.prepare('SELECT description FROM change_sets WHERE id = ?1')
+      .bind(st!.change_set_id)
+      .first<{ description: string }>();
+    expect(cs!.description).toContain('nahráno i přes rozdíl');
+    const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM transactions').first<{ n: number }>();
+    expect(n!.n).toBeGreaterThan(0);
+    expect(
+      await acceptStatementDifference(
+        scope,
+        env.FILES,
+        undefined,
+        'owner',
+        row!.id,
+        row!.d,
+        fixture(broken),
+      ),
+    ).toBeNull();
   });
 
   it('marks a statement of an unknown account for review and an unreadable one as failed', async () => {

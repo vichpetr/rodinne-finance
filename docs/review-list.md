@@ -33,6 +33,11 @@ strana za koncem se ukáže jako poslední). Počet dlaždice a seznam používa
 U výpisu ke kontrole, jehož období už celé pokrývá jiný nahraný výpis téhož účtu, řádek to řekne, ale položku
 neskryje (může jít o jiný výpis se stejným obdobím).
 
+Výpis s nesedícím zůstatkem může vlastník na stránce Výpisy nahrát i přes rozdíl („Nahrát i přes rozdíl“). Přijímá
+přesně rozdíl, který viděl (při jiném rozdílu po novém přečtení se nic nenahraje), výpis je pak `imported` s
+nenulovou `balance_difference` a poznámkou v `error`, ze seznamu Ke kontrole zmizí a jeho zůstatek zůstává
+neověřený (obálky, čisté jmění, opatrovnictví i kontrola úplnosti ho za ověřený neberou).
+
 **Příjem e-mailem** se posuzuje podle aktuálního propojeného výsledku RFIN-48 (stejně jako stav „ke kontrole“ na
 stránce E-maily): příloha s otiskem `sha256` podle aktuálního řádku `statements`, takže chyba vyřešená pozdějším
 nahráním téhož souboru se nehlásí; starší výsledek bez otisku je jen historie a nehlásí se. Nepovolený odesílatel

@@ -55,6 +55,8 @@ export async function importStatement(
     userId: string | null;
     /** Secret PDF_PASSWORD_KEY; s ním se zamčené PDF zkusí otevřít uloženými hesly rodiny. */
     passwordKey?: string | undefined;
+    /** Rozdíl zůstatků v haléřích, který vlastník u výpisu výslovně přijal; jiný rozdíl výpis dál zastaví. */
+    acceptDifference?: number | undefined;
   },
   extract: (data: Uint8Array, passwords?: string[]) => Promise<Line[]> = extractLines,
 ): Promise<ImportResult> {
@@ -137,8 +139,8 @@ export async function importStatement(
   const balance = checkBalance(parsed);
   let problem: string | null = null;
   if (!account) problem = missingAccountMessage(parsed.accountNumber);
-  else if (balance.status === 'mismatch') {
-    problem = `Pohyby nesedí se zůstatky (rozdíl ${(balance.difference! / 100).toFixed(2)} ${parsed.currency})`;
+  else if (balance.status === 'mismatch' && balance.difference !== input.acceptDifference) {
+    problem = `${MISMATCH_PREFIX} (rozdíl ${differenceText(balance.difference!, parsed.currency)})`;
   } else {
     for (const v of parsed.valuations ?? []) {
       const diff = v.value - v.holdings.reduce((sum, h) => sum + h.value, v.cash ?? 0);
@@ -163,12 +165,16 @@ export async function importStatement(
     return { statementId, status: 'needs_review', imported: 0, skipped: 0, message: problem };
   }
 
+  const accepted =
+    balance.status === 'mismatch'
+      ? `Nahráno i přes rozdíl zůstatků ${differenceText(balance.difference!, parsed.currency)}`
+      : null;
   const { fresh, fromAlerts } = await newTransactions(scope, account.id, parsed);
   const changeSetId = crypto.randomUUID();
   const meta: ChangeMeta = {
     source: 'import',
     userId: input.userId,
-    description: `Import výpisu ${parsed.bank} ${parsed.accountNumber} ${parsed.periodFrom ?? ''}–${parsed.periodTo ?? ''}`,
+    description: `Import výpisu ${parsed.bank} ${parsed.accountNumber} ${parsed.periodFrom ?? ''}–${parsed.periodTo ?? ''}${accepted ? ` (${accepted.toLowerCase()})` : ''}`,
   };
   const writes: D1PreparedStatement[] = [
     scope.prepare(
@@ -188,7 +194,7 @@ export async function importStatement(
       parsed,
       account.id,
       'imported',
-      null,
+      accepted,
       balance.difference,
       fresh.length,
       changeSetId,
@@ -400,6 +406,54 @@ export const REPROCESS_LIMIT = 50;
  * nebo doplnění účtu. `locked` vezme jen ty, které nešly otevřít kvůli heslu, `accountNumber` ty,
  * kterým chyběl právě tento účet.
  */
+export const MISMATCH_PREFIX = 'Pohyby nesedí se zůstatky';
+
+function differenceText(difference: number, currency: string): string {
+  return `${(difference / 100).toFixed(2)} ${currency}`;
+}
+
+/**
+ * Nahraje výpis ke kontrole kvůli zůstatkům, jehož rozdíl vlastník přijal. Rozdíl musí být přesně ten, který
+ * viděl; výpis pak zůstane neověřený (nenulová balance_difference), takže z něj nic nebere ověřený zůstatek.
+ */
+export async function acceptStatementDifference(
+  scope: TenantScope,
+  files: R2Bucket,
+  passwordKey: string | undefined,
+  userId: string | null,
+  statementId: string,
+  difference: number,
+  extract?: (data: Uint8Array, passwords?: string[]) => Promise<Line[]>,
+): Promise<ImportResult | null> {
+  scope.require('transactions', 'write');
+  const row = await scope
+    .prepare(
+      `SELECT r2_key, filename, source FROM statements
+       WHERE tenant_id = ?1 AND id = ?2 AND status = 'needs_review' AND account_id IS NOT NULL
+         AND balance_difference = ?3 AND error LIKE ?4`,
+      statementId,
+      difference,
+      `${MISMATCH_PREFIX} (%`,
+    )
+    .first<{ r2_key: string; filename: string | null; source: StatementSource }>();
+  if (!row) return null;
+  const object = await files.get(row.r2_key);
+  if (!object) return null;
+  return importStatement(
+    scope,
+    files,
+    {
+      data: new Uint8Array(await object.arrayBuffer()),
+      filename: row.filename,
+      source: row.source,
+      userId,
+      passwordKey,
+      acceptDifference: difference,
+    },
+    extract,
+  );
+}
+
 export async function reprocessStatements(
   scope: TenantScope,
   files: R2Bucket,
