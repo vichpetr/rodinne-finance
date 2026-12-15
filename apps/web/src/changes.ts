@@ -158,6 +158,7 @@ const ENTITIES: Record<
       'amount',
       'currency',
       'person_id',
+      'recipient_person_id',
       'category_id',
       'note',
       'withdrawal_transaction_id',

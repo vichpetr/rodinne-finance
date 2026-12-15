@@ -218,7 +218,7 @@ const balanceText = (r: Summary): string =>
 function quality(r: Summary): string {
   const waiting = n(r, 'source_waiting'),
     absent = n(r, 'source_missing');
-  return `Pohyby: ${n(r, 'count')}. Navázané na výpis: ${n(r, 'source_confirmed')}; čekající alerty: ${waiting}; nespárované alerty po výpisu: ${absent}; starší bez prokázaného zdroje: ${n(r, 'source_legacy_unlinked')}. ${waiting + absent ? 'Zahrnuje předběžné alerty. ' : ''}Chybějící přepočty zahrnutých typů do Kč: ${missing(r)}. Bez typu: ${n(r, 'untyped')}. Počty zdrojů zahrnují všechny filtrované pohyby včetně převodů a pohybů bez typu.`;
+  return `Pohyby: ${n(r, 'count')}. Navázané na výpis: ${n(r, 'source_confirmed')}; čekající alerty: ${waiting}; nespárované alerty po výpisu: ${absent}; starší bez prokázaného zdroje: ${n(r, 'source_legacy_unlinked')}. ${waiting + absent ? 'Zahrnuje předběžné alerty. ' : ''}Chybějící přepočty zahrnutých typů do Kč: ${missing(r)}. Bez typu: ${n(r, 'untyped')}. Hotovostní záznamy: ${n(r, 'cash_count')}. Počty zdrojů zahrnují všechny filtrované pohyby včetně převodů a pohybů bez typu.`;
 }
 
 function rowQuality(r: Summary): string {
@@ -249,7 +249,37 @@ function categoryTable(
   return `<div class="table-wrap"><table class="bars"><thead><tr><th class="report-label">Kategorie</th><th class="num">Celkem</th><th class="num">Měsíčně</th><th class="num">Podíl</th><th class="num">Pohyby</th><th>Úplnost</th><th class="bar-col"><span class="sr-only">Graf</span></th></tr></thead><tbody>${rows.map((r) => `<tr><td class="report-label"><a class="report-name" href="${escape(link(r.group_id))}">${escape(r.name ?? 'Bez kategorie')}</a></td><td class="num">${escape(valueText(r, kind, sign))}</td><td class="num">${escape(czk(averageMinor(known(r, kind) * sign, months)))}${missing(r) ? ' (známý mezisoučet)' : ''}</td><td class="num">${escape(!missing(total) && known(total, kind) !== 0 ? percent(known(r, kind), known(total, kind)) : '–')}</td><td class="num">${r.count}</td><td>${rowQuality(r)}</td><td class="bar-col"><span class="hbar ${kind === 'expense' ? 's-expense' : 's-income'}" style="width:${((Math.abs(known(r, kind)) / max) * 100).toFixed(1)}%"></span></td></tr>`).join('')}</tbody></table></div>`;
 }
 
+/** Kč hodnota hotovostní položky: koruny přímo, cizí měna kurzem propojeného výběru, jinak neznámá. */
+const CASH_CZK = `CASE WHEN c.currency = 'CZK' THEN c.amount
+  WHEN w.amount_czk IS NOT NULL AND w.currency = c.currency AND w.amount < 0
+  THEN CAST(round(w.amount_czk * 1.0 * c.amount / w.amount) AS INTEGER) END`;
+
+/**
+ * Bankovní pohyby a hotovost v jednom tvaru (RFIN-22, docs/cash.md). Útraty propojené s výběrem z bankomatu
+ * se od výběru odečtou (jen u typů, které se sčítají), takže výběr a útrata nejsou dva výdaje; nevyúčtovaný
+ * zbytek zůstává u výběru. Předání hotovosti mezi členy je vlastní převod, ne příjem ani výdaj.
+ */
+export const LEDGER_SQL = `SELECT t.id, t.account_id, t.booked_at, t.currency, t.category_id, t.type,
+    t.amount + coalesce(l.native, 0) AS amount,
+    CASE WHEN l.native IS NULL THEN t.amount_czk WHEN t.amount_czk IS NULL OR l.czk IS NULL THEN NULL
+      ELSE t.amount_czk + l.czk END AS amount_czk,
+    ${PERSON_SQL} AS effective_person_id, (${RECONCILIATION_SQL}) AS reconciliation_state
+  FROM transactions t LEFT JOIN (
+    SELECT c.withdrawal_transaction_id AS id, sum(-c.amount) AS native,
+      CASE WHEN count(${CASH_CZK}) = count(*) THEN sum(-(${CASH_CZK})) END AS czk
+    FROM cash_entries c JOIN transactions w ON w.tenant_id = ?1 AND w.id = c.withdrawal_transaction_id
+    WHERE c.tenant_id = ?1 AND c.recipient_person_id IS NULL GROUP BY c.withdrawal_transaction_id
+  ) l ON l.id = t.id AND t.type IN ('expense', 'investment', 'extraordinary')
+  WHERE t.tenant_id = ?1
+  UNION ALL
+  SELECT c.id, w.account_id, c.occurred_at, c.currency, c.category_id,
+    CASE WHEN c.recipient_person_id IS NOT NULL THEN 'internal_transfer' WHEN c.amount < 0 THEN 'expense' ELSE 'income' END,
+    c.amount, ${CASH_CZK}, c.person_id, 'cash'
+  FROM cash_entries c LEFT JOIN transactions w ON w.tenant_id = ?1 AND w.id = c.withdrawal_transaction_id
+  WHERE c.tenant_id = ?1`;
+
 const COLUMNS = `${aggregateColumns()},
+  coalesce(sum(CASE WHEN t.reconciliation_state = 'cash' THEN 1 ELSE 0 END), 0) AS cash_count,
   coalesce(sum(CASE WHEN t.category_id IS NULL THEN 1 ELSE 0 END), 0) AS uncategorized,
   coalesce(sum(CASE WHEN t.amount != cast(t.amount AS INTEGER) OR abs(t.amount) > 9007199254740991 OR
     (t.amount_czk IS NOT NULL AND (t.amount_czk != cast(t.amount_czk AS INTEGER) OR abs(t.amount_czk) > 9007199254740991)) THEN 1 ELSE 0 END), 0) AS unsafe`;
@@ -269,9 +299,8 @@ function summaryStatement(
   suffix = '',
 ): D1PreparedStatement {
   return tenant.prepare(
-    `WITH filtered AS MATERIALIZED (
-      SELECT t.*, ${PERSON_SQL} AS effective_person_id, (${RECONCILIATION_SQL}) AS reconciliation_state
-      FROM transactions t WHERE t.tenant_id = ?1${w.sql()}
+    `WITH ledger AS (${LEDGER_SQL}), filtered AS MATERIALIZED (
+      SELECT * FROM ledger t WHERE 1 = 1${w.sql()}
     ) SELECT ${group ? `${group} AS group_id,` : ''} ${COLUMNS}${extra} FROM filtered t ${join}${group ? ` GROUP BY ${group}` : ''}${suffix}`,
     ...w.params,
   );
@@ -339,8 +368,8 @@ export function reportRoutes() {
     const scope = (start?: string, end?: string) => {
       const w = new Where();
       if (filter.ucet) w.add((p) => `t.account_id = ${p}`, filter.ucet);
-      if (filter.osoba === 'bez') w.raw(`${PERSON_SQL} IS NULL`);
-      else if (filter.osoba) w.add((p) => `${PERSON_SQL} = ${p}`, filter.osoba);
+      if (filter.osoba === 'bez') w.raw('t.effective_person_id IS NULL');
+      else if (filter.osoba) w.add((p) => `t.effective_person_id = ${p}`, filter.osoba);
       return withPeriod(w, start, end);
     };
     const query = (w: Where, group = '', join = '', extra = '', suffix = '') =>
@@ -538,14 +567,14 @@ export function reportRoutes() {
         (r) =>
           r.group_id ? (personNames.get(r.group_id) ?? 'Neznámá osoba') : 'Vlastník účtu neznámý',
       )}
-      <p class="muted">Osoba pohybu je vždy aktuální vlastník účtu; mění se jen v nastavení účtu.</p>
+      <p class="muted">Osoba bankovního pohybu je vždy aktuální vlastník účtu; mění se jen v nastavení účtu. U hotovosti je to osoba záznamu; útrata propojená s výběrem se odečte od výběru a počítá se u osoby, která utrácela.</p>
       <h2 id="roky">Roky v číslech – celé dostupné roky</h2><p class="muted">Všechny dostupné kalendářní roky pro vybraný účet a osobu, po 20 řádcích. Tento rozsah se liší od vybraných měsíců nahoře; aktuální rok může být neúplný.</p>${moneyTable(
         years,
         'Rok',
         () => '',
         (r) => r.group_id!,
       )}${yearNav}
-      <p class="muted">Příjmy, výdaje a investice podle typu pohybu. Mimořádné pohyby, vlastní převody a převody mezi rodinami jsou mimo běžné příjmy a výdaje. Předběžné alerty zůstávají zahrnuté. Výdaje a investice jsou zobrazeny s obráceným znaménkem: čistá vratka je záporný výdaj. Částky v Kč, přesně na haléře; měsíční průměry zaokrouhlené na haléře. Podíly jsou orientační, při vratkách mohou být záporné nebo přes 100 %. Míra úspor vychází jen z dostupných určených typů a nekladné příjmy nemají sazbu.</p></div>`,
+      <p class="muted">Příjmy, výdaje a investice podle typu pohybu. Mimořádné pohyby, vlastní převody a převody mezi rodinami jsou mimo běžné příjmy a výdaje. Hotovost je zahrnutá: útraty propojené s výběrem z bankomatu se od výběru odečtou (výdaj se nezapočte dvakrát), kapesné mezi členy je převod; viz stránka Hotovost. Předběžné alerty zůstávají zahrnuté. Výdaje a investice jsou zobrazeny s obráceným znaménkem: čistá vratka je záporný výdaj. Částky v Kč, přesně na haléře; měsíční průměry zaokrouhlené na haléře. Podíly jsou orientační, při vratkách mohou být záporné nebo přes 100 %. Míra úspor vychází jen z dostupných určených typů a nekladné příjmy nemají sazbu.</p></div>`,
       ),
     );
   });
