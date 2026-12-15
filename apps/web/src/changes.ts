@@ -172,6 +172,26 @@ const ENTITIES: Record<
     module: 'transactions',
     columns: ['account_id', 'frequency', 'tracking_from', 'grace_days'],
   },
+  // Obálky (RFIN-34): nastavuje jen vlastník, docs/envelopes.md.
+  envelopes: {
+    module: 'transactions',
+    columns: [
+      'kind',
+      'name',
+      'currency',
+      'target_amount',
+      'target_date',
+      'reserve_months',
+      'target_basis',
+      'target_basis_note',
+      'note',
+      'archived',
+    ],
+  },
+  envelope_allocations: {
+    module: 'transactions',
+    columns: ['envelope_id', 'account_id', 'amount'],
+  },
   // Měsíční souhrn e-mailem (RFIN-29): nastavuje jen vlastník, docs/monthly-summary.md.
   monthly_summary_settings: { module: 'transactions', columns: ['enabled', 'wait_days'] },
   monthly_summary_recipients: { module: 'transactions', columns: ['user_id'] },

@@ -13,6 +13,7 @@ import { adminRoutes } from './admin';
 import { householdOverview } from './overview';
 import { reportRoutes } from './reports';
 import { budgetRoutes } from './budget/routes';
+import { envelopeRoutes } from './envelopes/routes';
 import { recurrenceRoutes } from './recurrence/routes';
 import { reviewRoutes } from './review/routes';
 import { summaryRoutes } from './summary/routes';
@@ -248,6 +249,7 @@ export function createApp(provider: IdentityProvider = google) {
   app.route('/t/:tenantId/hotovost', cashRoutes());
   app.route('/t/:tenantId/prehledy', reportRoutes());
   app.route('/t/:tenantId/rozpocet', budgetRoutes());
+  app.route('/t/:tenantId/obalky', envelopeRoutes());
   app.route('/t/:tenantId/souhrn', summaryRoutes());
   app.route('/t/:tenantId/pravidelne-platby', recurrenceRoutes());
   app.route('/t/:tenantId/domacnost', householdRoutes());

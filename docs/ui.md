@@ -212,6 +212,15 @@ obdobím, účtem a osobou) čte každý s `transactions:read`; definice předpl
 `/rozpocet/nemovitosti/:id`. Nastavení (nemovitost, mapování) jen vlastník: obyčejné formuláře se snímkem `stav`,
 odebrání za `confirmAction`, po každé změně hláška s Vrátit a seznam posledních změn. Metoda a limity v docs/budget.md.
 
+## Obálky (RFIN-34)
+
+`/t/:tenantId/obalky` (`apps/web/src/envelopes/routes.ts`, menu Přehledy › Obálky) a detail `/obalky/:id` čte každý
+s `transactions:read`; host bez tohoto modulu dostane 403 a položku v menu nevidí. Seznam aktivních obálek (cíl,
+vyčleněno, zbývá, potřebný příspěvek, krytí), krytí po účtech, podklad rezervy a archivované obálky. Zakládání,
+úpravy, přidělení zůstatku účtu a potvrzení vypočtené rezervy jen vlastník: obyčejné formuláře se snímkem `stav`
+(u přidělení navíc součet přidělení na účtu), přidělení nad doložený zůstatek jen se zaškrtnutím, po každé změně
+hláška s Vrátit a seznam posledních změn. Kontrakt v docs/envelopes.md.
+
 ## Ke kontrole (RFIN-28)
 
 `/t/:tenantId/ke-kontrole` (`apps/web/src/review/routes.ts`, menu Transakce › Ke kontrole, odkaz „Celý seznam ke

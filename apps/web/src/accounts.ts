@@ -380,6 +380,14 @@ export function accountRoutes() {
     const { values, errors } = readForm(await c.req.parseBody(), persons);
     const dup = errors.length ? null : await duplicateOf(tenant, values, account.id);
     if (dup) errors.push(`Účet s tímto číslem už je evidovaný („${dup.name}“).`);
+    if (
+      !errors.length &&
+      values.currency !== account.currency &&
+      (await hasEnvelopes(tenant, account.id))
+    )
+      errors.push(
+        'Měnu účtu nejde změnit, dokud jsou na něm přidělené obálky. Nejdřív přidělení na stránce Obálky uvolněte.',
+      );
     if (errors.length && wantsJson(c)) return c.json({ ok: false, error: errors.join(' ') }, 400);
     if (errors.length) {
       return c.html(
@@ -410,11 +418,22 @@ export function accountRoutes() {
         id: account.id,
         values: changed,
       };
-      await applyChanges(
-        tenant,
-        { source: 'ui', userId: c.get('user').id, description: `Úprava účtu ${values.name}` },
-        [op],
-      );
+      try {
+        await applyChanges(
+          tenant,
+          { source: 'ui', userId: c.get('user').id, description: `Úprava účtu ${values.name}` },
+          [op],
+        );
+      } catch (error) {
+        // Obálka přidělená mezi kontrolou a zápisem: trigger zápis zastavil.
+        if (!/account currency has envelope allocations/.test(String(error))) throw error;
+        if (wantsJson(c))
+          return c.json(
+            { ok: false, error: 'Měnu účtu nejde změnit, dokud jsou na něm přidělené obálky.' },
+            400,
+          );
+        return c.text('Měnu účtu nejde změnit, dokud jsou na něm přidělené obálky.', 409);
+      }
       if ('number' in changed || 'bank_code' in changed || 'tracked' in changed) {
         await pairInternalTransfers(tenant, c.get('user').id);
       }
@@ -423,4 +442,15 @@ export function accountRoutes() {
   });
 
   return app;
+}
+
+async function hasEnvelopes(tenant: TenantScope, accountId: string): Promise<boolean> {
+  return Boolean(
+    await tenant
+      .prepare(
+        'SELECT 1 AS x FROM envelope_allocations WHERE tenant_id = ?1 AND account_id = ?2 LIMIT 1',
+        accountId,
+      )
+      .first(),
+  );
 }

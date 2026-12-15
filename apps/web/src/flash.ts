@@ -148,6 +148,17 @@ const MESSAGES = {
     kind: 'error' as const,
     text: p.s ?? 'Nastavení rozpočtu se nepodařilo uložit.',
   }),
+  envelope_saved: fixed('success', 'Obálka je uložená. Žádný bankovní převod nevznikl.'),
+  envelope_unchanged: fixed('info', 'Beze změny, nic se neuložilo.'),
+  envelope_reverted: fixed('success', 'Změna obálky je vrácená.'),
+  envelope_duplicate: fixed(
+    'info',
+    'Tento formulář už byl odeslán a obálka je uložená. Druhá obálka nevznikla.',
+  ),
+  envelope_failed: (p: FlashPayload) => ({
+    kind: 'error' as const,
+    text: p.s ?? 'Obálku se nepodařilo uložit.',
+  }),
   review_saved: fixed('success', 'Očekávané výpisy účtu jsou nastavené.'),
   review_unchanged: fixed('info', 'Beze změny, nic se neuložilo.'),
   review_deleted: fixed(

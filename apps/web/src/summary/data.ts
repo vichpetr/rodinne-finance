@@ -1,4 +1,6 @@
 import { bucketStatement, type Bucket } from '../budget/read';
+import { loadOverview } from '../envelopes/read';
+import { amount, planText } from '../envelopes/text';
 import { CZK } from '../financial-summary';
 import { investmentMoney } from '../investments/money';
 import { formatDate } from '../layout';
@@ -510,6 +512,57 @@ async function reviewSection(scope: TenantScope, month: string, today: string, b
   );
 }
 
+/**
+ * Stav obálek ke dni sestavení souhrnu (ne k minulému měsíci): nedostatečné či neověřitelné krytí a potřebné
+ * příspěvky. Obálky jsou virtuální vyčlenění, žádné částky z nich nevstupují do bilance měsíce.
+ */
+async function envelopeSection(scope: TenantScope, today: string, base: string) {
+  const links = [{ label: 'Obálky', path: `${base}/obalky` }];
+  let overview;
+  try {
+    overview = await loadOverview(scope, today, false);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return unavailable('obalky', 'Obálky', 'Částky obálek nejde bezpečně vyčíslit.', links);
+  }
+  const views = overview.envelopes;
+  if (!views.length)
+    return section('obalky', 'Obálky', 'ok', ['Žádná obálka není založená.'], [], links);
+  const items = views.map((v) => {
+    const e = v.envelope;
+    const cover =
+      v.coverage.state === 'short'
+        ? ' Nedostatečné krytí: přidělení přesahuje doložený zůstatek účtu.'
+        : v.coverage.state === 'unknown'
+          ? ' Krytí nejde ověřit: chybí zůstatek z výpisu.'
+          : '';
+    const notes = [
+      v.coverage.stale ? ' Zůstatek účtu je starý.' : '',
+      v.coverage.unverified && v.coverage.state !== 'unknown'
+        ? ' Zůstatek účtu není ověřený výpisem s úplnými zůstatky.'
+        : '',
+    ].join('');
+    return `${safeText(e.name)} (vyčleněno ${amount(v.allocated, e.currency)}): ${planText(v.plan, e.currency)}${cover}${notes}`;
+  });
+  const problem = views.some(
+    (v) =>
+      v.coverage.state === 'short' ||
+      v.coverage.state === 'unknown' ||
+      v.coverage.stale ||
+      v.coverage.unverified,
+  );
+  return section(
+    'obalky',
+    'Obálky',
+    problem ? 'incomplete' : 'ok',
+    [
+      `Stav ke dni ${formatDate(today)}. Obálky jsou jen vyčlenění peněz na účtech, nejde o převody ani výdaje.`,
+    ],
+    items,
+    links,
+  );
+}
+
 const unavailable = (key: string, title: string, text: string, links: SummaryLink[] = []) =>
   section(key, title, 'unavailable', [text], [], links);
 
@@ -527,12 +580,13 @@ export async function buildMonthlySummary(
   const base = `/t/${encodeURIComponent(scope.tenantId)}`;
   const readiness =
     opts.readiness ?? (await statementReadiness(scope, month, opts.today, opts.waitDays));
-  const [balance, expenses, budget, recurring, review] = await Promise.all([
+  const [balance, expenses, budget, recurring, review, envelopes] = await Promise.all([
     balanceSection(scope, month, base),
     expenseSection(scope, month, base),
     budgetSection(scope, month, base),
     recurringSection(scope, month, base),
     reviewSection(scope, month, opts.today, base),
+    envelopeSection(scope, opts.today, base),
   ]);
   const sections = [
     readinessSection(readiness, base),
@@ -548,7 +602,7 @@ export async function buildMonthlySummary(
         ? [{ label: 'Předplatná', path: `${base}/predplatna` }]
         : [],
     ),
-    unavailable('obalky', 'Obálky', 'Modul obálek zatím není k dispozici; není to nulový stav.'),
+    envelopes,
     unavailable(
       'lhuty',
       'Výročí a lhůty',

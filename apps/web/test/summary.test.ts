@@ -240,7 +240,7 @@ describe('summary data', () => {
     expect(text).not.toContain('7777777');
     expect(text).not.toContain('TAJNA-ZPRAVA');
     expect(text).not.toContain('R2KLIC');
-    expect(text).toContain('Obálky (nedostupné)');
+    expect(text).toContain('Žádná obálka není založená.');
     expect(text).toContain('Výročí a lhůty (nedostupné)');
     expect(text).toContain('Vyúčtování (nedostupné)');
     // Bez nastavených očekávaných výpisů souhrn nikdy není úplný.
