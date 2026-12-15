@@ -58,11 +58,30 @@ export const CSS = `
 .cat-warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); border-radius: 8px; padding: 8px 10px; font-size: .9rem; }
 .cat-buttons { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 16px; }
 .cat-buttons > * { min-height: 44px; }
+.cat-diff .cat-row { grid-template-columns: minmax(12rem, 1fr) minmax(12rem, 1fr); min-width: 0; }
+.cat-map .cat-row { grid-template-columns: minmax(10rem, 1fr) minmax(10rem, 1fr) 6rem; min-width: 0; }
+.diff-note { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: .9rem; min-width: 0; }
+.diff-badge { border-radius: 999px; padding: 1px 10px; font-size: .75rem; font-weight: 600; white-space: nowrap; }
+.diff-new { background: var(--ok-bg); color: var(--ok-text); }
+.diff-renamed, .diff-restored { background: var(--info-bg); color: var(--info-text); }
+.diff-moved { background: var(--warn-bg); color: var(--warn-text); }
+.diff-archived { background: var(--error-bg); color: var(--error-text); }
+.diff-gone { text-decoration: line-through; color: var(--muted); }
+.diff-gain { font-size: .85rem; color: var(--ok-text); }
+.cat-row.diff-changed { box-shadow: inset 3px 0 0 var(--accent); }
+.diff-lead { font-size: 1.1rem; margin: 16px 0 8px; }
+.diff-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0 4px; }
+.diff-page .diff-actions form { margin: 0; }
+.diff-actions button { min-height: 44px; }
+.diff-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; }
+.diff-dl dt { color: var(--muted); }
+.diff-dl dd { margin: 0; }
 @media (max-width: 640px) {
   .cat-row { grid-template-columns: minmax(0, 1fr) auto 7.5rem; min-width: 0; padding: 4px 8px; gap: 8px; }
   .cat-row > .num:nth-child(3), .cat-kids { display: none; }
   .cat-row.d1 .cat-label { padding-left: 14px; } .cat-row.d2 .cat-label { padding-left: 28px; } .cat-row.d3 .cat-label { padding-left: 42px; } .cat-row.d4 .cat-label { padding-left: 56px; }
   .cat-search { flex: 1; }
+  .cat-diff .cat-row, .cat-map .cat-row { grid-template-columns: minmax(0, 1fr); }
   .cat-search input { width: auto; flex: 1; }
 }
 
