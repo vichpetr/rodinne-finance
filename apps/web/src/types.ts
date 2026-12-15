@@ -17,6 +17,12 @@ export type Bindings = {
   MCP_RESOURCE_URL?: string;
   OAUTH_KV: KVNamespace;
   MCP_LIMITER: RateLimit;
+  /** Měsíční souhrn (RFIN-29): bez všech čtyř hodnot se nic neodesílá, docs/monthly-summary.md. */
+  SUMMARY_EMAIL?: SendEmail;
+  MONTHLY_SUMMARY_SENDING?: string;
+  MONTHLY_SUMMARY_FROM?: string;
+  /** Kanonická adresa aplikace pro odkazy v e-mailech (https://…); nikdy z hlavičky Host. */
+  APP_URL?: string;
   /** Doplňuje ho workers-oauth-provider za běhu. */
   OAUTH_PROVIDER?: OAuthHelpers;
 };

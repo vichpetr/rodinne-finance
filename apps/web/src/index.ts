@@ -5,9 +5,10 @@ import { receiveEmail } from './email';
 import { errorSummary } from './log';
 import { runMaintenance, runRates, runRecurrenceDetection } from './maintenance';
 import { createGateway } from './mcp/gateway';
+import { runMonthlySummaries } from './summary/send';
 import type { Bindings } from './types';
 
-/** Noční cron (záloha do R2, týdenní záloha rodin na Disk, údržba, detekce pravidelných plateb); ostatní běhy jen obnovují kurzy. Musí sedět s wrangler.jsonc. */
+/** Noční cron (záloha do R2, týdenní záloha rodin na Disk, údržba, detekce pravidelných plateb, měsíční souhrn); ostatní běhy jen obnovují kurzy. Musí sedět s wrangler.jsonc. */
 const NIGHTLY = '30 1 * * *';
 
 export default {
@@ -35,6 +36,11 @@ export default {
           runRecurrenceDetection(env)
             .then((r) => console.log('recurrence done', JSON.stringify(r)))
             .catch((err) => console.error('recurrence failed', errorSummary(err))),
+        )
+        .then(() =>
+          runMonthlySummaries(env)
+            .then((r) => console.log('monthly summary done', JSON.stringify(r)))
+            .catch((err) => console.error('monthly summary failed', errorSummary(err))),
         )
         .then(rates)
         .catch((err) => console.error('nightly failed', errorSummary(err))),

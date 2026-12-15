@@ -172,6 +172,9 @@ const ENTITIES: Record<
     module: 'transactions',
     columns: ['account_id', 'frequency', 'tracking_from', 'grace_days'],
   },
+  // Měsíční souhrn e-mailem (RFIN-29): nastavuje jen vlastník, docs/monthly-summary.md.
+  monthly_summary_settings: { module: 'transactions', columns: ['enabled', 'wait_days'] },
+  monthly_summary_recipients: { module: 'transactions', columns: ['user_id'] },
   cash_entries: {
     module: 'transactions',
     columns: [

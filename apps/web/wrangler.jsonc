@@ -33,5 +33,6 @@
     "APP_ENV": "production",
     "EMAIL_DOMAIN": "rodinne-finance.petrvich.work",
     "MCP_RESOURCE_URL": "https://rodinne-finance.petr-c3c.workers.dev/mcp",
+    "APP_URL": "https://rodinne-finance.petr-c3c.workers.dev",
   },
 }

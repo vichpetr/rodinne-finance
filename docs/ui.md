@@ -1,4 +1,4 @@
-# Rozložení a společné prvky UI (RFIN-21, RFIN-55, RFIN-56, RFIN-57, RFIN-58, RFIN-59, RFIN-60)
+# Rozložení a společné prvky UI (RFIN-21, RFIN-29, RFIN-55, RFIN-56, RFIN-57, RFIN-58, RFIN-59, RFIN-60)
 
 Stránky pod `/t/:tenantId/` vykresluje `tenantPage` (`apps/web/src/layout.ts`): horní lišta s přepínačem
 domácnosti, levé menu, drobečková navigace „Domácnost / Skupina / Stránka“ a obsah. Přihlášení, výběr
@@ -222,3 +222,12 @@ jako E-maily). Ke schválení zůstává místem rozhodnutí o návrzích; Ke ko
 očekávaných výpisů `/ke-kontrole/ocekavane-vypisy` mění jen vlastník: obyčejné formuláře se snímkem `stav`,
 zrušení za `confirmAction`, po každé změně hláška s Vrátit a seznam posledních změn. Metoda a meze v
 docs/review-list.md.
+
+## Měsíční souhrn (RFIN-29)
+
+`/t/:tenantId/souhrn` (`apps/web/src/summary/routes.ts`, menu Přehledy › Měsíční souhrn) otevře každý
+s `transactions:read`; host bez tohoto modulu dostane 403 a položku v menu nevidí. Náhled souhrnu za zvolený měsíc
+(výchozí poslední ukončený) podle přístupu přihlášeného, vlastní odběr (Zrušit odběr / Znovu odebírat). Jen vlastník
+vidí stav konfigurace odesílání, nastavení (obyčejný formulář se snímkem `stav`), příjemce z aktuálních členů,
+historii odeslání s ručním „Poslat znovu“ (povinné vysvětlení) a posledních 10 změn s Vrátit. Po každé změně
+nastavení hláška s Vrátit. Kontrakt v docs/monthly-summary.md.

@@ -15,6 +15,7 @@ import { reportRoutes } from './reports';
 import { budgetRoutes } from './budget/routes';
 import { recurrenceRoutes } from './recurrence/routes';
 import { reviewRoutes } from './review/routes';
+import { summaryRoutes } from './summary/routes';
 import { subscriptionRoutes } from './subscriptions/routes';
 import { transactionRoutes } from './transactions';
 import { Hono } from 'hono';
@@ -247,6 +248,7 @@ export function createApp(provider: IdentityProvider = google) {
   app.route('/t/:tenantId/hotovost', cashRoutes());
   app.route('/t/:tenantId/prehledy', reportRoutes());
   app.route('/t/:tenantId/rozpocet', budgetRoutes());
+  app.route('/t/:tenantId/souhrn', summaryRoutes());
   app.route('/t/:tenantId/pravidelne-platby', recurrenceRoutes());
   app.route('/t/:tenantId/domacnost', householdRoutes());
   app.route('/t/:tenantId/pripojeni', connectionRoutes());
