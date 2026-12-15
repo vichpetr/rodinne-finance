@@ -401,7 +401,7 @@ export function changeRoutes() {
     const start = offset(c.req.query('offset'));
     let result: Preview;
     try {
-      result = await getApprovedPreview(tenant, id, { limit: 25, offset: start });
+      result = await getApprovedPreview(tenant, id, { limit: 25, offset: start }, 'ui');
     } catch (error) {
       if (error instanceof ToolError) return c.text(error.message, 404);
       throw error;
@@ -435,7 +435,7 @@ export function changeRoutes() {
     const tenant = c.get('tenant');
     const id = c.req.param('id');
     try {
-      await loadApprovedSet(tenant, id);
+      await loadApprovedSet(tenant, id, 'ui');
     } catch (error) {
       if (error instanceof ToolError) return c.text(error.message, 404);
       throw error;
@@ -486,7 +486,12 @@ export function changeRoutes() {
     app.post(`/:id/${path}`, async (c) => {
       const tenant = c.get('tenant');
       const own = `/t/${encodeURIComponent(tenant.tenantId)}/zmeny/${encodeURIComponent(c.req.param('id'))}`;
-      const full = await getApprovedPreview(tenant, c.req.param('id'), { limit: 1, offset: 0 })
+      const full = await getApprovedPreview(
+        tenant,
+        c.req.param('id'),
+        { limit: 1, offset: 0 },
+        'ui',
+      )
         .then((r) => r.previewUrl)
         .catch(() => own);
       if (full !== own) return c.redirect(full, 303);

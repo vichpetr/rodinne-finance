@@ -162,11 +162,12 @@ describe('měny a částky', () => {
 });
 
 describe('jednoznačnost párování', () => {
-  const sub = (id: string, t = terms(), vs: string | null = null) => ({
+  const sub = (id: string, t = terms(), vs: string | null = null, accountId = 'a1') => ({
     id,
     frequency: t.frequency,
     identity: { counterpartyKey: KEY, vs },
     expectations: expectations(t, '2025-01-01', '2025-03-31'),
+    source: { tenantId: 't1', accountId },
   });
 
   it('identita: odchozí platba, stejná protistrana, VS bez vedoucích nul, bez vlastních převodů', () => {
@@ -225,5 +226,24 @@ describe('jednoznačnost párování', () => {
     expect(reconcile([sub('s1')], moves, [otherFamily], '2025-12-31').get('s1')![0]!.state).toBe(
       'missing',
     );
+  });
+
+  it('kandidáty hledá jen na platícím účtu: stejný dodavatel ze dvou účtů má dvě jednoznačné shody', () => {
+    const moves = [
+      move('a1-jan', '2025-01-10'),
+      { ...move('a2-jan', '2025-01-10'), accountId: 'a2' },
+    ];
+    const result = reconcile(
+      [sub('s1', terms(), null, 'a1'), sub('s2', terms(), null, 'a2')],
+      moves,
+      [],
+      '2025-12-31',
+    );
+    expect(result.get('s1')![0]).toMatchObject({ state: 'unique' });
+    expect(result.get('s1')![0]!.candidates.map((m) => m.id)).toEqual(['a1-jan']);
+    expect(result.get('s2')![0]).toMatchObject({ state: 'unique' });
+    expect(result.get('s2')![0]!.candidates.map((m) => m.id)).toEqual(['a2-jan']);
+    const unreadable = reconcile([{ ...sub('s1'), source: null }], moves, [], '2025-12-31');
+    expect(unreadable.get('s1')![0]!.candidates).toEqual([]);
   });
 });

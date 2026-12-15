@@ -1,0 +1,70 @@
+import { ChangeError, type Operation, type Row } from '../changes';
+import type { TenantScope } from '../tenancy';
+import { shareOverflow } from './schedule';
+
+const FINGERPRINT = `SELECT coalesce(json_group_array(x), '[]') AS fp FROM (
+  SELECT id || ':' || coalesce(share_numerator, '') || '/' || coalesce(share_denominator, '') || ':' || valid_from
+    || ':' || coalesce(valid_to, '') AS x
+  FROM subscription_participants WHERE tenant_id = ?1 AND subscription_id = ?3 ORDER BY id)`;
+
+/**
+ * Součet poměrných podílů se ověří nad aktuálními účastníky při návrhu, schválení i vrácení (jiná sada mohla
+ * mezitím přidat podíl). Otisk kolekce ve stejné D1 dávce odmítne souběžnou změnu mezi čtením a zápisem.
+ */
+export async function shareGuards(
+  scope: TenantScope,
+  ops: Operation[],
+  current: Map<string, Row | undefined>,
+): Promise<D1PreparedStatement[]> {
+  const touched = new Set<string>();
+  for (const op of ops) {
+    if (op.entity !== 'subscription_participants') continue;
+    const before = op.action === 'insert' ? undefined : current.get(`${op.entity}:${op.id}`);
+    for (const value of [
+      before?.subscription_id,
+      op.action === 'delete' ? null : op.values.subscription_id,
+    ])
+      if (typeof value === 'string') touched.add(value);
+  }
+  const statements: D1PreparedStatement[] = [];
+  for (const subscriptionId of touched) {
+    const [rows, fingerprint] = await scope.batch([
+      scope.prepare(
+        `SELECT id, subscription_id, share_numerator, share_denominator, valid_from, valid_to
+         FROM subscription_participants WHERE tenant_id = ?1 AND subscription_id = ?2`,
+        subscriptionId,
+      ),
+      scope.prepare(FINGERPRINT.replace('?3', '?2'), subscriptionId),
+    ]);
+    const shares = new Map((rows!.results as Row[]).map((r) => [String(r.id), r]));
+    for (const op of ops) {
+      if (op.entity !== 'subscription_participants') continue;
+      if (op.action === 'insert')
+        shares.set(String(op.values.id ?? crypto.randomUUID()), op.values);
+      else if (op.action === 'delete') shares.delete(op.id);
+      else shares.set(op.id, { ...current.get(`${op.entity}:${op.id}`), ...op.values });
+    }
+    const over = shareOverflow(
+      [...shares.entries()]
+        .filter(([, s]) => s.subscription_id === subscriptionId)
+        .map(([id, s]) => ({
+          id,
+          validFrom: String(s.valid_from),
+          validTo: (s.valid_to as string | null) ?? null,
+          numerator: (s.share_numerator as number | null) ?? null,
+          denominator: (s.share_denominator as number | null) ?? null,
+        })),
+    );
+    if (over) throw new ChangeError(`participant shares exceed the whole on ${over}`);
+    // The NOT NULL failure aborts the whole batch, as with changeSnapshotGuard.
+    statements.push(
+      scope.prepare(
+        `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?2, NULL WHERE (${FINGERPRINT}) IS NOT ?4`,
+        crypto.randomUUID(),
+        subscriptionId,
+        (fingerprint!.results[0] as { fp: string }).fp,
+      ),
+    );
+  }
+  return statements;
+}

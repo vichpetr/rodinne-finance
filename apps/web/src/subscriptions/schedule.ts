@@ -213,6 +213,8 @@ export type Reconcilable = {
   frequency: Frequency;
   identity: Identity;
   expectations: Expectation[];
+  /** Platící rodina a účet; null = účet nelze číst, kandidáti se nehledají. */
+  source: { tenantId: string; accountId: string } | null;
 };
 
 const moveKey = (tenantId: string, id: string) => `${tenantId}\u0000${id}`;
@@ -250,10 +252,19 @@ export function reconcile(
         continue;
       }
       const [start, end] = matchWindow(expected.period, sub.frequency);
-      const fitting = free.filter((m) => {
-        const day = m.bookedAt.slice(0, 10);
-        return day >= start && day <= end && fitsIdentity(m, sub.identity);
-      });
+      const source = sub.source;
+      const fitting = source
+        ? free.filter((m) => {
+            const day = m.bookedAt.slice(0, 10);
+            return (
+              m.tenantId === source.tenantId &&
+              m.accountId === source.accountId &&
+              day >= start &&
+              day <= end &&
+              fitsIdentity(m, sub.identity)
+            );
+          })
+        : [];
       const candidates = fitting.filter(
         (m) => expected.currency === null || m.currency === expected.currency,
       );

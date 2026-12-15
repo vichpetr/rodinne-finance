@@ -364,9 +364,15 @@ export type ApprovedSet = {
   review: string;
   operations: string;
 };
+/** MCP nečte ani neuvidí v seznamu sady s účtem či pohybem jiné rodiny; úplný náhled je jen v aplikaci. */
+export type PreviewChannel = 'mcp' | 'ui';
+const FOREIGN_SQL = `EXISTS (SELECT 1 FROM json_each(review, '$.operations') o, json_each(o.value) r
+  WHERE r.key IN ('before', 'after') AND r.type = 'object' AND (json_extract(r.value, '$.source_tenant_id') IS NOT NULL
+    OR coalesce(json_extract(r.value, '$.transaction_tenant_id'), ?1) <> ?1))`;
 export async function loadApprovedSet(
   scope: TenantScope,
   id: string,
+  channel: PreviewChannel = 'mcp',
 ): Promise<{ set: ApprovedSet; review: ChangeReview }> {
   requireOwner(scope);
   opaqueId(id);
@@ -387,6 +393,14 @@ export async function loadApprovedSet(
   const review = JSON.parse(set.review) as ChangeReview;
   if (review.version !== 1 || !Array.isArray(review.operations))
     throw new ToolError('Sada nemá podporovaný bezpečný náhled.');
+  if (
+    channel === 'mcp' &&
+    touchesOtherTenant(
+      scope.tenantId,
+      review.operations.flatMap((op) => [op.before, op.after]),
+    )
+  )
+    throw new ToolError('Schvalovaná sada nebyla nalezena nebo nemá podporovaný bezpečný náhled.');
   const policy = review.policy && CHANGE_POLICIES[review.policy];
   if (!policy) throw new ToolError('Nepodporovaná politika sady.');
   scope.require(policy.module, 'read');
@@ -414,8 +428,13 @@ function displayValues(row: Row | null): Row | null {
     ]),
   );
 }
-export async function getApprovedPreview(scope: TenantScope, id: string, args: PageInput = {}) {
-  const { set, review } = await loadApprovedSet(scope, id);
+export async function getApprovedPreview(
+  scope: TenantScope,
+  id: string,
+  args: PageInput = {},
+  channel: PreviewChannel = 'mcp',
+) {
+  const { set, review } = await loadApprovedSet(scope, id, channel);
   const pageArgs = { ...args, limit: args.limit ?? 25 };
   const { limit, offset } = pagination(pageArgs);
   const auditCount = await scope
@@ -574,6 +593,7 @@ export async function listApprovedSets(
     .prepare(
       `SELECT id,status,source,author_user_id,description,created_at,json_array_length(operations) AS operation_count,json_extract(review,'$.policy') AS policy
     FROM change_sets WHERE tenant_id = ?1 AND source IN ('mcp','ui') AND json_extract(review,'$.policy') IN (?2,?5,?6,'mcp_documents_v1','mcp_category_catalog_v1')
+    AND NOT ${FOREIGN_SQL}
     ${args.status ? 'AND status = ?7' : ''} ORDER BY created_at DESC,id LIMIT ?3 OFFSET ?4`,
       APPROVAL_POLICY,
       limit + 1,
@@ -611,18 +631,8 @@ export async function decideApproved(
   source: 'ui' | 'mcp' = 'mcp',
 ): Promise<{ id: string; revertId?: string; proposedRevertId?: string }> {
   requireOwner(scope);
-  const { review } = await loadApprovedSet(scope, id);
+  const { review } = await loadApprovedSet(scope, id, source);
   scope.require(CHANGE_POLICIES[review.policy!].module, 'write');
-  if (
-    source === 'mcp' &&
-    touchesOtherTenant(
-      scope.tenantId,
-      review.operations.flatMap((op) => [op.before, op.after]),
-    )
-  )
-    throw new ToolError(
-      'Sada se týká účtu nebo platby jiné domácnosti; potvrdit, odmítnout či vrátit ji lze jen v aplikaci.',
-    );
   try {
     if (action === 'apply') await applyProposed(scope, id, userId);
     else if (action === 'reject') await rejectProposed(scope, id, userId);

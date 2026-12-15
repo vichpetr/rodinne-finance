@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../src/app';
 import { sha256Hex } from '../src/crypto';
-import { decideApproved, getApprovedPreview } from '../src/mcp/approved-changes';
+import { decideApproved, getApprovedPreview, listApprovedSets } from '../src/mcp/approved-changes';
 import { ToolError, type ToolContext } from '../src/mcp/tools';
 import { proposeMatches, proposeSubscription } from '../src/subscriptions/domain';
 import { SUBSCRIPTION_TOOLS, subscriptionDetail } from '../src/subscriptions/tools';
@@ -238,6 +238,33 @@ describe('evidence předplatného přes schvalované sady', () => {
     ]);
   });
 
+  it('dva čekající návrhy podílů, které by spolu přesáhly celek, neprojdou při schválení', async () => {
+    await apply([definition(), price()]);
+    const share = (id: string, numerator: number, denominator: number) => ({
+      kind: 'set_participant',
+      participantId: id,
+      subscriptionId: 'video',
+      name: `Účastník ${id}`,
+      validFrom: '2025-01-10',
+      shareNumerator: numerator,
+      shareDenominator: denominator,
+    });
+    await apply([share('u1', 1, 2)]);
+    const propose = (id: string) =>
+      proposeSubscription(scope(), 'owner', { reason: id, operations: [share(id, 1, 3)] });
+    const first = await propose('u2');
+    const second = await propose('u3');
+    await decideApproved(scope(), first, 'owner', 'apply');
+    await expect(decideApproved(scope(), second, 'owner', 'apply')).rejects.toBeInstanceOf(
+      ToolError,
+    );
+    expect(await count('subscription_participants')).toBe(2);
+    expect(
+      (await env.DB.prepare('SELECT status FROM change_sets WHERE id = ?1').bind(second).first())!
+        .status,
+    ).toBe('proposed');
+  });
+
   it('přerušení a ukončení zastaví očekávání; obnovení je znovu otevře', async () => {
     await apply([definition(), price()]);
     await apply([
@@ -302,6 +329,44 @@ describe('párování s platbami', () => {
     });
     expect(detail.periods[2]!.candidates.map((c) => c.transactionId)).toEqual(['mar1', 'mar2']);
     await expect(proposeMatches(scope(), 'owner', opts)).rejects.toThrow('Žádná jednoznačná');
+  });
+
+  it('stejný dodavatel placený ze dvou účtů: každý účet nabídne jen svou platbu', async () => {
+    await env.DB.prepare(
+      "INSERT INTO accounts (id, tenant_id, name, bank_code, number, kind) VALUES ('a2', 't1', 'Spořicí Alfa', '0000', '000000-3333333333', 'current')",
+    ).run();
+    await apply([
+      definition({ subscriptionId: 'video2', accountId: 'a2' }),
+      { ...price('price-b'), subscriptionId: 'video2' },
+    ]);
+    await tx('a2-jan', '2025-01-11', -19900, 't1', 'a2');
+    const range = { from: '2025-01-01', to: '2025-01-31' };
+    const own = await subscriptionDetail(scope(), { subscriptionId: 'video', ...range });
+    const second = await subscriptionDetail(scope(), { subscriptionId: 'video2', ...range });
+    expect(own.periods[0]).toMatchObject({ state: 'unique' });
+    expect(own.periods[0]!.candidates.map((c) => c.transactionId)).toEqual(['jan']);
+    expect(second.periods[0]).toMatchObject({ state: 'unique' });
+    expect(second.periods[0]!.candidates.map((c) => c.transactionId)).toEqual(['a2-jan']);
+    const id = await proposeMatches(scope(), 'owner', { ...opts, to: '2025-01-31' });
+    const preview = await getApprovedPreview(scope(), id);
+    expect(
+      preview.operations.items.map((op) => [op.after!.subscription_id, op.after!.transaction_id]),
+    ).toEqual([
+      ['video', 'jan'],
+      ['video2', 'a2-jan'],
+    ]);
+  });
+
+  it('výběr jednoho předplatného nevydá platbu sdílenou s jiným předplatným za jednoznačnou', async () => {
+    await apply([
+      definition({ subscriptionId: 'video-b', name: 'Druhá služba' }),
+      { ...price('price-b'), subscriptionId: 'video-b' },
+    ]);
+    await expect(
+      proposeMatches(scope(), 'owner', { ...opts, subscriptionIds: ['video'] }),
+    ).rejects.toThrow('Žádná jednoznačná');
+    const detail = await subscriptionDetail(scope(), { subscriptionId: 'video', ...RANGE });
+    expect(detail.periods[0]).toMatchObject({ state: 'ambiguous' });
   });
 
   it('platba v jiné měně se spáruje jen výslovně a není změnou ceny', async () => {
@@ -441,8 +506,8 @@ describe('předplatné placené kartou z jiné spravované rodiny', () => {
       { ...RANGE, to: '2025-01-31', today: '2025-12-31' },
       'ui',
     );
-    await expect(decideApproved(scope(), id, 'owner', 'apply', 'mcp')).rejects.toThrow(
-      'jen v aplikaci',
+    await expect(decideApproved(scope(), id, 'owner', 'apply', 'mcp')).rejects.toBeInstanceOf(
+      ToolError,
     );
     await decideApproved(scope(), id, 'owner', 'apply', 'ui');
     const payment = await env.DB.prepare('SELECT * FROM subscription_payments').first();
@@ -505,6 +570,84 @@ describe('předplatné placené kartou z jiné spravované rodiny', () => {
     await expect(
       proposeSubscription(scope(), 'owner', { reason: 'x', operations: [shared] }, 'ui'),
     ).rejects.toThrow('jen její vlastník');
+  });
+
+  it('MCP sadu s jinou rodinou nečte ani nevypíše; úplný náhled zůstává v aplikaci', async () => {
+    const id = await proposeSubscription(
+      scope(),
+      'owner',
+      { reason: 'x', operations: [shared, price()] },
+      'ui',
+    );
+    await expect(getApprovedPreview(scope(), id)).rejects.toBeInstanceOf(ToolError);
+    await expect(decideApproved(scope(), id, 'owner', 'reject', 'mcp')).rejects.toBeInstanceOf(
+      ToolError,
+    );
+    const listed = await listApprovedSets(scope());
+    expect(listed.items.map((r) => r.id)).not.toContain(id);
+    expect(JSON.stringify(listed)).not.toContain('card');
+    const own = await proposeSubscription(scope(), 'owner', {
+      reason: 'y',
+      operations: [definition({ subscriptionId: 'own' })],
+    });
+    expect((await listApprovedSets(scope())).items.map((r) => r.id)).toEqual([own]);
+    const ui = await getApprovedPreview(scope(), id, {}, 'ui');
+    expect(JSON.stringify(ui.operations)).toContain('card');
+    const page = await get(`/t/t1/zmeny/${id}`, 'owner');
+    expect(page.status).toBe(200);
+  });
+
+  it('bez aktuálního vlastnictví zdrojové rodiny nelze předplatné přerušit, odpárovat ani smazat', async () => {
+    await apply([shared, price()], 'ui');
+    await apply(
+      [
+        {
+          kind: 'link_payment',
+          subscriptionId: 'video',
+          transactionId: 'b-jan',
+          period: '2025-01-10',
+        },
+      ],
+      'ui',
+    );
+    const paymentId = (await env.DB.prepare('SELECT id FROM subscription_payments').first())!
+      .id as string;
+    const pause = await proposeSubscription(
+      scope(),
+      'owner',
+      {
+        reason: 'x',
+        operations: [
+          { kind: 'set_status', subscriptionId: 'video', status: 'paused', on: '2025-03-01' },
+        ],
+      },
+      'ui',
+    );
+    const unlink = await proposeSubscription(
+      scope(),
+      'owner',
+      { reason: 'x', operations: [{ kind: 'unlink_payment', paymentId }] },
+      'ui',
+    );
+    await env.DB.prepare(
+      "UPDATE memberships SET role = 'member' WHERE user_id = 'owner' AND tenant_id = 't2'",
+    ).run();
+    for (const id of [pause, unlink])
+      await expect(decideApproved(scope(), id, 'owner', 'apply', 'ui')).rejects.toBeInstanceOf(
+        ToolError,
+      );
+    await expect(
+      proposeSubscription(
+        scope(),
+        'owner',
+        { reason: 'x', operations: [{ kind: 'remove_subscription', subscriptionId: 'video' }] },
+        'ui',
+      ),
+    ).rejects.toBeInstanceOf(ToolError);
+    expect(await env.DB.prepare('SELECT status FROM subscriptions').first()).toEqual({
+      status: 'active',
+    });
+    expect(await count('subscription_payments')).toBe(1);
   });
 
   async function reconcileUi() {

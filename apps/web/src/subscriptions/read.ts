@@ -282,16 +282,28 @@ export type SeriesMatch = {
   status: string;
 };
 
+const payingKey = (scope: TenantScope, row: SubscriptionRow) =>
+  `${row.source_tenant_id ?? scope.tenantId}\u0000${row.account_id ?? row.source_account_id}`;
+
 /**
  * Očekávání, úhrady a kandidáti pro předplatná v období [from, to]. Pohyby každého účtu se načtou
- * jednou; kandidáti se hledají napříč všemi zadanými předplatnými, aby jedna platba nesedla dvakrát.
+ * jednou. Jednoznačnost se posuzuje i vůči ostatním předplatným rodiny placeným ze stejného účtu,
+ * aby výběr podmnožiny nevydával sdílenou platbu za jednoznačnou.
  */
 export async function reconcileSubscriptions(
   scope: TenantScope,
-  rows: SubscriptionRow[],
+  requested: SubscriptionRow[],
   opts: { from: string; to: string; today: string; userId: string | null; allowOther: boolean },
 ): Promise<SubscriptionView[]> {
-  if (!rows.length) return [];
+  if (!requested.length) return [];
+  const wanted = new Set(requested.map((r) => r.id));
+  const keys = new Set(requested.map((r) => payingKey(scope, r)));
+  const rows = [
+    ...requested,
+    ...(await loadSubscriptions(scope)).filter(
+      (r) => !wanted.has(r.id) && keys.has(payingKey(scope, r)),
+    ),
+  ];
   const ids = rows.map((r) => r.id);
   const [prices, payments] = await Promise.all([loadPrices(scope, ids), loadPayments(scope, ids)]);
   const views = new Map<string, SubscriptionView>();
@@ -319,11 +331,17 @@ export async function reconcileSubscriptions(
     groups.set(key, group);
   }
   const ownClaims = payments.map(claimOf);
+  const paying = new Map(
+    [...groups.values()].flatMap((g) =>
+      g.rows.map((r) => [r.id, { tenantId: g.source.tenantId, accountId: g.accountId }] as const),
+    ),
+  );
   const inputs = rows.map((row) => ({
     id: row.id,
     frequency: row.frequency,
     identity: { counterpartyKey: row.counterparty_key, vs: row.vs },
     expectations: expectations(views.get(row.id)!.terms, opts.from, opts.to),
+    source: paying.get(row.id) ?? null,
   }));
   const moves: Move[] = [];
   const foreignClaims: Claim[] = [];
@@ -345,7 +363,7 @@ export async function reconcileSubscriptions(
       )),
     );
     for (const row of group.rows) {
-      if (!row.counterparty_key) continue;
+      if (!row.counterparty_key || !wanted.has(row.id)) continue;
       const series = await group.source
         .prepare(
           `SELECT id, recurrence, currency, typical_amount, last_amount, previous_amount, amount_changed,
@@ -370,5 +388,5 @@ export async function reconcileSubscriptions(
   const results = reconcile(inputs, moves, claims, opts.today);
   // Bez čitelného zdrojového účtu nejsou kandidáti; stav pak znamená jen „bez spárované úhrady“.
   for (const [id, periods] of results) views.get(id)!.periods = periods;
-  return rows.map((r) => views.get(r.id)!);
+  return requested.map((r) => views.get(r.id)!);
 }

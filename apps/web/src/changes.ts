@@ -22,6 +22,7 @@ import type { Module, TenantScope } from './tenancy';
 import { DOCUMENT_ENTITIES } from './document-policy';
 import { SUBSCRIPTION_ENTITIES } from './subscriptions/policy';
 import { externalGuards } from './subscriptions/external';
+import { shareGuards } from './subscriptions/shares';
 import {
   CATEGORY_DIRECTIONS,
   categoryFitsAmount,
@@ -249,6 +250,7 @@ async function plan(
   }
   const directions = await categoryDirections(scope, ops, currentRows, context);
   statements.push(...(await externalGuards(scope, meta, ops, currentRows)));
+  statements.push(...(await shareGuards(scope, ops, currentRows)));
   for (const op of ops) {
     const spec = ENTITIES[op.entity]!;
     let id: string;
