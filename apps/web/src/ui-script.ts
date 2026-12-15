@@ -1,4 +1,5 @@
 import { ICONS } from './icons';
+import { MONTHS } from './period';
 import { assetVersion } from './styles';
 
 /** Odpočet zmizení hlášky; `duration` null = zůstává do zavření. Najetí i fokus odpočet pozastaví. */
@@ -111,6 +112,8 @@ export const UI_JS = `(() => {
     closeTips(null);
     const inside = e.target.closest && e.target.closest('details.confirm');
     document.querySelectorAll('details.confirm[open]').forEach(d => { if (d !== inside) d.open = false; });
+    const period = e.target.closest && e.target.closest('details[data-period]');
+    document.querySelectorAll('details[data-period][open]').forEach(d => { if (d !== period) d.open = false; });
   });
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
@@ -118,7 +121,38 @@ export const UI_JS = `(() => {
     if (tip) { closeTips(null); tip.querySelector('[data-tip-toggle]').focus(); }
     const confirmOpen = document.querySelector('details.confirm[open]');
     if (confirmOpen) { confirmOpen.open = false; confirmOpen.querySelector('summary').focus(); }
+    const periodOpen = document.querySelector('details[data-period][open]');
+    if (periodOpen) { e.preventDefault(); periodOpen.open = false; periodOpen.querySelector('summary').focus(); }
   });
+
+  const MONTHS = ${JSON.stringify(MONTHS)};
+  const fmtPeriod = v => {
+    let m = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(v);
+    if (m) return Number(m[3]) + '. ' + Number(m[2]) + '. ' + Number(m[1]);
+    m = /^(\\d{4})-(\\d{2})$/.exec(v);
+    return m ? MONTHS[Number(m[2]) - 1] + ' ' + Number(m[1]) : v;
+  };
+  for (const p of document.querySelectorAll('details[data-period]')) {
+    const from = p.querySelector('[data-period-from]'), to = p.querySelector('[data-period-to]');
+    const label = p.querySelector('[data-period-label]'), done = p.querySelector('[data-period-done]');
+    const presets = [...p.querySelectorAll('[data-period-preset]')];
+    p.querySelector('[data-period-presets]').hidden = false;
+    done.hidden = false;
+    const update = () => {
+      const hit = presets.find(b => b.dataset.from === from.value && b.dataset.to === to.value);
+      for (const b of presets) b.setAttribute('aria-pressed', String(b === hit));
+      label.textContent = hit ? hit.dataset.label
+        : !from.value && !to.value ? p.dataset.empty
+        : !to.value ? 'od ' + fmtPeriod(from.value)
+        : !from.value ? 'do ' + fmtPeriod(to.value)
+        : from.value === to.value ? fmtPeriod(from.value)
+        : fmtPeriod(from.value) + ' – ' + fmtPeriod(to.value);
+    };
+    for (const b of presets) b.addEventListener('click', () => { from.value = b.dataset.from; to.value = b.dataset.to; update(); });
+    from.addEventListener('input', update);
+    to.addEventListener('input', update);
+    done.addEventListener('click', () => { p.open = false; p.querySelector('summary').focus(); });
+  }
 
   if (navigator.clipboard) for (const btn of document.querySelectorAll('[data-copy]')) {
     btn.hidden = false;

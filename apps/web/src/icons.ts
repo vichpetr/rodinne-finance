@@ -39,6 +39,8 @@ export const ICONS = {
   download: 'M12 4v12M7 11l5 5 5-5M4 20h16',
   search: 'M11 18a7 7 0 100-14 7 7 0 000 14zM20 20l-4-4',
   filter: 'M4 5h16l-6 8v6l-4 2v-8L4 5',
+  sliders: 'M4 6h8M16 6h4M14 4v4M4 12h2M10 12h10M8 10v4M4 18h10M18 18h2M16 16v4',
+  calendar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
   link: 'M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1',
   unlink:
