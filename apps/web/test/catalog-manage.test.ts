@@ -290,6 +290,30 @@ describe('category tree management', () => {
     expect(await roles()).toEqual([]);
   });
 
+  it('refuses undoing a rename when dropping the pinned roles would change transfer pairing', async () => {
+    await sql(
+      `INSERT INTO categories(id,tenant_id,name,kind,sort) VALUES
+        (?1,?3,'Interní převod','transfer',10),
+        (?2,?3,'Převod na nesledovaný účet','transfer',11)`,
+      id('tr'),
+      id('untr'),
+      tenant,
+    );
+    const first = flashOf(
+      await post('/upravit', { akce: 'rename', id: id('tr'), nazev: 'Mezi účty' }),
+    )!.id;
+    await post('/upravit', { akce: 'rename', id: id('untr'), nazev: 'Mimo rodinu' });
+    const undo = await post(`/vratit/${first}`, { druh: 'transfer' });
+    expect(undo.status).toBe(409);
+    expect(await undo.text()).toContain('zařazování převodů');
+    expect((await category('tr'))?.name).toBe('Mezi účty');
+    expect(
+      await scope
+        .prepare('SELECT count(*) AS n FROM category_roles WHERE tenant_id=?1')
+        .first<number>('n'),
+    ).toBe(2);
+  });
+
   it('rejects duplicate names case-insensitively after NFKC normalization', async () => {
     const clash = await post('/upravit', {
       akce: 'rename',

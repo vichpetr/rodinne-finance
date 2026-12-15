@@ -8,7 +8,7 @@ import {
   type Row,
 } from '../changes';
 import { escape } from '../layout';
-import { transferCategories } from '../pairing';
+import { inferTransferRoles, transferCategories } from '../pairing';
 import { ToolError } from '../mcp/tools';
 import { button, iconLink, linkButton } from '../ui';
 import type { TenantScope } from '../tenancy';
@@ -380,6 +380,33 @@ async function pinTransferRoles(scope: TenantScope): Promise<Operation[]> {
     }));
 }
 
+/**
+ * Undo přejmenování smaže i role, které tehdy zapsalo. Párování by pak znovu odhadovalo z názvů,
+ * proto se undo povolí jen tehdy, když odhad po vrácení názvu dá stejné role jako ty dnešní.
+ */
+async function assertRolesSurviveUndo(scope: TenantScope, id: string, restoredName: string) {
+  const [roles, rows] = await Promise.all([
+    scope
+      .prepare('SELECT id, category_id FROM category_roles WHERE tenant_id=?1')
+      .all<{ id: string; category_id: string | null }>(),
+    scope
+      .prepare(
+        "SELECT id, name, sort FROM categories WHERE tenant_id = ?1 AND kind = 'transfer' AND archived = 0",
+      )
+      .all<{ id: string; name: string; sort: number }>(),
+  ]);
+  const inferred = inferTransferRoles(
+    rows.results
+      .map((r) => (r.id === id ? { ...r, name: restoredName } : r))
+      .sort((x, y) => x.sort - y.sort || (x.name < y.name ? -1 : x.name > y.name ? 1 : 0)),
+  );
+  const current = (role: string) => roles.results.find((r) => r.id === role)?.category_id ?? null;
+  if (current('tracked') !== inferred.tracked || current('untracked') !== inferred.untracked)
+    throw new ToolError(
+      'Tuto úpravu už nejde vrátit, změnilo by to zařazování převodů mezi vlastními účty. Kategorii přejmenujte zpět ručně.',
+    );
+}
+
 function friendlyDirect(error: unknown): Error {
   if (error instanceof ToolError) return error;
   if (error instanceof Error && /constraint|changed/i.test(error.message))
@@ -459,10 +486,8 @@ export async function quickUndo(scope: TenantScope, userId: string, changeSetId:
   if (!set || set.policy !== null || set.source !== 'ui' || !isDirectCategorySet(set.operations))
     throw new ToolError('Úprava kategorie nebyla nalezena.');
   if (set.status !== 'applied') throw new ToolError('Tuto úpravu už nejde vrátit.');
-  const op = (JSON.parse(set.operations!) as Operation[])[0] as Extract<
-    Operation,
-    { action: 'update' }
-  >;
+  const ops = JSON.parse(set.operations!) as Operation[];
+  const op = ops[0] as Extract<Operation, { action: 'update' }>;
   const audit = await scope
     .prepare(
       "SELECT before FROM audit_log WHERE tenant_id=?1 AND change_set_id=?2 AND entity='categories' AND entity_id=?3",
@@ -486,6 +511,8 @@ export async function quickUndo(scope: TenantScope, userId: string, changeSetId:
           parentId: typeof before.parent_id === 'string' ? before.parent_id : null,
         };
   directOperation(tree, inverse);
+  if (ops.some((o) => o.entity === 'category_roles'))
+    await assertRolesSurviveUndo(scope, op.id, String(before.name));
   return revertChangeSet(
     scope,
     changeSetId,

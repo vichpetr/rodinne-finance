@@ -46,6 +46,14 @@ export async function transferCategories(
       )
       .all<{ id: string; name: string }>()
   ).results;
+  return inferTransferRoles(rows);
+}
+
+/** Odhad rolí podle názvů pro rodinu bez category_roles; rows jsou aktivní převodové kategorie podle sort, name. */
+export function inferTransferRoles(rows: { id: string; name: string }[]): {
+  tracked: string | null;
+  untracked: string | null;
+} {
   const find = (re: RegExp) => rows.find((r) => re.test(r.name))?.id ?? null;
   const tracked = find(/intern/i) ?? rows[0]?.id ?? null;
   return { tracked, untracked: find(/nesledovan/i) ?? tracked };
