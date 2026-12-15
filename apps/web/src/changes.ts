@@ -318,6 +318,7 @@ async function plan(
   statements.push(...paymentTypeGuards(scope, ops));
   statements.push(...(await paymentScheduleGuards(scope, ops)));
   statements.push(...(await participantPaymentGuards(scope, ops)));
+  if (!context.undo) statements.push(...documentMatchGuards(scope, ops));
   for (const op of ops) {
     const spec = ENTITIES[op.entity]!;
     let id: string;
@@ -482,6 +483,39 @@ async function plan(
     }
   }
   return statements;
+}
+
+/** Potvrzené párování (RFIN-36) nesmí připojit doklad k pohybu, který už má aktivní jiný doklad. */
+function documentMatchGuards(scope: TenantScope, ops: Operation[]): D1PreparedStatement[] {
+  if (
+    !ops.some(
+      (op) =>
+        op.entity === 'document_intakes' && op.action === 'update' && op.values.status === 'linked',
+    )
+  )
+    return [];
+  return ops.flatMap((op) => {
+    if (op.entity !== 'document_links' || op.action === 'delete' || op.values.active !== 1)
+      return [];
+    return [
+      op.action === 'insert'
+        ? scope.prepare(
+            `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?2, NULL WHERE EXISTS (
+              SELECT 1 FROM document_links WHERE tenant_id = ?1 AND active = 1 AND transaction_id = ?3 AND document_id <> ?4)`,
+            crypto.randomUUID(),
+            op.values.transaction_id,
+            op.values.document_id,
+          )
+        : scope.prepare(
+            `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?2, NULL WHERE EXISTS (
+              SELECT 1 FROM document_links n JOIN document_links o ON o.tenant_id = n.tenant_id
+                AND o.transaction_id = n.transaction_id AND o.document_id <> n.document_id AND o.active = 1
+              WHERE n.tenant_id = ?1 AND n.id = ?3)`,
+            crypto.randomUUID(),
+            op.id,
+          ),
+    ];
+  });
 }
 
 function ruleCategory(actions: unknown): string | null {

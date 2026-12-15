@@ -795,6 +795,89 @@ describe('matching UI', () => {
     return `__Host-session=${token}`;
   }
   const target = { ...env, APP_LIMITER: { limit: async () => ({ success: true }) } };
+
+  it('lets the owner pick any free family payment for a document without candidates', async () => {
+    await tx('tx1', -45000, { date: day(-3) });
+    await tx('taken', -121000, { date: day(-2) });
+    await tx('foreign', -45000, { tenant: 't2', account: 'a2', date: day(-3) });
+    await mail(invoice({ date: day() }));
+    expect(await activeLinks('taken')).toBe(1);
+    await mail([{ name: 'uctenka.pdf', type: 'application/pdf', data: pdf() }], {
+      subject: 'Doklad',
+    });
+    const i = (await intakes()).find((r) => r.reason === 'missing_facts')!;
+    expect(JSON.parse(String(i.candidates))).toEqual([]);
+    const owner = await cookie('owner');
+    const html = await (
+      await app.request(
+        `${BASE}/t/t1/doklady/parovani/${i.id}`,
+        { headers: { cookie: owner } },
+        target,
+      )
+    ).text();
+    expect(html).toContain('Vybrat jiný pohyb');
+    expect(html).toContain('<option value="tx1"');
+    expect(html).not.toContain('value="taken"');
+    expect(html).not.toContain('value="foreign"');
+    const res = await app.request(
+      `${BASE}/t/t1/doklady/parovani/${i.id}/navrh`,
+      {
+        method: 'POST',
+        headers: {
+          cookie: owner,
+          origin: BASE,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: 'kind=confirm_document_match&transactionId=tx1',
+      },
+      target,
+    );
+    expect(res.status).toBe(303);
+    const setId = res.headers.get('location')!.split('/').pop()!;
+    await decideApproved(scope(), setId, 'owner', 'apply');
+    expect(await activeLinks('tx1')).toBe(1);
+    expect((await intakes()).find((r) => r.id === i.id)!.status).toBe('linked');
+    const foreign = await app.request(
+      `${BASE}/t/t1/doklady/parovani/${i.id}/navrh`,
+      {
+        method: 'POST',
+        headers: {
+          cookie: owner,
+          origin: BASE,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: 'kind=confirm_document_match&transactionId=foreign',
+      },
+      target,
+    );
+    expect(foreign.status).toBe(409);
+  });
+
+  it('refuses to confirm a payment that already has another document, also at approval time', async () => {
+    await tx('tx1', -121000, { date: day() });
+    await mail([{ name: 'a.pdf', type: 'application/pdf', data: pdf() }], { subject: 'Doklad' });
+    const [first] = await intakes();
+    const owner = { userId: 'owner' };
+    const pending = await proposeDocuments(scope(), owner, {
+      reason: 'Ruční výběr',
+      operations: [
+        { kind: 'confirm_document_match', intakeId: String(first!.id), transactionId: 'tx1' },
+      ],
+    });
+    await mail(invoice({ date: day() }));
+    expect(await activeLinks('tx1')).toBe(1);
+    await expect(decideApproved(scope(), pending, 'owner', 'apply')).rejects.toThrow();
+    expect(await activeLinks('tx1')).toBe(1);
+    expect((await intakes())[0]!.status).toBe('review');
+    await expect(
+      proposeDocuments(scope(), owner, {
+        reason: 'Ruční výběr',
+        operations: [
+          { kind: 'confirm_document_match', intakeId: String(first!.id), transactionId: 'tx1' },
+        ],
+      }),
+    ).rejects.toThrow(/jiný doklad/);
+  });
   it('shows the owner review list, detail and review group; guests and cross-site posts are refused', async () => {
     await tx('tx1', -121000);
     await tx('tx2', -121000);

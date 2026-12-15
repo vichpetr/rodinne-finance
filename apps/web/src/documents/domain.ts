@@ -230,6 +230,14 @@ export async function proposeDocuments(
     if (op.kind === 'confirm_document_match') {
       const { row, up } = await intake(op.intakeId);
       await tx(op.transactionId);
+      const taken = await scope
+        .prepare(
+          'SELECT 1 FROM document_links WHERE tenant_id=?1 AND transaction_id=?2 AND active=1 AND document_id<>?3',
+          op.transactionId,
+          up.document_id,
+        )
+        .first();
+      if (taken) throw new ToolError('Pohyb už má aktivní jiný doklad; párování nelze potvrdit.');
       await linkUpload(up, op.transactionId);
       decideIntake(op.intakeId, row, { status: 'linked' });
       continue;

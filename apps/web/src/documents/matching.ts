@@ -736,3 +736,34 @@ export async function intakeOriginal(
   }
   return originalResponse(obj.body, row);
 }
+
+/** Ruční výběr pohybu téže rodiny bez aktivního dokladu, nezávisle na uložených kandidátech. */
+export async function selectableTransactions(
+  scope: TenantScope,
+  args: { from: string; to: string; search?: string | undefined },
+) {
+  requireMatchReader(scope);
+  if (!calendarDate(args.from) || !calendarDate(args.to) || args.from > args.to)
+    throw new ToolError('Neplatné období. Použijte skutečné datum YYYY-MM-DD.');
+  const rows = await scope
+    .prepare(
+      `SELECT t.id,substr(t.booked_at,1,10) AS bookedAt,t.amount AS amountMinor,t.currency,t.vs,
+        CASE WHEN length(t.counterparty_name)<=1000 THEN t.counterparty_name END AS counterpartyName
+       FROM transactions t WHERE t.tenant_id=?1 AND t.booked_at>=?2 AND substr(t.booked_at,1,10)<=?3
+        AND (?4 IS NULL OR instr(lower(coalesce(t.counterparty_name,'')),lower(?4))>0 OR t.vs=?4)
+        AND NOT EXISTS(SELECT 1 FROM document_links l WHERE l.tenant_id=t.tenant_id AND l.transaction_id=t.id AND l.active=1)
+       ORDER BY t.booked_at DESC,t.id LIMIT 51`,
+      args.from,
+      args.to,
+      args.search?.trim().slice(0, 100) || null,
+    )
+    .all<{
+      id: string;
+      bookedAt: string;
+      amountMinor: number;
+      currency: string;
+      vs: string | null;
+      counterpartyName: string | null;
+    }>();
+  return { items: rows.results.slice(0, 50), truncated: rows.results.length > 50 };
+}
