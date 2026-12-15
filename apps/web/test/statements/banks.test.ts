@@ -16,6 +16,7 @@ import {
   jt,
   jtAccount,
   jtCosts,
+  revolut,
   jtEmpty,
   kb,
   mintos,
@@ -40,6 +41,7 @@ describe('detectBank', () => {
     ['jt', jt],
     ['jt', jtAccount],
     ['jt', jtCosts],
+    ['revolut', revolut],
     ['csas', csasMu],
     ['kb', kb],
     ['mintos', mintos],
@@ -818,6 +820,71 @@ describe('J&T Banka', () => {
   it('rejects a statement whose movements do not match the cash balance', () => {
     const broken = jt.filter((l) => !l.text.startsWith('25.03.2026'));
     expect(checkBalance(parseStatement(broken)).status).toBe('mismatch');
+  });
+});
+
+describe('Revolut', () => {
+  it('reads all account sections of a one-currency statement', () => {
+    const st = parseStatement(revolut);
+    expect(st).toMatchObject({
+      bank: 'revolut',
+      accountNumber: 'XX00TEST00000000000001-EUR/REVOLUT',
+      currency: 'EUR',
+      periodFrom: '2019-03-01',
+      periodTo: '2026-12-15',
+      openingBalance: 0,
+      closingBalance: 7500,
+    });
+    expect(checkBalance(st)).toEqual({ status: 'ok', difference: 0 });
+    expect(
+      st.transactions.map((t) => [
+        t.bookedAt,
+        t.amount,
+        t.currency,
+        t.kind,
+        t.counterpartyName,
+        t.counterpartyAccount,
+        t.message,
+      ]),
+    ).toEqual([
+      [
+        '2019-07-22',
+        110000,
+        'EUR',
+        'Směna měn',
+        'Směněno na EUR',
+        null,
+        'Směněno na EUR · 27 500,00 CZK',
+      ],
+      [
+        '2019-07-23',
+        -1000,
+        'EUR',
+        null,
+        'EVA NOVÁ',
+        null,
+        'Převod pro uživatele EVA NOVÁ · Reference: Oběd',
+      ],
+      ['2019-07-24', -100000, 'EUR', 'Platba kartou', 'Obchod Alfa, Město', null, 'Obchod Alfa'],
+      [
+        '2022-01-05',
+        2500,
+        'EUR',
+        null,
+        'FIRMA AS',
+        'XX00TEST00000000000003',
+        'Platba od FIRMA AS · Reference: Withdrawal',
+      ],
+      [
+        '2026-12-14',
+        -4000,
+        'EUR',
+        'Platba kartou',
+        'Beta, Inc., Web',
+        null,
+        'Služba Beta · Kurz Revolutu 1,00€ = 1,07$ (kurz ECB * 1,00€ = 1,08$) (42,80$)',
+      ],
+    ]);
   });
 });
 
