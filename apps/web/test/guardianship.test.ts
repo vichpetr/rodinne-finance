@@ -489,6 +489,53 @@ describe('meze proplacení a změny pohybu s dorovnáním', () => {
   });
 });
 
+describe('výběr pohybu pro dorovnání', () => {
+  it('500 lednových pohybů nezakryje prosincové proplacení: filtr, hledání i stránkování', async () => {
+    await apply([ENABLE]);
+    const insert = env.DB.prepare(
+      `INSERT INTO transactions (id, tenant_id, account_id, dedup_key, booked_at, amount, currency, type, counterparty_name)
+       VALUES (?1, 't1', 't1-b', ?1, ?2, ?3, 'CZK', 'expense', 'Syntetický obchod')`,
+    );
+    await env.DB.batch(
+      Array.from({ length: 500 }, (_, i) =>
+        insert.bind(`jan${String(i).padStart(3, '0')}`, '2025-01-15', -(1_000 + i)),
+      ),
+    );
+    await env.DB.prepare(
+      `INSERT INTO transactions (id, tenant_id, account_id, dedup_key, booked_at, amount, currency, type, counterparty_name)
+       VALUES ('dec1', 't1', 't1-b', 'dec1', '2025-12-20', -123456, 'CZK', 'expense', 'Opatrovník proplacení')`,
+    ).run();
+    const option = 'value="dec1"';
+    const first = await html(await get('/t/t1/opatrovnictvi/2025'));
+    expect(first).not.toContain(option);
+    expect(first).toContain(
+      'Zobrazeno 1–100 z 501 pohybů (strana 1 z 6). Zužte filtr podle měsíce, textu či částky, nebo listujte:',
+    );
+    expect(first).toContain('href="/t/t1/opatrovnictvi/2025?ps=2#dorovnani"');
+    const last = await html(await get('/t/t1/opatrovnictvi/2025?ps=6'));
+    expect(last).toContain(option);
+    expect(last).toContain('Zobrazeno 501–501 z 501 pohybů (strana 6 z 6)');
+    for (const query of ['pm=2025-12', 'ph=1234,56', 'ph=1%20234', 'ph=proplacen%C3%AD']) {
+      const page = await html(await get(`/t/t1/opatrovnictvi/2025?${query}`));
+      expect(page, query).toContain(option);
+      expect(page, query).toContain('Nabízeno 1 z 501 volných pohybů roku (filtr).');
+    }
+    const res = await post('/t/t1/opatrovnictvi/dorovnani', {
+      rok: '2025',
+      pohyb: 'dec1',
+      duvod: 'Dorovnání',
+    });
+    expect(res.status).toBe(303);
+    const id = res.headers.get('location')!.split('/').pop()!;
+    await decideApproved(scope(), id, 'owner', 'apply', 'ui');
+    expect(
+      await count(
+        "SELECT count(*) AS n FROM guardianship_settlements WHERE transaction_id = 'dec1'",
+      ),
+    ).toBe(1);
+  });
+});
+
 describe('roční podklad', () => {
   beforeEach(async () => {
     await apply([

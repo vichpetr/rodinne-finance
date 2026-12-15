@@ -97,6 +97,10 @@ párování není, proto ani otisk vstupů.
 
 ## Výstup
 
+Formulář dorovnání nabízí všechny volné pohyby roku (ne hotovost, ne už započtené) s filtrem podle měsíce, textu
+(protistrana, účet, kategorie, ID) a částky (celá nebo přesná), po 100 na stranu s odkazy na další strany a výslovným
+„Zobrazeno X–Y z Z“; žádný pohyb se tiše nevynechá.
+
 Stránka je tisknutelná (tisk skryje menu a formuláře; sbalené zdroje se tisknou jen rozbalené). CSV má BOM,
 středníky, desetinnou čárku s počtem desetinných míst podle měny (JPY 0, KWD 3, sloupec Kč 2), `no-store`, přílohu a ochranu proti vzorcům (záporná čísla zůstávají čísly). CSV obsahuje vše, co stránka:
 hlavičku, stav, blokující mezery i informace se zdroji, zůstatky a návaznost po účtech i měsících, řádky a součty

@@ -188,7 +188,15 @@ function costForm(
     ${reasonField(cost ? 'Úprava nákladu opatrovníka' : 'Náklad hrazený opatrovníkem')}${submit()}</form>`;
 }
 
-function reportPage(scope: TenantScope, data: ReportData, year: number): string {
+const CANDIDATE_PAGE = 100;
+type CandidatePick = { month: string; text: string; page: number };
+
+function reportPage(
+  scope: TenantScope,
+  data: ReportData,
+  year: number,
+  pick: CandidatePick = { month: '', text: '', page: 1 },
+): string {
   const r = data.report;
   const b = base(scope);
   const settings = data.settings!;
@@ -242,18 +250,50 @@ function reportPage(scope: TenantScope, data: ReportData, year: number): string 
         )
         .join('')}</tbody></table></div>`
     : '<p class="muted">Žádná dorovnání v tomto období.</p>';
-  const candidates = [...data.sources.values()]
+  const all = [...data.sources.values()]
     .filter((s) => !s.cash && !data.claimed.has(s.id) && s.amount !== 0)
-    .sort((a, b2) => a.date.localeCompare(b2.date))
-    .slice(0, 500)
-    .map(
-      (s) =>
-        [
-          s.id,
-          `${formatDate(s.date)} · ${s.account ?? ''} · ${s.counterparty ?? ''} · ${money(s.amount, s.currency)}`,
-        ] as [string, string],
-    );
-  const linkForm = `<details class="card no-print"><summary>Navázat dorovnání na skutečný pohyb</summary><form method="post" action="${b}/dorovnani" class="stack"><input type="hidden" name="rok" value="${year}"><label>Pohyb rodiny <select name="pohyb" required>${options(candidates, null, 'vyberte')}</select></label><label>Náklad (nepovinné, přiřadí se rovnou) <select name="naklad">${options(unsettledCosts, null, 'později')}</select></label><label>Přiřazená částka (nepovinné) <input name="castka" inputmode="decimal"></label><label>Poznámka <input name="poznamka" maxlength="1000"></label>${reasonField('Dorovnání nákladů opatrovníka')}${submit()}</form><p class="muted">Dorovnání je jen skutečný pohyb; příspěvek, předplatné ani schválený nárok se za proplacení nepovažují. Jeden pohyb lze použít jen jednou.</p></details>`;
+    .sort((a, b2) => a.date.localeCompare(b2.date) || a.id.localeCompare(b2.id));
+  const query = pick.text.trim().toLocaleLowerCase('cs');
+  const amountQuery = query.replace(/\s/g, '').replace('.', ',').replace(/^-/, '');
+  const matching = all.filter((s) => {
+    if (pick.month && s.date.slice(0, 7) !== pick.month) return false;
+    if (!query) return true;
+    const amount = minorInput(Math.abs(s.amount), s.currency);
+    // Částka celá (1250) nebo přesně (1250,50), bez ohledu na znaménko a mezery.
+    if (amount === amountQuery || amount.split(',')[0] === amountQuery) return true;
+    return [s.id, s.account, s.counterparty, s.category]
+      .filter((v): v is string => !!v)
+      .some((v) => v.toLocaleLowerCase('cs').includes(query));
+  });
+  const pages = Math.max(1, Math.ceil(matching.length / CANDIDATE_PAGE));
+  const page = Math.min(pick.page, pages);
+  const shown = matching.slice((page - 1) * CANDIDATE_PAGE, page * CANDIDATE_PAGE);
+  const candidates = shown.map(
+    (s) =>
+      [
+        s.id,
+        `${formatDate(s.date)} · ${s.account ?? ''} · ${s.counterparty ?? ''} · ${money(s.amount, s.currency)}`,
+      ] as [string, string],
+  );
+  const pageLink = (n: number, label: string) => {
+    const params = new URLSearchParams();
+    if (data.report.asOf !== `${year}-12-31`) params.set('k', data.report.asOf);
+    if (pick.month) params.set('pm', pick.month);
+    if (pick.text) params.set('ph', pick.text);
+    params.set('ps', String(n));
+    return `<a href="${b}/${year}?${escape(params.toString())}#dorovnani">${label}</a>`;
+  };
+  const filtered = !!(pick.month || query);
+  const notice =
+    matching.length > CANDIDATE_PAGE
+      ? `<p class="muted">Zobrazeno ${(page - 1) * CANDIDATE_PAGE + 1}–${(page - 1) * CANDIDATE_PAGE + shown.length} z ${matching.length} pohybů${filtered ? ' odpovídajících filtru' : ''} (strana ${page} z ${pages}). Zužte filtr podle měsíce, textu či částky, nebo listujte: ${page > 1 ? pageLink(page - 1, 'předchozí') : ''}${page > 1 && page < pages ? ' · ' : ''}${page < pages ? pageLink(page + 1, 'další') : ''}</p>`
+      : `<p class="muted">Nabízeno ${matching.length} z ${all.length} volných pohybů roku${filtered ? ' (filtr)' : ''}.</p>`;
+  const monthOptions: [string, string][] = Array.from({ length: 12 }, (_, i) => {
+    const m = `${year}-${String(i + 1).padStart(2, '0')}`;
+    return [m, m] as [string, string];
+  });
+  const filterForm = `<form method="get" action="${b}/${year}#dorovnani" class="inline">${data.report.asOf !== `${year}-12-31` ? `<input type="hidden" name="k" value="${escape(data.report.asOf)}">` : ''}<label>Měsíc <select name="pm">${options(monthOptions, pick.month || null, 'všechny')}</select></label><label>Text nebo částka <input name="ph" maxlength="100" value="${escape(pick.text)}"></label>${button('Filtrovat', { variant: 'secondary' })}</form>`;
+  const linkForm = `<details class="card no-print" id="dorovnani"${filtered || pick.page > 1 ? ' open' : ''}><summary>Navázat dorovnání na skutečný pohyb</summary>${filterForm}${notice}<form method="post" action="${b}/dorovnani" class="stack"><input type="hidden" name="rok" value="${year}"><label>Pohyb rodiny <select name="pohyb" required>${options(candidates, null, 'vyberte')}</select></label><label>Náklad (nepovinné, přiřadí se rovnou) <select name="naklad">${options(unsettledCosts, null, 'později')}</select></label><label>Přiřazená částka (nepovinné) <input name="castka" inputmode="decimal"></label><label>Poznámka <input name="poznamka" maxlength="1000"></label>${reasonField('Dorovnání nákladů opatrovníka')}${submit()}</form><p class="muted">Dorovnání je jen skutečný pohyb; příspěvek, předplatné ani schválený nárok se za proplacení nepovažují. Jeden pohyb lze použít jen jednou.</p></details>`;
   const otherPeriod = r.otherPeriodReimbursements.length
     ? `<ul>${r.otherPeriodReimbursements.map((o) => `<li>${escape(`${formatDate(o.paidOn)}: ${money(o.signedMinor, o.currency)} za náklad ze dne ${formatDate(o.incurredOn)} (${o.purpose})`)}</li>`).join('')}</ul><p class="muted">Tyto částky nejsou výdajem tohoto roku; náklad patří do roku svého vzniku.</p>`
     : '<p class="muted">Žádná.</p>';
@@ -896,7 +936,11 @@ export function guardianshipRoutes() {
       await tenantPage(
         c,
         `${TITLE} ${result.year}`,
-        reportPage(result.scope, result.data, result.year),
+        reportPage(result.scope, result.data, result.year, {
+          month: /^\d{4}-\d{2}$/.test(c.req.query('pm') ?? '') ? c.req.query('pm')! : '',
+          text: (c.req.query('ph') ?? '').slice(0, 100),
+          page: Math.max(1, Math.min(10_000, Math.floor(Number(c.req.query('ps')) || 1))),
+        }),
       ),
     );
   });
