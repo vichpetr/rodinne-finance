@@ -1,6 +1,13 @@
 import { ChangeError, type Operation, type Row } from '../changes';
 import type { TenantScope } from '../tenancy';
-import { shareOverflow } from './schedule';
+import {
+  isExpected,
+  isPeriod,
+  shareOverflow,
+  type Frequency,
+  type Pause,
+  type Status,
+} from './schedule';
 
 const FINGERPRINT = `SELECT coalesce(json_group_array(x), '[]') AS fp FROM (
   SELECT id || ':' || coalesce(share_numerator, '') || '/' || coalesce(share_denominator, '') || ':' || valid_from
@@ -62,6 +69,63 @@ export async function shareGuards(
         `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?2, NULL WHERE (${FINGERPRINT}) IS NOT ?4`,
         crypto.randomUUID(),
         subscriptionId,
+        (fingerprint!.results[0] as { fp: string }).fp,
+      ),
+    );
+  }
+  return statements;
+}
+
+const PAYMENTS_FINGERPRINT = `SELECT coalesce(json_group_array(x), '[]') AS fp FROM (
+  SELECT id || ':' || period AS x FROM subscription_payments WHERE tenant_id = ?1 AND subscription_id = ?3 ORDER BY id)`;
+const SCHEDULE = ['frequency', 'valid_from', 'valid_to', 'status', 'pauses'];
+
+/**
+ * Změna rozvrhu (konec, přerušení, frekvence, začátek) se ověří nad aktuálně spárovanými úhradami při návrhu,
+ * schválení i vrácení: úhrada spárovaná po návrhu nesmí zůstat mimo očekávané období. Otisk úhrad ve stejné
+ * D1 dávce odmítne souběžné párování mezi čtením a zápisem.
+ */
+export async function scheduleGuards(
+  scope: TenantScope,
+  ops: Operation[],
+  current: Map<string, Row | undefined>,
+): Promise<D1PreparedStatement[]> {
+  const statements: D1PreparedStatement[] = [];
+  for (const op of ops) {
+    if (op.entity !== 'subscriptions' || op.action !== 'update') continue;
+    if (!SCHEDULE.some((k) => Object.hasOwn(op.values, k))) continue;
+    const next = { ...current.get(`subscriptions:${op.id}`), ...op.values };
+    const [rows, fingerprint] = await scope.batch([
+      scope.prepare(
+        'SELECT id, period FROM subscription_payments WHERE tenant_id = ?1 AND subscription_id = ?2',
+        op.id,
+      ),
+      scope.prepare(PAYMENTS_FINGERPRINT.replace('?3', '?2'), op.id),
+    ]);
+    const periods = new Map((rows!.results as Row[]).map((r) => [String(r.id), String(r.period)]));
+    for (const other of ops) {
+      if (other.entity !== 'subscription_payments') continue;
+      if (other.action === 'delete') periods.delete(other.id);
+      else if (other.action === 'insert' && other.values.subscription_id === op.id)
+        periods.set(String(other.values.id ?? crypto.randomUUID()), String(other.values.period));
+    }
+    const terms = {
+      frequency: next.frequency as Frequency,
+      validFrom: String(next.valid_from),
+      validTo: (next.valid_to as string | null) ?? null,
+      status: next.status as Status,
+      pauses: JSON.parse(String(next.pauses)) as Pause[],
+      prices: [],
+    };
+    for (const period of periods.values())
+      if (!isPeriod(terms, period) || !isExpected(terms, period))
+        throw new ChangeError(`linked payment ${period} is outside the new schedule`);
+    // The NOT NULL failure aborts the whole batch, as with changeSnapshotGuard.
+    statements.push(
+      scope.prepare(
+        `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?2, NULL WHERE (${PAYMENTS_FINGERPRINT}) IS NOT ?4`,
+        crypto.randomUUID(),
+        op.id,
         (fingerprint!.results[0] as { fp: string }).fp,
       ),
     );

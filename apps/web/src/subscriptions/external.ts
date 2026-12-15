@@ -7,7 +7,10 @@ import {
 } from '../changes';
 import type { TenantScope } from '../tenancy';
 
-/** Řádky sady (před i po) sahají na účet nebo pohyb jiné rodiny; taková sada se rozhoduje jen v aplikaci. */
+/**
+ * Řádky sady (před i po, i snapshot dotčeného předplatného) sahají na účet nebo pohyb jiné rodiny; taková sada
+ * se rozhoduje jen v aplikaci.
+ */
 export function touchesOtherTenant(tenantId: string, rows: (Row | null)[]): boolean {
   return rows.some(
     (row) =>
@@ -18,8 +21,8 @@ export function touchesOtherTenant(tenantId: string, rows: (Row | null)[]): bool
 }
 
 /**
- * Guardy ve zdrojové rodině pro vazby sdíleného předplatného. Každá operace na předplatném nebo úhradě, která
- * před změnou nebo po ní míří do jiné rodiny, vyžaduje jejího aktuálního vlastníka při návrhu, schválení
+ * Guardy ve zdrojové rodině pro vazby sdíleného předplatného. Každá operace na předplatném, jeho ceně, účastníkovi
+ * či úhradě, která před změnou nebo po ní míří do jiné rodiny (nebo patří předplatnému placenému jinou rodinou), vyžaduje jejího aktuálního vlastníka při návrhu, schválení
  * i vrácení (stejná D1 dávka). Nová vazba navíc ověří účet či pohyb přes TenantScope dané rodiny.
  */
 export async function externalGuards(
@@ -32,8 +35,28 @@ export async function externalGuards(
   const needs: { tenantId: string; sql: string; params: unknown[] }[] = [];
   const foreign = (value: unknown, own: boolean): string | null =>
     typeof value === 'string' && (!own || value !== scope.tenantId) ? value : null;
+  const parents = new Set<string>();
   for (const op of ops) {
+    if (op.entity === 'subscription_prices' || op.entity === 'subscription_participants') {
+      const before = op.action === 'insert' ? undefined : current.get(`${op.entity}:${op.id}`);
+      for (const id of [
+        before?.subscription_id,
+        op.action === 'delete' ? null : op.values.subscription_id,
+      ])
+        if (typeof id === 'string') parents.add(id);
+      continue;
+    }
     if (op.entity !== 'subscriptions' && op.entity !== 'subscription_payments') continue;
+    if (op.entity === 'subscription_payments' && op.action !== 'insert') {
+      const id = current.get(`${op.entity}:${op.id}`)?.subscription_id;
+      if (typeof id === 'string') parents.add(id);
+    }
+    if (
+      op.entity === 'subscription_payments' &&
+      op.action === 'insert' &&
+      typeof op.values.subscription_id === 'string'
+    )
+      parents.add(op.values.subscription_id);
     const before = op.action === 'insert' ? undefined : current.get(`${op.entity}:${op.id}`);
     const values = op.action === 'delete' ? {} : op.values;
     const next = op.action === 'delete' ? undefined : { ...before, ...values };
@@ -75,6 +98,17 @@ export async function externalGuards(
         params: [next!.source_account_id],
       });
   }
+  // Ceny, účastníci a úhrady patří předplatnému; platí-li ho jiná rodina, rozhoduje i její aktuální vlastník.
+  const stored = parents.size
+    ? await scope
+        .prepare(
+          `SELECT source_tenant_id FROM subscriptions WHERE tenant_id = ?1
+           AND id IN (SELECT value FROM json_each(?2)) AND source_tenant_id IS NOT NULL`,
+          JSON.stringify([...parents]),
+        )
+        .all<{ source_tenant_id: string }>()
+    : { results: [] };
+  for (const row of stored.results) owners.add(row.source_tenant_id);
   if (!owners.size) return [];
   if (!meta.userId || meta.source === 'mcp')
     throw new ChangeError('other household requires its owner in the app');

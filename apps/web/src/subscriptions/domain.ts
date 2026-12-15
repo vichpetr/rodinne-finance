@@ -295,6 +295,8 @@ export async function proposeSubscription(
   const changedSchedule = new Set<string>();
   const guardSubscription = (id: string) => {
     const row = existing.get(id);
+    if (row?.source_tenant_id && sourceKind !== 'ui')
+      throw fail('Předplatné placené z jiné domácnosti lze upravit jen v aplikaci.');
     if (!row || expected.has(`subscriptions:${id}`)) return;
     expected.set(`subscriptions:${id}`, {
       entity: 'subscriptions',

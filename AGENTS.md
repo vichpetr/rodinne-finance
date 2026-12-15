@@ -152,7 +152,7 @@ Jak s tím pracovat:
   není změna ceny.
 - Platba z účtu/karty jiné spravované rodiny: jen vlastnické UI a jen vlastník obou rodin; zdrojová rodina se čte
   a hlídá výhradně přes její `TenantScope` (`forMembership`, `externalGuards` ve stejné D1 dávce, owner guard pro
-  každou operaci na takovém předplatném či úhradě). MCP takovou vazbu nenavrhne, sadu nevypíše, nepřečte ani o ní
+  každou operaci na takovém předplatném, jeho ceně, účastníkovi či úhradě). MCP takovou vazbu nenavrhne, sadu nevypíše, nepřečte ani o ní
   nerozhodne a nedostane ID pohybu či účtu jiné rodiny.
 - Host předplatná zatím nevidí ani s modulem; řádkový přístup účastníků a vyúčtování přidá RFIN-33.
 

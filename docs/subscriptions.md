@@ -26,7 +26,9 @@ celé nejmenší jednotky uvedené měny (bezpečný integer), zobrazení přes 
   podíl buď přesný zlomek `share_numerator/share_denominator` (0 < n ≤ d ≤ 1 000 000), nebo pevná částka
   `share_amount` + `currency`; `valid_from`/`valid_to`. Součet poměrných podílů v žádném dni nepřesáhne celek
   (kontrola přesně BigInt zlomky při návrhu i znovu při schválení a vrácení nad aktuálními účastníky; otisk kolekce
-  účastníků ve stejné D1 dávce odmítne souběžnou změnu). Pevné podíly a zbytek se nesčítají napříč měnami.
+  účastníků ve stejné D1 dávce odmítne souběžnou změnu). Stejně se změna rozvrhu (konec, přerušení, frekvence,
+  začátek) při schválení i vrácení ověří proti aktuálně spárovaným úhradám s otiskem jejich kolekce: úhrada
+  spárovaná po návrhu nesmí zůstat mimo očekávané období. Pevné podíly a zbytek se nesčítají napříč měnami.
 - `subscription_payments`: potvrzená úhrada období `period` (datum splatnosti) skutečným pohybem
   `transaction_tenant_id` + `transaction_id` se zmrazeným podkladem `account_id`, `booked_at`, `amount` (< 0),
   `currency`. `UNIQUE (transaction_tenant_id, transaction_id)` platí globálně: jedna platba se započte jen jednou,
@@ -56,7 +58,8 @@ Pohyb už započtený v kterékoli dosažitelné rodině (vlastní rodina i zdro
 Stavy období: `paid` (má úhradu), `unique` (právě jeden volný kandidát ve stejné měně, který nesedí do jiného
 období ani předplatného), `ambiguous` (víc kandidátů, nebo kandidát sedí jinam), `review` (kandidát jen v jiné
 měně), `pending` (okno ještě neskončilo), `missing`. Jednoznačnost se posuzuje vždy i vůči ostatním předplatným
-rodiny placeným ze stejného účtu, i když se zobrazuje nebo páruje jen jejich výběr. Hromadný návrh (`proposeMatches`, tlačítko „Navrhnout
+rodiny placeným ze stejného účtu, i když se zobrazuje nebo páruje jen jejich výběr, a vůči splatnostem těsně
+mimo zvolené období, jejichž okno párování se překrývá s okny splatností v období; vrací se jen období v rozsahu. Hromadný návrh (`proposeMatches`, tlačítko „Navrhnout
 párování jednoznačných plateb“, MCP `propose_subscription_matches`) obsahuje jen `unique` a nejvýš 200 operací;
 při načtení víc než 5000 pohybů účtu se jednoznačnost nehlásí. Nejednoznačné a měnové shody vlastník páruje
 jednotlivě (`link_payment`). Nic se nepřiřadí bez schválení konkrétní sady.
@@ -95,11 +98,11 @@ Platba kartou nebo z účtu jiné spravované rodiny je výslovná vazba `source
 ji, párovat její platby a rozhodovat o takových sadách lze jen ve vlastnickém UI a jen uživatel, který je
 aktuálním vlastníkem obou rodin (`TenantScope.forMembership` přes jeho vlastní členství). Účty a pohyby zdrojové
 rodiny se čtou jen přes její `TenantScope`; `externalGuards` přidá do stejné D1 dávky owner guard zdrojové rodiny
-pro každou operaci na předplatném nebo úhradě, která před změnou nebo po ní míří do jiné rodiny (i přerušení,
-odpárování či smazání), a u nové vazby kontrolu pohybu/účtu přes její scope, při návrhu, schválení i vrácení.
+pro každou operaci na předplatném, jeho ceně, účastníkovi nebo úhradě, která před změnou nebo po ní míří do jiné
+rodiny nebo patří předplatnému placenému jinou rodinou (i přerušení, odpárování či smazání), a u nové vazby kontrolu pohybu/účtu přes její scope, při návrhu, schválení i vrácení.
 Kdo vlastnictví zdrojové rodiny ztratí, takové předplatné neupraví ani nesmaže; musí to udělat vlastník obou rodin.
 MCP připojení je pevně k jedné rodině (RFIN-23), proto MCP takovou vazbu nenavrhne, nespáruje a sadu, která se
-týká jiné rodiny, nevypíše (`list_change_sets`), nepřečte (`get_change_set`), nepotvrdí, neodmítne ani nevrátí;
+týká jiné rodiny (i jen ceny či účastníka takového předplatného), nevypíše (`list_change_sets`), nepřečte (`get_change_set`), nepotvrdí, neodmítne ani nevrátí;
 úplný náhled je jen v aplikaci. Rodina předplatného si ukládá jen zmrazenou částku, datum a měnu úhrady; ID pohybu a účtu jiné
 rodiny se v MCP ani členům bez přístupu ke zdrojové rodině neukazují.
 

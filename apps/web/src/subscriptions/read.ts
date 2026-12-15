@@ -1,4 +1,4 @@
-import { shiftMonths } from '../recurrence/detect';
+import { DAY_TOLERANCE, shiftMonths } from '../recurrence/detect';
 import { TenantAccessError, type TenantScope } from '../tenancy';
 import {
   addDays,
@@ -61,6 +61,7 @@ export type PaymentRow = {
 export const SUBSCRIPTION_COLUMNS =
   'id, name, frequency, status, valid_from, valid_to, pauses, payer_person_id, account_id, source_tenant_id, source_account_id, counterparty_account, counterparty_name, counterparty_key, vs, note';
 const MOVE_LIMIT = 5000;
+const REACH = Math.max(...Object.values(DAY_TOLERANCE));
 
 /**
  * Předplatná čte vlastník a člen. Host je nedostane ani s modulem: řádkový přístup účastníků přidá RFIN-33.
@@ -340,7 +341,12 @@ export async function reconcileSubscriptions(
     id: row.id,
     frequency: row.frequency,
     identity: { counterpartyKey: row.counterparty_key, vs: row.vs },
-    expectations: expectations(views.get(row.id)!.terms, opts.from, opts.to),
+    // Splatnosti mimo období, jejichž okno párování se překrývá s oknem splatnosti v období, soupeří o stejné pohyby.
+    expectations: expectations(
+      views.get(row.id)!.terms,
+      addDays(opts.from, -(REACH + DAY_TOLERANCE[row.frequency])),
+      addDays(opts.to, REACH + DAY_TOLERANCE[row.frequency]),
+    ),
     source: paying.get(row.id) ?? null,
   }));
   const moves: Move[] = [];
@@ -387,6 +393,7 @@ export async function reconcileSubscriptions(
   });
   const results = reconcile(inputs, moves, claims, opts.today);
   // Bez čitelného zdrojového účtu nejsou kandidáti; stav pak znamená jen „bez spárované úhrady“.
-  for (const [id, periods] of results) views.get(id)!.periods = periods;
+  for (const [id, periods] of results)
+    views.get(id)!.periods = periods.filter((p) => p.period >= opts.from && p.period <= opts.to);
   return requested.map((r) => views.get(r.id)!);
 }
