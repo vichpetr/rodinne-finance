@@ -98,7 +98,11 @@ párování není, proto ani otisk vstupů.
 ## Výstup
 
 Stránka je tisknutelná (tisk skryje menu a formuláře; sbalené zdroje se tisknou jen rozbalené). CSV má BOM,
-středníky, desetinnou čárku s počtem desetinných míst podle měny (JPY 0, KWD 3, sloupec Kč 2), `no-store`, přílohu a ochranu proti vzorcům. MCP výstup prochází společným maskováním.
+středníky, desetinnou čárku s počtem desetinných míst podle měny (JPY 0, KWD 3, sloupec Kč 2), `no-store`, přílohu a ochranu proti vzorcům (záporná čísla zůstávají čísly). CSV obsahuje vše, co stránka:
+hlavičku, stav, blokující mezery i informace se zdroji, zůstatky a návaznost po účtech i měsících, řádky a součty
+příjmů a výdajů, měsíce, vlastní převody a ostatní pohyby mimo příjmy a výdaje (investice, mimořádné, mezi rodinami)
+se zdrojovými pohyby, náklady opatrovníka se součty, dorovnání s přiřazeními, proplacení nákladů jiných let, platby
+jiné rodiny a slovní části. MCP výstup prochází společným maskováním.
 
 ## Nasazení a rollback
 

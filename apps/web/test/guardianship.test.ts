@@ -485,7 +485,7 @@ describe('meze proplacení a změny pohybu s dorovnáním', () => {
     expect(text).toContain('proplaceno 0, zbývá 1000');
     expect(text).toContain('naklad_opatrovnika;Dinárová;2025-10-01;KWD;1,234;;ck;');
     expect(text).toContain('proplaceno 0,000, zbývá 1,234');
-    expect(text).toContain('naklad_opatrovnika;Léky;2025-10-01;CZK;1000,00;;c1;');
+    expect(text).toContain('naklad_opatrovnika;Léky;2025-10-01;CZK;1000,00;1000,00;c1;');
   });
 });
 

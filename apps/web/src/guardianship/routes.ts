@@ -357,17 +357,19 @@ function configPage(scope: TenantScope, config: Config, today: string): string {
 
 function csvCell(value: string | number | null): string {
   const s = value === null ? '' : String(value);
-  const safe = /^[=+\-@\t\r]/.test(s) && typeof value === 'string' ? `'${s}` : s;
+  const formula = typeof value === 'string' && /^[=+\-@\t\r]/.test(s) && !/^-\d+(,\d+)?$/.test(s);
+  const safe = formula ? `'${s}` : s;
   return /[";\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
 const decimal = (minor: number | null, currency: string) =>
   minor === null ? null : minorInput(minor, currency);
 
-/** CSV pro tabulkový procesor: středník, desetinná čárka, každý řádek se zdroji. */
+/** CSV pro tabulkový procesor: středník, desetinná čárka, každý řádek se zdroji; obsahuje vše, co stránka. */
 export function reportCsv(data: ReportData): string {
   const r = data.report;
-  const rows: (string | number | null)[][] = [
+  type Cell = string | number | null;
+  const rows: Cell[][] = [
     ['oddil', 'polozka', 'mesic', 'mena', 'castka', 'castka_kc', 'zdroje', 'poznamka'],
     ['upozorneni', DRAFT_NOTICE, null, null, null, null, null, null],
     [
@@ -380,83 +382,138 @@ export function reportCsv(data: ReportData): string {
       null,
       `k ${r.asOf}; blokujících mezer ${r.gaps.filter((g) => g.blocking).length}`,
     ],
-  ];
-  for (const g of r.gaps)
-    rows.push(['mezera', g.code, null, null, null, null, g.refs.join(' '), g.message]);
-  for (const a of r.accounts)
-    for (const [label, b] of [
-      ['pocatecni_zustatek', a.opening],
-      ['konecny_zustatek', a.closing],
-    ] as const)
-      rows.push([
-        label,
-        a.name,
-        b.date,
-        a.currency,
-        decimal(b.amountMinor, a.currency),
-        null,
-        b.statementIds.join(' '),
-        `${BALANCE_LABELS[b.state]}; návaznost ${CONTINUITY_LABELS[a.continuity.state]}`,
-      ]);
-  for (const [section, lines] of [
-    ['prijmy', r.income],
-    ['vydaje', r.expense],
-  ] as const)
-    for (const l of lines)
-      for (const [part, amounts, ids] of [
-        ['z účtů', l.bank, l.transactions],
-        ['hrazeno opatrovníkem', l.guardian, l.costs],
-      ] as const)
-        for (const a of amounts)
-          rows.push([
-            section,
-            l.name,
-            null,
-            a.currency,
-            decimal(a.amountMinor, a.currency),
-            decimal(a.currency === 'CZK' ? a.amountMinor : a.czkMinor, 'CZK'),
-            ids.join(' '),
-            part,
-          ]);
-  for (const m of r.months)
-    for (const [section, amounts] of [
-      ['mesic_prijmy', m.income],
-      ['mesic_vydaje', m.expense],
-    ] as const)
-      for (const a of amounts)
-        rows.push([
-          section,
-          null,
-          m.month,
-          a.currency,
-          decimal(a.amountMinor, a.currency),
-          null,
-          null,
-          null,
-        ]);
-  for (const a of r.transfers.amounts)
-    rows.push([
-      'vlastni_prevody_vylouceno',
+    [
+      'hlavicka',
+      data.settings?.ward_label ?? null,
       null,
+      null,
+      null,
+      null,
+      null,
+      `spisová značka ${data.settings?.case_ref ?? '–'}; období ${r.period.from} až ${r.period.to}; sestaveno ${data.today}`,
+    ],
+  ];
+  const kc = (a: Amount) => decimal(a.currency === 'CZK' ? a.amountMinor : a.czkMinor, 'CZK');
+  const amountRows = (
+    section: string,
+    item: string | null,
+    month: string | null,
+    amounts: Amount[],
+    refs: string[],
+    note: string | null,
+  ) => {
+    for (const a of amounts)
+      rows.push([
+        section,
+        item,
+        month,
+        a.currency,
+        decimal(a.amountMinor, a.currency),
+        kc(a),
+        refs.join(' '),
+        note,
+      ]);
+  };
+  for (const g of r.gaps)
+    rows.push([
+      g.blocking ? 'mezera' : 'informace',
+      g.code,
+      null,
+      null,
+      null,
+      null,
+      g.refs.join(' '),
+      g.message,
+    ]);
+  const balanceRow = (label: string, name: string, b: Balance, currency: string) =>
+    rows.push([
+      label,
+      name,
+      b.date,
+      currency,
+      decimal(b.amountMinor, currency),
+      null,
+      b.statementIds.join(' '),
+      BALANCE_LABELS[b.state],
+    ]);
+  for (const a of r.accounts) {
+    balanceRow('pocatecni_zustatek', a.name, a.opening, a.currency);
+    balanceRow('konecny_zustatek', a.name, a.closing, a.currency);
+    rows.push([
+      'navaznost',
+      a.name,
       null,
       a.currency,
-      decimal(a.amountMinor, a.currency),
+      decimal(a.continuity.movementsMinor, a.currency),
       null,
-      r.transfers.transactions.join(' '),
       null,
+      `${CONTINUITY_LABELS[a.continuity.state]}; rozdíl ${a.continuity.differenceMinor === null ? 'neznámý' : decimal(a.continuity.differenceMinor, a.currency)}`,
     ]);
-  for (const c of r.costs)
+    for (const m of a.months)
+      rows.push([
+        'navaznost_mesic',
+        a.name,
+        m.month,
+        a.currency,
+        decimal(m.continuity.movementsMinor, a.currency),
+        null,
+        [...new Set([...m.opening.statementIds, ...m.closing.statementIds])].join(' '),
+        `počáteční ${decimal(m.opening.amountMinor, a.currency) ?? 'neznámý'} (${BALANCE_LABELS[m.opening.state]}); konečný ${decimal(m.closing.amountMinor, a.currency) ?? 'neznámý'} (${BALANCE_LABELS[m.closing.state]}); ${CONTINUITY_LABELS[m.continuity.state]}`,
+      ]);
+  }
+  for (const [section, lines, totals] of [
+    ['prijmy', r.income, r.totals.income],
+    ['vydaje', r.expense, r.totals.expense],
+  ] as const) {
+    for (const l of lines) {
+      amountRows(section, l.name, null, l.bank, l.transactions, 'z účtů');
+      amountRows(section, l.name, null, l.guardian, l.costs, 'hrazeno opatrovníkem');
+    }
+    amountRows(`${section}_celkem`, null, null, totals, [], null);
+  }
+  for (const m of r.months) {
+    amountRows('mesic_prijmy', null, m.month, m.income, [], null);
+    amountRows('mesic_vydaje', null, m.month, m.expense, [], null);
+  }
+  amountRows(
+    'vlastni_prevody_vylouceno',
+    null,
+    null,
+    r.transfers.amounts,
+    r.transfers.transactions,
+    `${r.transfers.count} pohybů; mimo příjmy a výdaje`,
+  );
+  for (const o of r.other)
+    amountRows(
+      'mimo_prijmy_vydaje',
+      OTHER_LABELS[o.type] ?? o.type,
+      null,
+      o.amounts,
+      o.transactions,
+      `${o.transactions.length} pohybů; mimo příjmy a výdaje`,
+    );
+  for (const c of r.costs) {
+    const line = data.lines.find((l) => l.id === c.line_id)?.name ?? 'bez řádku';
+    const doc = c.document_id ? (data.documents.get(c.document_id) ?? c.document_id) : null;
     rows.push([
       'naklad_opatrovnika',
       c.purpose,
       c.incurred_on,
       c.currency,
       decimal(c.amount, c.currency),
-      null,
+      c.currency === 'CZK' ? decimal(c.amount, 'CZK') : null,
       c.id,
-      `${c.payer}; ${c.source_ref}; proplaceno ${decimal(c.reimbursedMinor, c.currency)}, zbývá ${decimal(c.openMinor, c.currency)}`,
+      `${c.payer}; ${c.source_ref}${doc ? `; doklad ${doc}` : ''}; řádek ${line}; proplaceno ${decimal(c.reimbursedMinor, c.currency)}, zbývá ${decimal(c.openMinor, c.currency)}, proplaceno později ${decimal(c.reimbursedLaterMinor, c.currency)}`,
     ]);
-  for (const s of r.settlements)
+  }
+  for (const [label, amounts] of [
+    ['vzniklo', r.costTotals.incurred],
+    ['proplaceno', r.costTotals.reimbursed],
+    ['zbyva', r.costTotals.open],
+    ['proplaceno_pozdeji', r.costTotals.reimbursedLater],
+  ] as const)
+    amountRows('naklady_celkem', label, null, amounts, [], null);
+  for (const s of r.settlements) {
     rows.push([
       'dorovnani',
       s.direction === 'out' ? 'proplacení' : 'vrácení',
@@ -466,6 +523,40 @@ export function reportCsv(data: ReportData): string {
       null,
       s.transaction_id,
       `nepřiřazeno ${decimal(s.unallocatedMinor, s.currency)}`,
+    ]);
+    for (const a of s.allocations)
+      rows.push([
+        'prirazeni',
+        a.purpose,
+        a.incurredOn,
+        s.currency,
+        decimal(a.amountMinor, s.currency),
+        null,
+        `${s.transaction_id} ${a.costId}`,
+        a.otherPeriod ? 'náklad z jiného roku' : null,
+      ]);
+  }
+  for (const o of r.otherPeriodReimbursements)
+    rows.push([
+      'proplaceni_jineho_roku',
+      o.purpose,
+      o.paidOn,
+      o.currency,
+      decimal(o.signedMinor, o.currency),
+      null,
+      o.costId,
+      `náklad ze dne ${o.incurredOn}; není výdajem tohoto roku`,
+    ]);
+  for (const e of r.external)
+    rows.push([
+      'platba_jine_rodiny',
+      e.subscription,
+      e.date,
+      e.currency,
+      decimal(e.amount, e.currency),
+      null,
+      null,
+      'předplatné z účtu či karty jiné rodiny; není automaticky nákladem ani proplacením',
     ]);
   for (const n of data.narratives)
     rows.push(['slovni_cast', n.title, null, null, null, null, null, n.body]);
