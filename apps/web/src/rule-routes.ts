@@ -25,7 +25,8 @@ import {
   type RuleNames,
   type RuleView,
 } from './rule-admin';
-import { normalizeRuleText } from './rules';
+import { ChangeError, revertChangeSet } from './changes';
+import { normalizeRuleText, reapplyRules, REAPPLY_DESCRIPTION } from './rules';
 import type { TenantScope } from './tenancy';
 import { categoryOptions } from './transactions';
 import type { AppEnv } from './types';
@@ -35,7 +36,13 @@ const base = (tenantId: string) => `/t/${encodeURIComponent(tenantId)}/pravidla`
 const isWriter = (t: TenantScope) =>
   t.membership.role === 'owner' && t.can('transactions', 'write');
 
-const UNDOABLE = new Set(['rule_created', 'rule_updated', 'rule_deleted', 'rule_disabled']);
+const UNDOABLE = new Set([
+  'rules_reapplied',
+  'rule_created',
+  'rule_updated',
+  'rule_deleted',
+  'rule_disabled',
+]);
 
 /** Po uložení nabídne hláška „Vrátit“ přes existující vrácení sady změn a vrátí se sem. */
 function toasts(c: Context<AppEnv>): Toast[] {
@@ -43,7 +50,9 @@ function toasts(c: Context<AppEnv>): Toast[] {
   if (!flash) return [];
   const toast = toastOf(flash);
   const tenant = c.get('tenant');
-  if (UNDOABLE.has(flash.k) && flash.id && isWriter(tenant))
+  if (flash.k === 'rules_reapplied' && flash.id && isWriter(tenant))
+    toast.action = `<form method="post" action="${escape(base(tenant.tenantId))}/pouzito/${encodeURIComponent(flash.id)}/vratit"><button type="submit">Vrátit</button></form>`;
+  else if (UNDOABLE.has(flash.k) && flash.id && isWriter(tenant))
     toast.action = `<form method="post" action="/t/${encodeURIComponent(tenant.tenantId)}/zmeny/${encodeURIComponent(flash.id)}/vratit"><input type="hidden" name="zpet" value="pravidla"><button type="submit">Vrátit</button></form>`;
   return [toast];
 }
@@ -220,7 +229,7 @@ export function ruleRoutes() {
     const needle = normalizeRuleText(query);
     const found = needle ? rules.filter((r) => searchText(r, names).includes(needle)) : rules;
     const shown = found.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-    const head = `<div class="rules-head"><h1>Pravidla ${infoTip('pravidla', 'Pravidla zařazují nové nezařazené pohyby podle podmínek. Ruční pravidla zakládáte zde nebo přes MCP (např. Clauda), naučená vznikají z vašich oprav. Každá změna je sada změn v historii a jde vrátit.', 'Jak pravidla fungují')}</h1>${write ? linkButton('Nové pravidlo', `${base(tenant.tenantId)}/nove`, { icon: 'plus' }) : ''}</div>`;
+    const head = `<div class="rules-head"><h1>Pravidla ${infoTip('pravidla', 'Pravidla zařazují nové nezařazené pohyby podle podmínek. Ruční pravidla zakládáte zde nebo přes MCP (např. Clauda), naučená vznikají z vašich oprav. Každá změna je sada změn v historii a jde vrátit.', 'Jak pravidla fungují')}</h1>${write ? `<div class="inline">${linkButton('Nové pravidlo', `${base(tenant.tenantId)}/nove`, { icon: 'plus' })}<form method="post" action="${escape(base(tenant.tenantId))}/pouzit">${button('Použít pravidla znovu', { variant: 'secondary' })}</form>${infoTip('pouzit-znovu', 'Projde nezařazené pohyby a pohyby, které dřív zařadilo pravidlo, a zařadí je podle aktuálních pravidel. Ručně zařazené a spárované převody nemění. Změny jdou vrátit.')}</div>` : ''}</div>`;
     const search = `<form class="inline filters" method="get" action="${escape(base(tenant.tenantId))}" role="search"><label>Hledat <input type="search" name="hledat" value="${escape(query)}" maxlength="100"></label>${button('Hledat', { variant: 'secondary', icon: 'search' })}${query ? `<a href="${escape(base(tenant.tenantId))}">Zrušit</a>` : ''}</form>`;
     const table = shown.length
       ? `<div class="table-wrap rules-table" role="region" tabindex="0" aria-label="Pravidla"><table><thead><tr><th scope="col">Když</th><th scope="col">Zařadit do</th><th scope="col">Původ</th><th scope="col" class="num">Použito ${infoTip('pouzito', 'Počet pohybů, které pravidlo zařadilo a nikdo je od té doby ručně nepřeřadil.')}</th>${write ? '<th scope="col" class="num">Akce</th>' : ''}</tr></thead><tbody>${shown
@@ -284,6 +293,59 @@ export function ruleRoutes() {
         409,
       );
     return formPage(c, { rule, values: formValues(rule) });
+  });
+
+  app.post('/pouzit', async (c) => {
+    const tenant = c.get('tenant');
+    requireOwner(tenant);
+    tenant.require('transactions', 'write');
+    const result = await reapplyRules(tenant, c.get('user').id);
+    setFlash(c, 'rules_reapplied', {
+      n: {
+        zmeneno: result.classified,
+        prohlednuto: result.examined,
+        sad: result.changeSetIds.length,
+      },
+      ...(result.changeSetIds.length ? { id: result.changeSetIds[0] } : {}),
+    });
+    return c.redirect(base(tenant.tenantId), 303);
+  });
+
+  /** Vrátí jedno použití pravidel: danou sadu a další sady téhož běhu (stejný autor, do dvou minut). */
+  app.post('/pouzito/:id/vratit', async (c) => {
+    const tenant = c.get('tenant');
+    requireOwner(tenant);
+    tenant.require('transactions', 'write');
+    const first = await tenant
+      .prepare(
+        "SELECT author_user_id, created_at FROM change_sets WHERE tenant_id = ?1 AND id = ?2 AND source = 'system' AND description = ?3",
+        c.req.param('id'),
+        REAPPLY_DESCRIPTION,
+      )
+      .first<{ author_user_id: string | null; created_at: string }>();
+    if (!first) return c.notFound();
+    const sets = await tenant
+      .prepare(
+        `SELECT id FROM change_sets WHERE tenant_id = ?1 AND source = 'system' AND description = ?2
+           AND status = 'applied' AND author_user_id IS ?3 AND created_at >= ?4
+           AND created_at <= strftime('%Y-%m-%dT%H:%M:%fZ', ?4, '+2 minutes')
+         ORDER BY created_at DESC, id DESC`,
+        REAPPLY_DESCRIPTION,
+        first.author_user_id,
+        first.created_at,
+      )
+      .all<{ id: string }>();
+    try {
+      for (const set of sets.results) await revertChangeSet(tenant, set.id, c.get('user').id);
+    } catch (error) {
+      if (!(error instanceof ChangeError)) throw error;
+      setFlash(c, 'rule_failed', {
+        s: 'Část změn nejde vrátit: pohyby se mezitím změnily jinak. Zbytek vraťte v Historii.',
+      });
+      return c.redirect(base(tenant.tenantId), 303);
+    }
+    setFlash(c, sets.results.length ? 'change_reverted' : 'rule_unchanged');
+    return c.redirect(base(tenant.tenantId), 303);
   });
 
   app.post('/:id', async (c) => {
