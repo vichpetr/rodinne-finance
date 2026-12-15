@@ -18,6 +18,7 @@ import { SNAPSHOT_CONFLICT_COLUMNS, isOpenConflict } from './read';
 const FLOWS_PER_SET = 20;
 const MAX_SCAN = 5000;
 const MAX_FLOWS_READ = 20000;
+const COST_KEYS = ['fee', 'tax', 'insurance_risk'];
 
 export type MatchInput = {
   from: string;
@@ -271,6 +272,7 @@ type ProductRow = {
   platform: string;
   person_name: string;
   currency: string;
+  account_id: string | null;
   closed_at: string | null;
   as_of: string | null;
   value: number | null;
@@ -280,17 +282,17 @@ type ProductRow = {
 
 /**
  * Čistý přírůstek produktu k poslednímu vybranému platnému snímku: hodnota + výběry jistiny
- * a výplaty − vlastní vklady − příspěvky třetích stran − náklady placené mimo produkt,
+ * a výplaty − vlastní vklady − příspěvky třetích stran − náklady placené mimo účet produktu,
  * jen z ověřených úplných zaznamenaných toků do data snímku. Bez toků je přírůstek neznámý.
  */
 export async function productPerformance(scope: TenantScope) {
   scope.require('investments', 'read');
   const [productsResult, flowsResult] = await scope.batch([
     scope.prepare(
-      `SELECT p.id,p.name,p.platform,ps.name AS person_name,p.currency,p.closed_at,v.as_of,v.value,${SNAPSHOT_CONFLICT_COLUMNS} FROM investment_products p JOIN persons ps ON ps.tenant_id=p.tenant_id AND ps.id=p.person_id LEFT JOIN valuations v ON v.id=(SELECT x.id FROM valuations x WHERE x.tenant_id=p.tenant_id AND x.product_id=p.id AND x.currency=p.currency AND x.selected=1 AND x.state='valid' AND x.value IS NOT NULL ORDER BY x.as_of DESC,x.id LIMIT 1) WHERE p.tenant_id=?1 ORDER BY p.name,p.id LIMIT 1001`,
+      `SELECT p.id,p.name,p.platform,ps.name AS person_name,p.currency,p.account_id,p.closed_at,v.as_of,v.value,${SNAPSHOT_CONFLICT_COLUMNS} FROM investment_products p JOIN persons ps ON ps.tenant_id=p.tenant_id AND ps.id=p.person_id LEFT JOIN valuations v ON v.id=(SELECT x.id FROM valuations x WHERE x.tenant_id=p.tenant_id AND x.product_id=p.id AND x.currency=p.currency AND x.selected=1 AND x.state='valid' AND x.value IS NOT NULL ORDER BY x.as_of DESC,x.id LIMIT 1) WHERE p.tenant_id=?1 ORDER BY p.name,p.id LIMIT 1001`,
     ),
     scope.prepare(
-      `SELECT f.occurred_at,f.currency,f.allocations,f.verification,f.evidence_state,${bankContextConflict('f')} AS bank_context_conflict FROM investment_flows f WHERE f.tenant_id=?1 ORDER BY f.occurred_at,f.id LIMIT ${MAX_FLOWS_READ + 1}`,
+      `SELECT f.occurred_at,f.currency,f.allocations,f.verification,f.evidence_state,(SELECT group_concat(t.account_id) FROM transactions t WHERE t.tenant_id=f.tenant_id AND t.id IN (f.transaction_id,f.pair_transaction_id)) AS bank_accounts,${bankContextConflict('f')} AS bank_context_conflict FROM investment_flows f WHERE f.tenant_id=?1 ORDER BY f.occurred_at,f.id LIMIT ${MAX_FLOWS_READ + 1}`,
     ),
   ]);
   const products = productsResult!.results as ProductRow[];
@@ -340,10 +342,16 @@ export async function productPerformance(scope: TenantScope) {
       }
       state.eligible++;
       state.firstFlowAt ??= date;
+      // Náklad stržený přímo z účtu produktu už je v hodnotě snímku, znovu se neodečte.
+      const insideProduct =
+        product.account_id !== null &&
+        String(row.bank_accounts ?? '')
+          .split(',')
+          .includes(product.account_id);
       for (const [key, value] of Object.entries(
         flowBoundary(allocations, new Set([id]), product.currency),
       ))
-        (state.parts[key] ??= []).push(value);
+        if (!(insideProduct && COST_KEYS.includes(key))) (state.parts[key] ??= []).push(value);
     }
   }
   const sum = (state: Acc, key: string) => exactSum(state.parts[key] ?? []);

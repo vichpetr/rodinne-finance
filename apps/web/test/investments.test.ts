@@ -1203,6 +1203,39 @@ describe('hromadné párování a čistý přírůstek', () => {
     const res = await proposeInvestmentMatches(scope(), 'owner', period);
     expect(res).toMatchObject({ proposedFlows: 0, skipped: { ambiguous: 2 } });
   });
+  it('poplatek stržený z účtu produktu neodečte podruhé, zaplacený zvenku ano', async () => {
+    await apply([product(), snapshot('Zdroj A', 9900)]);
+    await tx('dep', -10000, 'bank', null, '2026-01-10');
+    await tx('fee-in', -100, 'broker', null, '2026-01-20', 'CZK', '000000-4444444444/9904');
+    const fee = (id: string, transactionId: string, date: string) =>
+      flow(id, {
+        transactionId,
+        occurredAt: date,
+        sourceDate: date,
+        amountMinor: 100,
+        allocations: [{ productId: 'A', kind: 'fee', amountMinor: 100 }],
+      });
+    await apply([
+      flow('D', {
+        transactionId: 'dep',
+        occurredAt: '2026-01-10',
+        sourceDate: '2026-01-10',
+        amountMinor: 10000,
+        allocations: [{ productId: 'A', kind: 'principal_deposit', amountMinor: 10000 }],
+      }),
+      fee('FI', 'fee-in', '2026-01-20'),
+    ]);
+    expect((await productPerformance(scope())).items[0]).toMatchObject({
+      netGainMinor: -100,
+      costsOutsideMinor: 0,
+    });
+    await tx('fee-out', -100, 'bank', null, '2026-01-25', 'CZK', '000000-4444444444/9904');
+    await apply([fee('FO', 'fee-out', '2026-01-25')]);
+    expect((await productPerformance(scope())).items[0]).toMatchObject({
+      netGainMinor: -200,
+      costsOutsideMinor: 100,
+    });
+  });
   it('rozdělí kandidáty po 20 a respektuje maxSets; host ani člen nenavrhují', async () => {
     await apply([product(), rule('MO', 'out')]);
     for (let i = 0; i < 45; i++)
