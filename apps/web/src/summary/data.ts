@@ -3,7 +3,7 @@ import { CZK } from '../financial-summary';
 import { investmentMoney } from '../investments/money';
 import { formatDate } from '../layout';
 import { maskText } from '../mcp/mask';
-import { MIN_PAYMENTS } from '../recurrence/detect';
+import { MIN_PAYMENTS, similarAmount } from '../recurrence/detect';
 import { INTERVAL_LABELS } from '../recurrence/routes';
 import { addMonths, czk, lastDay, LEDGER_SQL, monthComparison, sumMinor } from '../reports';
 import { addDays, periodOf, gaps, type Frequency, type Interval } from '../review/coverage';
@@ -359,16 +359,15 @@ async function budgetSection(scope: TenantScope, month: string, base: string) {
 }
 
 type SeriesRow = {
+  id: string;
   counterparty_name: string | null;
   recurrence: string;
   direction: string;
   currency: string;
-  typical_amount: number;
-  last_amount: number;
-  previous_amount: number | null;
-  amount_changed_at: string | null;
-  payments: number;
 };
+
+/** Nejvýš tolik řad s platbou v měsíci se v souhrnu vyhodnotí. */
+const SERIES_LIMIT = 500;
 
 const LIST_MAX = 10;
 const capped = (list: string[]) =>
@@ -380,20 +379,28 @@ async function recurringSection(scope: TenantScope, month: string, base: string)
   const from = `${month}-01`;
   const to = lastDay(month);
   const full = scope.membership.role !== 'guest' && scope.can('subscriptions', 'read');
-  const [series, subs, prices] = await scope.batch([
+  const [series, payments, subs, prices] = await scope.batch([
     scope.prepare(
-      `SELECT counterparty_name, recurrence, direction, currency, typical_amount, last_amount, previous_amount,
-         amount_changed_at, payments, CASE WHEN substr(amount_changed_at, 1, 10) BETWEEN ?2 AND ?3 THEN 1 ELSE 0 END AS changed
-       FROM recurring_series WHERE tenant_id = ?1 AND (
-         substr(amount_changed_at, 1, 10) BETWEEN ?2 AND ?3
-         OR (status = 'active' AND substr(last_booked_at, 1, 10) BETWEEN ?2 AND ?3 AND payments = CASE recurrence
-           WHEN 'monthly' THEN ?4 WHEN 'quarterly' THEN ?5 ELSE ?6 END))
-       ORDER BY counterparty_key, id LIMIT 200`,
+      `SELECT s.id, s.counterparty_name, s.recurrence, s.direction, s.currency
+       FROM recurring_series s WHERE s.tenant_id = ?1 AND EXISTS (
+         SELECT 1 FROM json_each(s.transaction_ids) j JOIN transactions t ON t.tenant_id = ?1 AND t.id = j.value
+         WHERE substr(t.booked_at, 1, 10) BETWEEN ?2 AND ?3)
+       ORDER BY s.counterparty_key, s.id LIMIT ?4`,
       from,
       to,
-      MIN_PAYMENTS.monthly,
-      MIN_PAYMENTS.quarterly,
-      MIN_PAYMENTS.yearly,
+      SERIES_LIMIT,
+    ),
+    scope.prepare(
+      `WITH picked AS (SELECT s.id, s.transaction_ids FROM recurring_series s WHERE s.tenant_id = ?1 AND EXISTS (
+         SELECT 1 FROM json_each(s.transaction_ids) j JOIN transactions t ON t.tenant_id = ?1 AND t.id = j.value
+         WHERE substr(t.booked_at, 1, 10) BETWEEN ?2 AND ?3)
+       ORDER BY s.counterparty_key, s.id LIMIT ?4)
+       SELECT p.id AS series_id, substr(t.booked_at, 1, 10) AS booked_at, t.amount
+       FROM picked p, json_each(p.transaction_ids) j JOIN transactions t ON t.tenant_id = ?1 AND t.id = j.value
+       WHERE substr(t.booked_at, 1, 10) <= ?3 ORDER BY p.id, t.booked_at, t.id`,
+      from,
+      to,
+      SERIES_LIMIT,
     ),
     scope.prepare(
       `SELECT name, frequency FROM subscriptions WHERE tenant_id = ?1 AND ?4 = 1 AND valid_from BETWEEN ?2 AND ?3
@@ -415,19 +422,29 @@ async function recurringSection(scope: TenantScope, month: string, base: string)
   ]);
   const party = (s: SeriesRow) => safeText(s.counterparty_name, 60) || 'neznámá protistrana';
   const money = (amount: number, currency: string) => investmentMoney(Math.abs(amount), currency);
-  const rows = series!.results as (SeriesRow & { changed: number })[];
-  const fresh = rows
-    .filter((s) => !s.changed)
-    .map(
-      (s) =>
-        `Nově rozpoznaná řada: ${party(s)} – ${(INTERVAL_LABELS[s.recurrence] ?? s.recurrence).toLowerCase()} ${s.direction === 'in' ? 'příjem' : 'platba'}, obvykle ${money(s.typical_amount, s.currency)}`,
+  const byId = new Map<string, { booked_at: string; amount: number }[]>();
+  for (const p of payments!.results as { series_id: string; booked_at: string; amount: number }[]) {
+    const list = byId.get(p.series_id) ?? [];
+    list.push(p);
+    byId.set(p.series_id, list);
+  }
+  const fresh: string[] = [];
+  const changed: string[] = [];
+  for (const s of series!.results as SeriesRow[]) {
+    const list = byId.get(s.id) ?? [];
+    const reached = list[(MIN_PAYMENTS[s.recurrence as keyof typeof MIN_PAYMENTS] ?? 3) - 1];
+    if (reached && reached.booked_at >= from)
+      fresh.push(
+        `Nově rozpoznaná řada: ${party(s)} – ${(INTERVAL_LABELS[s.recurrence] ?? s.recurrence).toLowerCase()} ${s.direction === 'in' ? 'příjem' : 'platba'}, v měsíci ${money(reached.amount, s.currency)}`,
+      );
+    const i = list.findIndex(
+      (p, k) => k > 0 && p.booked_at >= from && !similarAmount(list[k - 1]!.amount, p.amount),
     );
-  const changed = rows
-    .filter((s) => s.changed)
-    .map(
-      (s) =>
-        `Změna částky: ${party(s)} – ${s.previous_amount !== null ? money(s.previous_amount, s.currency) : '?'} → ${money(s.last_amount, s.currency)} od ${formatDate(s.amount_changed_at)}`,
-    );
+    if (i > 0)
+      changed.push(
+        `Změna částky: ${party(s)} – ${money(list[i - 1]!.amount, s.currency)} → ${money(list[i]!.amount, s.currency)} od ${formatDate(list[i]!.booked_at)}`,
+      );
+  }
   const items = [...capped(fresh), ...capped(changed)];
   if (full) {
     const newSubs = (subs!.results as { name: string; frequency: string }[]).map(
@@ -458,7 +475,7 @@ async function recurringSection(scope: TenantScope, month: string, base: string)
     'ok',
     [
       items.length
-        ? `Řady pravidelných plateb podle aktuální noční detekce (nově rozpoznaná = v měsíci přišla platba, se kterou řada poprvé dosáhla potřebného počtu plateb)${full ? ' a změny v evidenci předplatných' : ''}.`
+        ? `Řady pravidelných plateb rozpoznané noční detekcí, posouzené k měsíci podle jejich plateb (nově rozpoznaná = v měsíci přišla platba, se kterou řada poprvé dosáhla potřebného počtu plateb; změna částky = platba v měsíci se liší od předchozí platby řady nad toleranci detekce)${full ? ' a změny v evidenci předplatných podle data platnosti' : ''}.`
         : `Žádná nově rozpoznaná pravidelná platba ani změna částky${full ? ' či ceny předplatného' : ''} v tomto měsíci.`,
     ],
     items,

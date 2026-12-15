@@ -287,27 +287,51 @@ describe('summary data', () => {
     expect(done.subject).not.toContain('neúplný');
   });
 
-  it('lists new recurring series and amount changes without account numbers', async () => {
+  it('judges new series and amount changes as of the summary month, not by the current series state', async () => {
+    // Stav po detekci v prosinci: řada „Nová služba“ má už 4 platby (poslední v prosinci) a „Zdražená služba“
+    // změnila částku v listopadu i znovu v prosinci. Listopadový souhrn přesto musí obojí za listopad uvést.
+    const pay = [
+      ['n1', '2026-09-10', -29900],
+      ['n2', '2026-10-10', -29900],
+      ['n3', '2026-11-10', -29900],
+      ['n4', '2026-12-10', -29900],
+      ['z0', '2026-08-01', -19900],
+      ['z1', '2026-09-01', -19900],
+      ['z2', '2026-10-01', -19900],
+      ['z3', '2026-11-01', -24900],
+      ['z4', '2026-12-01', -34900],
+    ] as const;
+    for (const [id, date, amount] of pay) await tx(id, date, amount);
     await env.DB.prepare(
       `INSERT INTO recurring_series (tenant_id, id, account_id, direction, currency, counterparty_key, counterparty_name,
          counterparty_account, vs, recurrence, payments, first_booked_at, last_booked_at, next_expected_at,
          typical_amount, last_amount, previous_amount, amount_changed_at, amount_changed, status, transaction_ids)
-       VALUES ('t1', 'rs1', 't1-a', 'out', 'CZK', 'k1', 'Nová služba', '000000-4444444444/0100', '123456', 'monthly', 3,
-         '2026-09-10', '2026-11-10', '2026-12-10', -29900, -29900, NULL, NULL, 0, 'active', '[]'),
-       ('t1', 'rs2', 't1-a', 'out', 'CZK', 'k2', 'Zdražená služba', NULL, NULL, 'monthly', 8,
-         '2026-03-01', '2026-11-01', '2026-12-01', -19900, -24900, -19900, '2026-11-01', 1, 'active', '[]')`,
+       VALUES ('t1', 'rs1', 't1-a', 'out', 'CZK', 'k1', 'Nová služba', '000000-4444444444/0100', '123456', 'monthly', 4,
+         '2026-09-10', '2026-12-10', '2027-01-10', -29900, -29900, NULL, NULL, 0, 'active', '["n1","n2","n3","n4"]'),
+       ('t1', 'rs2', 't1-a', 'out', 'CZK', 'k2', 'Zdražená služba', NULL, NULL, 'monthly', 5,
+         '2026-08-01', '2026-12-01', '2027-01-01', -34900, -34900, -24900, '2026-12-01', 1, 'active',
+         '["z0","z1","z2","z3","z4"]')`,
     ).run();
-    const text = txt(
-      await buildMonthlySummary(scope(), '2026-11', { today: '2026-12-02', waitDays: 10 }),
+    const of = async (month: string) =>
+      txt(await buildMonthlySummary(scope(), month, { today: '2027-01-05', waitDays: 10 }));
+    const november = await of('2026-11');
+    expect(november).toContain(
+      'Nově rozpoznaná řada: Nová služba – měsíčně platba, v měsíci 299,00 CZK',
     );
-    expect(text).toContain(
-      'Nově rozpoznaná řada: Nová služba – měsíčně platba, obvykle 299,00 CZK',
-    );
-    expect(text).toContain(
+    expect(november).toContain(
       'Změna částky: Zdražená služba – 199,00 CZK → 249,00 CZK od 01. 11. 2026',
     );
-    expect(text).not.toContain('4444444444');
-    expect(text).not.toContain('123456');
+    expect(november).not.toContain('349,00');
+    expect(november).not.toContain('4444444444');
+    expect(november).not.toContain('123456');
+    const december = await of('2026-12');
+    expect(december).not.toContain('Nově rozpoznaná řada: Nová služba');
+    expect(december).toContain(
+      'Změna částky: Zdražená služba – 249,00 CZK → 349,00 CZK od 01. 12. 2026',
+    );
+    const october = await of('2026-10');
+    expect(october).not.toContain('Nová služba');
+    expect(october).not.toContain('Změna částky');
   });
 
   it('refuses a reader without access to transactions', async () => {
