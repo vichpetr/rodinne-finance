@@ -3,6 +3,7 @@ import type { AnyFamilyTool } from '../mcp/tools';
 import { getApprovedPreview } from '../mcp/approved-changes';
 import { proposeInvestment } from './domain';
 import { investmentProposalSchema } from './schema';
+import { proposeInvestmentMatches, productPerformance, type MatchInput } from './bulk';
 import {
   products,
   snapshots,
@@ -44,6 +45,37 @@ export const INVESTMENT_TOOLS: readonly AnyFamilyTool[] = [
       return getApprovedPreview(tenant, id, { limit: 1 });
     },
   },
+  {
+    ...readTool<MatchInput>(
+      'propose_investment_matches',
+      'Hromadně navrhne bankovní toky z jednoznačných kandidátů potvrzených mapovacích pravidel (set_mapping): vklad nebo výběr jistiny podle směru platby, nejvýš 20 toků v sadě a nejvýš maxSets sad (1–10, výchozí 5) na jedno volání. Přeskočí nejednoznačné shody, jinou měnu (FX), pojištění bez rozpisu, už spárované pohyby a pohyby v čekajících návrzích. Sady jen navrhne; každou konkrétní changeSetId musí vlastník výslovně schválit přes apply_changes nebo Ke schválení. Po schválení zavolejte znovu pro další sady. from/to povinné, nejvýš 3700 dní a 5000 prohledaných pohybů.',
+      'investments',
+      {
+        from: dateSchema,
+        to: dateSchema,
+        maxSets: { type: 'integer', minimum: 1, maximum: 10 },
+      },
+      async () => null,
+      ['from', 'to'],
+    ),
+    access: 'write',
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+    async run(args, { tenant, userId }) {
+      return proposeInvestmentMatches(tenant, userId, args as MatchInput);
+    },
+  },
+  readTool<Record<string, never>>(
+    'investment_performance',
+    'Čistý přírůstek po produktech: poslední vybraný platný snímek + výběry jistiny a výplaty − vlastní vklady − příspěvky třetích stran − náklady placené mimo produkt, jen z ověřených úplných zaznamenaných toků do data snímku. Bez zaznamenaných toků je přírůstek null (neznámý), ne rovný hodnotě. Souhrny jen po měnách a jen z produktů se známým přírůstkem; snímky nejsou ze stejného dne. Není to XIRR ani TWR a úplnost historie není ověřena.',
+    'investments',
+    {},
+    (_args, { tenant }) => productPerformance(tenant),
+  ),
   ...[
     [
       'list_investment_products',

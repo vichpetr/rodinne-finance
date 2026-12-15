@@ -21,6 +21,7 @@ import {
 } from '../src/investments/read';
 import { app } from '../src/app';
 import { sha256Hex } from '../src/crypto';
+import { proposeInvestmentMatches, productPerformance } from '../src/investments/bulk';
 
 const scope = (role: 'owner' | 'guest' | 'member' = 'owner', tenant = 't1') =>
   new TenantScope(env.DB, {
@@ -1072,6 +1073,125 @@ describe('investiční evidence', () => {
     expect(html).not.toContain('<script>test');
     expect(html).not.toContain('href="javascript:');
     expect(html).toContain('javascript:alert(1)');
+  });
+});
+describe('hromadné párování a čistý přírůstek', () => {
+  const rule = (id: string, direction: 'in' | 'out') => ({
+    kind: 'set_mapping',
+    mappingId: id,
+    productId: 'A',
+    accountId: 'bank',
+    counterpartyAccount: '000000-2222222222/9902',
+    vs: '12',
+    direction,
+    validFrom: '2026-01-01',
+    recurrence: 'irregular',
+    enabled: true,
+  });
+  const period = { from: '2026-01-01', to: '2026-12-31' };
+  it('navrhne sady z jednoznačných kandidátů, přeskočí FX a čekající, schválené znovu nenavrhne', async () => {
+    await apply([product(), rule('MO', 'out'), rule('MI', 'in'), snapshot()]);
+    await tx('d1', -50000, 'bank', null, '2026-01-15');
+    await tx('d2', -30000, 'bank', null, '2026-02-15');
+    await tx('c1', 10000, 'bank', null, '2026-03-10');
+    await tx('d3', -20000, 'bank', null, '2026-04-15');
+    await tx('fx', -7000, 'bank', null, '2026-02-20', 'EUR');
+    await tx('other', -9000, 'bank', null, '2026-02-21', 'CZK', '000000-3333333333/9903');
+
+    const before = await productPerformance(scope());
+    expect(before.items[0]).toMatchObject({
+      netGainMinor: null,
+      netGainState: 'no_recorded_flows',
+    });
+
+    const first = await proposeInvestmentMatches(scope(), 'owner', period);
+    expect(first).toMatchObject({
+      proposedFlows: 4,
+      skipped: { needsFx: 1, ambiguous: 0, alreadyPending: 0 },
+      unmappedTransactions: 1,
+      requiresExplicitConfirmation: true,
+    });
+    expect(first.createdSets).toHaveLength(1);
+    expect(await count('investment_flows')).toBe(0);
+    const again = await proposeInvestmentMatches(scope(), 'owner', period);
+    expect(again.createdSets).toHaveLength(0);
+    expect(again.skipped.alreadyPending).toBe(4);
+
+    await decideApproved(scope(), first.createdSets[0]!.changeSetId, 'owner', 'apply');
+    expect(await count('investment_flows')).toBe(4);
+    const kinds = (await flows(scope(), { limit: 10 })).items.map((f) => f.allocations[0].kind);
+    expect(kinds.sort()).toEqual([
+      'principal_deposit',
+      'principal_deposit',
+      'principal_deposit',
+      'principal_withdrawal',
+    ]);
+    const after = await proposeInvestmentMatches(scope(), 'owner', period);
+    expect(after.createdSets).toHaveLength(0);
+    expect(after.proposedFlows).toBe(0);
+
+    const perf = await productPerformance(scope());
+    expect(perf.items[0]).toMatchObject({
+      valueMinor: 100000,
+      valueAsOf: '2026-03-31',
+      contributionsMinor: 80000,
+      withdrawalsMinor: 10000,
+      netContributedMinor: 70000,
+      netGainMinor: 30000,
+      netGainState: 'known',
+      recordedFlowCount: 3,
+      flowsAfterValuation: 1,
+      firstRecordedFlowAt: '2026-01-15',
+    });
+    expect(perf.byCurrency).toEqual([
+      {
+        currency: 'CZK',
+        productsWithKnownGain: 1,
+        valueMinor: 100000,
+        netContributedMinor: 70000,
+        netGainMinor: 30000,
+      },
+    ]);
+    expect(perf.historyCoverageVerified).toBe(false);
+  });
+  it('rozdělí kandidáty po 20 a respektuje maxSets; host ani člen nenavrhují', async () => {
+    await apply([product(), rule('MO', 'out')]);
+    for (let i = 0; i < 45; i++)
+      await tx(
+        `d${i}`,
+        -1000 - i,
+        'bank',
+        null,
+        `2026-0${1 + Math.floor(i / 28)}-${String(1 + (i % 28)).padStart(2, '0')}`,
+      );
+    const res = await proposeInvestmentMatches(scope(), 'owner', { ...period, maxSets: 2 });
+    expect(res.createdSets.map((s) => s.flowCount)).toEqual([20, 20]);
+    expect(res.remainingCandidates).toBe(5);
+    await expect(proposeInvestmentMatches(scope('guest'), 'owner', period)).rejects.toThrow();
+    await expect(proposeInvestmentMatches(scope('member'), 'owner', period)).rejects.toThrow();
+  });
+  it('neověřený tok přírůstek nezná a stránka ukáže sekci přírůstku', async () => {
+    await apply([product(), snapshot()]);
+    await apply([flow('F', { verification: 'unverified', verifiedOn: null })]);
+    const perf = await productPerformance(scope());
+    expect(perf.items[0]).toMatchObject({
+      netGainMinor: null,
+      unverifiedOrIncompleteFlows: 1,
+    });
+    const token = crypto.randomUUID();
+    await env.DB.prepare(
+      "INSERT INTO sessions(id,user_id,expires_at) VALUES(?1,'owner','2999-01-01')",
+    )
+      .bind(await sha256Hex(token))
+      .run();
+    const page = await app.request(
+      'https://app.test/t/t1/investice',
+      { headers: { cookie: `__Host-session=${token}` } },
+      env,
+    );
+    const html = await page.text();
+    expect(html).toContain('Čistý přírůstek podle zaznamenaných plateb');
+    expect(html).toContain('Neznámý – chybí zaznamenané platby');
   });
 });
 describe('přesnost a termíny', () => {
