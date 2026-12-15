@@ -10,13 +10,14 @@ import {
 } from './statements/reconciliation';
 import { escape, formatDate, tenantPage } from './layout';
 import { setFlash } from './flash';
-import { infoTip, label as withIcon } from './ui';
+import { callout, infoTip, label as withIcon } from './ui';
 import {
+  containsSql,
   filterForm,
-  likePattern,
   PAGE_SIZE,
   pageNumber,
   pager,
+  searchText,
   selectField,
   textField,
   Where,
@@ -171,6 +172,7 @@ export function transactionRoutes() {
     tenant.require('transactions', 'read');
     const base = `/t/${encodeURIComponent(tenant.tenantId)}/pohyby`;
     const q = (name: string) => (c.req.query(name) ?? '').trim();
+    const search = searchText(c.req.query('hledat'), 'Hledat');
     const filter = {
       id: q('id'),
       kontrola: q('kontrola'),
@@ -181,7 +183,7 @@ export function transactionRoutes() {
       typ: q('typ'),
       od: DATE.test(q('od')) ? q('od') : '',
       do: DATE.test(q('do')) ? q('do') : '',
-      hledat: q('hledat'),
+      hledat: search.value,
     };
     const pageNo = pageNumber(c.req.query('strana'));
     const where = new Where();
@@ -210,13 +212,12 @@ export function transactionRoutes() {
     if (filter.smer === 'vydaj') where.raw('t.amount < 0');
     if (filter.od) where.add((p) => `t.booked_at >= ${p}`, filter.od);
     if (filter.do) where.add((p) => `substr(t.booked_at, 1, 10) <= ${p}`, filter.do);
-    if (filter.hledat) {
+    if (search.error) where.raw('0');
+    else if (filter.hledat) {
       where.add(
         (p) =>
-          ['t.counterparty_name', 't.counterparty_account', 't.message', 't.vs']
-            .map((col) => `coalesce(${col}, '') LIKE ${p} ESCAPE '\\'`)
-            .join(' OR '),
-        likePattern(filter.hledat),
+          containsSql(['t.counterparty_name', 't.counterparty_account', 't.message', 't.vs'], p),
+        filter.hledat,
       );
     }
     const [rows, totals, accounts, categories, persons] = await Promise.all([
@@ -383,15 +384,20 @@ export function transactionRoutes() {
       ? `<p class="muted">Příjmy ${escape(formatAmount(totals.income))}, výdaje ${escape(formatAmount(totals.expense))}, rozdíl ${escape(formatAmount(totals.income + totals.expense))} (v CZK).</p>`
       : '';
 
+    const searchError = search.error
+      ? callout('error', `<p>${escape(search.error)}</p>`, true)
+      : '';
+
     return c.html(
       await tenantPage(
         c,
         'Pohyby',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
-          `<section data-autosave data-user="${escape(c.get('user').id)}" data-server-time="${Date.now()}"><h1>Pohyby ${infoTip('pohyby', 'Pohyby čekající na výpis jsou předběžné a jsou zahrnuté do součtů. Nespárované pohyby už pokrývá výpis se zkontrolovanými zůstatky, včetně třídenní tolerance data. Upravit jde jen kategorie; nabízejí se jen kategorie použitelné pro příjem, nebo výdaj podle znaménka částky. Osoba pohybu je vždy vlastník účtu a mění se jen u účtu.', 'Nápověda k pohybům')}</h1><p><a href="/t/${encodeURIComponent(tenant.tenantId)}/ke-schvaleni?typ=pravidla">Návrhy pravidel z oprav</a></p>${filters}${summary}${table}${pager(base, filter, pageNo, totals?.n ?? 0)}` +
+          `<section data-autosave data-user="${escape(c.get('user').id)}" data-server-time="${Date.now()}"><h1>Pohyby ${infoTip('pohyby', 'Pohyby čekající na výpis jsou předběžné a jsou zahrnuté do součtů. Nespárované pohyby už pokrývá výpis se zkontrolovanými zůstatky, včetně třídenní tolerance data. Upravit jde jen kategorie; nabízejí se jen kategorie použitelné pro příjem, nebo výdaj podle znaménka částky. Osoba pohybu je vždy vlastník účtu a mění se jen u účtu.', 'Nápověda k pohybům')}</h1><p><a href="/t/${encodeURIComponent(tenant.tenantId)}/ke-schvaleni?typ=pravidla">Návrhy pravidel z oprav</a></p>${filters}${searchError}${summary}${table}${pager(base, filter, pageNo, totals?.n ?? 0)}` +
           '<p class="muted">Výběr kategorie se ukládá automaticky; upravený řádek zůstane do obnovení i při změně filtru.</p></section>',
         canEdit ? `<script defer src="${TRANSACTION_JS_URL}"></script>` : '',
       ),
+      search.error ? 400 : 200,
     );
   });
 

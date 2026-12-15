@@ -28,8 +28,46 @@ export class Where {
   }
 }
 
-export function likePattern(text: string): string {
-  return `%${text.replace(/[\\%_]/g, '\\$&')}%`;
+/** Délka hledaného textu jako `maxlength` ve formuláři (UTF-16 jednotky). */
+export const SEARCH_MAX_LENGTH = 100;
+
+/** Řídicí znaky a osamocené UTF-16 náhradní znaky. */
+function hasInvalidChars(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+      i++;
+    } else if (code >= 0xdc00 && code <= 0xdfff) return true;
+  }
+  return false;
+}
+
+/** Hledaný text z adresy; delší nebo neplatný se nezkracuje, vrátí chybu k zobrazení. */
+export function searchText(
+  raw: string | undefined,
+  label: string,
+): { value: string; error: string | null } {
+  const value = (raw ?? '').trim();
+  if (value.length > SEARCH_MAX_LENGTH)
+    return {
+      value,
+      error: `Pole „${label}“ může mít nejvýš ${SEARCH_MAX_LENGTH} znaků (zadáno ${value.length}).`,
+    };
+  if (hasInvalidChars(value)) return { value, error: `Pole „${label}“ obsahuje nepovolené znaky.` };
+  return { value, error: null };
+}
+
+/**
+ * Doslovný podřetězec v kterémkoli sloupci. `instr` nemá limit délky vzoru jako LIKE v D1 (50 bajtů)
+ * a `lower` sjednocuje velikost jen u ASCII písmen stejně jako LIKE.
+ */
+export function containsSql(columns: string[], param: string): string {
+  return columns
+    .map((col) => `instr(lower(coalesce(${col}, '')), lower(${param})) > 0`)
+    .join(' OR ');
 }
 
 export function selectField(

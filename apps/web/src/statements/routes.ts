@@ -1,13 +1,14 @@
 import { Hono, type Context } from 'hono';
 import { peekFlash, setFlash, wantsJson } from '../flash';
-import { button, infoTip } from '../ui';
+import { button, callout, infoTip } from '../ui';
 import { escape, formatDate, formatDateTime, tenantPage } from '../layout';
 import {
+  containsSql,
   filterForm,
-  likePattern,
   PAGE_SIZE,
   pageNumber,
   pager,
+  searchText,
   selectField,
   textField,
   Where,
@@ -116,12 +117,13 @@ export function statementRoutes() {
     const tenant = c.get('tenant');
     tenant.require('transactions', 'read');
     const base = `/t/${encodeURIComponent(tenant.tenantId)}/vypisy`;
+    const search = searchText(c.req.query('hledat'), 'Soubor');
     const filter = {
       id: c.req.query('id') ?? '',
       stav: c.req.query('stav') ?? '',
       banka: c.req.query('banka') ?? '',
       ucet: c.req.query('ucet') ?? '',
-      hledat: (c.req.query('hledat') ?? '').trim(),
+      hledat: search.value,
     };
     const pageNo = pageNumber(c.req.query('strana'));
     const where = new Where();
@@ -130,9 +132,8 @@ export function statementRoutes() {
     else if (filter.stav) where.add((p) => `s.status = ${p}`, filter.stav);
     if (filter.banka) where.add((p) => `s.bank = ${p}`, filter.banka);
     if (filter.ucet) where.add((p) => `s.account_id = ${p}`, filter.ucet);
-    if (filter.hledat) {
-      where.add((p) => `s.filename LIKE ${p} ESCAPE '\\'`, likePattern(filter.hledat));
-    }
+    if (search.error) where.raw('0');
+    else if (filter.hledat) where.add((p) => containsSql(['s.filename'], p), filter.hledat);
     const [rows, total, accounts, unfinishedCount] = await Promise.all([
       tenant
         .prepare(
@@ -235,9 +236,10 @@ export function statementRoutes() {
       await tenantPage(
         c,
         'Výpisy',
-        `<h1>Výpisy</h1>${form}${retry}${filters}${table}${pages}`,
+        `<h1>Výpisy</h1>${form}${retry}${filters}${search.error ? callout('error', `<p>${escape(search.error)}</p>`, true) : ''}${table}${pages}`,
         `<script src="${UPLOAD_JS_URL}" defer></script>`,
       ),
+      search.error ? 400 : 200,
     );
   });
 
