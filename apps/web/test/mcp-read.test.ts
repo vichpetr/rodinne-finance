@@ -84,6 +84,14 @@ describe('MCP read contracts', () => {
       number: '****7890/0000',
     });
   });
+  it('keeps canonical UUIDs whose last group looks like an IBAN, but still masks accounts around them', () => {
+    const id = ['019b2345', '6789', '7abc', '8def', 'ab1234567890'].join('-');
+    expect(maskText('ab1234567890')).toBe('****7890');
+    expect(maskText(id)).toBe(id);
+    expect(maskAccounts({ changeSetId: id })).toEqual({ changeSetId: id });
+    const account = ['000000', '1234567890'].join('-') + '/0000';
+    expect(maskText(`${id} ${account}`)).toBe(`${id} ****7890/0000`);
+  });
   it('parameterizes wildcard searches and separates missing category from missing type', () => {
     const w = transactionWhere({
       search: "_%' OR 1=1 --",
