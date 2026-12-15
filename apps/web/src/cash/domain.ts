@@ -165,14 +165,16 @@ const activePerson = (id: string): ChangeSnapshot => ({
   values: { active: 1 },
 });
 
+export const STALE =
+  'Záznam nebo související údaje (osoba, kategorie, výběr) se mezitím změnily, třeba v jiné kartě. Nic se neuložilo; obnovte stránku a změnu zopakujte.';
+
 /** Chyby D1 přeložené do češtiny; jiné chyby nechá probublat. */
 export function cashFailure(error: unknown): string | null {
   const text = String(error);
   if (/cash withdrawal capacity/i.test(text))
     return 'Výběr z bankomatu už nemá dost nevyúčtované hotovosti, nebo nesedí měna či datum. Nic se neuložilo.';
   if (/invalid cash entry/i.test(text)) return 'Záznam hotovosti není platný. Nic se neuložilo.';
-  if (/constraint|NOT NULL/i.test(text))
-    return 'Údaje se mezitím změnily (osoba, kategorie nebo výběr). Obnovte stránku a zkuste to znovu.';
+  if (/constraint|NOT NULL/i.test(text)) return STALE;
   return null;
 }
 
@@ -288,6 +290,52 @@ export async function loadEntry(scope: TenantScope, id: string): Promise<CashEnt
     .first<CashEntry>();
 }
 
+const STATE_TEXT = ['occurred_at', 'currency'] as const;
+const STATE_NULLABLE = [
+  'person_id',
+  'recipient_person_id',
+  'category_id',
+  'note',
+  'withdrawal_transaction_id',
+] as const;
+
+/** Stav záznamu, jak ho formulář zobrazil; server ho porovná ve stejné D1 dávce jako zápis. */
+export function entryState(e: CashEntry): string {
+  return JSON.stringify([
+    e.occurred_at,
+    e.amount,
+    e.currency,
+    e.person_id,
+    e.recipient_person_id,
+    e.category_id,
+    e.note,
+    e.withdrawal_transaction_id,
+  ]);
+}
+
+/** Záznam z klientského snímku `stav`; null, když snímek chybí nebo nemá očekávaný tvar. */
+export function parseEntryState(id: string, raw: string): CashEntry | null {
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(v) || v.length !== 8) return null;
+  const [occurred_at, amount, currency, ...rest] = v as unknown[];
+  const entry = {
+    id,
+    occurred_at,
+    amount,
+    currency,
+    ...Object.fromEntries(STATE_NULLABLE.map((k, i) => [k, rest[i]])),
+  } as Record<string, unknown>;
+  if (STATE_TEXT.some((k) => typeof entry[k] !== 'string')) return null;
+  if (!Number.isSafeInteger(entry.amount)) return null;
+  if (STATE_NULLABLE.some((k) => entry[k] !== null && typeof entry[k] !== 'string')) return null;
+  return entry as CashEntry;
+}
+
 const entrySnapshot = (e: CashEntry): ChangeSnapshot => ({
   entity: 'cash_entries',
   id: e.id,
@@ -334,7 +382,7 @@ export async function editCash(
   userId: string,
   entry: CashEntry,
   input: EditInput,
-): Promise<string | null> {
+): Promise<{ changeSetId: string; entry: CashEntry } | null> {
   scope.require('transactions', 'write');
   const amount = entry.amount < 0 ? -input.amount : input.amount;
   const values: Record<string, unknown> = {};
@@ -357,13 +405,14 @@ export async function editCash(
     }
   }
   if (!Object.keys(values).length) return null;
-  return apply(
+  const changeSetId = await apply(
     scope,
     userId,
     CASH_DESCRIPTIONS.edit,
     [{ action: 'update', entity: 'cash_entries', id: entry.id, values }],
     expected,
   );
+  return { changeSetId, entry: { ...entry, ...values } as CashEntry };
 }
 
 export async function linkCash(

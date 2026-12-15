@@ -70,7 +70,8 @@ viditelně v textu.
   účet) skript odesílá po změně přes `fetch` s `Accept: application/json` na stejný existující POST endpoint, který
   zapisuje přes audit/sadu změn; bez JavaScriptu zůstává tlačítko Uložit a běžný POST s přesměrováním.
   Same-origin hlídá `csrf()` a pro JSON požadavky pod `/t/` navíc middleware v `app.ts` ještě před routou.
-  Odpověď je `{ok, kind, message}` nebo `{ok:false, error}` se stavem 400.
+  Odpověď je `{ok, kind, message}` nebo `{ok:false, error}` se stavem 400. Volitelné `fields` (jméno → text) skript
+  zapíše do skrytých polí formuláře (např. nový snímek `stav` u hotovosti, docs/cash.md).
 - U účtu se číslo, kód banky, IBAN a měna (mění párování výpisů a převodů) automaticky neukládají
   (`data-autosave-manual`): po jejich změně se autosave formuláře zastaví a uloží se tlačítkem.
 - Nové záznamy se dál zakládají zeleným tlačítkem.

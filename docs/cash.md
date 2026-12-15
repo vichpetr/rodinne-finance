@@ -59,6 +59,12 @@ neomezuje jako osoba bankovního pohybu (RFIN-51).
   nebo po vrácení sady) neprojde a uživatel dostane hlášku, že záznam už je uložený. Řádky se nemažou ani undo, jsou
   součástí zálohy rodiny. Propojení hlídá CAS (`withdrawal_transaction_id IS NULL`), takže druhé odeslání neprojde.
 - Opravy existujících záznamů se ukládají automaticky (`data-autosave-form`, docs/ui.md); bez JS tlačítkem.
+- **Zastaralý formulář**: každý formulář existujícího záznamu (oprava, propojení, zrušení propojení, smazání) nese
+  povinný snímek `stav` (všechna pole záznamu, jak je stránka zobrazila). Server ho porovná s aktuálním záznamem a
+  stejný snímek je CAS guardem v D1 dávce zápisu, takže druhá karta s původním stavem nic nepřepíše (ani změnu mezi
+  čtením a zápisem) a dostane českou chybu „…se mezitím změnily, třeba v jiné kartě…“. Odpověď autosave vrací
+  `fields.stav` se stavem po uložení a skript ho zapíše do skrytého pole, takže další autosave téže karty navazuje.
+  Oprava mění jen pole, která se od snímku liší.
 
 ## Propojení s výběrem z bankomatu
 

@@ -130,6 +130,11 @@ export const UI_JS = `(() => {
           throw new Error([0, 401, 403].includes(res.status) || res.type === 'opaqueredirect' ? 'Přihlášení nebo oprávnění se změnilo. Obnovte stránku.' : 'Server nevrátil potvrzení. Změna není potvrzená.');
         const data = await res.json();
         if (!res.ok || data.ok !== true) throw new Error(typeof data.error === 'string' ? data.error : 'Uložení bylo odmítnuto.');
+        if (data.fields && typeof data.fields === 'object')
+          for (const [name, value] of Object.entries(data.fields)) {
+            const input = form.querySelector('input[type="hidden"][name="' + CSS.escape(name) + '"]');
+            if (input && typeof value === 'string') input.value = value;
+          }
         s.error = null;
         if (s.dismiss) { s.dismiss(); s.dismiss = null; }
         if (!s.dirty) saveState(status, 'saved');

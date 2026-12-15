@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { ChangeError, revertChangeSet } from '../changes';
-import { claimFlash, formResult, toastOf, type Toast } from '../flash';
+import { claimFlash, formResult, messageOf, toastOf, wantsJson, type Toast } from '../flash';
 import { escape, formatDate, tenantPage } from '../layout';
 import { selectField, filterForm } from '../listing';
 import { pragueDate } from '../recurrence/run';
@@ -18,17 +18,21 @@ import {
   cashFailure,
   deleteCash,
   editCash,
+  entryState,
   fingerprint,
   LINK_DAYS_AFTER,
   LINK_DAYS_BEFORE,
   linkCandidates,
   linkCash,
   loadEntry,
+  parseEntryState,
   parseMoneyInput,
   requestSaved,
   saveCash,
+  STALE,
   unlinkCash,
   withdrawals,
+  type CashEntry,
   type Withdrawal,
 } from './domain';
 import { MAX_PURPOSE, MAX_SENTENCE, parseCashSentence, validDate } from './parse';
@@ -203,9 +207,10 @@ async function entryForms(
   persons: { id: string; name: string; active: number }[],
 ): Promise<string> {
   const action = `${base(scope)}/${encodeURIComponent(r.id)}`;
+  const state = `<input type="hidden" name="stav" value="${escape(entryState(r))}">`;
   const handover = r.recipient_person_id !== null;
   const edit =
-    `<form class="stack" method="post" action="${action}" data-autosave-form>` +
+    `<form class="stack" method="post" action="${action}" data-autosave-form>${state}` +
     `<label>Datum <input type="date" name="datum" value="${escape(r.occurred_at)}" required></label>` +
     `<label>Částka <input name="castka" inputmode="decimal" value="${escape(plainAmount(r.amount))}" required></label>` +
     `<label>Účel <input name="ucel" maxlength="${MAX_PURPOSE}" value="${escape(r.note ?? '')}" required></label>` +
@@ -216,7 +221,7 @@ async function entryForms(
     `<div class="actions">${button('Uložit opravu', { icon: 'save', attrs: 'data-autosave-submit' })}${saveState()}</div></form>`;
   let link = '';
   if (r.withdrawal_transaction_id)
-    link = `<form class="inline" method="post" action="${action}/odpojit"><input type="hidden" name="vyber" value="${escape(r.withdrawal_transaction_id)}">${button('Zrušit propojení s výběrem', { variant: 'reject', icon: 'unlink' })}</form>`;
+    link = `<form class="inline" method="post" action="${action}/odpojit">${state}<input type="hidden" name="vyber" value="${escape(r.withdrawal_transaction_id)}">${button('Zrušit propojení s výběrem', { variant: 'reject', icon: 'unlink' })}</form>`;
   else if (r.amount < 0 && !handover) {
     const candidates = await linkCandidates(scope, {
       amount: -r.amount,
@@ -225,7 +230,7 @@ async function entryForms(
       excludeEntry: r.id,
     });
     link = candidates.length
-      ? `<form class="stack" method="post" action="${action}/propojit"><fieldset><legend>Propojit s výběrem z bankomatu</legend>${candidates
+      ? `<form class="stack" method="post" action="${action}/propojit">${state}<fieldset><legend>Propojit s výběrem z bankomatu</legend>${candidates
           .map(
             (w) =>
               `<label class="check"><input type="radio" name="vyber" value="${escape(w.id)}" required> ${escape(withdrawalLabel(w))}</label>`,
@@ -235,6 +240,7 @@ async function entryForms(
   }
   const remove = confirmAction({
     action: `${action}/smazat`,
+    hidden: { stav: entryState(r) },
     text: 'Smazat záznam',
     question: 'Smazat tento záznam hotovosti? Smazání půjde vrátit v hlášce nebo v historii změn.',
     confirm: 'Smazat',
@@ -418,9 +424,10 @@ export function cashRoutes() {
   app.post('/:id', async (c) => {
     const scope = c.get('tenant');
     scope.require('transactions', 'write');
-    const entry = await loadEntry(scope, c.req.param('id'));
-    if (!entry) return c.notFound();
     const form = await c.req.parseBody();
+    const entry = await shownEntry(scope, c.req.param('id'), form);
+    if (entry === null) return c.notFound();
+    if (typeof entry === 'string') return formResult(c, 'cash_failed', base(scope), { s: entry });
     const date = str(form.datum).trim();
     const today = pragueDate();
     if (!validDate(date) || date > today || date < '2000-01-01')
@@ -435,15 +442,25 @@ export function cashRoutes() {
         s: `Účel je povinný (nejvýš ${MAX_PURPOSE} znaků).`,
       });
     try {
-      const id = await editCash(scope, c.get('user').id, entry, {
+      const saved = await editCash(scope, c.get('user').id, entry, {
         date,
         amount,
         note,
         categoryId: str(form.kategorie) || null,
         personId: str(form.osoba) || null,
       });
-      return id
-        ? formResult(c, 'cash_updated', base(scope), { id })
+      if (wantsJson(c)) {
+        const t = messageOf(saved ? 'cash_updated' : 'cash_unchanged');
+        // Autosave pošle další změnu se stavem po této uložené, ne s původním z vykreslení.
+        return c.json({
+          ok: true,
+          kind: t.kind,
+          message: t.text,
+          fields: { stav: entryState(saved?.entry ?? entry) },
+        });
+      }
+      return saved
+        ? formResult(c, 'cash_updated', base(scope), { id: saved.changeSetId })
         : formResult(c, 'cash_unchanged', base(scope));
     } catch (error) {
       return failure(c, error, base(scope));
@@ -453,9 +470,10 @@ export function cashRoutes() {
   app.post('/:id/propojit', async (c) => {
     const scope = c.get('tenant');
     scope.require('transactions', 'write');
-    const entry = await loadEntry(scope, c.req.param('id'));
-    if (!entry) return c.notFound();
     const form = await c.req.parseBody();
+    const entry = await shownEntry(scope, c.req.param('id'), form);
+    if (entry === null) return c.notFound();
+    if (typeof entry === 'string') return formResult(c, 'cash_failed', base(scope), { s: entry });
     const choice = str(form.vyber);
     if (!choice)
       return formResult(c, 'cash_failed', base(scope), { s: 'Vyberte výběr z bankomatu.' });
@@ -470,9 +488,10 @@ export function cashRoutes() {
   app.post('/:id/odpojit', async (c) => {
     const scope = c.get('tenant');
     scope.require('transactions', 'write');
-    const entry = await loadEntry(scope, c.req.param('id'));
-    if (!entry) return c.notFound();
     const form = await c.req.parseBody();
+    const entry = await shownEntry(scope, c.req.param('id'), form);
+    if (entry === null) return c.notFound();
+    if (typeof entry === 'string') return formResult(c, 'cash_failed', base(scope), { s: entry });
     try {
       const id = await unlinkCash(scope, c.get('user').id, entry, str(form.vyber));
       return formResult(c, 'cash_unlinked', base(scope), { id });
@@ -486,8 +505,9 @@ export function cashRoutes() {
     scope.require('transactions', 'write');
     const form = await c.req.parseBody();
     if (!confirmed(form)) return formResult(c, 'confirm_required', base(scope));
-    const entry = await loadEntry(scope, c.req.param('id'));
-    if (!entry) return c.notFound();
+    const entry = await shownEntry(scope, c.req.param('id'), form);
+    if (entry === null) return c.notFound();
+    if (typeof entry === 'string') return formResult(c, 'cash_failed', base(scope), { s: entry });
     try {
       const id = await deleteCash(scope, c.get('user').id, entry);
       return formResult(c, 'cash_deleted', base(scope), { id });
@@ -499,6 +519,23 @@ export function cashRoutes() {
   return app;
 }
 
+/**
+ * Záznam ve stavu, který uživatel viděl (povinný klientský snímek `stav`). Liší-li se od aktuálního, je to chyba;
+ * stejný snímek pak hlídá i guard v D1 dávce zápisu, takže neprojde ani změna mezi čtením a zápisem.
+ */
+async function shownEntry(
+  scope: TenantScope,
+  id: string,
+  form: Record<string, unknown>,
+): Promise<CashEntry | string | null> {
+  const current = await loadEntry(scope, id);
+  if (!current) return null;
+  const shown = parseEntryState(id, str(form.stav));
+  if (!shown) return 'Formulář je zastaralý nebo neúplný. Obnovte stránku a změnu zopakujte.';
+  if (entryState(shown) !== entryState(current)) return STALE;
+  return shown;
+}
+
 async function failure(
   c: Context<AppEnv>,
   error: unknown,
@@ -508,10 +545,7 @@ async function failure(
   if (error instanceof CashError) return formResult(c, 'cash_failed', back, { s: error.message });
   if (duplicate && /cash_entry_requests/.test(String(error)) && (await duplicate()))
     return formResult(c, 'cash_duplicate', base(c.get('tenant')));
-  if (error instanceof ChangeError)
-    return formResult(c, 'cash_failed', back, {
-      s: 'Údaje se mezitím změnily. Obnovte stránku a zkuste to znovu.',
-    });
+  if (error instanceof ChangeError) return formResult(c, 'cash_failed', back, { s: STALE });
   const message = cashFailure(error);
   if (message) return formResult(c, 'cash_failed', back, { s: message });
   throw error;
