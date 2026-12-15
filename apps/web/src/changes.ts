@@ -151,6 +151,22 @@ const ENTITIES: Record<
     // Osobu bankovního pohybu určuje vlastník účtu (RFIN-51).
     undoColumns: ['person_id'],
   },
+  // Pronajímaná nemovitost (RFIN-27): nastavuje jen vlastník, docs/budget.md.
+  rental_properties: { module: 'transactions', columns: ['name', 'note', 'archived'] },
+  rental_property_mappings: {
+    module: 'transactions',
+    columns: [
+      'property_id',
+      'role',
+      'category_id',
+      'account_id',
+      'share_numerator',
+      'share_denominator',
+      'share_evidence',
+      'valid_from',
+      'valid_to',
+    ],
+  },
   cash_entries: {
     module: 'transactions',
     columns: [

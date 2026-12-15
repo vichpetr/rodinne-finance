@@ -243,7 +243,8 @@ describe('levé menu', () => {
     ])
       expect(hrefs).toContain(path);
     expect(sidebar(html)).toContain('Předplatná');
-    expect(sidebar(html)).toContain('připravujeme');
+    expect(hrefs).toContain('/t/t1/rozpocet');
+    expect(sidebar(html)).not.toContain('připravujeme');
     expect(sidebar(html)).toMatch(
       /Pohyby<\/span><span class="nav-badge">[^]*?2<span class="sr-only"> bez kategorie/,
     );

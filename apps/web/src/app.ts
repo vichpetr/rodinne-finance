@@ -12,6 +12,7 @@ import { householdRoutes } from './household';
 import { adminRoutes } from './admin';
 import { householdOverview } from './overview';
 import { reportRoutes } from './reports';
+import { budgetRoutes } from './budget/routes';
 import { recurrenceRoutes } from './recurrence/routes';
 import { subscriptionRoutes } from './subscriptions/routes';
 import { transactionRoutes } from './transactions';
@@ -243,6 +244,7 @@ export function createApp(provider: IdentityProvider = google) {
   app.route('/t/:tenantId/pohyby', transactionRoutes());
   app.route('/t/:tenantId/hotovost', cashRoutes());
   app.route('/t/:tenantId/prehledy', reportRoutes());
+  app.route('/t/:tenantId/rozpocet', budgetRoutes());
   app.route('/t/:tenantId/pravidelne-platby', recurrenceRoutes());
   app.route('/t/:tenantId/domacnost', householdRoutes());
   app.route('/t/:tenantId/pripojeni', connectionRoutes());

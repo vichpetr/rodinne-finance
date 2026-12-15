@@ -136,6 +136,18 @@ const MESSAGES = {
     kind: 'error' as const,
     text: p.s ?? 'Hotovost se nepodařilo uložit.',
   }),
+  budget_saved: fixed('success', 'Nastavení rozpočtu je uložené.'),
+  budget_unchanged: fixed('info', 'Beze změny, nic se neuložilo.'),
+  budget_deleted: fixed('info', 'Mapování je odebrané.'),
+  budget_reverted: fixed('success', 'Změna nastavení rozpočtu je vrácená.'),
+  budget_duplicate: fixed(
+    'info',
+    'Tento formulář už byl odeslán a záznam je uložený. Druhý záznam nevznikl.',
+  ),
+  budget_failed: (p: FlashPayload) => ({
+    kind: 'error' as const,
+    text: p.s ?? 'Nastavení rozpočtu se nepodařilo uložit.',
+  }),
   household_created: fixed('success', 'Domácnost je založená.'),
   household_archived: fixed('info', 'Domácnost je archivovaná. Nikomu se nenabízí, data zůstala.'),
   household_restored: fixed('success', 'Domácnost je obnovená.'),
