@@ -1,6 +1,5 @@
 import { Hono } from 'hono';
-import type { IconName } from '../icons';
-import { button, callout, type ButtonVariant } from '../ui';
+import { button, callout } from '../ui';
 import { escape, page, tenantPage } from '../layout';
 import { boundedBody } from '../documents/files';
 import { ToolError } from '../mcp/tools';
@@ -25,52 +24,8 @@ import { categoryPath } from '../transactions';
 import { catalogInventory, catalogPreview, catalogPath, catalogReferences } from './read';
 import { proposeCatalogUndo } from './undo';
 import { manageRoutes } from './manage-routes';
-import type { CatalogTotal } from './policy';
-const kinds: Record<string, string> = {
-  income: 'Příjmová',
-  expense: 'Výdajová',
-  transfer: 'Převodová',
-  investment: 'Investiční',
-};
-const types: Record<string, string> = {
-  income: 'Příjem',
-  expense: 'Výdaj',
-  internal_transfer: 'Vlastní převod',
-  tenant_transfer: 'Převod mezi rodinami',
-  investment: 'Investice',
-  extraordinary: 'Mimořádný pohyb',
-};
-const states: Record<string, string> = {
-  proposed: 'K potvrzení',
-  applied: 'Provedeno',
-  rejected: 'Odmítnuto',
-  reverted: 'Vráceno',
-};
-const scroll = (value: string, label: string) =>
-  `<div class="catalog-cell" role="region" tabindex="0" aria-label="${escape(label)}">${escape(value)}</div>`;
-const table = (label: string, header: string, rows: string) =>
-  `<p class="muted">Tabulku lze posouvat vodorovně, také klávesnicí po zaměření; dlouhý obsah buněk má vlastní posuv.</p><div class="table-wrap" role="region" tabindex="0" aria-label="${escape(label)}"><table><thead><tr>${header}</tr></thead><tbody>${rows}</tbody></table></div>`;
-function money(value: string, currency: string) {
-  const n = BigInt(value),
-    abs = n < 0n ? -n : n;
-  return `${n < 0n ? '−' : ''}${(abs / 100n).toLocaleString('cs-CZ')},${(abs % 100n).toString().padStart(2, '0')} ${currency}`;
-}
-function grouped(rows: CatalogTotal[]) {
-  const result = new Map<string, CatalogTotal>();
-  for (const row of rows) {
-    const key = JSON.stringify([row.entity, row.currency, row.type]),
-      old = result.get(key);
-    result.set(key, {
-      ...row,
-      categoryId: null,
-      count: (old?.count ?? 0) + row.count,
-      amountMinorText: (
-        BigInt(old?.amountMinorText ?? '0') + BigInt(row.amountMinorText)
-      ).toString(),
-    });
-  }
-  return result;
-}
+import { kinds, scroll, states, table } from './html';
+import { catalogPreviewBody } from './preview-page';
 const DIRECTION_DESCRIPTION = 'Změna použitelnosti kategorií (příjem/výdaj)';
 const queryOffset = (s: string | undefined) => {
   const n = Number(s ?? 0);
@@ -250,105 +205,26 @@ export function catalogRoutes() {
     const scope = c.get('tenant'),
       id = c.req.param('id'),
       p = await catalogPreview(scope, id),
-      draft = p.review.catalog!,
+      afterRow = c.req.query('afterRow'),
       offset = queryOffset(c.req.query('skupiny'));
-    const oldName = (id: string | null) =>
-        !id
-          ? 'Bez kategorie'
-          : p.before.has(id)
-            ? categoryPath(id, p.before)
-            : categoryPath(id, p.after) || id,
-      newName = (id: string | null) =>
-        !id
-          ? 'Bez kategorie'
-          : p.after.has(id)
-            ? categoryPath(id, p.after)
-            : categoryPath(id, p.before) || id;
-    const maps = draft.undoOf
-      ? `<p>Tento náhled vrácení obnovuje původní zařazení z vybrané změny. Provede se až po výslovném potvrzení tohoto nového náhledu.</p>`
-      : table(
-          'Původní a cílový katalog',
-          '<th>Původní kategorie</th><th>Cílová kategorie</th>',
-          draft.mapping
-            .map(
-              (m) =>
-                `<tr><td>${scroll(oldName(m.sourceId), 'Původní název')}</td><td>${scroll(newName(m.targetId), 'Cílový název')}</td></tr>`,
-            )
-            .join(''),
-        );
-    const targets = p.review.operations
-      .filter((op) => op.entity === 'categories' && op.after)
-      .map((op) => ({ id: op.id, isNew: op.before === null, row: p.after.get(op.id) }))
-      .filter((t, i, all) => t.row && !t.row.archived && all.findIndex((o) => o.id === t.id) === i)
-      .map((t) => ({
-        ...t,
-        isNew: p.review.operations.some(
-          (op) => op.entity === 'categories' && op.id === t.id && op.before === null,
-        ),
-      }));
-    const definitions = targets.length
-      ? table(
-          'Nové a upravené cílové kategorie',
-          '<th>Kategorie</th><th>Druh</th><th>Změna</th>',
-          targets
-            .map(
-              ({ id, row, isNew }) =>
-                `<tr><td>${scroll(categoryPath(id, p.after), 'Kategorie s cestou')}</td><td>${escape(kinds[String(row!.kind)] ?? String(row!.kind))}</td><td>${isNew ? 'Nová' : 'Upravená'}</td></tr>`,
-            )
-            .join(''),
-        )
-      : '<p>Žádná nová ani upravená cílová kategorie.</p>';
-    const before = grouped(draft.baseline),
-      after = grouped(draft.expected);
-    const financial = table(
-      'Kontrolní součty po měnách a typech',
-      '<th>Rozsah</th><th>Před</th><th>Po</th>',
-      [...before]
-        .slice(offset, offset + 25)
-        .map(([key, b]) => {
-          const a = after.get(key)!;
-          return `<tr><td>${b.entity === 'cash_entries' ? 'Hotovost' : (types[b.type ?? ''] ?? 'Bankovní pohyby bez typu')} · ${escape(b.currency)}</td><td>${b.count} pohybů<br>${escape(money(b.amountMinorText, b.currency))}</td><td>${a.count} pohybů<br>${escape(money(a.amountMinorText, a.currency))}</td></tr>`;
-        })
-        .join(''),
-    );
-    const expected = table(
-      'Výsledné rozdělení kategorií',
-      '<th>Kategorie a rozsah</th><th>Počet</th><th>Částka</th>',
-      draft.expected
-        .slice(offset, offset + 25)
-        .map(
-          (row) =>
-            `<tr><td>${scroll(newName(row.categoryId), 'Kategorie')} ${row.entity === 'cash_entries' ? 'Hotovost' : (types[row.type ?? ''] ?? 'Bez typu')}</td><td>${row.count}</td><td>${escape(money(row.amountMinorText, row.currency))}</td></tr>`,
-        )
-        .join(''),
-    );
     const refs = await catalogReferences(scope, id, {
       limit: 25,
-      ...(c.req.query('afterRow') ? { afterRow: Number(c.req.query('afterRow')) } : {}),
+      ...(afterRow ? { afterRow: Number(afterRow) } : {}),
     });
-    const refsTable = table(
-      'Kontrolované pohyby',
-      '<th>Pohyb</th><th>Před</th><th>Po</th>',
-      refs.items
-        .map(
-          (r) =>
-            `<tr><td>${r.entity === 'cash_entries' ? 'Hotovost' : 'Bankovní pohyb'} · ${escape(String(r.context.booked_at ?? r.context.occurred_at))}<br>${escape(money(String(r.context.amount), String(r.context.currency)))}</td><td>${scroll(oldName(r.beforeId), 'Původní kategorie pohybu')}</td><td>${scroll(newName(r.afterId), 'Nová kategorie pohybu')}</td></tr>`,
-        )
-        .join(''),
-    );
-    const base = catalogPath(scope, id),
-      form = (
-        action: string,
-        text: string,
-        variant: ButtonVariant = 'primary',
-        name: IconName = 'check',
-      ) =>
-        `<form method="post" action="${base}/${action}">${button(text, { variant, icon: name })}</form>`;
     return c.html(
       await tenantPage(
         c,
-        'Náhled katalogu',
-        `<div class="catalog"><p><a href="/t/${encodeURIComponent(scope.tenantId)}/kategorie">← Kategorie</a></p><h1>Konkrétní změna katalogu</h1><p>${escape(states[p.set.status] ?? p.set.status)} · ${escape(p.set.description ?? '')}</p><p>Zařazení se změní u ${draft.bulkCount.toLocaleString('cs-CZ')} bankovních a hotovostních pohybů. Potvrzujete jejich kategorie a podobu katalogu uvedenou níže. Přesné součty před a po jsou uvedené zvlášť pro každou měnu a typ pohybu.</p><h2>Cílové kategorie</h2>${definitions}${maps}<h2>Kontrolní součty</h2>${financial}<h2>Výsledné rozdělení</h2>${expected}${Math.max(before.size, draft.expected.length) > offset + 25 ? `<p><a href="${base}?skupiny=${offset + 25}">Další kontrolní skupiny</a></p>` : ''}<h2>Pohyby se změnou zařazení</h2><p>${refs.source === 'append_only_audit' ? 'Podklady provedené změny zůstávají v auditu.' : refs.source === 'rejected_preview_rows_removed' ? 'Návrh byl odmítnut. Pro další změnu vytvořte nový náhled.' : 'Podklady tohoto náhledu. Po obnově ze zálohy je třeba neprovedený návrh odmítnout a vytvořit nový náhled aktuálních dat.'}</p>${refsTable}${refs.nextCursor ? `<p><a href="${base}?${new URLSearchParams({ afterRow: String(refs.nextCursor.afterRow) })}">Další pohyby</a></p>` : ''}<details><summary>Technické podrobnosti a audit</summary><p>${p.review.operations.length} řídicích operací; kontext ${draft.contextBytes.toLocaleString('cs-CZ')} B. Limity: 4 KiB na kontext, 10 MiB kontextu celkem, ID nejvýše 160 znaků, ID a kontext dohromady 16 MiB a nejvýše 50 000 referencí. Katalogové změny nespouštějí učení.</p><p><a href="/t/${encodeURIComponent(scope.tenantId)}/zmeny/${encodeURIComponent(id)}">Podrobný technický náhled operací a audit</a></p></details>${p.set.status === 'proposed' ? (p.pendingSnapshotAvailable ? form('potvrdit', 'Výslovně potvrdit tento katalog') : callout('warning', '<p>Podklady potřebné k potvrzení tohoto náhledu nejsou dostupné, například po obnově ze zálohy. Tento plán nelze potvrdit; výslovně jej odmítněte a vytvořte nový náhled z aktuálního katalogu.</p>')) + form('odmitnout', 'Odmítnout tento návrh', 'reject', 'close') : p.set.status === 'applied' ? form('inverse', 'Navrhnout konkrétní vrácení katalogu', 'secondary', 'undo') : ''}</div>`,
+        'Náhled změny kategorií',
+        catalogPreviewBody({
+          scope,
+          id,
+          base: catalogPath(scope, id),
+          p,
+          refs,
+          offset,
+          openDetail: c.req.query('skupiny') !== undefined,
+          openRefs: afterRow !== undefined,
+        }),
       ),
     );
   });

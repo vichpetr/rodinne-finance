@@ -1177,3 +1177,246 @@ describe('category catalog safe normalization', () => {
     expect(backup.tables).not.toHaveProperty('category_catalog_seals');
   }, 120000);
 });
+describe('catalog preview page (RFIN-63)', () => {
+  const bindings = () => ({ ...env, APP_LIMITER: { limit: async () => ({ success: true }) } });
+  async function session(userId: string) {
+    const token = crypto.randomUUID();
+    await sql(
+      "INSERT INTO sessions(id,user_id,expires_at) VALUES(?1,?2,'2999-01-01')",
+      await sha256Hex(token),
+      userId,
+    );
+    return '__Host-session=' + token;
+  }
+  const between = (html: string, from: string, to: string) => {
+    const start = html.indexOf(from);
+    expect(start).toBeGreaterThan(-1);
+    return html.slice(start, html.indexOf(to, start));
+  };
+  const tile = (html: string, label: string) =>
+    Number(
+      new RegExp(`${label}</div><div class="hero">([\\d\\s\\u00a0]+)<`)
+        .exec(html)?.[1]
+        ?.replace(/\D/g, ''),
+    );
+  async function setup() {
+    await sql(
+      `INSERT INTO categories(id,tenant_id,parent_id,name,kind) VALUES
+        (?1,?8,NULL,'Bydlení','expense'),(?2,?8,?1,'Nájem','expense'),(?3,?8,NULL,'Strava','expense'),
+        (?4,?8,NULL,'Jídlo venku','expense'),(?5,?8,NULL,'<b>Zrádná</b>','expense'),(?6,?8,NULL,'Mzda','income'),
+        (?7,?8,?6,'Prémie','income')`,
+      id('c'),
+      id('d'),
+      id('e'),
+      id('f'),
+      id('g'),
+      id('i'),
+      id('j'),
+      tenant,
+    );
+    await tx('t1');
+    await tx('t2', id('a'), -250);
+    await tx('t3', id('c'), -900);
+    await sql(
+      'INSERT INTO rules(id,tenant_id,name,conditions,actions) VALUES(?1,?2,\'Syntetické pravidlo\',\'{"keyword":"syntetické"}\',?3)',
+      id('rule'),
+      tenant,
+      JSON.stringify({ categoryId: id('a') }),
+    );
+    const keep = ['c', 'd', 'e', 'f', 'g', 'i', 'j'];
+    return proposeCatalog(scope, user, {
+      reason: 'Syntetická přestavba',
+      categories: [
+        { id: id('b'), name: 'Běžné výdaje', kind: 'expense', sort: 0 },
+        { id: id('c'), name: 'Bydlení', kind: 'expense', sort: 1 },
+        { id: id('d'), name: 'Nájem', kind: 'expense', sort: 2, parentId: id('c') },
+        { id: id('e'), name: 'Strava', kind: 'expense', sort: 3 },
+        { id: id('f'), name: 'Jídlo venku', kind: 'expense', sort: 4, parentId: id('e') },
+        { id: id('g'), name: '<i>Nové</i> & jméno', kind: 'expense', sort: 5 },
+        { id: id('n'), name: 'Zcela nová', kind: 'expense', sort: 6, parentId: id('e') },
+        { id: id('i'), name: 'Mzda', kind: 'income', sort: 7 },
+        { id: id('j'), name: 'Prémie', kind: 'income', sort: 8, parentId: id('i') },
+      ],
+      mapping: [
+        { sourceId: id('a'), targetId: id('b') },
+        { sourceId: id('b'), targetId: id('b') },
+        ...keep.map((k) => ({ sourceId: id(k), targetId: id(k) })),
+      ],
+    });
+  }
+
+  it('explains the change with counts, a highlighted tree, changed mappings and a collapsed detail', async () => {
+    const proposed = await setup();
+    const cookie = await session(user);
+    const res = await app.request(
+      `https://app.test/t/${tenant}/kategorie/zmeny/${proposed}`,
+      { headers: { cookie } },
+      bindings(),
+    );
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    const top = between(html, '<h1>', '<h2>Souhrn</h2>');
+    expect(top).toContain('Po potvrzení se změní katalog kategorií');
+    expect(top).toContain('u 2 pohybů a 1 pravidla se změní kategorie');
+    expect(top).toContain('Pohyby se nemažou');
+    expect(top).toContain(`action="/t/${tenant}/kategorie/zmeny/${proposed}/potvrdit"`);
+    expect(top).toContain(`action="/t/${tenant}/kategorie/zmeny/${proposed}/odmitnout"`);
+    expect(html).not.toContain('/inverse"');
+
+    expect(tile(html, 'Nové kategorie')).toBe(1);
+    expect(tile(html, 'Přejmenované')).toBe(2);
+    expect(tile(html, 'Přesunuté')).toBe(1);
+    expect(tile(html, 'Smazané \\(archivované\\)')).toBe(1);
+    expect(tile(html, 'Pohyby se změnou kategorie')).toBe(2);
+    expect(tile(html, 'Pravidla se změnou kategorie')).toBe(1);
+
+    const tree = between(html, '<h2>Katalog po změně</h2>', '<h2>Kam se přesunou pohyby</h2>');
+    expect(tree).toMatch(/Zcela nová<\/span>.*?diff-new">Nová/s);
+    expect(tree).toContain('Běžné výdaje');
+    expect(tree).toContain('dříve „Původní B“');
+    expect(tree).toMatch(/Jídlo venku<\/span>.*?Přesunutá.*?dříve hlavní kategorie/s);
+    expect(tree).toMatch(/Původní A<\/span>.*?Smazaná.*?přejdou do „Běžné výdaje“/s);
+    expect(tree).toContain('přibude 2 pohyby');
+    expect(tree).toMatch(/<details class="cat-node" open><summary>(?:(?!<\/summary>).)*Strava/s);
+    expect(tree).toMatch(/<details class="cat-node"><summary>(?:(?!<\/summary>).)*Bydlení/s);
+    expect(tree).toMatch(
+      /<details class="cat-archived diff-same"><summary>Příjmy – beze změny \(kategorií: 2\)/,
+    );
+
+    const mapping = between(html, '<h2>Kam se přesunou pohyby</h2>', 'id="pohyby"');
+    expect(mapping).toMatch(/Původní A<\/span><span>→ Běžné výdaje<\/span><span class="num">2</);
+    for (const same of ['Bydlení', 'Nájem', 'Strava', 'Mzda', 'Jídlo venku'])
+      expect(mapping).not.toContain(same);
+
+    expect(html).toMatch(/<details class="cat-archived diff-detail" id="detail"><summary>/);
+    const detail = between(html, 'id="detail"', '</details>');
+    for (const text of ['Revize katalogu', 'Řídicí operace', 'Kontrolní součty', 'Úplné mapování'])
+      expect(detail).toContain(text);
+    expect(detail).toContain('Bydlení');
+    expect(between(html, '<h1>', 'id="detail"')).not.toContain('Revize katalogu');
+
+    expect(html).toContain('&#60;i&#62;Nové&#60;/i&#62; &#38; jméno');
+    expect(html).toContain('dříve „&#60;b&#62;Zrádná&#60;/b&#62;“');
+    expect(html).not.toContain('<i>Nové</i>');
+    expect(html).not.toContain('<b>Zrádná</b>');
+  });
+
+  it('offers decisions only to the current owner of a pending plan and shows the outcome state', async () => {
+    const proposed = await setup();
+    const owner = await session(user);
+    const member = crypto.randomUUID();
+    await sql('INSERT INTO users(id,email) VALUES(?1,?2)', member, member + '@example.com');
+    await sql(
+      "INSERT INTO memberships(tenant_id,user_id,role) VALUES(?1,?2,'member')",
+      tenant,
+      member,
+    );
+    const view = async (cookie: string, setId = proposed) =>
+      app.request(
+        `https://app.test/t/${tenant}/kategorie/zmeny/${setId}`,
+        { headers: { cookie } },
+        bindings(),
+      );
+    const memberRes = await view(await session(member));
+    expect(memberRes.status).not.toBe(200);
+    const memberView = await memberRes.text();
+    expect(memberView).not.toContain('/potvrdit"');
+    expect(memberView).not.toContain('/odmitnout"');
+
+    const reject = await app.request(
+      `https://app.test/t/${tenant}/kategorie/zmeny/${proposed}/odmitnout`,
+      { method: 'POST', headers: { cookie: owner, origin: 'https://app.test' } },
+      bindings(),
+    );
+    expect(reject.status).toBe(303);
+    const rejected = await (await view(owner)).text();
+    expect(rejected).toContain('Návrh byl odmítnut');
+    expect(rejected).toContain('diff-state">Odmítnuto<');
+    for (const action of ['/potvrdit"', '/odmitnout"', '/inverse"'])
+      expect(rejected).not.toContain(action);
+
+    const second = await setup2();
+    await applyProposed(scope, second, user);
+    const applied = await (await view(owner, second)).text();
+    expect(applied).toContain('diff-state">Provedeno<');
+    expect(applied).toContain('Změna byla provedena');
+    expect(applied).toContain('/inverse"');
+    expect(applied).not.toContain('/potvrdit"');
+    expect(applied).not.toContain('/odmitnout"');
+    expect(tile(applied, 'Pohyby se změnou kategorie')).toBe(2);
+
+    const inverse = await app.request(
+      `https://app.test/t/${tenant}/kategorie/zmeny/${second}/inverse`,
+      { method: 'POST', headers: { cookie: owner, origin: 'https://app.test' } },
+      bindings(),
+    );
+    expect(inverse.status).toBe(303);
+    const undoId = String(inverse.headers.get('location')).split('/').at(-1)!;
+    const undo = await (await view(owner, undoId)).text();
+    expect(undo).toContain('Vrácení změny kategorií');
+    expect(undo).toContain('Po potvrzení se vrátí dřívější podoba katalogu kategorií');
+    expect(undo).toMatch(/Původní A<\/span>.*?Obnovená/s);
+    expect(undo).toContain('/potvrdit"');
+    expect(undo).not.toContain('undefined');
+  });
+
+  it('shows categories removed by undoing a creation-only change', async () => {
+    const created = await proposeCatalog(scope, user, {
+      reason: 'Jen nová kategorie',
+      categories: [
+        { id: id('a'), name: 'Původní A', kind: 'expense', sort: 0 },
+        { id: id('b'), name: 'Původní B', kind: 'expense', sort: 1 },
+        { id: id('n'), name: 'Syntetická novinka', kind: 'expense', sort: 2 },
+      ],
+      mapping: [
+        { sourceId: id('a'), targetId: id('a') },
+        { sourceId: id('b'), targetId: id('b') },
+      ],
+    });
+    await applyProposed(scope, created, user);
+    const undoId = await proposeCatalogUndo(scope, user, created);
+    const html = await (
+      await app.request(
+        `https://app.test/t/${tenant}/kategorie/zmeny/${undoId}`,
+        { headers: { cookie: await session(user) } },
+        bindings(),
+      )
+    ).text();
+    expect(tile(html, 'Odstraněné')).toBe(1);
+    expect(tile(html, 'Nové kategorie')).toBe(0);
+    const tree = between(html, '<h2>Katalog po změně</h2>', '<h2>Kam se přesunou pohyby</h2>');
+    expect(tree).toMatch(/Syntetická novinka<\/span>.*?diff-removed">Odstraní se/s);
+    expect(between(html, '<h1>', '<h2>Souhrn</h2>')).toContain(
+      'Z katalogu se úplně odstraní 1 kategorie.',
+    );
+  });
+
+  async function setup2() {
+    return proposeCatalog(scope, user, {
+      ...plan(),
+      categories: [
+        ...plan().categories,
+        ...['c', 'd', 'e', 'f', 'g', 'i', 'j'].map((k, sort) => ({
+          id: id(k),
+          name:
+            {
+              c: 'Bydlení',
+              d: 'Nájem',
+              e: 'Strava',
+              f: 'Jídlo venku',
+              g: 'Zrádná',
+              i: 'Mzda',
+              j: 'Prémie',
+            }[k] ?? k,
+          kind: k === 'i' || k === 'j' ? 'income' : 'expense',
+          sort: sort + 1,
+          ...(k === 'd' ? { parentId: id('c') } : k === 'j' ? { parentId: id('i') } : {}),
+        })),
+      ],
+      mapping: [
+        ...plan().mapping,
+        ...['c', 'd', 'e', 'f', 'g', 'i', 'j'].map((k) => ({ sourceId: id(k), targetId: id(k) })),
+      ],
+    });
+  }
+});
