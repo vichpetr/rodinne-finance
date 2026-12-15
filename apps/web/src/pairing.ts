@@ -3,7 +3,8 @@ import { normAccount } from './rules';
 import type { TenantScope } from './tenancy';
 import { categoryFitsAmount } from './category-direction';
 
-const MAX_DAYS = 3;
+/** Největší rozdíl data dvou stran vlastního převodu ve dnech. */
+export const PAIR_MAX_DAYS = 3;
 
 type Tx = {
   id: string;
@@ -177,7 +178,7 @@ export async function pairInternalTransfers(
           o.tx.id !== tx.id &&
           own.get(normAccount(o.tx.counterparty_account))?.id === tx.account_id &&
           o.tx.amount === -tx.amount &&
-          days(o.tx.booked_at, tx.booked_at) <= MAX_DAYS,
+          days(o.tx.booked_at, tx.booked_at) <= PAIR_MAX_DAYS,
       )
       .sort((a, b) => days(a.tx.booked_at, tx.booked_at) - days(b.tx.booked_at, tx.booked_at))[0];
     if (!match) {

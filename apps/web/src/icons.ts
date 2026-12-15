@@ -13,6 +13,7 @@ export const ICONS = {
   statements: 'M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h4',
   emails: 'M3 6h18v12H3zM3 6l9 7 9-7',
   accounts: 'M3 10l9-6 9 6M5 10v8M10 10v8M14 10v8M19 10v8M3 20h18',
+  review: 'M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2',
   inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.5 5h13L22 12v7H2v-7z',
   members:
     'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21v-1a6 6 0 0112 0v1M16 3.5a4 4 0 010 7.5M22 21v-1a6 6 0 00-4-5.6',

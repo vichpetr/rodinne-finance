@@ -148,6 +148,21 @@ const MESSAGES = {
     kind: 'error' as const,
     text: p.s ?? 'Nastavení rozpočtu se nepodařilo uložit.',
   }),
+  review_saved: fixed('success', 'Očekávané výpisy účtu jsou nastavené.'),
+  review_unchanged: fixed('info', 'Beze změny, nic se neuložilo.'),
+  review_deleted: fixed(
+    'info',
+    'Očekávané výpisy účtu jsou zrušené; chybějící výpisy se u něj nehlásí.',
+  ),
+  review_reverted: fixed('success', 'Změna nastavení očekávaných výpisů je vrácená.'),
+  review_duplicate: fixed(
+    'info',
+    'Tento formulář už byl odeslán a nastavení je uložené. Druhé nastavení nevzniklo.',
+  ),
+  review_failed: (p: FlashPayload) => ({
+    kind: 'error' as const,
+    text: p.s ?? 'Nastavení očekávaných výpisů se nepodařilo uložit.',
+  }),
   household_created: fixed('success', 'Domácnost je založená.'),
   household_archived: fixed('info', 'Domácnost je archivovaná. Nikomu se nenabízí, data zůstala.'),
   household_restored: fixed('success', 'Domácnost je obnovená.'),

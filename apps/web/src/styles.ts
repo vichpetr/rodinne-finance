@@ -462,6 +462,11 @@ a.tile-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 .tile-warn { border-color: var(--warn-border); }
 .tile-warn .tile-label { color: var(--warn); }
 .overview .tiles { margin-top: 0; }
+.tile-error { border-color: var(--error-border); }
+.tile-error .tile-label { color: var(--error); }
+.tile-zero { opacity: .7; }
+a.tile-link[aria-current] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.review-links { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .overview-tiles { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .overview-tiles .hero { overflow-wrap: anywhere; }
 .overview-grid { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
