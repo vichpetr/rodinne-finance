@@ -16,6 +16,7 @@ import { budgetRoutes } from './budget/routes';
 import { envelopeRoutes } from './envelopes/routes';
 import { netWorthRoutes } from './networth/routes';
 import { contractRoutes } from './contracts/routes';
+import { guardianshipRoutes } from './guardianship/routes';
 import { recurrenceRoutes } from './recurrence/routes';
 import { reviewRoutes } from './review/routes';
 import { summaryRoutes } from './summary/routes';
@@ -254,6 +255,7 @@ export function createApp(provider: IdentityProvider = google) {
   app.route('/t/:tenantId/obalky', envelopeRoutes());
   app.route('/t/:tenantId/jmeni', netWorthRoutes());
   app.route('/t/:tenantId/smlouvy', contractRoutes());
+  app.route('/t/:tenantId/opatrovnictvi', guardianshipRoutes());
   app.route('/t/:tenantId/souhrn', summaryRoutes());
   app.route('/t/:tenantId/pravidelne-platby', recurrenceRoutes());
   app.route('/t/:tenantId/domacnost', householdRoutes());

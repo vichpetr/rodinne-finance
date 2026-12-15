@@ -5,6 +5,7 @@ import { categoryFitsAmount } from './category-direction';
 
 /** Největší rozdíl data dvou stran vlastního převodu ve dnech. */
 export const PAIR_MAX_DAYS = 3;
+export class PairingError extends Error {}
 
 type Tx = {
   id: string;
@@ -90,6 +91,8 @@ export async function pairInternalTransfers(
        FROM transactions t LEFT JOIN categories c ON c.tenant_id = t.tenant_id AND c.id = t.category_id
        WHERE t.tenant_id = ?1 AND t.counterparty_account IS NOT NULL
          AND (t.classified_by IS NULL OR t.classified_by <> 'user')
+         AND NOT EXISTS (SELECT 1 FROM guardianship_settlements g
+           WHERE g.tenant_id = t.tenant_id AND g.transaction_id = t.id)
        ORDER BY t.booked_at, t.id`,
     )
     .all<Tx>();
@@ -201,13 +204,21 @@ export async function pairInternalTransfers(
 
   const changeSetIds: string[] = [];
   for (let i = 0; i < ops.length; i += MAX_OPERATIONS) {
-    changeSetIds.push(
-      await applyChanges(
-        scope,
-        { source: 'system', userId, description: 'Převody mezi vlastními účty' },
-        ops.slice(i, i + MAX_OPERATIONS),
-      ),
-    );
+    try {
+      changeSetIds.push(
+        await applyChanges(
+          scope,
+          { source: 'system', userId, description: 'Převody mezi vlastními účty' },
+          ops.slice(i, i + MAX_OPERATIONS),
+        ),
+      );
+    } catch (error) {
+      if (error instanceof Error && /transaction has guardianship settlement/.test(error.message))
+        throw new PairingError(
+          'Párování převodů se nepovedlo: pohyb se mezitím stal dorovnáním opatrovnictví. Nic se nezměnilo; zkuste to znovu.',
+        );
+      throw error;
+    }
   }
   return { pairs, untrackedTransfers: untracked, changeSetIds };
 }

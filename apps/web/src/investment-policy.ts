@@ -2,6 +2,7 @@ import { CATALOG_ENTITIES, CATALOG_POLICY } from './catalog/policy';
 import { DOCUMENT_ENTITIES, DOCUMENT_POLICY } from './document-policy';
 import { NETWORTH_ENTITIES, NETWORTH_POLICY } from './networth/policy';
 import { CONTRACT_ENTITIES, CONTRACTS_POLICY } from './contracts/policy';
+import { GUARDIANSHIP_ENTITIES, GUARDIANSHIP_POLICY } from './guardianship/policy';
 import { SUBSCRIPTION_ENTITIES, SUBSCRIPTION_POLICY } from './subscriptions/policy';
 export const INVESTMENT_POLICY = 'mcp_investments_v1' as const;
 export const INVESTMENT_ENTITIES = {
@@ -117,6 +118,10 @@ export const CHANGE_POLICIES = {
   [CONTRACTS_POLICY]: {
     module: 'contracts' as const,
     entities: Object.keys(CONTRACT_ENTITIES),
+  },
+  [GUARDIANSHIP_POLICY]: {
+    module: 'transactions' as const,
+    entities: Object.keys(GUARDIANSHIP_ENTITIES),
   },
 };
 export type ChangePolicy = keyof typeof CHANGE_POLICIES;

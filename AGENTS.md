@@ -250,6 +250,17 @@ Jak s tím pracovat:
   (protiúčet) se maskují. Klíče plateb a úhrady jen s `transactions:read`, doklad jen s `documents:read` a bez odkazu
   ke stažení mimo modul Doklady. Žádná reálná čísla smluv ani poskytovatelé do repa.
 
+## Opatrovnictví (RFIN-39)
+
+- Podklad k ročnímu vyúčtování (migrace 0036, `apps/web/src/guardianship/`, politika `mcp_guardianship_v1`): čte
+  i zapisuje jen aktuální vlastník domácnosti opatrovance (UI i MCP), zápisy jen schválenými sadami s auditem a undo.
+  Výstup je vždy „podklad – návrh k přepsání“; nic se nikam neodesílá. Kontrakt v docs/guardianship.md.
+- Výstupní řádky, mapování kategorií, náklady opatrovníka a slovní části jsou jen data v D1 potvrzená vlastníkem;
+  žádná jména opatrovanců, soudů, spisové značky ani částky do repa. Cestovné je doložená schválená částka, ne sazba.
+- Dorovnání je jen skutečný pohyb domácnosti (ne vlastní převod), nejvýš jednou a ne zároveň úhradou smlouvy,
+  splátkou, předplatným, platbou účastníka ani investičním tokem (UNIQUE + triggery v obou směrech); měny a meze
+  rozpisu na náklady hlídají triggery. Náklad patří do roku vzniku. Chybějící výpis, zůstatek či kurz je neúplné, ne nula.
+
 ## Investiční evidence
 
 - `mcp_investments_v1` rozšiřuje schvalovací registry o produkty, produktové `valuations`, doložené toky/rozpisy, přesná mapování a potvrzené plány. Původní `mcp_classification_v1` a jeho trusted callery zůstávají podporované. Všechny externí zápisy mají immutable review, aktuální owner CAS a audit/undo ve stejné dávce. Podrobný kontrakt a rollout je v `docs/investments.md`.
