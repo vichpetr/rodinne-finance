@@ -120,6 +120,12 @@ const NAV: { label: string; items: NavItem[] }[] = [
       },
       { label: 'Rozpočet', icon: 'budget', href: '/rozpocet', show: txRead },
       { label: 'Obálky', icon: 'envelope', href: '/obalky', show: txRead },
+      {
+        label: 'Čisté jmění',
+        icon: 'scale',
+        href: '/jmeni',
+        show: (t) => t.can('networth', 'read'),
+      },
       { label: 'Měsíční souhrn', icon: 'send', href: '/souhrn', show: txRead },
     ],
   },

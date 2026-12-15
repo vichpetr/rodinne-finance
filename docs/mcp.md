@@ -325,3 +325,13 @@ Upload PDF/PNG přes `start_document_upload`, `upload_document_part`, `finalize_
 `mcp_subscriptions_v1`. Sady se potvrzují, odmítají a vracejí stejnými `apply_changes`/`reject_changes`/`revert_changes`;
 sadu týkající se jiné domácnosti jen v aplikaci. Očekávání nejsou zaplacené pohyby, hromadné párování navrhne jen
 jednoznačné shody. Kontrakt v [docs/subscriptions.md](subscriptions.md).
+
+## Čisté jmění — modul networth
+
+`get_net_worth {date?}` (stav k datu po měnách, Kč kurzem ČNB, úplnost, položky s datem/stářím/zdrojem, nezapočtené
+s důvodem), `get_net_worth_history {months?}` (konce měsíců, 1–36), `list_loans`, `get_loan {loanId}` (jistiny,
+sazby, splátky, refinanční podklad, neověřený kalendář s předpoklady) a `list_networth_assets` čte každý s modulem
+`networth`; bankovní a investiční detail jen s modulem `transactions`, resp. `investments`, jinak souhrn po měnách.
+Schvalovaný `propose_networth_changes` (mcp:write, aktuální vlastník, nejvýš 20 operací) s politikou `mcp_networth_v1`;
+potvrzení, odmítnutí a vrácení stejnými `apply_changes`/`reject_changes`/`revert_changes`. Kontrakt v
+[docs/net-worth.md](net-worth.md).

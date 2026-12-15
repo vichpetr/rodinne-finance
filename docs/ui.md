@@ -1,4 +1,4 @@
-# Rozložení a společné prvky UI (RFIN-21, RFIN-29, RFIN-55, RFIN-56, RFIN-57, RFIN-58, RFIN-59, RFIN-60)
+# Rozložení a společné prvky UI (RFIN-21, RFIN-29, RFIN-55, RFIN-56, RFIN-57, RFIN-58, RFIN-59, RFIN-60, RFIN-37)
 
 Stránky pod `/t/:tenantId/` vykresluje `tenantPage` (`apps/web/src/layout.ts`): horní lišta s přepínačem
 domácnosti, levé menu, drobečková navigace „Domácnost / Skupina / Stránka“ a obsah. Přihlášení, výběr
@@ -220,6 +220,16 @@ vyčleněno, zbývá, potřebný příspěvek, krytí), krytí po účtech, podk
 úpravy, přidělení zůstatku účtu a potvrzení vypočtené rezervy jen vlastník: obyčejné formuláře se snímkem `stav`
 (u přidělení navíc součet přidělení na účtu), přidělení nad doložený zůstatek jen se zaškrtnutím, po každé změně
 hláška s Vrátit a seznam posledních změn. Kontrakt v docs/envelopes.md.
+
+## Čisté jmění (RFIN-37)
+
+`/t/:tenantId/jmeni` (`apps/web/src/networth/routes.ts`, menu Přehledy › Čisté jmění) a detaily `/jmeni/uvery/:id`
+a `/jmeni/aktiva/:id` čte každý s modulem `networth`; bez něj 403 a položka v menu chybí, host jen s tímto modulem jde
+z přehledu domácnosti rovnou sem. Stav k datu (`?k=RRRR-MM-DD`): součty po měnách, Kč s použitými kurzy, úplnost,
+aktiva a závazky s datem, stářím a zdrojem, nezapočtené položky s důvodem a vývoj ke koncům měsíců. Host bez
+pohybů/investic vidí banku a investice jen jako souhrn. Detail úvěru: refinanční podklad, doložené jistiny, sazby,
+splátky a neověřený dopočtený kalendář. Formuláře (jen vlastník) vytvoří návrh a přesměrují na jeho náhled ke
+schválení. Kontrakt v docs/net-worth.md.
 
 ## Ke kontrole (RFIN-28)
 

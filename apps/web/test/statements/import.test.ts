@@ -629,6 +629,9 @@ describe('schválení chybějícího účtu z výpisu', () => {
 
 it('přestaví naplněné staré ocenění bez ztráty dat/holdings a následně zachová PDF import i legacy MCP čtení', async () => {
   await env.DB.prepare('DROP VIEW investment_bank_legs').run();
+  // Pozdější triggery (0034) odkazují na investiční tabulky; simulace stavu před 0019 je nemá.
+  for (const trigger of ['loan_payment_claim_insert', 'loan_payment_claim_update'])
+    await env.DB.prepare(`DROP TRIGGER ${trigger}`).run();
   for (const table of [
     'investment_flows',
     'investment_mapping_rules',

@@ -13,6 +13,7 @@ import {
 import { escape, tenantPage } from './layout';
 import { ToolError } from './mcp/tools';
 import type { AppEnv } from './types';
+import type { Row } from './changes';
 
 type Preview = Awaited<ReturnType<typeof getApprovedPreview>>;
 const STATES: Record<string, string> = {
@@ -143,6 +144,70 @@ const SUBSCRIPTION_LABELS: Record<string, string> = {
   transaction_id: 'Pohyb',
   booked_at: 'Datum pohybu',
   participant_id: 'Účastník',
+};
+const NETWORTH_LABELS: Record<string, string> = {
+  name: 'Název',
+  kind: 'Druh',
+  currency: 'Měna',
+  owner_person_id: 'Vlastník (prázdné = společné)',
+  rental_property_id: 'Pronajímaná nemovitost',
+  acquired_on: 'Pořízeno',
+  disposed_on: 'Prodáno / vyřazeno',
+  note: 'Poznámka',
+  archived: 'Archivované',
+  asset_id: 'Aktivum',
+  as_of: 'K datu',
+  value: 'Ocenění',
+  source_ref: 'Zdroj',
+  source_date: 'Datum zdroje',
+  verification: 'Ověření',
+  document_id: 'Doklad',
+  direction: 'Směr',
+  counterparty: 'Protistrana',
+  person_id: 'Osoba v domácnosti',
+  account_id: 'Bankovní účet',
+  product_id: 'Investiční produkt (pohledávka)',
+  opened_on: 'Založeno',
+  maturity_on: 'Splatnost',
+  fixation_end_on: 'Konec fixace',
+  original_principal: 'Původní jistina',
+  installment_amount: 'Pravidelná splátka',
+  installment_day: 'Den splatnosti',
+  installment_source: 'Zdroj splátky',
+  rental_share_numerator: 'Podíl na nemovitosti – čitatel',
+  rental_share_denominator: 'Podíl na nemovitosti – jmenovatel',
+  rental_share_evidence: 'Doklad podílu',
+  closed_on: 'Splaceno / uzavřeno',
+  loan_id: 'Úvěr',
+  principal: 'Jistina',
+  valid_from: 'Platnost od',
+  valid_to: 'Platnost do',
+  rate: 'Sazba % p. a.',
+  paid_on: 'Datum platby',
+  amount: 'Celá splátka',
+  transaction_id: 'Bankovní pohyb',
+  interest: 'Úrok',
+  fees: 'Poplatky',
+  split_source_ref: 'Doklad rozpisu',
+};
+const NETWORTH_TITLES: Record<string, string> = {
+  networth_assets: 'Aktivum',
+  networth_asset_values: 'Ocenění aktiva',
+  loans: 'Úvěr nebo pohledávka',
+  loan_balances: 'Doložená jistina',
+  loan_rates: 'Úroková sazba',
+  loan_payments: 'Splátka',
+};
+const NETWORTH_VALUES: Record<string, string> = {
+  real_estate: 'Nemovitost',
+  vehicle: 'Vozidlo',
+  other: 'Ostatní',
+  liability: 'Úvěr (dlužíme)',
+  receivable: 'Pohledávka (dluží nám)',
+  regular: 'Pravidelná splátka',
+  extra: 'Mimořádná úhrada',
+  verified: 'Ověřeno',
+  unverified: 'Neověřeno',
 };
 const SUBSCRIPTION_TITLES: Record<string, string> = {
   subscriptions: 'Definice předplatného',
@@ -325,40 +390,45 @@ function operationCard(
   const isDocument = op.entity.startsWith('document');
   const subscription = op.entity.startsWith('subscription');
   const fieldLabel = (key: string) =>
-    subscription && Object.hasOwn(SUBSCRIPTION_LABELS, key)
-      ? SUBSCRIPTION_LABELS[key]!
-      : label(key);
+    Object.hasOwn(NETWORTH_TITLES, op.entity) && Object.hasOwn(NETWORTH_LABELS, key)
+      ? NETWORTH_LABELS[key]!
+      : subscription && Object.hasOwn(SUBSCRIPTION_LABELS, key)
+        ? SUBSCRIPTION_LABELS[key]!
+        : label(key);
   const investment = op.entity.startsWith('investment_') || op.entity === 'valuations';
-  const title = subscription
-    ? SUBSCRIPTION_TITLES[op.entity]!
-    : isDocument
-      ? ({
-          documents: 'Ověřený originál dokladu',
-          document_links: 'Vazba dokladu na pohyb',
-          document_expectations: 'Očekávání dokladu',
-          document_intakes: 'Rozhodnutí o párování dokladu',
-        }[op.entity] ?? 'Doklad')
-      : investment
-        ? (
-            {
-              investment_products: 'Investiční produkt',
-              valuations: 'Produktový snímek',
-              investment_flows: 'Doložený tok a rozpis',
-              investment_plans: 'Očekávaný plán',
-              investment_mapping_rules: 'Přesné mapovací pravidlo',
-            } as Record<string, string>
-          )[op.entity]!
-        : op.entity === 'categories'
-          ? 'Definice kategorie'
-          : op.entity === 'category_roles'
-            ? 'Role kategorie pro vlastní převody'
-            : op.entity === 'rule_suggestions'
-              ? 'Návrh naučeného pravidla'
-              : op.entity === 'transactions'
-                ? 'Zařazení pohybu'
-                : op.action === 'insert'
-                  ? 'Nové ruční pravidlo'
-                  : 'Úprava ručního pravidla';
+  const networth = Object.hasOwn(NETWORTH_TITLES, op.entity);
+  const title = networth
+    ? NETWORTH_TITLES[op.entity]!
+    : subscription
+      ? SUBSCRIPTION_TITLES[op.entity]!
+      : isDocument
+        ? ({
+            documents: 'Ověřený originál dokladu',
+            document_links: 'Vazba dokladu na pohyb',
+            document_expectations: 'Očekávání dokladu',
+            document_intakes: 'Rozhodnutí o párování dokladu',
+          }[op.entity] ?? 'Doklad')
+        : investment
+          ? (
+              {
+                investment_products: 'Investiční produkt',
+                valuations: 'Produktový snímek',
+                investment_flows: 'Doložený tok a rozpis',
+                investment_plans: 'Očekávaný plán',
+                investment_mapping_rules: 'Přesné mapovací pravidlo',
+              } as Record<string, string>
+            )[op.entity]!
+          : op.entity === 'categories'
+            ? 'Definice kategorie'
+            : op.entity === 'category_roles'
+              ? 'Role kategorie pro vlastní převody'
+              : op.entity === 'rule_suggestions'
+                ? 'Návrh naučeného pravidla'
+                : op.entity === 'transactions'
+                  ? 'Zařazení pohybu'
+                  : op.action === 'insert'
+                    ? 'Nové ruční pravidlo'
+                    : 'Úprava ručního pravidla';
   const context = op.context;
   const account = result.references.find(
     (r) => r.entity === 'accounts' && r.id === context.account_id,
@@ -375,6 +445,40 @@ function operationCard(
       : subscription
         ? `<p>${escape(String(result.references.find((r) => r.entity === 'subscriptions' && r.id === (context.subscription_id ?? op.id))?.name ?? context.name ?? op.after?.name ?? (op.entity === 'subscriptions' ? title : `Předplatné ${String(context.subscription_id)}`)))}</p>`
         : `<p>${escape(String(context.name ?? op.after?.name ?? title))}</p>`;
+  const parentId =
+    op.after?.loan_id ?? op.before?.loan_id ?? op.after?.asset_id ?? op.before?.asset_id;
+  const parentCurrency = networth
+    ? (result.references.find(
+        (r) => (r.entity === 'loans' || r.entity === 'networth_assets') && r.id === parentId,
+      )?.currency ??
+      result.operations.items.find(
+        (o) => (o.entity === 'loans' || o.entity === 'networth_assets') && o.id === parentId,
+      )?.after?.currency)
+    : undefined;
+  const cellValue = (key: string, row: Row) =>
+    networth && typeof row[key] === 'string' && Object.hasOwn(NETWORTH_VALUES, String(row[key]))
+      ? escape(NETWORTH_VALUES[String(row[key])]!)
+      : networth &&
+          typeof row[key] === 'number' &&
+          [
+            'principal',
+            'interest',
+            'fees',
+            'original_principal',
+            'installment_amount',
+            'value',
+            'amount',
+          ].includes(key) &&
+          (row.currency ?? parentCurrency)
+        ? escape(investmentMoney(row[key] as number, String(row.currency ?? parentCurrency)))
+        : networth && key === 'rate' && typeof row[key] === 'string'
+          ? `${escape(String(row[key]).replace('.', ','))} %`
+          : renderValue(
+              key,
+              row[key],
+              result.references,
+              String(row.currency ?? context.currency ?? ''),
+            );
   const keys = [...new Set([...Object.keys(op.before ?? {}), ...Object.keys(op.after ?? {})])];
   const rows = keys
     .filter((key) => !['id', 'learned', 'source_key', 'resolved_sources'].includes(key))
@@ -383,7 +487,7 @@ function operationCard(
         isDocument
           ? `<div class="document-cell-content" role="region" aria-label="${escape(side + ': ' + fieldLabel(key))}" tabindex="0">${value}</div>`
           : value;
-      return `<tr><th>${escape(fieldLabel(key))}</th><td>${cell(op.before === null ? 'Záznam dosud neexistuje' : renderValue(key, op.before[key], result.references, String(op.before?.currency ?? context.currency ?? '')), 'Před')}</td><td>${cell(op.after === null ? 'Záznam se odstraní' : renderValue(key, op.after[key], result.references, String(op.after?.currency ?? context.currency ?? '')), 'Po')}</td></tr>`;
+      return `<tr><th>${escape(fieldLabel(key))}</th><td>${cell(op.before === null ? 'Záznam dosud neexistuje' : cellValue(key, op.before), 'Před')}</td><td>${cell(op.after === null ? 'Záznam se odstraní' : cellValue(key, op.after), 'Po')}</td></tr>`;
     })
     .join('');
   return `<section class="card${investment ? ' investment-change' : ''}"><h2>${index}. ${title}</h2>${heading}<p class="muted">Tabulku lze posouvat vodorovně, také klávesnicí po zaměření.</p><div class="table-wrap${isDocument ? ' document-review' : ''}${investment ? ' investment-review-scroll' : ''}" role="region" aria-label="Před a po" tabindex="0"><table><thead><tr><th>Pole</th><th>Před</th><th>Po</th></tr></thead><tbody>${rows}</tbody></table></div><details><summary>Technický náhled a identifikátor</summary>${json(op)}</details></section>`;
@@ -438,7 +542,7 @@ export function changeRoutes() {
       await changePage(
         c,
         'Náhled změn',
-        `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/ke-schvaleni">← Ke schválení</a></p><h1>Náhled konkrétní sady</h1><p>${escape(result.id)} – ${escape(STATES[result.status] ?? result.status)}</p><p>Důvod: ${escape(result.reason ?? '')}</p><p>Autor: ${escape(result.authorUserId ?? 'neznámý')}; vytvořeno ${escape(result.createdAt)}; operací ${result.operationCount}.</p><p>Změny níže jsou neměnné. Při změně kontextu se schválení odmítne. Politika sady: ${result.module === 'subscriptions' ? 'předplatná; očekávaná platba není zaplacený pohyb a jedna úhrada se započte jen jednou' : result.module === 'investments' ? 'investiční evidence; změna hodnoty není výnos' : result.module === 'documents' ? 'doklady; odebrání vazby zachová originál a vrácení vazby neoživí staré přístupové odkazy' : 'klasifikace; potvrzené opravy se učí ve stejné auditované sadě'}.</p>${bankContext}${candidates}${result.operations.items.map((op, index) => operationCard(op, start + index + 1, result)).join('')}${result.referencesTruncated ? '<p>Část názvů odkazovaných záznamů není na této stránce zobrazena.</p>' : ''}${result.operations.nextOffset !== null ? `<a href="${base}?offset=${result.operations.nextOffset}">Další operace</a>` : ''}<p>Auditních záznamů: ${result.auditCount}. <a href="${base}/audit">Zobrazit audit</a></p>${actions}`,
+        `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/ke-schvaleni">← Ke schválení</a></p><h1>Náhled konkrétní sady</h1><p>${escape(result.id)} – ${escape(STATES[result.status] ?? result.status)}</p><p>Důvod: ${escape(result.reason ?? '')}</p><p>Autor: ${escape(result.authorUserId ?? 'neznámý')}; vytvořeno ${escape(result.createdAt)}; operací ${result.operationCount}.</p><p>Změny níže jsou neměnné. Při změně kontextu se schválení odmítne. Politika sady: ${result.module === 'networth' ? 'čisté jmění; ocenění, jistina a sazby jen doložené, celá splátka není snížení jistiny a jeden pohyb se započte jen jednou' : result.module === 'subscriptions' ? 'předplatná; očekávaná platba není zaplacený pohyb a jedna úhrada se započte jen jednou' : result.module === 'investments' ? 'investiční evidence; změna hodnoty není výnos' : result.module === 'documents' ? 'doklady; odebrání vazby zachová originál a vrácení vazby neoživí staré přístupové odkazy' : 'klasifikace; potvrzené opravy se učí ve stejné auditované sadě'}.</p>${bankContext}${candidates}${result.operations.items.map((op, index) => operationCard(op, start + index + 1, result)).join('')}${result.referencesTruncated ? '<p>Část názvů odkazovaných záznamů není na této stránce zobrazena.</p>' : ''}${result.operations.nextOffset !== null ? `<a href="${base}?offset=${result.operations.nextOffset}">Další operace</a>` : ''}<p>Auditních záznamů: ${result.auditCount}. <a href="${base}/audit">Zobrazit audit</a></p>${actions}`,
       ),
     );
   });
