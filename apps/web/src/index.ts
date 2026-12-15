@@ -2,11 +2,11 @@ import { app } from './app';
 import { runBackup } from './backup';
 import { runDriveBackups } from './drive/drive-backup';
 import { receiveEmail } from './email';
-import { runMaintenance, runRates } from './maintenance';
+import { runMaintenance, runRates, runRecurrenceDetection } from './maintenance';
 import { createGateway } from './mcp/gateway';
 import type { Bindings } from './types';
 
-/** Noční cron (záloha do R2, týdenní záloha rodin na Disk, údržba); ostatní běhy jen obnovují kurzy. Musí sedět s wrangler.jsonc. */
+/** Noční cron (záloha do R2, týdenní záloha rodin na Disk, údržba, detekce pravidelných plateb); ostatní běhy jen obnovují kurzy. Musí sedět s wrangler.jsonc. */
 const NIGHTLY = '30 1 * * *';
 
 export default {
@@ -30,6 +30,11 @@ export default {
         )
         .then(() => runMaintenance(env))
         .then((r) => console.log('maintenance done', JSON.stringify(r)))
+        .then(() =>
+          runRecurrenceDetection(env)
+            .then((r) => console.log('recurrence done', JSON.stringify(r)))
+            .catch((err) => console.error('recurrence failed', err)),
+        )
         .then(rates),
     );
   },

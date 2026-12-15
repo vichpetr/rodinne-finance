@@ -11,6 +11,7 @@ import { householdRoutes } from './household';
 import { adminRoutes } from './admin';
 import { householdOverview } from './overview';
 import { reportRoutes } from './reports';
+import { recurrenceRoutes } from './recurrence/routes';
 import { transactionRoutes } from './transactions';
 import { Hono } from 'hono';
 import { csrf } from 'hono/csrf';
@@ -236,6 +237,7 @@ export function createApp(provider: IdentityProvider = google) {
   app.route('/t/:tenantId/pravidla', ruleRoutes());
   app.route('/t/:tenantId/pohyby', transactionRoutes());
   app.route('/t/:tenantId/prehledy', reportRoutes());
+  app.route('/t/:tenantId/pravidelne-platby', recurrenceRoutes());
   app.route('/t/:tenantId/domacnost', householdRoutes());
   app.route('/t/:tenantId/pripojeni', connectionRoutes());
   app.route('/t/:tenantId/zaloha', driveRoutes());

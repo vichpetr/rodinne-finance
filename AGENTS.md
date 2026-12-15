@@ -84,7 +84,7 @@ Jak s tím pracovat:
 - Delivery: direct — `main` = produkce, každý merge se nasadí
 - Merge: agent — agent merguje sám přes merge bránu (cross-review SAFE od druhého modelu, zelené CI, `--match-head-commit`); dokud není projekt ve fázi ostrého testování, smí agent mergovat i bez review druhým modelem, když ten není k dispozici (Petr 11. 12. 2026); pak přejít na kontrolovanější režim
 - Release: každý merge do `main` = nasazení do produkce; smoke `GET /healthz`; rollback předchozí verze Workeru (`wrangler rollback`) + D1 Time Travel nebo noční export D1 v R2 (`backups/YYYY-MM-DD/`, 35 dní)
-- Crony Workeru: `30 1 * * *` záloha D1 do R2, týdenní šifrovaná záloha rodin s připojeným Google Diskem (po R2, každá rodina nejvýš jednou za 7 dní), noční údržba (vlastní převody) a kurzy; `20 * * * *` kurzy ČNB (`fx_rates`, stahuje roky z API ČNB `api.cnb.cz/cnbapi/exrates`) a přepočet cizích měn na Kč (`amount_czk`, jen systém přes sady změn)
+- Crony Workeru: `30 1 * * *` záloha D1 do R2, týdenní šifrovaná záloha rodin s připojeným Google Diskem (po R2, každá rodina nejvýš jednou za 7 dní), noční údržba (vlastní převody, detekce pravidelných plateb) a kurzy; `20 * * * *` kurzy ČNB (`fx_rates`, stahuje roky z API ČNB `api.cnb.cz/cnbapi/exrates`) a přepočet cizích měn na Kč (`amount_czk`, jen systém přes sady změn)
 - Consult before: default
 - AI provider(s): Anthropic (Claude přes MCP, volitelně API pro PDF výpisy)
 - Checks: `pnpm check` (citlivá data, lint, formát, typecheck, testy) / plná: `pnpm check` + E2E (od RFIN-4)
@@ -130,6 +130,16 @@ Jak s tím pracovat:
 - Osoba bankovního pohybu je vždy aktuální vlastník účtu (`PERSON_SQL`, RFIN-51), jen ke čtení. `transactions.person_id` je historický sloupec: zapsat ho smí jen undo dřívější sady; UI, autosave, pravidla, učení i MCP návrhy osobu odmítnou. Hotovost (`cash_entries.person_id`) se tím neomezuje.
 - Vlastnické UI ukládá kategorii bez reloadu přes samostatný JSON endpoint s explicitním same-origin guardem, povinným klientským classification snapshotem a očekávaným user ID. Aktuální owner/disabled, CAS referencí, audit/učení a receipt jsou v jedné D1 dávce; stávající trusted callery zůstávají.
 - `transaction_save_receipts` obsahuje pouze potvrzení úprav, nejvýš 2000 na user/tenant, cleanup starších než 24 hodin při dalším zápisu. UUIDv7 má serverem kontrolovaný nejvýše hodinový čas v identitě, takže promazání neumožní starý replay po undo. Výsledek bez doručené odpovědi zůstává nejasný do ověření původního klíče. Detail kontraktu a migrace: docs/transaction-autosave.md.
+
+## Pravidelné platby (RFIN-21)
+
+- `transactions.recurrence_source` je původ pravidelnosti: `detected` smí měnit jen noční detekce (sady `system`
+  „Detekce pravidelných plateb“), `explicit` a starší vyplněnou hodnotu nikdy. `plan()` označí každý jiný zápis
+  `recurrence` jako `explicit`; nový zapisovatel pravidelnosti to nesmí obcházet. Vrácená sada detekce je trvalé
+  odmítnutí pro dotčené pohyby.
+- Výjimky z pravidla jednorázových plateb jsou jen data (`categories.recurrence_exempt`, nastavuje vlastník), žádné
+  názvy kategorií v kódu. `recurring_series` je odvozený read model bez auditu; nic z něj nejsou očekávané platby
+  ani skutečné příjmy/výdaje. Kontrakt a rozhraní pro RFIN-32 v docs/recurrence.md.
 
 ## Investiční evidence
 

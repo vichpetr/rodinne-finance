@@ -102,6 +102,14 @@ Dosavadní `complete` v částkových souhrnech nadále hodnotí jen dostupnost 
 může být true i při waiting/missing nebo legacy_unlinked. Peněžní částky se kvůli
 zdrojovým metadatům nevyřazují ani neupravují.
 
+- `list_recurring_series` (RFIN-21): automaticky rozpoznané pravidelné řady, filtry `status`
+  (`active`/`ended`), `accountId`, stránkování (limit 50, max. 100), pořadí `lastBookedAt DESC, id`. Vrací interval
+  (`recurrence`), počet plateb, první/poslední datum, informativní `nextExpectedAt`, podepsané částky
+  `typicalAmountMinor`/`lastAmountMinor`/`previousAmountMinor`, `amountChanged`, `amountChangedAt`, `status` a
+  `conflicts`. `counterpartyAccount` je maskovaný. Odvozený noční přehled, nikoli očekávané platby; pravidelnost
+  jednotlivých pohybů je v `list_transactions.recurrence`. Zápis pravidelnosti přes MCP (pravidlo nebo klasifikace)
+  ji označí jako výslovnou a detekce ji pak nemění (docs/recurrence.md).
+
 ## Lookupy a pravidla — modul transactions
 
 - `list_accounts`: `active` vynecháno = všechny, true = neuzavřené, false = uzavřené;

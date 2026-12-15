@@ -1,5 +1,6 @@
 import { fillAmountCzk, syncCnbRates } from './fx';
 import { pairInternalTransfers } from './pairing';
+import { detectRecurrence, type RecurrenceRun } from './recurrence/run';
 import { TenantScope } from './tenancy';
 import type { Bindings } from './types';
 
@@ -19,6 +20,29 @@ export async function runMaintenance(env: Pick<Bindings, 'DB'>): Promise<Record<
   const result: Record<string, number> = {};
   for (const scope of await systemScopes(env.DB)) {
     result[scope.tenantId] = (await pairInternalTransfers(scope, null)).changeSetIds.length;
+  }
+  return result;
+}
+
+/** Noční detekce pravidelných plateb (RFIN-21). Chyba jedné rodiny nezastaví ostatní. */
+export async function runRecurrenceDetection(
+  env: Pick<Bindings, 'DB'>,
+  today?: string,
+): Promise<Record<string, Omit<RecurrenceRun, 'changeSetIds'> | { error: string }>> {
+  const result: Record<string, Omit<RecurrenceRun, 'changeSetIds'> | { error: string }> = {};
+  for (const scope of await systemScopes(env.DB)) {
+    try {
+      const run = await detectRecurrence(scope, today ? { today } : {});
+      result[scope.tenantId] = {
+        examined: run.examined,
+        changed: run.changed,
+        pending: run.pending,
+        conflicts: run.conflicts,
+        series: run.series,
+      };
+    } catch (error) {
+      result[scope.tenantId] = { error: (error as Error).message.slice(0, 200) };
+    }
   }
   return result;
 }

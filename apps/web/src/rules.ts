@@ -43,6 +43,7 @@ export type TxForRules = {
   message: string | null;
   type?: string | null;
   recurrence?: string | null;
+  recurrence_source?: string | null;
   kind?: string | null;
   bank_category?: string | null;
 };
@@ -230,7 +231,7 @@ export async function classifyUnclassified(
   const rules = await loadRules(scope);
   const txs = await scope
     .prepare(
-      `SELECT id, account_id, amount, counterparty_name, counterparty_account, vs, message, kind, bank_category, type, recurrence FROM transactions
+      `SELECT id, account_id, amount, counterparty_name, counterparty_account, vs, message, kind, bank_category, type, recurrence, recurrence_source FROM transactions
        WHERE tenant_id = ?1 AND category_id IS NULL AND (classified_by IS NULL OR classified_by = 'rule')
        ORDER BY booked_at, id`,
     )
@@ -252,7 +253,13 @@ export async function classifyUnclassified(
     for (const [key, column] of Object.entries(ACTION_COLUMNS)) {
       const v = rule.actions[key as keyof Actions];
       if (v === undefined) continue;
-      if (rule.learned && column !== 'category_id' && tx[column as 'type' | 'recurrence'] != null)
+      // A learned rule fills gaps only; a detected recurrence is a weaker estimate and yields to it.
+      if (
+        rule.learned &&
+        column !== 'category_id' &&
+        tx[column as 'type' | 'recurrence'] != null &&
+        !(column === 'recurrence' && tx.recurrence_source === 'detected')
+      )
         continue;
       // A category that does not fit the sign is skipped; the transaction stays unclassified.
       if (column === 'category_id' && !categoryFitsAmount(directions.get(v), tx.amount)) continue;

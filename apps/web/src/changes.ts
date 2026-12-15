@@ -102,7 +102,7 @@ const ENTITIES: Record<
   },
   categories: {
     module: 'transactions',
-    columns: ['parent_id', 'name', 'kind', 'sort', 'archived', 'direction'],
+    columns: ['parent_id', 'name', 'kind', 'sort', 'archived', 'direction', 'recurrence_exempt'],
   },
   rules: {
     module: 'transactions',
@@ -125,7 +125,8 @@ const ENTITIES: Record<
     module: 'transactions',
     actions: ['update'],
     columns: ['category_id', 'type', 'recurrence', 'pair_id', 'rule_id', 'classified_by'],
-    systemColumns: ['amount_czk'],
+    // recurrence_source: původ pravidelnosti (RFIN-21); jiný zápis pravidelnosti ho označí jako výslovný.
+    systemColumns: ['amount_czk', 'recurrence_source'],
     // Osobu bankovního pohybu určuje vlastník účtu (RFIN-51).
     undoColumns: ['person_id'],
   },
@@ -334,9 +335,16 @@ async function plan(
             ),
           );
         }
-        const cols = Object.keys(op.values);
+        const values =
+          op.entity === 'transactions' &&
+          !context.undo &&
+          Object.hasOwn(op.values, 'recurrence') &&
+          !Object.hasOwn(op.values, 'recurrence_source')
+            ? { ...op.values, recurrence_source: 'explicit' }
+            : op.values;
+        const cols = Object.keys(values);
         before = Object.fromEntries(cols.map((c) => [c, current[c] ?? null]));
-        after = { ...op.values };
+        after = { ...values };
         const touch =
           op.entity === 'transactions'
             ? ", updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
@@ -345,7 +353,7 @@ async function plan(
           scope.prepare(
             `UPDATE ${op.entity} SET ${cols.map((c, i) => `${c} = ?${i + 3}`).join(', ')}${touch} WHERE tenant_id = ?1 AND id = ?2`,
             id,
-            ...cols.map((c) => op.values[c]),
+            ...cols.map((c) => values[c]),
           ),
         );
       } else {

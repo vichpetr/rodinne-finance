@@ -35,6 +35,12 @@ Refundace zůstává podepsaná a původní typy převodů, investic a mimořád
 - Katalog direction přenáší beze změny: `get_category_catalog` ho vrací spolu s počty znamének, normalizace ho nemění a nová kategorie z katalogu má `both`. Sloučení do cíle s užší použitelností se neodmítá; přesunuté nesedící pohyby jsou pak dohledatelné filtrem. Katalogové undo směr neporovnává ani neobnovuje.
 - Záloha exportuje celé řádky, takže direction obsahuje; JSON restore ho obnoví. Rollback na starší Worker po nastavení direction je funkčně bezpečný jen v tom, že starý kód sloupec ignoruje (default zůstává platný), ale přestane omezení vynucovat; nová nesedící přiřazení pak najde filtr po návratu nové verze.
 
+## Výjimka z pravidla jednorázových plateb (RFIN-21)
+
+`categories.recurrence_exempt` nastavuje vlastník na stránce Pravidelné platby (auditovaná sada `ui`, CAS, undo).
+Katalog ji stejně jako `direction` přenáší beze změny, neporovnává ji při inverse a neobnovuje; nová kategorie z
+katalogu ji nemá. Význam v docs/recurrence.md.
+
 ## Naučené návrhy a převody
 
 Learned identita je canonical hash tenant+conditions/actions. Když se změní kategorie akce, learned suggestion se auditovaně přesune na nový canonical ID; odkaz na existující learned rule zůstane. Evidence, stav, rule_id a čas původního návrhu se zachovají. Změny katalogu samy **nespouštějí učení**, přesto mají skutečný auditní source ui/mcp. Rozhoduje pevná serverová policy, nikoli klientský boolean.
