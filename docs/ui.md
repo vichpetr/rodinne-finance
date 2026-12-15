@@ -1,4 +1,4 @@
-# Rozložení a společné prvky UI (RFIN-21, RFIN-29, RFIN-55, RFIN-56, RFIN-57, RFIN-58, RFIN-59, RFIN-60, RFIN-37, RFIN-38)
+# Rozložení a společné prvky UI (RFIN-21, RFIN-29, RFIN-55, RFIN-56, RFIN-57, RFIN-58, RFIN-59, RFIN-60, RFIN-37, RFIN-38, RFIN-67)
 
 Stránky pod `/t/:tenantId/` vykresluje `tenantPage` (`apps/web/src/layout.ts`): horní lišta s přepínačem
 domácnosti, levé menu, drobečková navigace „Domácnost / Skupina / Stránka“ a obsah. Přihlášení, výběr
@@ -53,6 +53,24 @@ domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají je
   funguje bez JavaScriptu (skript jen zavírá Escape/klepnutím mimo). Formulář posílá `potvrzeno=1` a server
   bez něj nic neudělá (smazání hesla k PDF, nová e-mailová adresa, odpojení Google Disku, zrušení přístupu
   připojené aplikace). Smazání kategorie má vlastní potvrzovací krok.
+
+## Panel filtrů a výběr období (RFIN-67)
+
+- Pohyby, Přehledy a Rozpočet (i detail nemovitosti) mají filtry ve sbalitelném panelu `filterPanel`
+  (`apps/web/src/filter-panel.ts`): `<details>` s nadpisem „Filtr“, ikonou a jednořádkovým souhrnem aktivních filtrů
+  (např. „1. 1. 2024 – 31. 12. 2024 · Kategorie: Bydlení (včetně podkategorií) · Hledat: „xyz““, bez filtrů „Bez filtru“).
+  Panel je ve výchozím stavu sbalený, souhrn je vidět vždy. Rozbalený ukáže mřížku polí s popisky nad nimi
+  (4 sloupce, pod 1100 px 2, na mobilu 1), tlačítko „Použít“ a při aktivním filtru „Zrušit filtry“. Funguje bez JS.
+- Pole „Období“ (`periodField`) je tlačítko s názvem období (předvolba, „d. m. rrrr – d. m. rrrr“, u měsíců
+  „leden 2024 – březen 2024“, prázdné „Celá doba“). Otevře panel s poli Od/Do, předvolbami a „Hotovo“. Předvolby a Hotovo
+  zapíná `/assets/ui.js` (bez JS jsou skryté a pole Od/Do se vyplní ručně); předvolba jen vyplní Od/Do, Hotovo panel
+  zavře a filtr se odešle až tlačítkem „Použít“. Escape a klepnutí mimo panel ho zavřou.
+- Předvolby počítá server z dnešního data v Europe/Prague (`periodPresets` v `apps/web/src/period.ts`, čisté funkce):
+  Tento/Minulý měsíc, Tento/Minulý kvartál a Letos jsou celé kalendářní úseky; „Posledních 12 měsíců“ je ve dnech
+  od stejného dne o rok dříve + 1 den do dneška, v měsících aktuální a 11 předchozích. „Celá doba“ (prázdné meze) jen
+  u Pohybů. Přehledy (měsíční průměry) končí Tento kvartál a Letos aktuálním měsícem, Rozpočet celým kvartálem/rokem.
+- Názvy parametrů v adrese (`od`, `do`, `ucet`…), význam filtrů i stránkování se nezměnily. Výpisy a E-maily filtr
+  podle období nemají a zůstávají u `filterForm`, stejně jako Ke kontrole a Pravidelné platby.
 
 ## Kategorie podle směru (RFIN-52, RFIN-66)
 

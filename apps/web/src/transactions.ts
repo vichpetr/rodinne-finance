@@ -17,7 +17,6 @@ import { cashBase, cashKind, cashToasts } from './cash/routes';
 import { cashCzkSql, LINKED_CASH_JOIN } from './cash/ledger';
 import {
   containsSql,
-  filterForm,
   PAGE_SIZE,
   pageNumber,
   pager,
@@ -35,6 +34,9 @@ import {
 } from './category-direction';
 import { subtreeSql } from './category-tree';
 import type { AppEnv } from './types';
+import { filterPanel, filterSummary, periodField } from './filter-panel';
+import { periodLabel, periodPresets } from './period';
+import { pragueDate } from './recurrence/run';
 
 /**
  * Osoba bankovního pohybu je vždy aktuální vlastník účtu; `transactions.person_id` je jen historický
@@ -488,22 +490,58 @@ export function transactionRoutes() {
           .join('')}</tbody></table></div>`
       : '<p class="muted">Žádné pohyby.</p>';
 
-    const filters = filterForm(
-      base,
-      [
-        selectField(
-          'kontrola',
-          'Kontrola výpisu',
-          Object.entries(RECONCILIATION_LABELS),
-          filter.kontrola,
-        ),
+    const SMER: [string, string][] = [
+      ['prijem', 'příjmy'],
+      ['vydaj', 'výdaje'],
+    ];
+    const TYP: [string, string][] = [
+      ['bez', 'Bez typu'],
+      ['income', 'Příjem'],
+      ['expense', 'Výdaj'],
+      ['investment', 'Investice'],
+      ['extraordinary', 'Mimořádný'],
+      ['internal_transfer', 'Vlastní převod'],
+      ['tenant_transfer', 'Převod mezi rodinami'],
+    ];
+    const presets = periodPresets(pragueDate(), 'day', { allTime: true });
+    const pick = (options: [string, string][], value: string) =>
+      options.find(([v]) => v === value)?.[1] ?? 'neznámá hodnota';
+    const categoryName =
+      filter.kategorie === NONE
+        ? 'bez kategorie'
+        : filter.kategorie === MISMATCH
+          ? `kategorie ${MISMATCH_LABEL}`
+          : (label.get(filter.kategorie) ?? 'neznámá kategorie');
+    const summaryText = filterSummary([
+      (filter.od || filter.do) && periodLabel(filter.od, filter.do, presets),
+      filter.id && 'Vybraný pohyb',
+      Object.hasOwn(RECONCILIATION_LABELS, filter.kontrola) &&
+        `Kontrola výpisu: ${RECONCILIATION_LABELS[filter.kontrola]}`,
+      filter.ucet &&
+        `Účet: ${filter.ucet === CASH ? 'Hotovost' : (accounts.results.find((a) => a.id === filter.ucet)?.name ?? 'neznámý účet')}`,
+      filter.kategorie &&
+        `Kategorie: ${categoryName}${filter.podkategorie ? ' (včetně podkategorií)' : ''}`,
+      filter.osoba &&
+        `Osoba: ${filter.osoba === NONE ? UNKNOWN_OWNER : (persons.find((x) => x.id === filter.osoba)?.name ?? 'neznámá osoba')}`,
+      filter.smer && `Směr: ${pick(SMER, filter.smer)}`,
+      filter.typ && `Typ: ${pick(TYP, filter.typ)}`,
+      filter.hledat && `Hledat: „${filter.hledat}“`,
+      tagFilter.length > 0 &&
+        `Tagy: ${tagFilter.map((id) => tags.find((g) => g.id === id)?.name ?? 'neznámý tag').join(', ')}`,
+    ]);
+    const filters = filterPanel({
+      action: base,
+      summary: summaryText,
+      active: Object.values(filter).some((v) => v !== '') || tagFilter.length > 0,
+      fields: [
+        periodField({ mode: 'day', from: filter.od, to: filter.do, presets }),
         selectField(
           'ucet',
           'Účet',
           [...accounts.results.map((a): [string, string] => [a.id, a.name]), [CASH, 'Hotovost']],
           filter.ucet,
         ),
-        selectField(
+        `<div class="field-group">${selectField(
           'kategorie',
           'Kategorie',
           [
@@ -512,39 +550,21 @@ export function transactionRoutes() {
             ...categories.map((k): [string, string] => [k.id, k.label]),
           ],
           filter.kategorie,
-        ),
-        `<label class="check"><input type="checkbox" name="podkategorie" value="1"${filter.podkategorie ? ' checked' : ''}> včetně podkategorií</label>`,
+        )}<label class="check"><input type="checkbox" name="podkategorie" value="1"${filter.podkategorie ? ' checked' : ''}> včetně podkategorií</label></div>`,
         selectField(
           'osoba',
           'Osoba',
           [[NONE, `– ${UNKNOWN_OWNER} –`], ...persons.map((p): [string, string] => [p.id, p.name])],
           filter.osoba,
         ),
+        selectField('smer', 'Směr', SMER, filter.smer),
+        selectField('typ', 'Typ', TYP, filter.typ),
         selectField(
-          'smer',
-          'Směr',
-          [
-            ['prijem', 'příjmy'],
-            ['vydaj', 'výdaje'],
-          ],
-          filter.smer,
+          'kontrola',
+          'Kontrola výpisu',
+          Object.entries(RECONCILIATION_LABELS),
+          filter.kontrola,
         ),
-        selectField(
-          'typ',
-          'Typ',
-          [
-            ['bez', 'Bez typu'],
-            ['income', 'Příjem'],
-            ['expense', 'Výdaj'],
-            ['investment', 'Investice'],
-            ['extraordinary', 'Mimořádný'],
-            ['internal_transfer', 'Vlastní převod'],
-            ['tenant_transfer', 'Převod mezi rodinami'],
-          ],
-          filter.typ,
-        ),
-        `<label>Od <input type="date" name="od" value="${escape(filter.od)}"></label>`,
-        `<label>Do <input type="date" name="do" value="${escape(filter.do)}"></label>`,
         textField('hledat', 'Hledat', filter.hledat),
         ...(tags.length
           ? [
@@ -558,8 +578,7 @@ export function transactionRoutes() {
           : []),
         ...(filter.id ? [`<input type="hidden" name="id" value="${escape(filter.id)}">`] : []),
       ],
-      Object.values(filter).some((v) => v !== '') || tagFilter.length > 0,
-    );
+    });
     const summary = totals
       ? `<p class="muted">Příjmy ${escape(formatAmount(totals.income))}, výdaje ${escape(formatAmount(totals.expense))}, rozdíl ${escape(formatAmount(totals.income + totals.expense))} (v CZK).</p>`
       : '';

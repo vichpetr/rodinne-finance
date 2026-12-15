@@ -105,6 +105,30 @@ describe('pohyby', () => {
     expect((await list('?hledat=100%25')).ids).toEqual(['x3']);
   });
 
+  it('panel filtrů zachová všechna pole a shrne aktivní filtry (RFIN-67)', async () => {
+    const empty = (await list()).html;
+    expect(empty).toContain('<details class="filter-panel">');
+    expect(empty).toContain('<span class="fp-summary" data-filter-summary>Bez filtru</span>');
+    expect(empty).toContain('<span data-period-label>Celá doba</span>');
+    expect(empty).not.toContain('Zrušit filtry');
+    for (const name of ['kontrola', 'ucet', 'kategorie', 'podkategorie', 'osoba', 'smer', 'typ'])
+      expect(empty).toContain(`name="${name}"`);
+    for (const name of ['od', 'do', 'hledat']) expect(empty).toContain(`name="${name}" value=""`);
+
+    const { html, ids } = await list(
+      '?od=2026-11-02&do=2026-11-30&kategorie=food&podkategorie=1&ucet=a1&smer=vydaj&hledat=%3Cb%3E',
+    );
+    expect(ids).toEqual([]);
+    expect(html).toContain(
+      'data-filter-summary>2. 11. 2026 – 30. 11. 2026 · Účet: Běžný · Kategorie: Jídlo (včetně podkategorií) · Směr: výdaje · Hledat: „&#60;b&#62;“</span>',
+    );
+    expect(html).not.toContain('„<b>');
+    expect(html).toContain('name="od" value="2026-11-02"');
+    expect((await list('?od=2026-11-01&do=2026-11-05')).ids).toEqual(['x1']);
+    expect(html).toContain('name="podkategorie" value="1" checked');
+    expect(html).toContain('Zrušit filtry');
+  });
+
   it('osoba pohybu je vždy vlastník účtu a filtr bez osoby jsou účty bez vlastníka', async () => {
     expect((await list('?osoba=p1')).ids).toEqual(['x2', 'x1']);
     expect((await list('?osoba=bez')).ids).toEqual(['x3']);

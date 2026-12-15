@@ -3,7 +3,10 @@ import { cashCzkSql, LINKED_CASH_JOIN } from './cash/ledger';
 import { CATEGORY_CLOSURE_CTE } from './category-tree';
 import { callout } from './ui';
 import { escape, page, tenantPage } from './layout';
-import { filterForm, selectField, Where } from './listing';
+import { filterPanel, filterSummary, periodField } from './filter-panel';
+import { selectField, Where } from './listing';
+import { periodLabel, periodPresets } from './period';
+import { pragueDate } from './recurrence/run';
 import { PERSON_SQL } from './transactions';
 import { aggregateColumns, KINDS } from './financial-summary';
 import { RECONCILIATION_SQL } from './statements/reconciliation';
@@ -692,11 +695,25 @@ export function reportRoutes() {
       ${total.untyped ? callout('warning', `<p>Pohyby bez určeného typu za období: ${total.untyped}. V součtech podle typu chybí. <a href="${escape(drill({ typ: 'bez' }))}">Zobrazit pohyby bez typu</a></p>`) : ''}
       ${total.uncategorized ? callout('info', `<p>Pohyby bez kategorie: ${total.uncategorized}. Určený typ se do součtů počítá. <a href="${escape(drill({ kategorie: 'bez' }))}">Zobrazit pohyby bez kategorie</a></p>`) : ''}`;
     const personNames = new Map(lists.persons.map((p) => [p.id, p.name]));
-    const filters = filterForm(
-      base,
-      [
-        `<label>Od <input type="month" name="od" value="${from}" min="0002-01" max="9999-12"></label>`,
-        `<label>Do <input type="month" name="do" value="${to}" min="0002-01" max="9999-12"></label>`,
+    const presets = periodPresets(pragueDate(), 'month', { capAtCurrentMonth: true });
+    const filters = filterPanel({
+      action: base,
+      summary: filterSummary([
+        periodLabel(from, to, presets),
+        filter.ucet &&
+          `Účet: ${lists.accounts.find((a) => a.id === filter.ucet)?.name ?? 'neznámý účet'}`,
+        filter.osoba &&
+          `Osoba: ${filter.osoba === 'bez' ? 'vlastník účtu neznámý' : (personNames.get(filter.osoba) ?? 'neznámá osoba')}`,
+      ]),
+      active: Boolean(q('od') || q('do') || filter.ucet || filter.osoba),
+      fields: [
+        periodField({
+          mode: 'month',
+          from,
+          to,
+          presets,
+          inputAttrs: 'min="0002-01" max="9999-12"',
+        }),
         selectField(
           'ucet',
           'Účet',
@@ -715,8 +732,7 @@ export function reportRoutes() {
           filter.osoba,
         ),
       ],
-      Boolean(q('od') || q('do') || filter.ucet || filter.osoba),
-    );
+    });
     const comparison = moneyTable(
       [
         { ...total, name: `${from} až ${to} (vybrané měsíce)` },

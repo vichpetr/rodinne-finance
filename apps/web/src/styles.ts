@@ -470,6 +470,37 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 .badge.received, .badge.parsed { color: var(--muted); }
 .error-text { color: var(--error); font-size: 0.9rem; }
 form.filters { margin: 16px 0 12px; }
+details.filter-panel { margin: 16px 0 12px; }
+details.filter-panel > summary { list-style: none; display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; min-height: 56px; }
+details.filter-panel > summary::-webkit-details-marker { display: none; }
+details.filter-panel > summary:hover { background: var(--hover); }
+.fp-head { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.fp-title { font-weight: 600; }
+.fp-summary { color: var(--muted); font-size: 0.875rem; overflow-wrap: anywhere; }
+.fp-chevron { display: inline-flex; color: var(--muted); }
+details.filter-panel[open] > summary .fp-chevron { transform: rotate(180deg); }
+form.filter-grid { margin: 12px 0 0; padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 16px; align-items: start; }
+.filter-grid > label:not(.check), .filter-grid .period-field, .filter-grid .field-group > label:not(.check) { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-weight: 550; font-size: 0.9rem; }
+.filter-grid label > select, .filter-grid > label > input { width: 100%; min-width: 0; font-weight: 400; }
+.filter-grid > label.check { align-self: end; min-height: 34px; font-size: 0.9rem; }
+.filter-grid .field-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.filter-grid .field-group > label.check { font-size: 0.9rem; }
+.filter-grid fieldset, .filter-grid .filter-actions { grid-column: 1 / -1; }
+.filter-grid fieldset { margin: 0; border: 1px solid var(--border); border-radius: 8px; display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.filter-actions { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
+details.period { position: relative; }
+details.period > summary { list-style: none; display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 5px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font-weight: 400; cursor: pointer; }
+details.period > summary::-webkit-details-marker { display: none; }
+details.period[open] > summary { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.period-pop { position: absolute; z-index: 40; top: calc(100% + 6px); left: 0; width: max-content; max-width: min(360px, calc(100vw - 32px)); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 8px 24px #0003; padding: 14px; display: flex; flex-direction: column; gap: 12px; font-weight: 400; }
+.period-dates { display: flex; flex-wrap: wrap; gap: 12px; }
+.period-dates label { display: flex; flex-direction: column; gap: 4px; font-weight: 550; }
+.period-dates input { font: inherit; padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); min-height: 34px; }
+.period-presets { display: flex; flex-wrap: wrap; gap: 8px; }
+.period-presets button { min-height: 34px; padding: 4px 12px; font-weight: 500; }
+.period-presets button[aria-pressed='true'] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+@media (max-width: 1100px) { form.filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { form.filter-grid { grid-template-columns: minmax(0, 1fr); } .period-pop { position: static; margin-top: 6px; width: auto; max-width: none; box-shadow: none; } }
 select, input:where(:not([type]), [type='text'], [type='search'], [type='email'], [type='password'], [type='date'], [type='number']) { font: inherit; padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); min-height: 34px; }
 form.stack { display: flex; flex-direction: column; gap: 12px; max-width: 720px; }
 form.stack label { display: flex; flex-direction: column; gap: 4px; font-weight: 550; }

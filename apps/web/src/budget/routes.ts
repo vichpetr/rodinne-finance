@@ -2,7 +2,9 @@ import { Hono, type Context } from 'hono';
 import { ChangeError, revertChangeSet } from '../changes';
 import { claimFlash, formResult, toastOf, type Toast } from '../flash';
 import { escape, formatDate, page, tenantPage } from '../layout';
-import { filterForm, selectField } from '../listing';
+import { filterPanel, filterSummary, periodField } from '../filter-panel';
+import { selectField } from '../listing';
+import { periodLabel, periodPresets } from '../period';
 import { money } from '../recurrence/routes';
 import { propertyLinks } from '../networth/read';
 import { pragueDate } from '../recurrence/run';
@@ -197,12 +199,28 @@ function filters(
   p: Period,
   lists: Awaited<ReturnType<typeof filterLists>>,
   active: boolean,
+  today: string,
 ): string {
-  return filterForm(
+  const presets = periodPresets(today, 'month');
+  const person = p.filter.person;
+  return filterPanel({
     action,
-    [
-      `<label>Od <input type="month" name="od" value="${p.od}" min="0001-01" max="9999-12"></label>`,
-      `<label>Do <input type="month" name="do" value="${p.do}" min="0001-01" max="9999-12"></label>`,
+    summary: filterSummary([
+      periodLabel(p.od, p.do, presets),
+      p.filter.account &&
+        `Účet: ${lists.accounts.find((a) => a.id === p.filter.account)?.name ?? 'neznámý účet'}`,
+      person &&
+        `Osoba: ${person === 'bez' ? 'vlastník účtu neznámý' : (lists.persons.find((x) => x.id === person)?.name ?? 'neznámá osoba')}`,
+    ]),
+    active,
+    fields: [
+      periodField({
+        mode: 'month',
+        from: p.od,
+        to: p.do,
+        presets,
+        inputAttrs: 'min="0001-01" max="9999-12"',
+      }),
       selectField(
         'ucet',
         'Účet',
@@ -221,8 +239,7 @@ function filters(
         p.filter.person,
       ),
     ],
-    active,
-  );
+  });
 }
 
 type SubscriptionLine = { row: SubscriptionRow; budget: SubscriptionBudget; paid: MoneyMap };
@@ -580,7 +597,7 @@ export function budgetRoutes() {
         : '';
       body =
         `<div class="budget reports"><p><a href="/t/${encodeURIComponent(scope.tenantId)}/prehledy?${escape(query(p))}">← Přehledy</a></p>` +
-        `<h1>Rozpočet ${infoTip('rozpocet', HELP, 'Jak rozpočet počítá')}</h1>${filters(base(scope), p, lists, Boolean(c.req.query('od') || c.req.query('do') || p.filter.account || p.filter.person))}` +
+        `<h1>Rozpočet ${infoTip('rozpocet', HELP, 'Jak rozpočet počítá')}</h1>${filters(base(scope), p, lists, Boolean(c.req.query('od') || c.req.query('do') || p.filter.account || p.filter.person), today)}` +
         notices.join('') +
         (await loanSection(scope, today)) +
         sections +
@@ -667,7 +684,7 @@ export function budgetRoutes() {
         `<div class="budget reports"><p><a href="${base(scope)}?${escape(query(p))}">← Rozpočet</a></p>` +
         `<h1>${escape(property.name)}${property.archived ? ' <span class="muted">(archivovaná)</span>' : ''} ${infoTip('nemovitost', RENTAL_HELP, 'Jak se počítá výsledek nemovitosti')}</h1>` +
         (property.note ? `<p>${escape(property.note)}</p>` : '') +
-        filters(self, p, lists, true) +
+        filters(self, p, lists, true, today) +
         (rental.truncated
           ? callout(
               'warning',
