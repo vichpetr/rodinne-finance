@@ -70,7 +70,11 @@ export function investmentRoutes() {
       snapshots(tenant, query),
       flows(tenant, query),
       plans(tenant, query),
-      productPerformance(tenant),
+      // Souhrn přírůstku nad limitem čtení nesmí znepřístupnit zbytek evidence.
+      productPerformance(tenant).catch((error: unknown) => {
+        if (error instanceof ToolError) return null;
+        throw error;
+      }),
     ]);
     const table = (headers: string[], rows: string[]) =>
       rows.length
@@ -104,9 +108,9 @@ export function investmentRoutes() {
         c,
         'Investice',
         `<div class="investment-evidence"><h1>Investice – evidence ${infoTip('investice', 'Produkty, doložené toky a přesné snímky. Hodnota účtu a jeho pozice se nesčítají. Různé měny ani nesoučasná ocenění netvoří jednu aktuální hodnotu portfolia.', 'Co evidence obsahuje')}</h1><p>Změna hodnoty není výnos. Úplnost historie není potvrzena; neověřené a neúplné záznamy jsou oddělené od doložených částek. Zápisy se navrhují přes MCP ${tenant.membership.role === 'owner' ? `a potvrzují na stránce <a href="/t/${encodeURIComponent(tenant.tenantId)}/ke-schvaleni">Ke schválení</a>` : 'a potvrzuje je pouze vlastník'}.</p>
-  <h2>Čistý přírůstek podle zaznamenaných plateb ${infoTip('investice-prirustek', 'Poslední vybraný snímek hodnoty plus výběry jistiny a výplaty, minus vlastní vklady, příspěvky třetích stran a náklady placené mimo produkt. Počítá jen ověřené úplné platby do data snímku. Chybějící starší vklady přírůstek nadhodnotí. Nejde o XIRR ani TWR.', 'Jak se přírůstek počítá')}</h2>${perf.byCurrency.length ? `<p>${perf.byCurrency.map((t) => `Produkty se známým přírůstkem (${t.productsWithKnownGain}): hodnota ${escape(formatMinorAmount(t.valueMinor, t.currency))}, čistě vloženo ${escape(formatMinorAmount(t.netContributedMinor, t.currency))}, čistý přírůstek <strong>${escape(formatMinorAmount(t.netGainMinor, t.currency))}</strong>`).join('<br>')}. Snímky produktů nejsou ze stejného dne.</p>` : '<p class="muted">Zatím žádný produkt nemá zaznamenané ověřené platby, přírůstek je neznámý.</p>'}${table(
+  <h2>Čistý přírůstek podle zaznamenaných plateb ${infoTip('investice-prirustek', 'Poslední vybraný snímek hodnoty plus výběry jistiny a výplaty, minus vlastní vklady, příspěvky třetích stran a náklady placené mimo produkt. Počítá jen ověřené úplné platby do data snímku. Chybějící starší vklady přírůstek nadhodnotí. Nejde o XIRR ani TWR.', 'Jak se přírůstek počítá')}</h2>${!perf ? '<p class="muted">Souhrn přírůstku teď není k dispozici, evidence má víc záznamů, než souhrn zpracuje.</p>' : ''}${perf?.byCurrency.length ? `<p>${perf.byCurrency.map((t) => `Produkty se známým přírůstkem (${t.productsWithKnownGain}): hodnota ${escape(formatMinorAmount(t.valueMinor, t.currency))}, čistě vloženo ${escape(formatMinorAmount(t.netContributedMinor, t.currency))}, čistý přírůstek <strong>${escape(formatMinorAmount(t.netGainMinor, t.currency))}</strong>`).join('<br>')}. Snímky produktů nejsou ze stejného dne.</p>` : perf ? '<p class="muted">Zatím žádný produkt nemá zaznamenané ověřené platby, přírůstek je neznámý.</p>' : ''}${table(
     ['Produkt / osoba', 'Poslední hodnota', 'Vloženo / vybráno', 'Čistý přírůstek', 'Podklady'],
-    perf.items.map(
+    (perf?.items ?? []).map(
       (r) =>
         `<tr><td><a href="${base}?produkt=${encodeURIComponent(r.productId)}">${escape(r.name)}</a><br>${escape(r.personName)}</td><td>${r.valueMinor === null ? 'Bez platného snímku' : `${escape(formatMinorAmount(r.valueMinor, r.currency))}<br>k ${escape(String(r.valueAsOf))}`}</td><td>${escape(formatMinorAmount(r.contributionsMinor, r.currency))}<br>${escape(formatMinorAmount(r.withdrawalsMinor, r.currency))}${r.payoutsMinor ? `<br>Výplaty ${escape(formatMinorAmount(r.payoutsMinor, r.currency))}` : ''}</td><td>${r.netGainMinor === null ? (r.netGainState === 'no_valuation' ? 'Neznámý – chybí snímek' : r.netGainState === 'snapshot_conflict' ? 'Neznámý – rozpor zdrojů posledního snímku' : 'Neznámý – chybí zaznamenané platby') : `<strong>${escape(formatMinorAmount(r.netGainMinor, r.currency))}</strong>`}</td><td>${r.recordedFlowCount} plateb${r.firstRecordedFlowAt ? ` od ${escape(r.firstRecordedFlowAt)}` : ''}${r.unverifiedOrIncompleteFlows ? `<br>${r.unverifiedOrIncompleteFlows} neověřených / neúplných` : ''}${r.flowsAfterValuation ? `<br>${r.flowsAfterValuation} po datu snímku` : ''}</td></tr>`,
     ),

@@ -1299,6 +1299,16 @@ describe('hromadné párování a čistý přírůstek', () => {
     const html = await page.text();
     expect(html).toContain('Čistý přírůstek podle zaznamenaných plateb');
     expect(html).toContain('Neznámý – chybí zaznamenané platby');
+    await env.DB.prepare(
+      "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1001) INSERT INTO investment_products(id,tenant_id,name,platform,asset_type,person_id,currency) SELECT 'bulk'||i,'t1','Produkt '||i,'Testovací platforma','fund','p1','CZK' FROM n",
+    ).run();
+    const limited = await app.request(
+      'https://app.test/t/t1/investice',
+      { headers: { cookie: `__Host-session=${token}` } },
+      env,
+    );
+    expect(limited.status).toBe(200);
+    expect(await limited.text()).toContain('Souhrn přírůstku teď není k dispozici');
   });
 });
 describe('přesnost a termíny', () => {
