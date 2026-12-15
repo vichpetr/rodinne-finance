@@ -1154,6 +1154,31 @@ describe('hromadné párování a čistý přírůstek', () => {
     ]);
     expect(perf.historyCoverageVerified).toBe(false);
   });
+  it('oba legy vlastního převodu navrhne jednou s datem odchozího legu', async () => {
+    await apply([
+      product(),
+      rule('MO', 'out'),
+      {
+        ...rule('BI', 'in'),
+        accountId: 'broker',
+        counterpartyAccount: '000000-1111111111/9901',
+      },
+    ]);
+    await tx('in-leg', 40000, 'broker', null, '2026-01-13', 'CZK', '000000-1111111111/9901');
+    await tx('out-leg', -40000, 'bank', null, '2026-01-15');
+    const res = await proposeInvestmentMatches(scope(), 'owner', period);
+    expect(res).toMatchObject({
+      proposedFlows: 1,
+      rejectedByValidation: 0,
+      skipped: { alreadyPending: 1 },
+    });
+    await decideApproved(scope(), res.createdSets[0]!.changeSetId, 'owner', 'apply');
+    expect((await flows(scope(), { limit: 10 })).items).toMatchObject([
+      { occurred_at: '2026-01-15', pairTransactionId: 'in-leg' },
+    ]);
+    const again = await proposeInvestmentMatches(scope(), 'owner', period);
+    expect(again.proposedFlows).toBe(0);
+  });
   it('rozdělí kandidáty po 20 a respektuje maxSets; host ani člen nenavrhují', async () => {
     await apply([product(), rule('MO', 'out')]);
     for (let i = 0; i < 45; i++)

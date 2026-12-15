@@ -3,6 +3,7 @@ import type { Row } from '../changes';
 import type { TenantScope } from '../tenancy';
 import { period, minor } from '../mcp/read-common';
 import {
+  BANK_COUNTERPART_SQL,
   bankContextConflict,
   exactSum,
   flowBoundary,
@@ -82,6 +83,7 @@ export async function proposeInvestmentMatches(
   let unmapped = 0;
   const today = new Date().toISOString().slice(0, 10);
   const candidates: Candidate[] = [];
+  const raw: { t: Row; rule: Row; amount: number }[] = [];
   for (const t of transactions) {
     const amount = minor(Number(t.amount))!;
     const date = String(t.booked_at).slice(0, 10);
@@ -115,10 +117,56 @@ export async function proposeInvestmentMatches(
       skipped.skippedByCaller++;
       continue;
     }
-    const flowId = `fm-${String(t.id)}`;
-    if (pending.has(flowId) || pending.has(`tx:${String(t.id)}`)) {
+    if (pending.has(`fm-${String(t.id)}`) || pending.has(`tx:${String(t.id)}`)) {
       skipped.alreadyPending++;
       continue;
+    }
+    raw.push({ t, rule, amount });
+  }
+
+  // Protějšek vlastního převodu určuje stejně jako bank(): nejdřív pair_id, jinak účtový pár do 3 dnů.
+  // Tok nese datum odchozího legu a jeden pár se v jednom volání navrhne nejvýš jednou.
+  const head = raw.slice(0, maxSets * FLOWS_PER_SET + 100);
+  const partnerRows = head.length
+    ? (
+        await scope
+          .prepare(
+            `SELECT j.value AS id,
+ (SELECT json_group_array(json_object('id',o.id,'amount',o.amount,'currency',o.currency,'date',substr(o.booked_at,1,10),'claimed',EXISTS(SELECT 1 FROM investment_flows f WHERE f.tenant_id=?1 AND (f.transaction_id=o.id OR f.pair_transaction_id=o.id)))) FROM transactions o WHERE o.tenant_id=?1 AND o.id IN (SELECT x.id FROM transactions x JOIN transactions s ON s.tenant_id=x.tenant_id AND s.id=j.value WHERE x.tenant_id=?1 AND s.pair_id IS NOT NULL AND x.pair_id=s.pair_id AND x.id!=s.id ORDER BY x.id LIMIT 3)) AS paired,
+ (SELECT json_group_array(json_object('id',o.id,'amount',o.amount,'currency',o.currency,'date',substr(o.booked_at,1,10),'claimed',EXISTS(SELECT 1 FROM investment_flows f WHERE f.tenant_id=?1 AND (f.transaction_id=o.id OR f.pair_transaction_id=o.id)))) FROM transactions o WHERE o.tenant_id=?1 AND o.id IN (${BANK_COUNTERPART_SQL.replaceAll('?2', 'j.value')})) AS legs
+ FROM json_each(?2) j`,
+            JSON.stringify(head.map((h) => String(h.t.id))),
+          )
+          .all<{ id: string; paired: string; legs: string }>()
+      ).results
+    : [];
+  const partners = new Map(
+    partnerRows.map((r) => {
+      const paired = JSON.parse(r.paired) as Row[];
+      return [r.id, paired.length ? paired : (JSON.parse(r.legs) as Row[])];
+    }),
+  );
+  const claimedPairs = new Set<string>();
+  for (const { t, rule, amount } of head) {
+    const own = partners.get(String(t.id)) ?? [];
+    if (own.length > 1) {
+      skipped.ambiguous++;
+      continue;
+    }
+    const other = own[0];
+    let date = String(t.booked_at).slice(0, 10);
+    if (other) {
+      if (other.currency !== t.currency) {
+        skipped.needsFx++;
+        continue;
+      }
+      const key = [String(t.id), String(other.id)].sort().join('|');
+      if (other.claimed || pending.has(`tx:${String(other.id)}`) || claimedPairs.has(key)) {
+        skipped.alreadyPending++;
+        continue;
+      }
+      claimedPairs.add(key);
+      if (amount > 0) date = String(other.date);
     }
     const productBank = rule.product_account_id === t.account_id;
     const deposit = productBank ? amount > 0 : amount < 0;
@@ -127,7 +175,7 @@ export async function proposeInvestmentMatches(
       transactionId: String(t.id),
       op: {
         kind: 'record_flow',
-        flowId,
+        flowId: `fm-${String(t.id)}`,
         occurredAt: date,
         currency: t.currency,
         amountMinor,
@@ -189,7 +237,8 @@ export async function proposeInvestmentMatches(
       previewUrl: `/t/${encodeURIComponent(scope.tenantId)}/zmeny/${encodeURIComponent(c.changeSetId)}`,
     })),
     proposedFlows,
-    remainingCandidates: Math.max(0, candidates.length - proposedFlows - failed.length),
+    remainingCandidates:
+      Math.max(0, candidates.length - proposedFlows - failed.length) + raw.length - head.length,
     rejectedByValidation: failed.length,
     rejectedTransactionIds: failed.slice(0, 50),
     skipped,
