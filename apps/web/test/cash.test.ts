@@ -320,6 +320,9 @@ describe('hotovost v Pohybech místo samostatné stránky', () => {
     const id = await lastEntry();
     const edit = await (await get(`${CASH}/${id}`)).text();
     expect(edit).toContain('data-state-key="hotovost:' + id + '"');
+    const autosave = /<form[^>]*data-autosave-form>([\s\S]*?)<\/form>/.exec(edit)![1]!;
+    expect(autosave).toContain('data-autosave-submit');
+    expect(autosave).toMatch(/<span class="save-state" data-save-status[^>]*><\/span>/);
     const saved = await post(`${CASH}/${id}`, {
       datum: day(-1),
       castka: '45,5',

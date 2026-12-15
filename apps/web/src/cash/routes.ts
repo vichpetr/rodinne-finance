@@ -7,7 +7,7 @@ import { categoryFitsAmount, MISMATCH_LABEL } from '../category-direction';
 import { categoryOptions, type CategoryOption } from '../transactions';
 import type { TenantScope } from '../tenancy';
 import type { AppEnv } from '../types';
-import { button, callout, confirmAction, confirmed, linkButton } from '../ui';
+import { button, callout, confirmAction, confirmed, linkButton, saveState } from '../ui';
 import {
   CASH_DESCRIPTIONS,
   CashError,
@@ -221,7 +221,7 @@ export function cashRoutes() {
         : `<label>Kategorie ${categorySelect(options, entry.amount, entry.category_id)}</label>`) +
       `<label>Popis <input name="popis" maxlength="${MAX_PURPOSE}" value="${escape(entry.note ?? '')}" required></label>` +
       (handover ? '' : `<label>Osoba ${personSelect(persons, entry.person_id)}</label>`) +
-      `<div class="actions">${button('Uložit opravu', { icon: 'save', attrs: 'data-autosave-submit' })}</div></form>`;
+      `<div class="actions">${button('Uložit opravu', { icon: 'save', attrs: 'data-autosave-submit' })}${saveState()}</div></form>`;
     const linked = entry.withdrawal_transaction_id
       ? callout(
           'info',
