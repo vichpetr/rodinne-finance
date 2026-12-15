@@ -62,10 +62,20 @@ export function priceAt(prices: Price[], date: string): Price | null {
   return best;
 }
 
-/** Očekávaná období se splatností v intervalu [from, to], nejvýš posledních MAX_PERIODS. */
+/** Očekávaná období se splatností v intervalu [from, to], nejvýš posledních MAX_PERIODS (pro zobrazení). */
 export function expectations(terms: Terms, from: string, to: string): Expectation[] {
+  return allExpectations(terms, from, to, MAX_STEPS).slice(-MAX_PERIODS);
+}
+
+/** Všechna očekávaná období v [from, to] bez omezení počtu; pro peněžní součty (vyúčtování). */
+export function allExpectations(
+  terms: Terms,
+  from: string,
+  to: string,
+  maxSteps = Infinity,
+): Expectation[] {
   const out: Expectation[] = [];
-  for (let i = 0; i < MAX_STEPS; i++) {
+  for (let i = 0; i < maxSteps; i++) {
     const period = periodDate(terms, i);
     if (period > to) break;
     if (period < from || !isExpected(terms, period)) continue;
@@ -77,7 +87,7 @@ export function expectations(terms: Terms, from: string, to: string): Expectatio
       priceId: price?.id ?? null,
     });
   }
-  return out.slice(-MAX_PERIODS);
+  return out;
 }
 
 /** Nejbližší další očekávaná splatnost po dni `after`; přerušené či ukončené předplatné žádnou nemá. */

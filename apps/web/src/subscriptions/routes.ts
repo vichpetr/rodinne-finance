@@ -39,7 +39,14 @@ import {
   type SubscriptionView,
 } from './read';
 import { DAY_TOLERANCE } from '../recurrence/detect';
-import { priceAt, ratioAmount, type AmountCheck, type Move, type PeriodResult } from './schedule';
+import {
+  MAX_PERIODS,
+  priceAt,
+  ratioAmount,
+  type AmountCheck,
+  type Move,
+  type PeriodResult,
+} from './schedule';
 import type { SubscriptionOp } from './schema';
 
 const STATUS: Record<string, string> = {
@@ -363,6 +370,7 @@ async function guestDetail(c: Context<AppEnv>, access: SubscriptionAccess) {
   const own = s!.participants
     .map((p) => {
       const items = p.items
+        .slice(-MAX_PERIODS)
         .map(
           (i) =>
             `<tr><td class="nowrap">${escape(formatDate(i.period))}</td><td class="num nowrap">${i.amount !== null ? money(i.amount, i.currency!) : '<span class="muted">bez ceny</span>'}</td></tr>`,

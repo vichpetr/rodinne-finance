@@ -34,7 +34,7 @@ import {
   requireSubscriptionReader,
   type SubscriptionView,
 } from './read';
-import { priceAt, type Move } from './schedule';
+import { MAX_PERIODS, priceAt, type Move } from './schedule';
 import { subscriptionProposalSchema } from './schema';
 
 const MAX_RANGE_DAYS = 3660;
@@ -139,7 +139,9 @@ function settlementOut(
       validFrom: p.row.valid_from,
       validTo: p.row.valid_to,
       ...(full ? { hasPaymentIdentity: p.row.counterparty_key !== null } : {}),
-      owed: p.items.map((i) => ({
+      // Výpis je jen posledních MAX_PERIODS období; zůstatky níže počítají všechna.
+      owedPeriodCount: p.items.length,
+      owed: p.items.slice(-MAX_PERIODS).map((i) => ({
         period: i.period,
         share: money(i.amount, i.currency),
         roundedDown: !i.exact,

@@ -3,6 +3,7 @@ import { calendarDate } from '../mcp/read-common';
 import { ToolError } from '../mcp/tools';
 import { opaqueId, ownData } from '../mcp/write-validation';
 import { counterpartyKey, DAY_TOLERANCE } from '../recurrence/detect';
+import { pragueDate } from '../recurrence/run';
 import { parseAccount } from '../statements/common';
 import { TenantAccessError, type TenantScope } from '../tenancy';
 import { incomingContexts, matchContexts, onePerRow, type MatchContext } from './collections';
@@ -708,7 +709,11 @@ export async function proposeSubscription(
         if (!tx) throw fail('Pohyb neexistuje nebo nepatří této domácnosti.');
         if (tx.amount <= 0 || SKIPPED_TYPES.has(tx.type ?? ''))
           throw fail('Platbou účastníka může být jen příchozí platba, nikoli vlastní převod.');
-        if (!owedCurrencies(termsOf(row, pricesOf(subscriptionId)), participant).has(tx.currency))
+        if (
+          !owedCurrencies(termsOf(row, pricesOf(subscriptionId)), participant, pragueDate()).has(
+            tx.currency,
+          )
+        )
           throw fail(
             'Platba je v měně, ve které účastník nic nedluží; kurz se neodhaduje. Zadejte cenu nebo podíl v této měně.',
           );
@@ -940,7 +945,7 @@ export async function proposeParticipantMatches(
   const foreign = new Set(
     sourceKind === 'ui'
       ? []
-      : (await loadSubscriptions(scope))
+      : (await loadSubscriptions(scope, null, null))
           .filter((s) => s.source_tenant_id !== null)
           .map((s) => s.id),
   );

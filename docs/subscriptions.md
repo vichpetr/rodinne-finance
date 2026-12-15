@@ -142,13 +142,14 @@ Kód: čistý výpočet `subscriptions/settlement.ts`, čtení a přístup `sett
   plátce službu platit má a účastník mu dluží svůj podíl.
 - **Plátce** (`payer_person_id`) je věřitel. Účastník se stejnou osobou jako plátce nedluží nic a jeho platby se
   nepárují.
-- **Zůstatek** = splatné podíly − započtené platby, zvlášť pro každou měnu (kladný = účastník dluží plátci,
+- **Zůstatek** = všechny splatné podíly (bez zobrazovacího limitu 240 období) − všechny započtené platby, zvlášť pro každou měnu (kladný = účastník dluží plátci,
   záporný = přeplatek). Kurz se nikdy neodhaduje a částky v různých měnách se nesčítají. Souhrn „kdo komu
   dluží“ sčítá zůstatky přes předplatná podle dlužníka (osoba, jinak jméno), plátce a měny; nuly vynechá.
 - **Měsíční přehled** (`month` = YYYY-MM): podíly se splatností v měsíci, platby zaúčtované v měsíci a zůstatek ke
   konci měsíce. Budoucí měsíce se nezobrazují.
 - **Platba účastníka** je jen skutečný příchozí pohyb vlastní rodiny (kladná částka, ne
-  `internal_transfer`/`tenant_transfer`) v měně, kterou účastník dluží. `subscription_participant_payments`
+  `internal_transfer`/`tenant_transfer`) v měně, kterou účastník dluží (pevný podíl v jeho měně, poměrný v měnách cen
+  platných k očekávaným obdobím jeho účasti, nejdál rok dopředu). `subscription_participant_payments`
   (`subscription_id`, `participant_id`, `transaction_id`, zmrazené `account_id`, `booked_at`, `amount` > 0,
   `currency`); `UNIQUE (tenant_id, transaction_id)` brání dvojímu započtení (i dvěma čekajícím sadám), trigger při
   každém insertu (i při vrácení sady) ověří, že pohyb existuje se stejným účtem, částkou, měnou a datem a že

@@ -7,6 +7,7 @@ import {
   type ParticipantRow,
   type SubscriptionRow,
 } from './read';
+import { pragueDate } from '../recurrence/run';
 import { addDays, type Terms } from './schedule';
 import {
   balances,
@@ -46,7 +47,8 @@ export async function visibleSubscriptions(
   access: SubscriptionAccess,
   ids: string[] | null = null,
 ): Promise<SubscriptionRow[]> {
-  const rows = await loadSubscriptions(scope, ids);
+  // Bez stránkovacího limitu: souhrny dluhů nesmí tiše vynechat předplatná.
+  const rows = await loadSubscriptions(scope, ids, null);
   if (access.full) return rows;
   if (!access.personIds.length || !rows.length) return [];
   const own = await scope
@@ -231,7 +233,8 @@ export async function loadIncoming(
 ): Promise<IncomingView> {
   scope.require('transactions', 'read');
   const window = { from: range.from, to: addDays(range.to, 1) };
-  const subscriptions = await loadSubscriptions(scope);
+  // Jednoznačnost se posuzuje proti všem účastníkům rodiny, bez stránkovacího limitu.
+  const subscriptions = await loadSubscriptions(scope, null, null);
   const ids = subscriptions.map((s) => s.id);
   const [prices, participants, moves] = await Promise.all([
     loadPrices(scope, ids),
@@ -293,6 +296,7 @@ export async function loadIncoming(
     eligible,
     list,
     new Set(claimed.results.map((r) => r.transaction_id)),
+    pragueDate(),
   );
   // Při limitu pohybů se jednoznačnost nehlásí.
   return {

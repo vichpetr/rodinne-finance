@@ -1,7 +1,7 @@
 import { counterpartyKey } from '../recurrence/detect';
 import {
   addDays,
-  expectations,
+  allExpectations,
   normalizeVs,
   priceAt,
   ratioAmount,
@@ -81,7 +81,7 @@ export function shareAt(
 export function owedItems(terms: Terms, p: Participant, today: string): OwedItem[] {
   const end = p.validTo !== null && p.validTo < today ? p.validTo : today;
   if (end < p.validFrom) return [];
-  return expectations(terms, p.validFrom, end).map((e) => {
+  return allExpectations(terms, p.validFrom, end).map((e) => {
     const share = shareAt(terms, p, e.period);
     return {
       participantId: p.id,
@@ -108,10 +108,21 @@ export function balances(items: OwedItem[], payments: ParticipantPayment[]): Bal
   return [...byCurrency.values()].sort((a, b) => a.currency.localeCompare(b.currency));
 }
 
-/** Měny, ve kterých může účastník dlužit (pevný podíl, nebo měny cenové historie). */
-export function owedCurrencies(terms: Terms, p: Participant): Set<string> {
+/** Platbu lze poslat předem nejvýš na rok dopředu. */
+const PREPAY_DAYS = 366;
+
+/**
+ * Měny, ve kterých účastník dluží: pevný podíl v jeho měně, poměrný v měnách cen platných k očekávaným obdobím
+ * jeho účasti (do konce účasti, nejdál rok po `today`). Cena mimo účast měnu nepřidá.
+ */
+export function owedCurrencies(terms: Terms, p: Participant, today: string): Set<string> {
   if (p.currency !== null) return new Set([p.currency]);
-  return new Set(terms.prices.map((price) => price.currency));
+  const horizon = addDays(today, PREPAY_DAYS);
+  const end = p.validTo !== null && p.validTo < horizon ? p.validTo : horizon;
+  const out = new Set<string>();
+  if (end < p.validFrom) return out;
+  for (const e of allExpectations(terms, p.validFrom, end)) if (e.currency) out.add(e.currency);
+  return out;
 }
 
 export type IncomingMove = {
@@ -160,10 +171,11 @@ export function incomingCandidates(
   participants: { participant: Participant; terms: Terms }[],
   moves: IncomingMove[],
   claimed: Set<string>,
+  today: string,
 ): IncomingCandidate[] {
   const prepared = participants.map((x) => ({
     ...x,
-    currencies: owedCurrencies(x.terms, x.participant),
+    currencies: owedCurrencies(x.terms, x.participant, today),
   }));
   const out: IncomingCandidate[] = [];
   for (const move of moves) {

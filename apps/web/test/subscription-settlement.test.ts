@@ -11,6 +11,7 @@ import {
   balances,
   incomingCandidates,
   monthSummary,
+  owedCurrencies,
   owedItems,
   type IncomingMove,
   type Participant,
@@ -270,32 +271,78 @@ describe('výpočet vyúčtování', () => {
     ]);
   });
 
+  it('zůstatek počítá všechna splatná období, i nad zobrazovací limit', () => {
+    const long: Terms = {
+      ...terms(),
+      validFrom: '2000-01-10',
+      prices: [{ id: 'p', validFrom: '2000-01-10', amount: 30000, currency: 'CZK' }],
+    };
+    const items = owedItems(long, person({ validFrom: '2000-01-10' }), '2025-03-15');
+    expect(items).toHaveLength(303);
+    expect(balances(items, [])).toEqual([
+      { currency: 'CZK', owed: 3030000, paid: 0, balance: 3030000 },
+    ]);
+  });
+
+  it('měny plateb jen z cen platných pro období účasti', () => {
+    const switched: Terms = {
+      ...terms(),
+      prices: [
+        { id: 'czk', validFrom: '2025-01-10', amount: 30000, currency: 'CZK' },
+        { id: 'eur', validFrom: '2025-07-10', amount: 1200, currency: 'EUR' },
+      ],
+    };
+    const early = person({ validTo: '2025-06-30' });
+    const late = person({ id: 'late', validFrom: '2025-08-01' });
+    expect(owedCurrencies(switched, early, '2025-12-01')).toEqual(new Set(['CZK']));
+    expect(owedCurrencies(switched, late, '2025-12-01')).toEqual(new Set(['EUR']));
+    expect(
+      incomingCandidates(
+        [{ participant: early, terms: switched }],
+        [move({ currency: 'EUR', amount: 400, bookedAt: '2025-06-12' })],
+        new Set(),
+        '2025-12-01',
+      ),
+    ).toEqual([]);
+  });
+
   it('příchozí platbu přiřadí jen jednoznačně; víc možností nechá ke kontrole', () => {
     const t = terms();
     const one = person({ id: 'one' });
     const other = person({ id: 'other', subscriptionId: 'music', numerator: 1, denominator: 2 });
-    const unique = incomingCandidates([{ participant: one, terms: t }], [move()], new Set());
+    const unique = incomingCandidates(
+      [{ participant: one, terms: t }],
+      [move()],
+      new Set(),
+      '2025-06-01',
+    );
     expect(unique).toMatchObject([{ state: 'unique', participantIds: ['one'] }]);
     const both = [
       { participant: one, terms: t },
       { participant: other, terms: t },
     ];
-    expect(incomingCandidates(both, [move({ amount: 12345 })], new Set())).toMatchObject([
-      { state: 'ambiguous', participantIds: ['one', 'other'] },
-    ]);
-    // Přesná částka podílu rozhodne jen tehdy, když sedí jedinému z nich.
-    expect(incomingCandidates(both, [move({ amount: 15000 })], new Set())).toMatchObject([
-      { state: 'unique', participantIds: ['other'] },
-    ]);
-    expect(incomingCandidates(both, [move()], new Set(['m']))).toEqual([]);
     expect(
-      incomingCandidates([{ participant: one, terms: t }], [move({ currency: 'EUR' })], new Set()),
+      incomingCandidates(both, [move({ amount: 12345 })], new Set(), '2025-06-01'),
+    ).toMatchObject([{ state: 'ambiguous', participantIds: ['one', 'other'] }]);
+    // Přesná částka podílu rozhodne jen tehdy, když sedí jedinému z nich.
+    expect(
+      incomingCandidates(both, [move({ amount: 15000 })], new Set(), '2025-06-01'),
+    ).toMatchObject([{ state: 'unique', participantIds: ['other'] }]);
+    expect(incomingCandidates(both, [move()], new Set(['m']), '2025-06-01')).toEqual([]);
+    expect(
+      incomingCandidates(
+        [{ participant: one, terms: t }],
+        [move({ currency: 'EUR' })],
+        new Set(),
+        '2025-06-01',
+      ),
     ).toEqual([]);
     expect(
       incomingCandidates(
         [{ participant: one, terms: t }],
         [move({ type: 'internal_transfer' })],
         new Set(),
+        '2025-06-01',
       ),
     ).toEqual([]);
     expect(
@@ -303,6 +350,7 @@ describe('výpočet vyúčtování', () => {
         [{ participant: person({ id: 'nokey', counterpartyKey: null }), terms: t }],
         [move()],
         new Set(),
+        '2025-06-01',
       ),
     ).toEqual([]);
   });
@@ -418,6 +466,28 @@ describe('platby účastníků přes schvalované sady', () => {
     await expect(attempt(link('alfa', 'transfer'))).rejects.toThrow('příchozí');
     await expect(attempt(link('alfa', 'eur'))).rejects.toThrow('kurz se neodhaduje');
     await expect(attempt(link('alfa', 'neexistuje'))).rejects.toThrow('Pohyb neexistuje');
+  });
+
+  it('platbu v měně ceny mimo účast účastníka nespáruje', async () => {
+    await apply([
+      ...subscription(),
+      {
+        kind: 'set_price',
+        subscriptionId: 'video',
+        priceId: 'video-eur',
+        validFrom: '2025-07-10',
+        amountMinor: 1200,
+        currency: 'EUR',
+      },
+      participant('alfa', ALFA, { validTo: '2025-06-30' }),
+    ]);
+    await tx('eur', '2025-06-20', 400, ALFA, { currency: 'EUR' });
+    await expect(
+      proposeSubscription(scope(), 'owner', { reason: 'x', operations: [link('alfa', 'eur')] }),
+    ).rejects.toThrow('kurz se neodhaduje');
+    await expect(
+      proposeParticipantMatches(scope(), 'owner', { from: '2025-06-01', to: '2025-06-30' }),
+    ).rejects.toThrow('Žádná jednoznačná');
   });
 
   it('pohyb změněný po návrhu na vlastní převod nebo jinou částku schválení odmítne', async () => {

@@ -92,15 +92,18 @@ export function termsOf(row: SubscriptionRow, prices: Price[]): Terms {
   };
 }
 
+/** `limit` null = všechna předplatná (pro peněžní součty a posouzení jednoznačnosti). */
 export async function loadSubscriptions(
   scope: TenantScope,
   ids: string[] | null = null,
+  limit: number | null = 1000,
 ): Promise<SubscriptionRow[]> {
   const rows = await scope
     .prepare(
       `SELECT ${SUBSCRIPTION_COLUMNS} FROM subscriptions WHERE tenant_id = ?1
-       AND (?2 IS NULL OR id IN (SELECT value FROM json_each(?2))) ORDER BY status, name, id LIMIT 1000`,
+       AND (?2 IS NULL OR id IN (SELECT value FROM json_each(?2))) ORDER BY status, name, id LIMIT ?3`,
       ids ? JSON.stringify(ids) : null,
+      limit ?? -1,
     )
     .all<SubscriptionRow>();
   return rows.results;
