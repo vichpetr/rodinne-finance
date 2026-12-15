@@ -68,6 +68,19 @@ const MESSAGES = {
   access_removed: fixed('info', 'Přístup je odebraný.'),
   account_created: fixed('success', 'Účet je přidaný.'),
   category_saved: fixed('success', 'Kategorie uložena.'),
+  recurrence_exempt_conflict: fixed(
+    'error',
+    'Kategorie se mezitím změnily. Obnovte stránku a zkuste to znovu.',
+  ),
+  recurrence_recomputed: (p: FlashPayload) => {
+    const n = (k: string) => p.n?.[k] ?? 0;
+    return {
+      kind: n('zbyva') ? 'info' : 'success',
+      text:
+        `Přepočteno. Změněná pravidelnost u ${n('zmeneno')} pohybů, rozpoznaných řad ${n('rady')}.` +
+        (n('zbyva') ? ` Zbývá ${n('zbyva')} pohybů, dokončí je další přepočet.` : ''),
+    } as const;
+  },
   suggestion_confirmed: fixed('success', 'Pravidlo je potvrzené. Rozhodnutí uloženo.'),
   suggestion_rejected: fixed('info', 'Návrh je odmítnutý. Rozhodnutí uloženo.'),
   drive_connected: fixed(

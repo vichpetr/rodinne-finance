@@ -84,8 +84,13 @@ export async function proposeCatalogUndo(
         ? row !== undefined
         : !row ||
           Object.entries(expected ?? {}).some(
-            // Direction is owner-set outside the catalog and is neither changed nor restored here.
-            ([k, v]) => k !== 'id' && k !== 'direction' && (row[k] ?? null) !== (v ?? null),
+            // Direction and the recurrence exemption are owner-set outside the catalog and are
+            // neither changed nor restored here.
+            ([k, v]) =>
+              k !== 'id' &&
+              k !== 'direction' &&
+              k !== 'recurrence_exempt' &&
+              (row[k] ?? null) !== (v ?? null),
           )
     )
       throw conflict();
