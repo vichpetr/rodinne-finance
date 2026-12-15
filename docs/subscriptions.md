@@ -163,7 +163,9 @@ Kód: čistý výpočet `subscriptions/settlement.ts`, čtení a přístup `sett
 - **Zápisy** jdou politikou `mcp_subscriptions_v1` jako neměnné návrhy: `link_participant_payment`,
   `unlink_participant_payment`, identita v `set_participant`; schvaluje aktuální vlastník, audit a undo ve stejné
   dávce. Snapshot pohybu, účastníka (podíl, platnost, osoba, jméno) a předplatného se ověří při schválení; typ
-  pohybu hlídá guard ve stejné dávce. Hromadné párování (`propose_participant_payment_matches`, tlačítko na
+  pohybu hlídá guard ve stejné dávce. Každá vkládaná platba účastníka (ruční, hromadná i obnova vrácením sady) se
+  při návrhu, schválení i vrácení znovu ověří nad aktuálním plátcem, cenami a účastníkem (není plátce, dluží v měně
+  platby) a jejich otisk je ve stejné dávce. Hromadné párování (`propose_participant_payment_matches`, tlačítko na
   stránce vyúčtování) ukládá otisk všech účastníků, cen, předplatných a spárovaných plateb rodiny a příchozích
   pohybů v okně; jakákoli změna mezi návrhem a schválením schválení odmítne. Účastníka se spárovanými platbami
   nejde odebrat; odstranění předplatného je odebere s ním (vratně). Platbu účastníka předplatného placeného jinou

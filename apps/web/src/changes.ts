@@ -26,6 +26,7 @@ import {
   matchContextGuards,
   onePerRow,
   type MatchContext,
+  participantPaymentGuards,
   paymentScheduleGuards,
   paymentTypeGuards,
   scheduleGuards,
@@ -271,6 +272,7 @@ async function plan(
   statements.push(...(await scheduleGuards(scope, ops, currentRows)));
   statements.push(...paymentTypeGuards(scope, ops));
   statements.push(...(await paymentScheduleGuards(scope, ops)));
+  statements.push(...(await participantPaymentGuards(scope, ops)));
   for (const op of ops) {
     const spec = ENTITIES[op.entity]!;
     let id: string;

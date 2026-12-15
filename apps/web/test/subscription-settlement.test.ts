@@ -490,6 +490,77 @@ describe('platby účastníků přes schvalované sady', () => {
     ).rejects.toThrow('Žádná jednoznačná');
   });
 
+  it('ruční párování při schválení ověří aktuální cenu a plátce', async () => {
+    await shared();
+    await tx('in-alfa', '2025-02-12', 10000, ALFA);
+    await tx('in-beta', '2025-02-14', 10000, BETA);
+    const currency = await proposeSubscription(scope(), 'owner', {
+      reason: 'x',
+      operations: [link('beta', 'in-beta')],
+    });
+    const payer = await proposeSubscription(scope(), 'owner', {
+      reason: 'x',
+      operations: [link('alfa', 'in-alfa')],
+    });
+    // Oprava ceny z CZK na EUR: beta už v CZK nedluží.
+    await apply([
+      { kind: 'remove_price', priceId: 'video-price' },
+      {
+        kind: 'set_price',
+        subscriptionId: 'video',
+        priceId: 'video-eur',
+        validFrom: '2025-01-10',
+        amountMinor: 1200,
+        currency: 'EUR',
+      },
+    ]);
+    await expect(decideApproved(scope(), currency, 'owner', 'apply')).rejects.toBeInstanceOf(
+      ToolError,
+    );
+    await apply([
+      { kind: 'remove_price', priceId: 'video-eur' },
+      {
+        kind: 'set_price',
+        subscriptionId: 'video',
+        priceId: 'video-czk',
+        validFrom: '2025-01-10',
+        amountMinor: 30000,
+        currency: 'CZK',
+      },
+    ]);
+    // Alfa se mezitím stala plátcem.
+    await apply([subscription('video', { payerPersonId: 'p-guest' })[0]]);
+    await expect(decideApproved(scope(), payer, 'owner', 'apply')).rejects.toBeInstanceOf(
+      ToolError,
+    );
+    expect(await count('subscription_participant_payments')).toBe(0);
+  });
+
+  it('vrácení odebrání platby ověří aktuální měnu účastníka', async () => {
+    await shared();
+    await tx('in-beta', '2025-02-14', 10000, BETA);
+    await apply([link('beta', 'in-beta')]);
+    const paymentId = (await env.DB.prepare(
+      'SELECT id FROM subscription_participant_payments',
+    ).first('id')) as string;
+    const unlinked = await apply([
+      { kind: 'unlink_participant_payment', participantPaymentId: paymentId },
+    ]);
+    await apply([
+      { kind: 'remove_price', priceId: 'video-price' },
+      {
+        kind: 'set_price',
+        subscriptionId: 'video',
+        priceId: 'video-eur',
+        validFrom: '2025-01-10',
+        amountMinor: 1200,
+        currency: 'EUR',
+      },
+    ]);
+    await expect(decideApproved(scope(), unlinked, 'owner', 'revert')).rejects.toThrow();
+    expect(await count('subscription_participant_payments')).toBe(0);
+  });
+
   it('pohyb změněný po návrhu na vlastní převod nebo jinou částku schválení odmítne', async () => {
     await shared();
     await tx('in-alfa', '2025-02-12', 10000, ALFA);

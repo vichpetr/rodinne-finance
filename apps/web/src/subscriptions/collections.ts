@@ -1,5 +1,6 @@
 import { ChangeError, type Operation, type Row } from '../changes';
 import type { TenantScope } from '../tenancy';
+import { isPayer, owedCurrencies, type Participant } from './settlement';
 import {
   isExpected,
   isPeriod,
@@ -8,6 +9,7 @@ import {
   type Frequency,
   type Pause,
   type Status,
+  type Terms,
 } from './schedule';
 
 const ENTITIES = new Set([
@@ -418,6 +420,113 @@ export async function matchContextGuards(
           c.to,
         ),
       );
+  }
+  return statements;
+}
+
+const eligibility = (subscription: string, participant: string) => `SELECT json_array(
+  (SELECT json_array(payer_person_id, frequency, status, valid_from, valid_to, pauses) FROM subscriptions
+    WHERE tenant_id = ?1 AND id = ${subscription}),
+  (SELECT coalesce(json_group_array(x), '[]') FROM (SELECT json_array(id, valid_from, amount, currency) AS x
+    FROM subscription_prices WHERE tenant_id = ?1 AND subscription_id = ${subscription} ORDER BY id)),
+  (SELECT json_array(subscription_id, person_id, share_numerator, share_denominator, share_amount, currency,
+    valid_from, valid_to) FROM subscription_participants WHERE tenant_id = ?1 AND id = ${participant})) AS fp`;
+
+/**
+ * Každá vkládaná platba účastníka (ruční i hromadné párování, obnova vrácením sady) se při návrhu, schválení
+ * i vrácení ověří nad aktuálním předplatným, cenami a účastníkem (včetně změn téže sady): účastník patří
+ * předplatnému, není jeho plátcem a dluží v měně platby. Otisk těchto řádků ve stejné D1 dávce odmítne souběžnou
+ * změnu ceny, plátce nebo účastníka mezi čtením a zápisem.
+ */
+export async function participantPaymentGuards(
+  scope: TenantScope,
+  ops: Operation[],
+): Promise<D1PreparedStatement[]> {
+  const inserts = ops.filter(
+    (op): op is Extract<Operation, { action: 'insert' }> =>
+      op.entity === 'subscription_participant_payments' && op.action === 'insert',
+  );
+  // Stejný den jako pragueDate(); recurrence/run importuje changes, proto bez něj.
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Prague' }).format(new Date());
+  const statements: D1PreparedStatement[] = [];
+  for (const op of inserts) {
+    const subscriptionId = String(op.values.subscription_id);
+    const participantId = String(op.values.participant_id);
+    const [subs, prices, participants, fingerprint] = await scope.batch([
+      scope.prepare(
+        'SELECT id, frequency, status, valid_from, valid_to, pauses, payer_person_id FROM subscriptions WHERE tenant_id = ?1 AND id = ?2',
+        subscriptionId,
+      ),
+      scope.prepare(
+        'SELECT id, subscription_id, valid_from, amount, currency FROM subscription_prices WHERE tenant_id = ?1 AND subscription_id = ?2',
+        subscriptionId,
+      ),
+      scope.prepare(
+        'SELECT id, subscription_id, person_id, share_numerator, share_denominator, share_amount, currency, valid_from, valid_to FROM subscription_participants WHERE tenant_id = ?1 AND id = ?2',
+        participantId,
+      ),
+      scope.prepare(eligibility('?2', '?3'), subscriptionId, participantId),
+    ]);
+    let subscription = subs!.results[0] as Row | undefined;
+    let participant = participants!.results[0] as Row | undefined;
+    const priceRows = new Map((prices!.results as Row[]).map((r) => [String(r.id), r]));
+    for (const other of ops) {
+      const id = other.action === 'insert' ? String(other.values.id) : other.id;
+      if (other.entity === 'subscriptions' && id === subscriptionId)
+        subscription = other.action === 'delete' ? undefined : { ...subscription, ...other.values };
+      else if (other.entity === 'subscription_participants' && id === participantId)
+        participant = other.action === 'delete' ? undefined : { ...participant, ...other.values };
+      else if (other.entity === 'subscription_prices') {
+        if (other.action === 'delete') priceRows.delete(id);
+        else if (other.values.subscription_id === subscriptionId || priceRows.has(id))
+          priceRows.set(id, { ...priceRows.get(id), ...other.values });
+      }
+    }
+    if (!subscription || !participant || participant.subscription_id !== subscriptionId)
+      throw new ChangeError('participant of the payment not found');
+    const p: Participant = {
+      id: participantId,
+      subscriptionId,
+      name: '',
+      personId: (participant.person_id as string | null) ?? null,
+      numerator: (participant.share_numerator as number | null) ?? null,
+      denominator: (participant.share_denominator as number | null) ?? null,
+      amount: (participant.share_amount as number | null) ?? null,
+      currency: (participant.currency as string | null) ?? null,
+      validFrom: String(participant.valid_from),
+      validTo: (participant.valid_to as string | null) ?? null,
+      counterpartyKey: null,
+      vs: null,
+    };
+    if (isPayer(p, (subscription.payer_person_id as string | null) ?? null))
+      throw new ChangeError('the payer does not owe a share');
+    const terms: Terms = {
+      frequency: subscription.frequency as Frequency,
+      validFrom: String(subscription.valid_from),
+      validTo: (subscription.valid_to as string | null) ?? null,
+      status: subscription.status as Status,
+      pauses: JSON.parse(String(subscription.pauses)) as Pause[],
+      prices: [...priceRows.values()]
+        .filter((r) => r.subscription_id === subscriptionId)
+        .map((r) => ({
+          id: String(r.id),
+          validFrom: String(r.valid_from),
+          amount: Number(r.amount),
+          currency: String(r.currency),
+        })),
+    };
+    if (!owedCurrencies(terms, p, today).has(String(op.values.currency)))
+      throw new ChangeError('participant does not owe in the payment currency');
+    // The NOT NULL failure aborts the whole batch, as with changeSnapshotGuard.
+    statements.push(
+      scope.prepare(
+        `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?2, NULL WHERE (${eligibility('?4', '?5')}) IS NOT ?3`,
+        crypto.randomUUID(),
+        (fingerprint!.results[0] as { fp: string }).fp,
+        subscriptionId,
+        participantId,
+      ),
+    );
   }
   return statements;
 }
