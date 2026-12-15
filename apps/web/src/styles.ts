@@ -548,18 +548,11 @@ table.bars .bar-col { width: 30%; min-width: 80px; }
 .investment-change dt { font-weight: 600; }
 .investment-change ol { margin: 0; padding-left: 1.25rem; }
 
-/* Hotovost (RFIN-22) */
-.cash-preview { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
-.cash-preview dt { color: var(--muted); }
-.cash-preview dd { margin: 0; font-weight: 550; overflow-wrap: anywhere; }
-.cash-form input[name='veta'] { width: 100%; font-size: 1.05rem; }
+/* Hotovostní pohyb v Pohybech (RFIN-65) */
 form.stack input[type='radio'] { padding: 0; }
-.cash fieldset { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; display: grid; gap: 6px; }
-.cash-edit > div { padding-top: 8px; }
+.cash-form { max-width: 32rem; }
 @media (max-width: 640px) {
-  .cash .card form.stack button, .cash-form button { width: 100%; justify-content: center; }
-  .cash-preview { grid-template-columns: 1fr; }
-  .cash-preview dd { margin-bottom: 6px; }
+  .cash-form button { width: 100%; justify-content: center; }
 }
 
 /* Opatrovnictví (RFIN-39): tisknutelný podklad */

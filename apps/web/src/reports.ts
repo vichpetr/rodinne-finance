@@ -639,7 +639,7 @@ export function reportRoutes() {
         () => '',
         (r) => r.group_id!,
       )}${yearNav}
-      <p class="muted">Příjmy, výdaje a investice podle typu pohybu. Mimořádné pohyby, vlastní převody a převody mezi rodinami jsou mimo běžné příjmy a výdaje. Hotovost je zahrnutá: útraty propojené s výběrem z bankomatu se od výběru odečtou (výdaj se nezapočte dvakrát), kapesné mezi členy je převod; viz stránka Hotovost. Předběžné alerty zůstávají zahrnuté. Výdaje a investice jsou zobrazeny s obráceným znaménkem: čistá vratka je záporný výdaj. Částky v Kč, přesně na haléře; měsíční průměry zaokrouhlené na haléře. Podíly jsou orientační, při vratkách mohou být záporné nebo přes 100 %. Míra úspor vychází jen z dostupných určených typů a nekladné příjmy nemají sazbu.</p></div>`,
+      <p class="muted">Příjmy, výdaje a investice podle typu pohybu. Mimořádné pohyby, vlastní převody a převody mezi rodinami jsou mimo běžné příjmy a výdaje. Hotovost je zahrnutá: útraty propojené s výběrem z bankomatu se od výběru odečtou (výdaj se nezapočte dvakrát), kapesné mezi členy je převod. Hotovostní pohyby zapisuje vlastník v Pohybech. Předběžné alerty zůstávají zahrnuté. Výdaje a investice jsou zobrazeny s obráceným znaménkem: čistá vratka je záporný výdaj. Částky v Kč, přesně na haléře; měsíční průměry zaokrouhlené na haléře. Podíly jsou orientační, při vratkách mohou být záporné nebo přes 100 %. Míra úspor vychází jen z dostupných určených typů a nekladné příjmy nemají sazbu.</p></div>`,
       ),
     );
   });

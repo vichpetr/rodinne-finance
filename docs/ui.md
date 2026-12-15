@@ -209,12 +209,14 @@ na filtrovanou stránku.
   Noční export celé D1 do R2 ji dál obsahuje. Obnovení vrací `archived_at` na NULL (auditováno).
 - Odkaz „Správa domácností“ je v přepínači domácnosti a na stránce výběru / bez domácnosti jen pro správce.
 
-## Hotovost (RFIN-22)
+## Hotovost (RFIN-22, RFIN-65)
 
-`/t/:tenantId/hotovost` (`apps/web/src/cash/routes.ts`, menu Transakce) čte každý s `transactions:read`, zapisuje jen
-vlastník. Zápis je věta → náhled (GET, nic nezapisuje) → zelené Uložit; opravy existujících záznamů se ukládají
-automaticky (`data-autosave-form`), smazání je za `confirmAction`, po každé změně hláška s Vrátit. Na úzké obrazovce
-se náhled i tlačítka skládají pod sebe. Metoda, limity a vliv na Přehledy v docs/cash.md.
+Hotovost nemá vlastní stránku ani položku menu; `/t/:tenantId/hotovost` přesměruje na Pohyby. Vlastník přidá
+hotovostní pohyb tlačítkem „Přidat hotovostní pohyb“ v Pohybech (`/pohyby/hotovost/novy`, `apps/web/src/cash/routes.ts`):
+prostý formulář s výdaj/příjem, částkou, měnou, datem, kategorií podle směru, popisem a osobou, zelené Uložit.
+Hotovostní řádky jsou v seznamu Pohybů se štítkem Hotovost; oprava (`data-autosave-form`) a smazání (`confirmAction`)
+jsou na stránce záznamu, po každé změně hláška s Vrátit. Výběr z bankomatu i vklad hotovosti jsou běžné bankovní
+pohyby bez vyúčtování. Detail v docs/cash.md.
 
 ## Rozpočet (RFIN-27)
 

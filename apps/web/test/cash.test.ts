@@ -4,20 +4,17 @@ import { app } from '../src/app';
 import { applyChanges } from '../src/changes';
 import {
   addDays,
-  ATM_SQL,
   LINK_DAYS_AFTER,
   LINK_DAYS_BEFORE,
-  atmText,
   editCash,
   entryState,
-  linkCash,
   loadEntry,
   saveCash,
 } from '../src/cash/domain';
-import { parseCashSentence } from '../src/cash/parse';
 import { sha256Hex } from '../src/crypto';
 import { czk, monthTotals } from '../src/reports';
 import { TenantScope } from '../src/tenancy';
+import { formatAmount } from '../src/transactions';
 import { flashCookie, flashOf, toastFrom } from './helpers/flash';
 
 const BASE = 'https://finance.example';
@@ -127,8 +124,8 @@ beforeEach(async () => {
         ('t1', 'member', 'member', NULL), ('t1', 'guest', 'guest', '["documents"]'), ('t2', 'other', 'owner', NULL)`,
     ),
     env.DB.prepare(
-      `INSERT INTO persons (id, tenant_id, name) VALUES ('p-petr', 't1', 'Petr'), ('p-jana', 't1', 'Jana'),
-        ('p-anicka', 't1', 'Anička'), ('p-cizi', 't2', 'Zdeněk')`,
+      `INSERT INTO persons (id, tenant_id, name, user_id) VALUES ('p-petr', 't1', 'Petr', NULL), ('p-jana', 't1', 'Jana', 'owner'),
+        ('p-anicka', 't1', 'Anička', NULL), ('p-cizi', 't2', 'Zdeněk', 'other')`,
     ),
     env.DB.prepare(
       `INSERT INTO accounts (id, tenant_id, name, bank_code, number, owner_person_id) VALUES
@@ -142,226 +139,378 @@ beforeEach(async () => {
   ]);
 });
 
-async function preview(sentence: string, date = '') {
-  const res = await get(`/t/t1/hotovost?${new URLSearchParams({ veta: sentence, datum: date })}`);
+const CASH = '/t/t1/pohyby/hotovost';
+const json = { origin: BASE, accept: 'application/json' };
+
+async function newForm(smer = 'vydaj', user = 'owner') {
+  const res = await get(`${CASH}/novy?smer=${smer}`, user);
   const html = await res.text();
-  const field = (name: string) =>
-    new RegExp(`name="${name}" value="([^"]*)"`)
-      .exec(html)?.[1]
-      ?.replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n))) ?? '';
-  return {
-    res,
-    html,
-    form: {
-      veta: sentence,
-      datum: date,
-      ocekavano: field('ocekavano'),
-      pozadavek: field('pozadavek'),
-    },
-  };
+  return { res, html, pozadavek: /name="pozadavek" value="([^"]+)"/.exec(html)?.[1] ?? '' };
 }
 
-describe('stránka Hotovost a oprávnění', () => {
-  it('vlastník vidí náhled s českými chybami, člen jen čte, host bez pohybů ani cizí rodina nic', async () => {
-    const page = await get('/t/t1/hotovost');
-    expect(page.status).toBe(200);
-    const html = await page.text();
-    expect(html).toContain('Zapsat hotovost');
-    expect(html).toContain('enterkeyhint="go"');
-    expect(html).toContain('href="/t/t1/hotovost"');
-    const bad = await preview('Jana 1.500 zmrzlina');
-    expect(bad.html).toContain('Větu se nepodařilo bezpečně rozložit');
-    expect(bad.html).toContain('nejednoznačná');
-    expect(bad.html).not.toContain('name="pozadavek"');
-    const good = await preview('Jana 250 Kč zmrzlina');
-    expect(good.html).toContain('Náhled před uložením');
-    expect(good.html).toMatch(/<dt>Osoba<\/dt><dd>Jana<\/dd>/);
-    expect(good.html).toMatch(/<dt>Částka<\/dt><dd>250 Kč<\/dd>/);
-    const member = await (
-      await get('/t/t1/hotovost?veta=Jana%2050%20K%C4%8D%20k%C3%A1va', 'member')
-    ).text();
-    expect(member).toContain('Záznamy hotovosti');
-    expect(member).not.toContain('Zapsat hotovost');
-    expect(member).not.toContain('Náhled před uložením');
-    expect((await get('/t/t1/hotovost', 'guest')).status).toBe(403);
+async function addCash(fields: Record<string, string>, user = 'owner') {
+  const { pozadavek } = await newForm(fields.smer ?? 'vydaj');
+  const form = {
+    smer: 'vydaj',
+    castka: '250',
+    mena: 'CZK',
+    datum: TODAY,
+    kategorie: 'c-jidlo',
+    popis: 'Trh',
+    osoba: 'p-jana',
+    pozadavek,
+    ...fields,
+  };
+  return { res: await post(CASH, form, user), form };
+}
+
+const lastEntry = async () =>
+  (await env.DB.prepare('SELECT id FROM cash_entries ORDER BY created_at DESC, id').first<{
+    id: string;
+  }>())!.id;
+const rowIds = (html: string) => [...html.matchAll(/<tr id="([^"]+)"/g)].map((m) => m[1]!);
+const cashRows = (html: string) =>
+  [...html.matchAll(/<tr id="([^"]+)" data-cash>/g)].map((m) => m[1]!);
+
+describe('hotovost v Pohybech místo samostatné stránky', () => {
+  it('stará stránka Hotovost přesměruje na Pohyby a menu ji nenabízí', async () => {
+    for (const path of ['/t/t1/hotovost', '/t/t1/hotovost/', '/t/t1/hotovost/abc?veta=x']) {
+      const res = await get(path);
+      expect(res.status, path).toBe(302);
+      expect(res.headers.get('location'), path).toBe('/t/t1/pohyby');
+    }
+    const old = await post('/t/t1/hotovost/abc/propojit', { vyber: 'w1' });
+    expect(old.status).toBe(303);
+    expect(old.headers.get('location')).toBe('/t/t1/pohyby');
     expect((await get('/t/t1/hotovost', 'other')).status).toBe(404);
+
+    const html = await (await get('/t/t1/pohyby')).text();
+    expect(html).not.toContain('href="/t/t1/hotovost"');
+    expect(html).not.toMatch(/nav-label">Hotovost</);
+    expect(html).toContain('Přidat hotovostní pohyb');
+    expect(html).toContain(`href="${CASH}/novy"`);
+    const member = await (await get('/t/t1/pohyby', 'member')).text();
+    expect(member).not.toContain('Přidat hotovostní pohyb');
+    expect(member).not.toContain('href="/t/t1/hotovost"');
   });
 
-  it('zápis jen vlastník se stejným původem; nic se nezapíše jinak', async () => {
-    const { form } = await preview('Jana 250 Kč zmrzlina');
-    const data = { ...form, kategorie: 'c-jidlo' };
-    expect((await post('/t/t1/hotovost', data, 'member')).status).toBe(403);
-    expect((await post('/t/t1/hotovost', data, 'owner', {})).status).toBe(403);
-    expect(
-      (await post('/t/t1/hotovost', data, 'owner', { origin: 'https://evil.example' })).status,
-    ).toBe(403);
-    expect((await post('/t/t2/hotovost', data, 'owner')).status).toBe(404);
-    expect((await post('/t/t1/hotovost', data, 'guest')).status).toBe(403);
-    expect(await count('SELECT count(*) AS n FROM cash_entries')).toBe(0);
-    expect(await count('SELECT count(*) AS n FROM change_sets')).toBe(0);
+  it('formulář: výchozí osoba přihlášeného, kategorie podle směru', async () => {
+    const expense = (await newForm('vydaj')).html;
+    expect(expense).toContain('<option value="p-jana" selected>Jana</option>');
+    expect(expense).toContain('value="c-jidlo"');
+    expect(expense).not.toContain('value="c-prijem"');
+    expect(expense).not.toContain('value="c-cizi"');
+    expect(expense).toContain('<option selected>CZK</option>');
+    expect(expense).toContain(`name="datum" value="${TODAY}"`);
+    const income = (await newForm('prijem')).html;
+    expect(income).toContain('value="c-prijem"');
+    expect(income).not.toContain('value="c-jidlo"');
+    await env.DB.prepare("UPDATE persons SET user_id = NULL WHERE id = 'p-jana'").run();
+    expect((await newForm()).html).toContain('<option value="" selected>– neuvedena –</option>');
   });
-});
 
-describe('uložení, opakované odeslání a vrácení', () => {
-  it('uloží auditovanou sadu, opakované odeslání ani odeslání po vrácení nic nezdvojí', async () => {
-    const { form } = await preview('Jana 99,90 Kč zmrzlina');
-    const data = { ...form, kategorie: 'c-jidlo' };
-    const first = await post('/t/t1/hotovost', data);
+  it('vlastník přidá výdaj a příjem, řádky mají štítek Hotovost a počítají se v součtech', async () => {
+    await insertTx('w1', -100000, { date: TODAY });
+    const { res: first, form } = await addCash({});
     expect(first.status).toBe(303);
-    expect(toastFrom(first)?.kind).toBe('success');
-    const entry = await env.DB.prepare('SELECT * FROM cash_entries').first<
-      Record<string, unknown>
-    >();
-    expect(entry).toMatchObject({
+    expect(flashOf(first)?.k).toBe('cash_saved');
+    const spend = await lastEntry();
+    expect(first.headers.get('location')).toBe(`/t/t1/pohyby#${spend}`);
+    expect(await env.DB.prepare('SELECT * FROM cash_entries').first()).toMatchObject({
       tenant_id: 't1',
       occurred_at: TODAY,
-      amount: -9990,
+      amount: -25000,
       currency: 'CZK',
       person_id: 'p-jana',
       category_id: 'c-jidlo',
-      note: 'zmrzlina',
+      note: 'Trh',
       withdrawal_transaction_id: null,
       recipient_person_id: null,
     });
-    const set = await env.DB.prepare(
-      'SELECT id, source, status, description FROM change_sets',
-    ).first<{ id: string }>();
-    expect(set).toMatchObject({
-      source: 'ui',
-      status: 'applied',
-      description: 'Hotovost: nový záznam',
-    });
+    const set = await env.DB.prepare('SELECT id, source, description FROM change_sets').first<{
+      id: string;
+    }>();
+    expect(set).toMatchObject({ source: 'ui', description: 'Hotovost: nový záznam' });
     expect(
       await count(
         "SELECT count(*) AS n FROM audit_log WHERE entity = 'cash_entries' AND action = 'insert'",
       ),
     ).toBe(1);
-
-    const again = await post('/t/t1/hotovost', data);
-    expect(again.status).toBe(303);
-    expect(flashOf(again)?.k).toBe('cash_duplicate');
+    expect(flashOf(await post(CASH, form))?.k).toBe('cash_duplicate');
     expect(await count('SELECT count(*) AS n FROM cash_entries')).toBe(1);
 
+    const { res: second } = await addCash({
+      smer: 'prijem',
+      castka: '1 000,50',
+      kategorie: 'c-prijem',
+      popis: 'Dárek',
+      osoba: '',
+      datum: day(-1),
+    });
+    expect(flashOf(second)?.k).toBe('cash_saved');
+    const gift = await lastEntry();
+    expect(
+      await env.DB.prepare('SELECT amount, person_id FROM cash_entries WHERE id = ?1')
+        .bind(gift)
+        .first(),
+    ).toEqual({ amount: 100050, person_id: null });
+
     const page = await app.request(
-      `${BASE}/t/t1/hotovost`,
+      `${BASE}/t/t1/pohyby`,
       { headers: { cookie: `${await cookie('owner')}; ${flashCookie(first)}` } },
       env,
     );
-    expect(await page.text()).toContain(`/t/t1/hotovost/sady/${set!.id}/vratit`);
-    const undo = await post(`/t/t1/hotovost/sady/${set!.id}/vratit`, {});
-    expect(flashOf(undo)?.k).toBe('cash_reverted');
-    expect(await count('SELECT count(*) AS n FROM cash_entries')).toBe(0);
-    expect(await count("SELECT count(*) AS n FROM change_sets WHERE status = 'reverted'")).toBe(1);
+    const html = await page.text();
+    expect(html).toContain(`${CASH}/sady/${set!.id}/vratit`);
+    expect(rowIds(html)).toEqual(['w1', spend, gift]);
+    expect(cashRows(html)).toEqual([spend, gift]);
+    expect(html).toContain('<span class="chip chip-app">Hotovost</span>');
+    expect(html).toContain(`href="${CASH}/${spend}">Upravit</a>`);
+    expect(html).toContain(
+      `Příjmy ${formatAmount(100050)}, výdaje ${formatAmount(-125000)}, rozdíl ${formatAmount(100050 - 125000)}`,
+    );
+    expect(html).toContain('1–3 z 3');
+    expect(await monthTotals(scope(), MONTH)).toMatchObject({
+      expense: czk(125000),
+      ...(day(-1).slice(0, 7) === MONTH ? { income: czk(100050) } : {}),
+    });
 
-    const replay = await post('/t/t1/hotovost', data);
-    expect(flashOf(replay)?.k).toBe('cash_duplicate');
-    expect(await count('SELECT count(*) AS n FROM cash_entries')).toBe(0);
-    expect((await post(`/t/t1/hotovost/sady/${set!.id}/vratit`, {})).status).toBe(303);
-    expect(await count('SELECT count(*) AS n FROM cash_entries')).toBe(0);
+    const filtered = async (query: string) =>
+      rowIds(await (await get(`/t/t1/pohyby?${query}`)).text());
+    expect(await filtered('ucet=hotovost')).toEqual([spend, gift]);
+    expect(await filtered('ucet=t1-a')).toEqual(['w1']);
+    expect(await filtered('smer=prijem')).toEqual([gift]);
+    expect(await filtered('typ=expense')).toEqual(['w1', spend]);
+    expect(await filtered('typ=bez')).toEqual([]);
+    expect(await filtered('kategorie=c-jidlo')).toEqual([spend]);
+    expect(await filtered('kategorie=bez')).toEqual(['w1']);
+    expect(await filtered('osoba=p-jana')).toEqual([spend]);
+    expect(await filtered('osoba=bez')).toEqual([gift]);
+    expect(await filtered('hledat=d%C3%A1rek')).toEqual([gift]);
+    expect(await filtered(`od=${TODAY}`)).toEqual(['w1', spend]);
+    expect(await filtered(`id=${gift}`)).toEqual([gift]);
+    expect(await filtered('kontrola=confirmed')).toEqual([]);
+    const member = await (await get('/t/t1/pohyby', 'member')).text();
+    expect(cashRows(member)).toEqual([spend, gift]);
+    expect(member).not.toContain('>Upravit</a>');
   });
 
-  it('odmítne změněný výsledek, cizí kategorii, nevhodný směr i cizí sadu k vrácení', async () => {
-    const { form } = await preview('Jana 50 Kč káva');
-    const changed = await post('/t/t1/hotovost', {
-      ...form,
-      veta: 'Petr 50 Kč káva',
-      kategorie: 'c-jidlo',
+  it('stránkování smíšeného seznamu je deterministické a nic nevynechá', async () => {
+    for (let i = 0; i < 30; i++)
+      await insertTx(`b${String(i).padStart(2, '0')}`, -100, { date: TODAY });
+    await env.DB.prepare(
+      `WITH RECURSIVE s(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM s WHERE n < 29)
+       INSERT INTO cash_entries (id, tenant_id, occurred_at, amount, currency, category_id, note)
+       SELECT printf('h%02d', n), 't1', ?1, -100, 'CZK', 'c-jidlo', 'x' FROM s`,
+    )
+      .bind(TODAY)
+      .run();
+    const one = await (await get('/t/t1/pohyby')).text();
+    const two = await (await get('/t/t1/pohyby?strana=2')).text();
+    const ids = [...rowIds(one), ...rowIds(two)];
+    expect(rowIds(one)).toHaveLength(50);
+    expect(ids).toHaveLength(60);
+    expect(new Set(ids).size).toBe(60);
+    expect(rowIds(await (await get('/t/t1/pohyby?strana=2')).text())).toEqual(rowIds(two));
+    expect(two).toContain('51–60 z 60');
+  });
+
+  it('oprava, smazání a jejich vrácení jdou přes auditované sady', async () => {
+    await addCash({});
+    const id = await lastEntry();
+    const edit = await (await get(`${CASH}/${id}`)).text();
+    expect(edit).toContain('data-state-key="hotovost:' + id + '"');
+    const saved = await post(`${CASH}/${id}`, {
+      datum: day(-1),
+      castka: '45,5',
+      popis: 'Trh s sebou',
+      kategorie: 'c-hotovost',
+      osoba: 'p-petr',
+      stav: await stav(id),
     });
-    expect(toastFrom(changed)?.text).toMatch(/liší/);
-    const foreign = await post('/t/t1/hotovost', { ...form, kategorie: 'c-cizi' });
-    expect(toastFrom(foreign)?.text).toMatch(/kategorie v rodině není/);
-    const direction = await post('/t/t1/hotovost', { ...form, kategorie: 'c-prijem' });
-    expect(toastFrom(direction)?.text).toMatch(/není určená pro výdaje/);
-    const none = await post('/t/t1/hotovost', { ...form });
-    expect(toastFrom(none)?.text).toMatch(/Zvolte kategorii/);
+    expect(flashOf(saved)?.k).toBe('cash_updated');
+    expect(saved.headers.get('location')).toBe(`/t/t1/pohyby#${id}`);
+    expect(
+      await env.DB.prepare(
+        'SELECT occurred_at, amount, note, person_id, category_id FROM cash_entries',
+      ).first(),
+    ).toEqual({
+      occurred_at: day(-1),
+      amount: -4550,
+      note: 'Trh s sebou',
+      person_id: 'p-petr',
+      category_id: 'c-hotovost',
+    });
+    const auto = await post(
+      `${CASH}/${id}`,
+      {
+        datum: day(-1),
+        castka: '46',
+        popis: 'Trh s sebou',
+        kategorie: 'c-hotovost',
+        osoba: 'p-petr',
+        stav: await stav(id),
+      },
+      'owner',
+      json,
+    );
+    const body = (await auto.json()) as { ok: boolean; fields: { stav: string } };
+    expect(body.ok).toBe(true);
+    expect(body.fields.stav).toBe(await stav(id));
+    const bad = await post(
+      `${CASH}/${id}`,
+      {
+        datum: day(-1),
+        castka: '1.500',
+        popis: 'x',
+        kategorie: 'c-hotovost',
+        osoba: 'p-petr',
+        stav: await stav(id),
+      },
+      'owner',
+      json,
+    );
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toMatchObject({ error: expect.stringMatching(/nejednoznačná/) });
+    const setId = flashOf(saved)!.id!;
+    expect(flashOf(await post(`${CASH}/sady/${setId}/vratit`, {}))?.k).toBe('cash_failed');
+    const autoSet = (await env.DB.prepare(
+      "SELECT id FROM change_sets WHERE description = 'Hotovost: oprava záznamu' ORDER BY applied_at DESC, rowid DESC",
+    ).first<{ id: string }>())!.id;
+    expect(flashOf(await post(`${CASH}/sady/${autoSet}/vratit`, {}))?.k).toBe('cash_reverted');
+    expect(flashOf(await post(`${CASH}/sady/${setId}/vratit`, {}))?.k).toBe('cash_reverted');
+    expect(
+      await env.DB.prepare('SELECT amount, note, person_id FROM cash_entries').first(),
+    ).toEqual({ amount: -25000, note: 'Trh', person_id: 'p-jana' });
+
+    expect(flashOf(await post(`${CASH}/${id}/smazat`, { stav: await stav(id) }))?.k).toBe(
+      'confirm_required',
+    );
+    const del = await post(`${CASH}/${id}/smazat`, { potvrzeno: '1', stav: await stav(id) });
+    expect(flashOf(del)?.k).toBe('cash_deleted');
     expect(await count('SELECT count(*) AS n FROM cash_entries')).toBe(0);
+    expect(rowIds(await (await get('/t/t1/pohyby')).text())).toEqual([]);
+    await post(`${CASH}/sady/${flashOf(del)!.id}/vratit`, {});
+    expect(await count('SELECT count(*) AS n FROM cash_entries')).toBe(1);
+
     await applyChanges(scope(), { source: 'ui', userId: 'owner', description: 'Jiná sada' }, [
       { action: 'update', entity: 'persons', id: 'p-jana', values: { name: 'Jana B' } },
     ]);
     const other = await env.DB.prepare(
       "SELECT id FROM change_sets WHERE description = 'Jiná sada'",
     ).first<{ id: string }>();
-    expect((await post(`/t/t1/hotovost/sady/${other!.id}/vratit`, {})).status).toBe(404);
+    expect((await post(`${CASH}/sady/${other!.id}/vratit`, {})).status).toBe(404);
   });
 
-  it('kapesné je předání bez kategorie a osoba cizí rodiny se nerozpozná', async () => {
-    const { form, html } = await preview('kapesné pro Aničku od Petra 200 Kč');
-    expect(html).toMatch(/<dt>Předal\(a\)<\/dt><dd>Petr<\/dd>/);
-    expect(html).toMatch(/<dt>Dostal\(a\)<\/dt><dd>Anička<\/dd>/);
-    await post('/t/t1/hotovost', form);
+  it('jiný než vlastník dostane 403 a nic se nezapíše', async () => {
+    await addCash({});
+    const id = await lastEntry();
+    const sets = await count('SELECT count(*) AS n FROM change_sets');
+    const setId = (await env.DB.prepare('SELECT id FROM change_sets').first<{ id: string }>())!.id;
+    const edit = {
+      datum: TODAY,
+      castka: '1',
+      popis: 'x',
+      kategorie: 'c-jidlo',
+      stav: await stav(id),
+    };
+    for (const user of ['member', 'guest']) {
+      expect((await get(`${CASH}/novy`, user)).status, user).toBe(403);
+      expect((await get(`${CASH}/${id}`, user)).status, user).toBe(403);
+      expect((await addCash({}, user)).res.status, user).toBe(403);
+      expect((await post(`${CASH}/${id}`, edit, user)).status, user).toBe(403);
+      expect((await post(`${CASH}/${id}/smazat`, { ...edit, potvrzeno: '1' }, user)).status).toBe(
+        403,
+      );
+      expect((await post(`${CASH}/sady/${setId}/vratit`, {}, user)).status, user).toBe(403);
+    }
+    expect((await get('/t/t1/pohyby', 'guest')).status).toBe(403);
+    const { form } = await addCash({});
     expect(
-      await env.DB.prepare(
-        'SELECT person_id, recipient_person_id, amount, category_id FROM cash_entries',
-      ).first(),
-    ).toEqual({
-      person_id: 'p-petr',
-      recipient_person_id: 'p-anicka',
-      amount: -20000,
-      category_id: null,
-    });
-    const foreign = await preview('Zdeněk 50 Kč káva');
-    expect(foreign.html).toContain('Chybí osoba');
+      (await post(CASH, { ...form, pozadavek: crypto.randomUUID() }, 'owner', {})).status,
+    ).toBe(403);
+    expect((await post(CASH, form, 'owner', { origin: 'https://evil.example' })).status).toBe(403);
+    expect(await count('SELECT count(*) AS n FROM cash_entries')).toBe(2);
+    expect(await count('SELECT count(*) AS n FROM change_sets')).toBe(sets + 1);
   });
 
-  it('oprava přes autosave JSON a vrácení opravy', async () => {
-    const { form } = await preview('Jana 50 Kč káva');
-    await post('/t/t1/hotovost', { ...form, kategorie: 'c-jidlo' });
-    const id = (await env.DB.prepare('SELECT id FROM cash_entries').first<{ id: string }>())!.id;
-    const res = await post(
-      `/t/t1/hotovost/${id}`,
-      {
-        datum: day(-1),
-        castka: '45,5',
-        ucel: 'káva s sebou',
-        kategorie: 'c-jidlo',
-        osoba: 'p-petr',
-        stav: await stav(id),
-      },
-      'owner',
-      { origin: BASE, accept: 'application/json' },
+  it('rodiny jsou oddělené', async () => {
+    await env.DB.prepare(
+      "INSERT INTO cash_entries (id, tenant_id, occurred_at, amount, currency, person_id, category_id, note) VALUES ('cizi', 't2', ?1, -5000, 'CZK', 'p-cizi', 'c-cizi', 'Cizí útrata')",
+    )
+      .bind(TODAY)
+      .run();
+    expect((await post('/t/t2/pohyby/hotovost', { pozadavek: crypto.randomUUID() })).status).toBe(
+      404,
     );
-    expect(await res.json()).toMatchObject({ ok: true, kind: 'success' });
+    expect((await get('/t/t2/pohyby/hotovost/novy')).status).toBe(404);
+    expect((await get(`${CASH}/cizi`)).status).toBe(404);
+    const foreignState = entryState((await loadEntry(scope('t2'), 'cizi'))!);
     expect(
-      await env.DB.prepare('SELECT occurred_at, amount, note, person_id FROM cash_entries').first(),
-    ).toEqual({
-      occurred_at: day(-1),
-      amount: -4550,
-      note: 'káva s sebou',
-      person_id: 'p-petr',
-    });
-    const bad = await post(
-      `/t/t1/hotovost/${id}`,
-      {
-        datum: day(-1),
-        castka: '1.500',
-        ucel: 'káva',
-        kategorie: 'c-jidlo',
-        osoba: 'p-petr',
-        stav: await stav(id),
-      },
-      'owner',
-      { origin: BASE, accept: 'application/json' },
+      (
+        await post(`${CASH}/cizi`, {
+          datum: TODAY,
+          castka: '1',
+          popis: 'x',
+          kategorie: 'c-jidlo',
+          stav: foreignState,
+        })
+      ).status,
+    ).toBe(404);
+    expect((await post(`${CASH}/cizi/smazat`, { potvrzeno: '1', stav: foreignState })).status).toBe(
+      404,
     );
-    expect(bad.status).toBe(400);
-    expect(await bad.json()).toMatchObject({
-      ok: false,
-      error: expect.stringMatching(/nejednoznačná/),
-    });
-    const edit = await env.DB.prepare(
-      "SELECT id FROM change_sets WHERE description = 'Hotovost: oprava záznamu'",
-    ).first<{ id: string }>();
-    await post(`/t/t1/hotovost/sady/${edit!.id}/vratit`, {});
+    const html = await (await get('/t/t1/pohyby?ucet=hotovost')).text();
+    expect(html).not.toContain('Cizí útrata');
+    expect(toastFrom((await addCash({ kategorie: 'c-cizi' })).res)?.text).toMatch(
+      /kategorie v rodině není/,
+    );
+    expect(toastFrom((await addCash({ osoba: 'p-cizi' })).res)?.text).toMatch(
+      /osoba v rodině není/,
+    );
+    await addCash({ popis: 'Naše útrata' });
+    const other = await (await get('/t/t2/pohyby', 'other')).text();
+    expect(other).toContain('Cizí útrata');
+    expect(other).not.toContain('Naše útrata');
+    expect(await count("SELECT count(*) AS n FROM cash_entries WHERE tenant_id = 't2'")).toBe(1);
     expect(
-      await env.DB.prepare('SELECT amount, note, person_id FROM cash_entries').first(),
-    ).toEqual({
-      amount: -5000,
-      note: 'káva',
-      person_id: 'p-jana',
-    });
-    const del = await post(`/t/t1/hotovost/${id}/smazat`, { stav: await stav(id) });
-    expect(flashOf(del)?.k).toBe('confirm_required');
-    await post(`/t/t1/hotovost/${id}/smazat`, { potvrzeno: '1', stav: await stav(id) });
+      await env.DB.prepare("SELECT amount FROM cash_entries WHERE id = 'cizi'").first(),
+    ).toEqual({ amount: -5000 });
+  });
+
+  it('kategorie se směrem, který nesedí, se odmítne a formulář zůstane vyplněný', async () => {
+    const expense = await addCash({ kategorie: 'c-prijem', castka: '99,90' });
+    expect(toastFrom(expense.res)?.text).toMatch(/není určená pro výdaje/);
+    const back = expense.res.headers.get('location')!;
+    expect(back).toMatch(/^\/t\/t1\/pohyby\/hotovost\/novy\?/);
+    expect(new URL(back, BASE).searchParams.get('castka')).toBe('99,90');
+    const income = await addCash({ smer: 'prijem', kategorie: 'c-jidlo' });
+    expect(toastFrom(income.res)?.text).toMatch(/není určená pro příjmy/);
+    expect(toastFrom((await addCash({ kategorie: '' })).res)?.text).toMatch(/Zvolte kategorii/);
+    expect(toastFrom((await addCash({ castka: '0' })).res)?.text).toMatch(/větší než nula/);
+    expect(toastFrom((await addCash({ popis: ' ' })).res)?.text).toMatch(/Popis je povinný/);
+    expect(toastFrom((await addCash({ datum: day(1) })).res)?.text).toMatch(/ne v budoucnu/);
+    expect(toastFrom((await addCash({ mena: 'PLN' })).res)?.text).toMatch(/Neznámá měna/);
     expect(await count('SELECT count(*) AS n FROM cash_entries')).toBe(0);
+    expect(await count('SELECT count(*) AS n FROM change_sets')).toBe(0);
+    const eur = await addCash({ mena: 'EUR', castka: '12,50' });
+    expect(flashOf(eur.res)?.k).toBe('cash_saved');
+    expect(await env.DB.prepare('SELECT amount, currency FROM cash_entries').first()).toEqual({
+      amount: -1250,
+      currency: 'EUR',
+    });
+  });
+
+  it('výběr z bankomatu je běžný bankovní pohyb bez vyúčtování', async () => {
+    await insertTx('w1', -100000, { date: TODAY });
+    const html = await (await get('/t/t1/pohyby')).text();
+    expect(rowIds(html)).toEqual(['w1']);
+    expect(cashRows(html)).toEqual([]);
+    expect(html).toContain('Výběr z bankomatu');
+    expect(html).toContain('data-save-row');
+    for (const text of ['nevyúčtováno', 'Vyúčtováno', 'Zbývá', 'propojit', 'Propojit'])
+      expect(html, text).not.toContain(text);
+    expect(html).toContain(`výdaje ${formatAmount(-100000)}`);
   });
 });
 
@@ -376,29 +525,27 @@ describe('oprava zachová historickou osobu a kategorii', () => {
       ).bind(TODAY),
       env.DB.prepare("UPDATE categories SET direction = 'income' WHERE id = 'c-jidlo'"),
     ]);
-    const html = await (await get('/t/t1/hotovost')).text();
-    const form = (id: string) =>
-      new RegExp(`action="/t/t1/hotovost/${id}" data-autosave-form>([\\s\\S]*?)</form>`).exec(
-        html,
+    const form = async (id: string) =>
+      new RegExp(`action="${CASH}/${id}" data-autosave-form>([\\s\\S]*?)</form>`).exec(
+        await (await get(`${CASH}/${id}`)).text(),
       )![1]!;
-    expect(form('h1')).toMatch(/<option value="p-byvala" selected>Bývalá \(neaktivní\)<\/option>/);
-    expect(form('h1')).toMatch(
-      /<option value="c-jidlo" selected>Jídlo \(nesedí ke směru\)<\/option>/,
-    );
-    expect(form('h2')).toContain('<option value="" selected>neuvedena</option>');
-    expect(form('h2')).not.toContain('value="p-byvala"');
-    // Nová volba se dál nabízí jen aktivní a se správným směrem.
-    expect(form('h2')).toMatch(/<option value="c-jidlo" selected>/);
-    expect(form('h2')).not.toMatch(/value="c-prijem"/);
+    const h1 = await form('h1');
+    const h2 = await form('h2');
+    expect(h1).toMatch(/<option value="p-byvala" selected>Bývalá \(neaktivní\)<\/option>/);
+    expect(h1).toMatch(/<option value="c-jidlo" selected>Jídlo \(nesedí ke směru\)<\/option>/);
+    expect(h2).toContain('<option value="" selected>– neuvedena –</option>');
+    expect(h2).not.toContain('value="p-byvala"');
+    expect(h2).not.toMatch(/value="c-prijem"/);
+    const pohyby = await (await get('/t/t1/pohyby')).text();
+    expect(pohyby).toContain('data-direction-mismatch');
 
-    const json = { origin: BASE, accept: 'application/json' };
     const edit = async (id: string, osoba: string, extra: Record<string, string> = {}) =>
       post(
-        `/t/t1/hotovost/${id}`,
+        `${CASH}/${id}`,
         {
           datum: TODAY,
           castka: '50',
-          ucel: 'káva s mlékem',
+          popis: 'káva s mlékem',
           kategorie: 'c-jidlo',
           osoba,
           stav: await stav(id),
@@ -424,16 +571,13 @@ describe('oprava zachová historickou osobu a kategorii', () => {
     ).first<{ after: string }>();
     expect(Object.keys(JSON.parse(audit!.after))).toEqual(['note']);
 
-    // Nově zvolená neaktivní osoba ani nově zvolená kategorie s nevhodným směrem neprojdou.
-    const inactive = await edit('h2', 'p-byvala');
-    expect(inactive.status).toBe(400);
+    expect((await edit('h2', 'p-byvala')).status).toBe(400);
     await env.DB.prepare("UPDATE categories SET direction = 'expense' WHERE id = 'c-jidlo'").run();
     await env.DB.prepare(
       "UPDATE cash_entries SET category_id = 'c-hotovost' WHERE id = 'h2'",
     ).run();
     await env.DB.prepare("UPDATE categories SET direction = 'income' WHERE id = 'c-jidlo'").run();
-    const wrong = await edit('h2', '');
-    expect(await wrong.json()).toMatchObject({
+    expect(await (await edit('h2', '')).json()).toMatchObject({
       ok: false,
       error: expect.stringMatching(/není určená pro výdaje/),
     });
@@ -441,27 +585,31 @@ describe('oprava zachová historickou osobu a kategorii', () => {
       await env.DB.prepare(
         "SELECT person_id, category_id FROM cash_entries WHERE id = 'h2'",
       ).first(),
-    ).toEqual({
-      person_id: null,
-      category_id: 'c-hotovost',
-    });
+    ).toEqual({ person_id: null, category_id: 'c-hotovost' });
   });
 
-  it('náhled nepředvybere kategorii, jejíž směr už k záznamu nesedí', async () => {
+  it('starší předání hotovosti (kapesné) se zobrazí jako převod a oprava kategorii nepřidá', async () => {
     await env.DB.prepare(
-      "INSERT INTO cash_entries (id, tenant_id, occurred_at, amount, currency, person_id, category_id, note) VALUES ('h1', 't1', ?1, -5000, 'CZK', 'p-jana', 'c-jidlo', 'káva')",
+      "INSERT INTO cash_entries (id, tenant_id, occurred_at, amount, currency, person_id, recipient_person_id, note) VALUES ('k1', 't1', ?1, -20000, 'CZK', 'p-petr', 'p-anicka', 'Kapesné')",
     )
       .bind(TODAY)
       .run();
-    expect((await preview('Jana 50 Kč káva')).html).toMatch(/<option value="c-jidlo" selected>/);
-    await env.DB.prepare("UPDATE categories SET direction = 'income' WHERE id = 'c-jidlo'").run();
-    const html = (await preview('Jana 50 Kč káva')).html;
-    const section = html.slice(
-      html.indexOf('Náhled před uložením'),
-      html.indexOf('</section>', html.indexOf('Náhled před uložením')),
+    const html = await (await get('/t/t1/pohyby')).text();
+    expect(html).toContain('Petr → Anička');
+    expect(rowIds(await (await get('/t/t1/pohyby?typ=internal_transfer')).text())).toEqual(['k1']);
+    expect(html).toContain(`výdaje ${formatAmount(0)}`);
+    const res = await post(
+      `${CASH}/k1`,
+      { datum: TODAY, castka: '150', popis: 'Kapesné', stav: await stav('k1') },
+      'owner',
+      json,
     );
-    expect(section).toContain('name="kategorie"');
-    expect(section).not.toContain('value="c-jidlo"');
+    expect(await res.json()).toMatchObject({ ok: true });
+    expect(
+      await env.DB.prepare(
+        "SELECT amount, category_id, recipient_person_id FROM cash_entries WHERE id = 'k1'",
+      ).first(),
+    ).toEqual({ amount: -15000, category_id: null, recipient_person_id: 'p-anicka' });
   });
 });
 
@@ -469,18 +617,17 @@ describe('zastaralý formulář', () => {
   const decode = (v: string) =>
     v.replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n)));
   const shownState = async (id: string) => {
-    const html = await (await get('/t/t1/hotovost')).text();
+    const html = await (await get(`${CASH}/${id}`)).text();
     return decode(
       new RegExp(
-        `action="/t/t1/hotovost/${id}" data-autosave-form><input type="hidden" name="stav" value="([^"]*)"`,
+        `action="${CASH}/${id}" data-autosave-form><input type="hidden" name="stav" value="([^"]*)"`,
       ).exec(html)![1]!,
     );
   };
-  const json = { origin: BASE, accept: 'application/json' };
-  const edit = (stav: string, castka: string, ucel: string) =>
+  const edit = (stav: string, castka: string, popis: string) =>
     post(
-      '/t/t1/hotovost/k1',
-      { datum: TODAY, castka, ucel, kategorie: 'c-jidlo', osoba: 'p-jana', stav },
+      `${CASH}/k1`,
+      { datum: TODAY, castka, popis, kategorie: 'c-jidlo', osoba: 'p-jana', stav },
       'owner',
       json,
     );
@@ -499,61 +646,38 @@ describe('zastaralý formulář', () => {
     const first = await edit(tabA, '80', 'káva');
     const body = (await first.json()) as { ok: boolean; fields: { stav: string } };
     expect(body.ok).toBe(true);
-    // Autosave v první kartě pokračuje se stavem z odpovědi.
     expect(await (await edit(body.fields.stav, '80', 'káva a dort')).json()).toMatchObject({
       ok: true,
     });
     const stale = await edit(tabB, '50', 'jen poznámka');
     expect(stale.status).toBe(400);
-    expect(await stale.json()).toMatchObject({
-      ok: false,
-      error: expect.stringMatching(/jiné kartě/),
-    });
+    expect(await stale.json()).toMatchObject({ error: expect.stringMatching(/jiné kartě/) });
     expect(
       await env.DB.prepare("SELECT amount, note FROM cash_entries WHERE id = 'k1'").first(),
-    ).toEqual({
-      amount: -8000,
-      note: 'káva a dort',
-    });
-    for (const path of ['smazat', 'propojit', 'odpojit']) {
-      const res = await post(`/t/t1/hotovost/k1/${path}`, {
-        potvrzeno: '1',
-        vyber: 'w1',
-        stav: tabB,
-      });
-      expect(toastFrom(res)?.text, path).toMatch(/jiné kartě/);
-    }
+    ).toEqual({ amount: -8000, note: 'káva a dort' });
+    const del = await post(`${CASH}/k1/smazat`, { potvrzeno: '1', stav: tabB });
+    expect(toastFrom(del)?.text).toMatch(/jiné kartě/);
     const missing = await edit('', '80', 'x');
-    expect(await missing.json()).toMatchObject({
-      ok: false,
-      error: expect.stringMatching(/zastaralý/),
-    });
+    expect(await missing.json()).toMatchObject({ error: expect.stringMatching(/zastaralý/) });
     expect(await count("SELECT count(*) AS n FROM cash_entries WHERE id = 'k1'")).toBe(1);
   });
 
-  it('všechny formuláře záznamu sdílí klíč stavu, který autosave obnoví', async () => {
-    await insertTx('w1', -100000);
-    const html = await (await get('/t/t1/hotovost')).text();
+  it('formuláře opravy a smazání sdílí klíč stavu, který autosave obnoví', async () => {
+    const html = await (await get(`${CASH}/k1`)).text();
     const inputs = [
       ...html.matchAll(
         /<input type="hidden" name="stav" value="([^"]*)" data-state-key="([^"]*)">/g,
       ),
-    ];
-    const forK1 = inputs.filter((m) => m[2] === 'hotovost:k1');
-    // oprava, propojení a smazání téhož záznamu
-    expect(forK1).toHaveLength(3);
-    expect(new Set(forK1.map((m) => m[1])).size).toBe(1);
-    const tab = forK1[0]![1]!.replace(/&#(\d+);/g, (_, n: string) =>
-      String.fromCharCode(Number(n)),
-    );
-    const res = await edit(tab, '60', 'káva');
-    const body = (await res.json()) as { fields: { stav: string } };
+    ].filter((m) => m[2] === 'hotovost:k1');
+    expect(inputs).toHaveLength(2);
+    expect(new Set(inputs.map((m) => m[1])).size).toBe(1);
+    const body = (await (await edit(decode(inputs[0]![1]!), '60', 'káva')).json()) as {
+      fields: { stav: string };
+    };
     expect(body.fields.stav).toBe(await stav('k1'));
-    const linked = await post('/t/t1/hotovost/k1/propojit', {
-      vyber: 'w1',
-      stav: body.fields.stav,
-    });
-    expect(flashOf(linked)?.k).toBe('cash_linked');
+    expect(
+      flashOf(await post(`${CASH}/k1/smazat`, { potvrzeno: '1', stav: body.fields.stav }))?.k,
+    ).toBe('cash_deleted');
   });
 
   it('změnu mezi kontrolou a zápisem zachytí guard ve stejné D1 dávce', async () => {
@@ -570,169 +694,66 @@ describe('zastaralý formulář', () => {
     ).rejects.toThrow();
     expect(
       await env.DB.prepare("SELECT amount, note FROM cash_entries WHERE id = 'k1'").first(),
-    ).toEqual({
-      amount: -9000,
-      note: 'káva',
-    });
+    ).toEqual({ amount: -9000, note: 'káva' });
     expect(await count('SELECT count(*) AS n FROM change_sets')).toBe(0);
   });
-});
 
-describe('rozpoznání výběru z bankomatu', () => {
-  it('SQL podmínka a JS predikát se shodují', async () => {
-    const samples = [
-      'Výběr z bankomatu',
-      'VÝBĚR Z BANKOMATU',
-      'Bankomatů',
-      'ATM Praha',
-      'atm-1',
-      'ŽATM',
-      'satm',
-      'platma',
-      'Bezhotovostní převod',
-      'Výběr hotovosti',
-      'HOTOVOST',
-      'cash withdrawal',
-      'Cash Withdrawal 12',
-      'cash withdrawals',
-      'Platba kartou',
-      '',
-    ];
-    await env.DB.batch(
-      samples.map((kind, i) =>
-        env.DB.prepare(
-          "INSERT INTO transactions (id, tenant_id, account_id, dedup_key, booked_at, amount, kind) VALUES (?1, 't1', 't1-a', ?1, ?2, -100, ?3)",
-        ).bind(`s${i}`, TODAY, kind),
-      ),
-    );
-    const sql = await scope()
-      .prepare(`SELECT id FROM transactions t WHERE tenant_id = ?1 AND ${ATM_SQL}`)
-      .all<{ id: string }>();
-    const fromSql = new Set(sql.results.map((r) => r.id));
-    const fromJs = new Set(samples.flatMap((kind, i) => (atmText(kind) ? [`s${i}`] : [])));
-    expect(fromSql).toEqual(fromJs);
-    expect([...fromJs].map((id) => samples[Number(id.slice(1))])).toEqual([
-      'Výběr z bankomatu',
-      'VÝBĚR Z BANKOMATU',
-      'Bankomatů',
-      'ATM Praha',
-      'atm-1',
-      'ŽATM',
-      'Výběr hotovosti',
-      'HOTOVOST',
-      'cash withdrawal',
-      'Cash Withdrawal 12',
-    ]);
-  });
-
-  it('starší výběr nezmizí za stovkami novějších plateb kartou; zkrácený seznam to řekne', async () => {
-    await insertTx('w-old', -100000, { date: day(-30) });
-    for (let i = 0; i < 600; i += 100)
-      await env.DB.batch(
-        Array.from({ length: 100 }, (_, k) =>
-          env.DB.prepare(
-            "INSERT INTO transactions (id, tenant_id, account_id, dedup_key, booked_at, amount, type, kind) VALUES (?1, 't1', 't1-a', ?1, ?2, -100, 'expense', 'Platba kartou')",
-          ).bind(`card${i + k}`, day(-(k % 20))),
-        ),
-      );
-    const one = await preview('Jana 300 Kč trh');
-    expect(one.html).toMatch(/value="w-old" required checked/);
-    expect(one.html).not.toContain('víc než 50');
-    await env.DB.batch(
-      Array.from({ length: 51 }, (_, k) =>
-        env.DB.prepare(
-          "INSERT INTO transactions (id, tenant_id, account_id, dedup_key, booked_at, amount, type, kind) VALUES (?1, 't1', 't1-a', ?1, ?2, -100000, 'expense', 'Výběr z bankomatu')",
-        ).bind(`atm${k}`, day(-(k % 10))),
-      ),
-    );
-    const many = await preview('Jana 300 Kč trh');
-    expect(many.html).toContain('Odpovídajících výběrů je víc než 50');
-    expect(many.html).not.toContain('value="w-old"');
-  });
-});
-
-describe('párování s výběry z bankomatu', () => {
-  it('jediný výběr nabídne, více výběrů nehádá, cizí rodinu ani jinou měnu nenabídne', async () => {
-    await insertTx('w1', -100000);
-    await insertTx('w-eur', -10000, { currency: 'EUR' });
-    await insertTx('w-cizi', -100000, { tenant: 't2' });
-    await insertTx('shop', -100000, { kind: 'Platba kartou' });
-    await insertTx('bezhot', -100000, { kind: 'Bezhotovostní převod' });
-    const one = await preview('Jana 300 Kč trh');
-    expect(one.html).toContain('Odpovídá jediný výběr');
-    expect(one.html).toMatch(/value="w1" required checked/);
-    expect(one.html).not.toContain('w-eur');
-    expect(one.html).not.toContain('w-cizi');
-    expect(one.html).not.toContain('value="shop"');
-    expect(one.html).not.toContain('value="bezhot"');
-    await insertTx('w2', -50000);
-    const two = await preview('Jana 300 Kč trh');
-    expect(two.html).toContain('Odpovídá 2 výběrů');
-    expect(two.html).not.toContain('checked');
-    const missing = await post('/t/t1/hotovost', { ...two.form, kategorie: 'c-jidlo' });
-    expect(toastFrom(missing)?.text).toMatch(/Zvolte výběr z bankomatu/);
-    const foreign = await post('/t/t1/hotovost', {
-      ...two.form,
-      kategorie: 'c-jidlo',
-      vyber: 'w-cizi',
-    });
-    expect(toastFrom(foreign)?.text).toMatch(/nesedí/);
-    expect(await count('SELECT count(*) AS n FROM cash_entries')).toBe(0);
-    const saved = await post('/t/t1/hotovost', { ...two.form, kategorie: 'c-jidlo', vyber: 'w2' });
-    expect(flashOf(saved)?.k).toBe('cash_saved');
-    expect(
-      await env.DB.prepare('SELECT withdrawal_transaction_id AS w FROM cash_entries').first(),
-    ).toEqual({ w: 'w2' });
-  });
-
-  it('výběr nejde spotřebovat nad jeho objem ani jinou měnou či datem, ani přímo v D1', async () => {
-    await insertTx('w1', -100000);
-    const parsed = (text: string) => {
-      const r = parseCashSentence(text, [{ id: 'p-jana', name: 'Jana' }], { today: TODAY });
-      if (!r.ok) throw new Error(r.errors.join());
-      return r.value;
-    };
-    await saveCash(scope(), {
-      parsed: parsed('Jana 700 Kč trh'),
-      categoryId: 'c-jidlo',
-      withdrawalId: 'w1',
-      requestId: crypto.randomUUID(),
-      userId: 'owner',
-    });
+  it('uložení hlídá aktuálního vlastníka a aktivní osobu ve stejné dávce', async () => {
+    await env.DB.prepare("UPDATE persons SET active = 0 WHERE id = 'p-jana'").run();
     await expect(
       saveCash(scope(), {
-        parsed: parsed('Jana 301 Kč trh'),
+        entry: {
+          kind: 'expense',
+          amount: 100,
+          currency: 'CZK',
+          personId: 'p-jana',
+          purpose: 'x',
+          date: TODAY,
+        },
         categoryId: 'c-jidlo',
-        withdrawalId: 'w1',
         requestId: crypto.randomUUID(),
         userId: 'owner',
       }),
-    ).rejects.toThrow(/nemá dost hotovosti/);
-    await saveCash(scope(), {
-      parsed: parsed('Jana 300 Kč trh'),
-      categoryId: 'c-jidlo',
-      withdrawalId: 'w1',
-      requestId: crypto.randomUUID(),
-      userId: 'owner',
-    });
-    const insert = (id: string, amount: number, currency = 'CZK', date = TODAY) =>
+    ).rejects.toThrow();
+    await expect(
+      saveCash(scope('t1', 'member'), {
+        entry: {
+          kind: 'expense',
+          amount: 100,
+          currency: 'CZK',
+          personId: null,
+          purpose: 'x',
+          date: TODAY,
+        },
+        categoryId: 'c-jidlo',
+        requestId: crypto.randomUUID(),
+        userId: 'member',
+      }),
+    ).rejects.toThrow();
+    expect(await count('SELECT count(*) AS n FROM cash_entries')).toBe(1);
+  });
+});
+
+describe('starší vazba na výběr z bankomatu (RFIN-22) zůstává hlídaná v D1', () => {
+  it('trigger hlídá objem a měnu výběru i bez formuláře', async () => {
+    await insertTx('w1', -100000);
+    const insert = (id: string, amount: number, currency = 'CZK', date = ATM_DAY) =>
       env.DB.prepare(
         "INSERT INTO cash_entries (id, tenant_id, occurred_at, amount, currency, person_id, withdrawal_transaction_id) VALUES (?1, 't1', ?4, ?2, ?3, 'p-jana', 'w1')",
       )
         .bind(id, amount, currency, date)
         .run();
-    await expect(insert('x1', -1)).rejects.toThrow(/capacity/);
-    await env.DB.prepare('DELETE FROM cash_entries WHERE amount = -30000').run();
-    await expect(insert('x2', -100, 'EUR')).rejects.toThrow(/capacity/);
-    await expect(insert('x3', 100)).rejects.toThrow(/capacity/);
-    await expect(insert('x4', -100, 'CZK', '2000-01-01')).rejects.toThrow(/capacity/);
+    await insert('x1', -70000);
+    await expect(insert('x2', -30001)).rejects.toThrow(/capacity/);
+    await expect(insert('x3', -100, 'EUR')).rejects.toThrow(/capacity/);
+    await expect(insert('x4', 100)).rejects.toThrow(/capacity/);
     await insert('x5', -30000);
     await expect(
       env.DB.prepare("UPDATE cash_entries SET amount = amount - 1 WHERE id = 'x5'").run(),
     ).rejects.toThrow(/capacity/);
   });
 
-  it('trigger hlídá stejné okno dat jako nabídka kandidátů', async () => {
+  it('trigger hlídá okno dat vazby na výběr', async () => {
     const booked = day(-80);
     await insertTx('w1', -100000, { date: booked });
     const insert = (id: string, date: string) =>
@@ -760,130 +781,33 @@ describe('párování s výběry z bankomatu', () => {
     )
       .bind(addDays(booked, 1))
       .run();
+    expect(await (await get(`${CASH}/a`)).text()).toContain('propojený s výběrem z bankomatu');
     const edit = async (datum: string) =>
       post(
-        '/t/t1/hotovost/a',
+        `${CASH}/a`,
         {
           datum,
           castka: '50',
-          ucel: 'trh',
+          popis: 'trh',
           kategorie: 'c-jidlo',
           osoba: 'p-jana',
           stav: await stav('a'),
         },
         'owner',
-        { origin: BASE, accept: 'application/json' },
+        json,
       );
     const late = await edit(addDays(booked, LINK_DAYS_AFTER + 1));
     expect(late.status).toBe(400);
     expect(await late.json()).toMatchObject({
-      ok: false,
-      error: expect.stringMatching(/nejpozději 60 dní po něm.*zrušte propojení/),
-    });
-    expect(
-      await env.DB.prepare(
-        "SELECT occurred_at, withdrawal_transaction_id AS w FROM cash_entries WHERE id = 'a'",
-      ).first(),
-    ).toEqual({
-      occurred_at: addDays(booked, 1),
-      w: 'w1',
+      error: expect.stringMatching(/nejpozději 60 dní po něm.*smažte a zapište znovu/),
     });
     expect(await count('SELECT count(*) AS n FROM change_sets')).toBe(0);
     expect(await (await edit(addDays(booked, LINK_DAYS_AFTER))).json()).toMatchObject({ ok: true });
     expect(
-      await env.DB.prepare("SELECT occurred_at FROM cash_entries WHERE id = 'a'").first(),
-    ).toEqual({
-      occurred_at: addDays(booked, LINK_DAYS_AFTER),
-    });
-  });
-
-  it('souběžné vyčerpání téhož výběru: projde jen jedno propojení, guard je ve stejné dávce', async () => {
-    await insertTx('w1', -100000);
-    await env.DB.batch(
-      ['a', 'b'].map((id) =>
-        env.DB.prepare(
-          "INSERT INTO cash_entries (id, tenant_id, occurred_at, amount, currency, person_id, category_id, note) VALUES (?1, 't1', ?2, -60000, 'CZK', 'p-jana', 'c-jidlo', 'trh')",
-        ).bind(id, TODAY),
-      ),
-    );
-    const [a, b] = [(await loadEntry(scope(), 'a'))!, (await loadEntry(scope(), 'b'))!];
-    const results = await Promise.allSettled([
-      linkCash(scope(), 'owner', a, 'w1'),
-      linkCash(scope(), 'owner', b, 'w1'),
-    ]);
-    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
-    expect(
-      await count("SELECT count(*) AS n FROM cash_entries WHERE withdrawal_transaction_id = 'w1'"),
-    ).toBe(1);
-    expect(
-      await count(
-        "SELECT count(*) AS n FROM change_sets WHERE description LIKE 'Hotovost: propojení%'",
-      ),
-    ).toBe(1);
-    expect(await count("SELECT count(*) AS n FROM audit_log WHERE entity = 'cash_entries'")).toBe(
-      1,
-    );
-
-    // Kontrola kandidátů proběhla pro obě útraty před zápisem; zápis druhé odmítne až D1 ve stejné dávce.
-    const linked = results[0]!.status === 'fulfilled' ? 'a' : 'b';
-    const other = linked === 'a' ? 'b' : 'a';
-    await env.DB.prepare('UPDATE cash_entries SET withdrawal_transaction_id = NULL WHERE id = ?1')
-      .bind(linked)
-      .run();
-    await applyChanges(scope(), { source: 'ui', userId: 'owner' }, [
-      {
-        action: 'update',
-        entity: 'cash_entries',
-        id: linked,
-        values: { withdrawal_transaction_id: 'w1' },
-      },
-    ]);
-    await expect(
-      applyChanges(scope(), { source: 'ui', userId: 'owner' }, [
-        {
-          action: 'update',
-          entity: 'cash_entries',
-          id: other,
-          values: { withdrawal_transaction_id: 'w1' },
-        },
-      ]),
-    ).rejects.toThrow(/capacity/);
-    expect(await count(`SELECT count(*) AS n FROM audit_log WHERE entity_id = '${other}'`)).toBe(0);
-  });
-
-  it('propojení přes stránku: opakované odeslání neprojde, zrušení a vrácení respektují objem', async () => {
-    await insertTx('w1', -100000);
-    await env.DB.prepare(
-      "INSERT INTO cash_entries (id, tenant_id, occurred_at, amount, currency, person_id, category_id, note) VALUES ('a', 't1', ?1, -60000, 'CZK', 'p-jana', 'c-jidlo', 'trh')",
-    )
-      .bind(TODAY)
-      .run();
-    const shown = await stav('a');
-    const linked = await post('/t/t1/hotovost/a/propojit', { vyber: 'w1', stav: shown });
-    expect(flashOf(linked)?.k).toBe('cash_linked');
-    const twice = await post('/t/t1/hotovost/a/propojit', { vyber: 'w1', stav: shown });
-    expect(toastFrom(twice)?.text).toMatch(/mezitím změnily/);
-    const fresh = await post('/t/t1/hotovost/a/propojit', { vyber: 'w1', stav: await stav('a') });
-    expect(toastFrom(fresh)?.text).toMatch(/už je s výběrem propojený/);
-    expect(
-      await count(
-        "SELECT count(*) AS n FROM change_sets WHERE description LIKE 'Hotovost: propojení%'",
-      ),
-    ).toBe(1);
-    const unlinked = await post('/t/t1/hotovost/a/odpojit', { vyber: 'w1', stav: await stav('a') });
-    expect(flashOf(unlinked)?.k).toBe('cash_unlinked');
-    await env.DB.prepare(
-      "INSERT INTO cash_entries (id, tenant_id, occurred_at, amount, currency, person_id, withdrawal_transaction_id) VALUES ('b', 't1', ?1, -50000, 'CZK', 'p-jana', 'w1')",
-    )
-      .bind(TODAY)
-      .run();
-    const undo = await post(`/t/t1/hotovost/sady/${flashOf(unlinked)!.id}/vratit`, {});
-    expect(toastFrom(undo)?.kind).toBe('error');
-    expect(
       await env.DB.prepare(
-        "SELECT withdrawal_transaction_id AS w FROM cash_entries WHERE id = 'a'",
+        "SELECT occurred_at, withdrawal_transaction_id AS w FROM cash_entries WHERE id = 'a'",
       ).first(),
-    ).toEqual({ w: null });
+    ).toEqual({ occurred_at: addDays(booked, LINK_DAYS_AFTER), w: 'w1' });
   });
 });
 
