@@ -1,3 +1,4 @@
+import { reevaluateIntakes } from './documents/matching';
 import { fillAmountCzk, syncCnbRates } from './fx';
 import { errorSummary } from './log';
 import { pairInternalTransfers } from './pairing';
@@ -59,4 +60,21 @@ export async function runRates(
     filled[scope.tenantId] = await fillAmountCzk(scope);
   }
   return { years, filled };
+}
+
+/** Noční párování dokladů čekajících na platbu (RFIN-36). Chyba jedné rodiny nezastaví ostatní. */
+export async function runDocumentMatching(
+  env: Pick<Bindings, 'DB'>,
+  today?: string,
+): Promise<Record<string, Awaited<ReturnType<typeof reevaluateIntakes>> | { error: string }>> {
+  const result: Record<string, Awaited<ReturnType<typeof reevaluateIntakes>> | { error: string }> =
+    {};
+  for (const scope of await systemScopes(env.DB)) {
+    try {
+      result[scope.tenantId] = await reevaluateIntakes(scope, today);
+    } catch (error) {
+      result[scope.tenantId] = { error: errorSummary(error) };
+    }
+  }
+  return result;
 }

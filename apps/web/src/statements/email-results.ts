@@ -12,6 +12,7 @@ const LABELS: Record<string, string> = {
   received: 'přijato',
   parsed: 'přečteno',
   quarantined: 'v karanténě',
+  document: 'doklad',
 };
 
 export const UNFINISHED_EMAIL_SQL = `status <> 'processed' OR EXISTS (
@@ -115,6 +116,9 @@ export function describeEmailResults(
           : '') +
         (r.transactionId
           ? ` <a href="${base}/pohyby?id=${encodeURIComponent(r.transactionId)}">Zobrazit pohyb</a>`
+          : '') +
+        (r.documentIntakeId
+          ? ` <a href="${base}/doklady/parovani/${encodeURIComponent(r.documentIntakeId)}">Párování dokladu</a>`
           : '') +
         '</div>'
       );

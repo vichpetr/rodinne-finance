@@ -13,4 +13,10 @@ export const DOCUMENT_ENTITIES = {
     module: 'documents' as const,
     columns: ['transaction_id', 'expected', 'note'],
   },
+  // Rozhodnutí o párování (RFIN-36); zdroj a údaje příjmu se sadou nemění.
+  document_intakes: {
+    module: 'documents' as const,
+    columns: ['status', 'decision_note'],
+    actions: ['update'] as const,
+  },
 };

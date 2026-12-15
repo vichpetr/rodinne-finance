@@ -6,6 +6,7 @@ import { ToolError } from '../mcp/tools';
 import { idSchema, minor } from '../mcp/read-common';
 import { opaqueId } from '../mcp/write-validation';
 import type { TenantScope } from '../tenancy';
+import { linkId } from './matching';
 import { currentAccess, upload, type Actor } from './upload';
 export const documentProposalSchema = fromJsonSchema<{
   reason: string;
@@ -13,6 +14,8 @@ export const documentProposalSchema = fromJsonSchema<{
     | { kind: 'link_document'; uploadId: string; transactionId: string }
     | { kind: 'unlink_document'; linkId: string }
     | { kind: 'expect_document'; transactionId: string; expected: boolean; note: string }
+    | { kind: 'confirm_document_match'; intakeId: string; transactionId: string }
+    | { kind: 'dismiss_document_match'; intakeId: string; note: string }
   )[];
 }>({
   type: 'object',
@@ -51,6 +54,26 @@ export const documentProposalSchema = fromJsonSchema<{
               note: { type: 'string', maxLength: 1000 },
             },
             required: ['kind', 'transactionId', 'expected', 'note'],
+          },
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              kind: { const: 'confirm_document_match' },
+              intakeId: idSchema,
+              transactionId: idSchema,
+            },
+            required: ['kind', 'intakeId', 'transactionId'],
+          },
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              kind: { const: 'dismiss_document_match' },
+              intakeId: idSchema,
+              note: { type: 'string', maxLength: 1000 },
+            },
+            required: ['kind', 'intakeId', 'note'],
           },
         ],
       },
@@ -94,6 +117,8 @@ export async function proposeDocuments(
     transactions:
       'id,account_id,booked_at,amount,currency,counterparty_name,counterparty_account,vs',
     accounts: 'id,name',
+    document_intakes:
+      'id,upload_id,document_id,sha256,origin,amount,currency,document_date,vs,payment_kind,status,decision_note',
   };
   async function read(entity: string, id: string): Promise<Row | null> {
     opaqueId(id);
@@ -135,7 +160,92 @@ export async function proposeDocuments(
     const account = await read('accounts', String(row.account_id));
     if (!account) throw bad();
   }
+  async function linkUpload(
+    u: {
+      id: string;
+      document_id: string | null;
+      expected_hash: string;
+      size: number;
+      mime: string | null;
+      name: string;
+    },
+    transactionId: string,
+  ) {
+    let doc = await read('documents', u.document_id!);
+    if (!doc) {
+      doc = {
+        id: u.document_id,
+        upload_id: u.id,
+        name: u.name,
+        sha256: u.expected_hash,
+        size: u.size,
+        mime: u.mime,
+      };
+      ops.push({ action: 'insert', entity: 'documents', values: doc });
+      virtual.set('documents:' + u.document_id, doc);
+    }
+    const id = await linkId(scope, u.document_id!, transactionId),
+      old = await read('document_links', id);
+    if (old) {
+      ops.push({ action: 'update', entity: 'document_links', id, values: { active: 1 } });
+      virtual.set('document_links:' + id, { ...old, active: 1 });
+    } else {
+      const values = { id, document_id: u.document_id, transaction_id: transactionId, active: 1 };
+      ops.push({ action: 'insert', entity: 'document_links', values });
+      virtual.set('document_links:' + id, values);
+    }
+  }
+  async function intake(id: string) {
+    const row = await read('document_intakes', id);
+    if (!row) throw bad();
+    const up = await scope
+      .prepare(
+        `SELECT id,state,document_id,expected_hash,size,mime,name FROM document_uploads WHERE tenant_id=?1 AND id=?2 AND state='verified' AND document_id=?3`,
+        String(row.upload_id),
+        String(row.document_id),
+      )
+      .first<{
+        id: string;
+        state: string;
+        document_id: string;
+        expected_hash: string;
+        size: number;
+        mime: string;
+        name: string;
+      }>();
+    if (!up) throw bad();
+    expected.push({
+      entity: 'document_uploads',
+      id: up.id,
+      values: { state: 'verified', document_id: up.document_id, expected_hash: up.expected_hash },
+    });
+    return { row, up };
+  }
+  function decideIntake(id: string, row: Row, values: Row) {
+    const current = virtual.get('document_intakes:' + id) ?? row;
+    ops.push({ action: 'update', entity: 'document_intakes', id, values });
+    virtual.set('document_intakes:' + id, { ...current, ...values });
+  }
   for (const op of parsed.value.operations) {
+    if (op.kind === 'confirm_document_match') {
+      const { row, up } = await intake(op.intakeId);
+      await tx(op.transactionId);
+      await linkUpload(up, op.transactionId);
+      decideIntake(op.intakeId, row, { status: 'linked' });
+      continue;
+    }
+    if (op.kind === 'dismiss_document_match') {
+      const { row } = await intake(op.intakeId);
+      const linked = await scope
+        .prepare(
+          'SELECT 1 FROM document_links WHERE tenant_id=?1 AND document_id=?2 AND active=1',
+          String(row.document_id),
+        )
+        .first();
+      if (row.status === 'dismissed' || linked) throw bad();
+      decideIntake(op.intakeId, row, { status: 'dismissed', decision_note: op.note || null });
+      continue;
+    }
     if (op.kind === 'link_document') {
       const u = await upload(scope, actor, op.uploadId);
       if (u.state !== 'verified' || !u.document_id || !u.mime) throw bad();
@@ -152,36 +262,7 @@ export async function proposeDocuments(
           name: u.name,
         },
       });
-      let doc = await read('documents', u.document_id);
-      if (!doc) {
-        doc = {
-          id: u.document_id,
-          upload_id: u.id,
-          name: u.name,
-          sha256: u.expected_hash,
-          size: u.size,
-          mime: u.mime,
-        };
-        ops.push({ action: 'insert', entity: 'documents', values: doc });
-        virtual.set('documents:' + u.document_id, doc);
-      }
-      const id =
-          'link-' +
-          (await sha256Hex(scope.tenantId + ':' + u.document_id + ':' + op.transactionId)),
-        old = await read('document_links', id);
-      if (old) {
-        ops.push({ action: 'update', entity: 'document_links', id, values: { active: 1 } });
-        virtual.set('document_links:' + id, { ...old, active: 1 });
-      } else {
-        const values = {
-          id,
-          document_id: u.document_id,
-          transaction_id: op.transactionId,
-          active: 1,
-        };
-        ops.push({ action: 'insert', entity: 'document_links', values });
-        virtual.set('document_links:' + id, values);
-      }
+      await linkUpload(u, op.transactionId);
     } else if (op.kind === 'unlink_document') {
       const old = await read('document_links', op.linkId);
       if (!old || old.active !== 1) throw bad();

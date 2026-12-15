@@ -80,6 +80,7 @@ const LABELS: Record<string, string> = {
   origin_transaction_id: 'Důkazový pohyb',
   confirmations: 'Nezávislá potvrzení',
   status: 'Stav návrhu',
+  decision_note: 'Poznámka k rozhodnutí',
   evidence: 'Důkazy',
   created_at: 'Původní datum vytvoření',
   category_id: 'Kategorie',
@@ -151,6 +152,11 @@ const SUBSCRIPTION_TITLES: Record<string, string> = {
   subscription_participant_payments: 'Platba účastníka předplatného',
 };
 const VALUES: Record<string, string> = {
+  linked: 'Spárováno',
+  dismissed: 'Odmítnuto',
+  waiting: 'Čeká na platbu',
+  review: 'Ke kontrole',
+  pending: 'Čeká na vyhodnocení',
   principal_deposit: 'Vklad vlastní jistiny',
   principal_withdrawal: 'Výběr jistiny',
   dividend: 'Vyplacená dividenda',
@@ -330,6 +336,7 @@ function operationCard(
           documents: 'Ověřený originál dokladu',
           document_links: 'Vazba dokladu na pohyb',
           document_expectations: 'Očekávání dokladu',
+          document_intakes: 'Rozhodnutí o párování dokladu',
         }[op.entity] ?? 'Doklad')
       : investment
         ? (

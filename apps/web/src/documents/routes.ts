@@ -8,6 +8,18 @@ import type { AppEnv } from '../types';
 import { proposeDocuments } from './domain';
 import { boundedBody, FILE_LIMIT, hash, PART_SIZE } from './files';
 import { createGrant, download, listDocuments, missingDocuments } from './read';
+import { decimalToMinor, type PaymentKind } from './facts';
+import {
+  intakeDetail,
+  intakeOriginal,
+  listIntakes,
+  MATCH_FILTERS,
+  registerFacts,
+  revertAutoLink,
+  STATUS_LABELS,
+  WINDOW_AFTER,
+  WINDOW_BEFORE,
+} from './matching';
 import { finalizeUpload, putPart, startUpload } from './upload';
 const safeOffset = (v: string | undefined) => {
   const n = Number(v ?? 0);
@@ -22,6 +34,34 @@ export function formatDocumentExpiry(value: string): string {
 }
 const scrollText = (value: string, label: string) =>
   `<div class="document-cell-content" role="region" aria-label="${escape(label)}" tabindex="0">${escape(value)}</div>`;
+const KIND_LABELS: Record<string, string> = {
+  full: 'Plná úhrada',
+  partial: 'Dílčí platba',
+  summary: 'Souhrnná platba (zálohy)',
+  refund: 'Refundace / opravný doklad',
+};
+const SOURCE_LABELS: Record<string, string> = {
+  isdoc: 'příloha ISDOC',
+  spd: 'platební řetězec SPD v textu PDF',
+  ui: 'ručně zadané vlastníkem',
+  mcp: 'zadané přes MCP',
+  email: 'e-mail rodiny',
+};
+function factsForm(base: string, uploadId: string): string {
+  return `<details><summary>Zadat údaje k párování</summary><form class="stack" method="post" action="${base}/udaje"><input type="hidden" name="uploadId" value="${escape(uploadId)}"><label>Částka k úhradě<input name="amount" inputmode="decimal" required maxlength="20" placeholder="1 234,50"></label><label>Měna<input name="currency" required maxlength="3" value="CZK" pattern="[A-Z]{3}"></label><label>Datum dokladu (vystavení či splatnost)<input type="date" name="date" required></label><label>Variabilní symbol (nepovinný)<input name="vs" inputmode="numeric" maxlength="10" pattern="[0-9]{1,10}"></label><label>Druh platby<select name="paymentKind">${Object.entries(
+    KIND_LABELS,
+  )
+    .map(([k, v]) => `<option value="${k}">${escape(v)}</option>`)
+    .join(
+      '',
+    )}</select></label>${button('Uložit údaje a vyhledat platbu', { icon: 'search' })}</form><p class="muted">Vazba vznikne až po vašem potvrzení konkrétní sady.</p></details>`;
+}
+const amountText = (amount: unknown, currency: unknown) =>
+  typeof amount === 'number' && typeof currency === 'string'
+    ? formatMinorAmount(amount, currency)
+    : 'neuvedeno';
+const form = async (c: { req: { raw: Request } }, limit = 4096) =>
+  new URLSearchParams(new TextDecoder().decode(await boundedBody(c.req.raw, limit)));
 export function documentRoutes() {
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
@@ -59,10 +99,10 @@ export function documentRoutes() {
     if (owner) {
       const recent = await scope
         .prepare(
-          'SELECT id,name,state FROM document_uploads WHERE tenant_id=?1 AND user_id=?2 AND connection_id IS NULL ORDER BY created_at DESC LIMIT 10',
+          `SELECT u.id,u.name,u.state,EXISTS(SELECT 1 FROM document_intakes i WHERE i.tenant_id=u.tenant_id AND i.sha256=u.expected_hash) AS intake FROM document_uploads u WHERE u.tenant_id=?1 AND u.user_id=?2 AND u.connection_id IS NULL AND u.origin='user' ORDER BY u.created_at DESC LIMIT 10`,
           c.get('user').id,
         )
-        .all<{ id: string; name: string; state: string }>();
+        .all<{ id: string; name: string; state: string; intake: number }>();
       const tx = await scope
         .prepare(
           'SELECT t.id,t.booked_at,t.amount,t.currency,CASE WHEN length(t.counterparty_name)<=1000 THEN t.counterparty_name ELSE NULL END AS counterparty_name FROM transactions t WHERE t.tenant_id=?1 ORDER BY t.booked_at DESC,t.id LIMIT 50',
@@ -80,13 +120,13 @@ export function documentRoutes() {
             `<option value="${escape(t.id)}">${escape(`${formatDate(t.booked_at)} · ${formatMinorAmount(t.amount, t.currency)} · ${t.counterparty_name ?? 'neuvedená protistrana'}`)}</option>`,
         )
         .join('');
-      upload = `<section class="card"><h2>Nahrát originál</h2><p>PDF nebo PNG, nejvýše 10 MiB. PDF bez anotací, formulářů, příloh a aktivních prvků; PNG bez metadat, 8 bitů, do 4 milionů pixelů. Soubory se vždy stahují jako příloha. Upload ještě nezveřejní dokument ani vazbu.</p><form class="stack" method="post" enctype="multipart/form-data" action="${base}/nahrat"><label>Doklad<input type="file" name="file" accept="application/pdf,image/png" required></label>${button('Nahrát a ověřit', { icon: 'upload' })}</form><h3>Vlastní poslední nahrávání</h3><ul>${recent.results.map((u) => `<li><span class="document-text">${escape(u.name)}</span> – ${u.state === 'verified' ? 'Ověřeno, čeká na návrh vazby' : u.state === 'finalizing' ? 'Ověřuje se' : 'Nedokončeno'}${u.state === 'verified' ? `<form class="stack" method="post" action="${base}/navrh"><input type="hidden" name="kind" value="link_document"><input type="hidden" name="uploadId" value="${escape(u.id)}"><label>Pohyb (posledních 50; jiné ID lze zadat přes MCP)<select name="transactionId">${options}</select></label>${button('Navrhnout vazbu', { icon: 'link' })}</form>` : ''}</li>`).join('')}</ul></section><section class="card"><h2>Očekávaný doklad</h2><p>Pouze výslovně označené pohyby se objeví mezi chybějícími doklady.</p><form class="stack" method="post" action="${base}/navrh"><input type="hidden" name="kind" value="expect_document"><label>Pohyb<select name="transactionId">${options}</select></label><label>Očekávání<select name="expected"><option value="1">Doklad je očekáván</option><option value="0">Doklad není očekáván</option></select></label><label>Poznámka<input name="note" maxlength="1000"></label>${button('Navrhnout očekávání', { icon: 'plus' })}</form></section>`;
+      upload = `<section class="card"><h2>Nahrát originál</h2><p>PDF nebo PNG, nejvýše 10 MiB. PDF bez anotací, formulářů, příloh a aktivních prvků; PNG bez metadat, 8 bitů, do 4 milionů pixelů. Soubory se vždy stahují jako příloha. Upload ještě nezveřejní dokument ani vazbu.</p><form class="stack" method="post" enctype="multipart/form-data" action="${base}/nahrat"><label>Doklad<input type="file" name="file" accept="application/pdf,image/png" required></label>${button('Nahrát a ověřit', { icon: 'upload' })}</form><h3>Vlastní poslední nahrávání</h3><ul>${recent.results.map((u) => `<li><span class="document-text">${escape(u.name)}</span> – ${u.state === 'verified' ? 'Ověřeno, čeká na návrh vazby' : u.state === 'finalizing' ? 'Ověřuje se' : 'Nedokončeno'}${u.state === 'verified' ? `<form class="stack" method="post" action="${base}/navrh"><input type="hidden" name="kind" value="link_document"><input type="hidden" name="uploadId" value="${escape(u.id)}"><label>Pohyb (posledních 50; jiné ID lze zadat přes MCP)<select name="transactionId">${options}</select></label>${button('Navrhnout vazbu', { icon: 'link' })}</form>${u.intake ? '' : factsForm(base, u.id)}` : ''}</li>`).join('')}</ul></section><section class="card"><h2>Očekávaný doklad</h2><p>Pouze výslovně označené pohyby se objeví mezi chybějícími doklady.</p><form class="stack" method="post" action="${base}/navrh"><input type="hidden" name="kind" value="expect_document"><label>Pohyb<select name="transactionId">${options}</select></label><label>Očekávání<select name="expected"><option value="1">Doklad je očekáván</option><option value="0">Doklad není očekáván</option></select></label><label>Poznámka<input name="note" maxlength="1000"></label>${button('Navrhnout očekávání', { icon: 'plus' })}</form></section>`;
     }
     return c.html(
       await tenantPage(
         c,
         'Doklady',
-        `<div class="documents"><h1>Doklady ${infoTip('doklady', 'Jen schválené aktivní přílohy. Odebrání vazby ponechá originál pro audit a vrácení. Krátký odkaz vyžaduje současný přístup a přihlášení stejného uživatele.', 'Nápověda k dokladům')}</h1>${scope.can('transactions', 'read') ? `<p><a href="${base}/chybejici">Očekávané a chybějící doklady</a></p>` : ''}${owner ? `<p><a href="/t/${encodeURIComponent(scope.tenantId)}/ke-schvaleni">Ke schválení</a></p>` : ''}<form class="filters"><label>Název <input type="search" name="search" maxlength="100" value="${escape(args.search ?? '')}"></label>${button('Hledat', { variant: 'secondary', icon: 'search' })}</form><p class="muted">Širokou tabulku lze posouvat vodorovně, také klávesnicí po zaměření.</p><div class="table-wrap" role="region" aria-label="Schválené přílohy" tabindex="0"><table class="document-list"><thead><tr><th>Doklad</th><th>Formát a velikost</th><th>Přístup a vazba</th></tr></thead><tbody>${rows || '<tr><td colspan="3">Žádné schválené přílohy.</td></tr>'}</tbody></table></div>${result.nextOffset !== null ? `<a href="${base}?${new URLSearchParams({ offset: String(result.nextOffset), search: args.search ?? '' })}">Další</a>` : ''}${result.offsetLimitReached ? '<p>Zúžte název a začněte od první stránky.</p>' : ''}${upload}</div>`,
+        `<div class="documents"><h1>Doklady ${infoTip('doklady', 'Jen schválené aktivní přílohy. Odebrání vazby ponechá originál pro audit a vrácení. Krátký odkaz vyžaduje současný přístup a přihlášení stejného uživatele.', 'Nápověda k dokladům')}</h1>${scope.can('transactions', 'read') ? `<p><a href="${base}/chybejici">Očekávané a chybějící doklady</a></p>` : ''}${owner ? `<p><a href="/t/${encodeURIComponent(scope.tenantId)}/ke-schvaleni">Ke schválení</a> · <a href="${base}/parovani">Párování dokladů</a></p>` : ''}<form class="filters"><label>Název <input type="search" name="search" maxlength="100" value="${escape(args.search ?? '')}"></label>${button('Hledat', { variant: 'secondary', icon: 'search' })}</form><p class="muted">Širokou tabulku lze posouvat vodorovně, také klávesnicí po zaměření.</p><div class="table-wrap" role="region" aria-label="Schválené přílohy" tabindex="0"><table class="document-list"><thead><tr><th>Doklad</th><th>Formát a velikost</th><th>Přístup a vazba</th></tr></thead><tbody>${rows || '<tr><td colspan="3">Žádné schválené přílohy.</td></tr>'}</tbody></table></div>${result.nextOffset !== null ? `<a href="${base}?${new URLSearchParams({ offset: String(result.nextOffset), search: args.search ?? '' })}">Další</a>` : ''}${result.offsetLimitReached ? '<p>Zúžte název a začněte od první stránky.</p>' : ''}${upload}</div>`,
       ),
     );
   });
@@ -206,6 +246,157 @@ export function documentRoutes() {
   });
   app.get('/stahnout/:token', async (c) =>
     download(c.get('tenant'), c.env.FILES, { userId: c.get('user').id }, c.req.param('token')),
+  );
+  app.post('/udaje', async (c) => {
+    const scope = c.get('tenant'),
+      data = await form(c),
+      base = `/t/${encodeURIComponent(scope.tenantId)}`;
+    const amount = decimalToMinor(data.get('amount') ?? '', true);
+    if (amount === null || amount <= 0)
+      throw new ToolError('Zadejte kladnou částku, např. 1 234,50.');
+    const actor = { userId: c.get('user').id };
+    const intake = await registerFacts(
+      scope,
+      actor,
+      {
+        uploadId: data.get('uploadId') ?? '',
+        amountMinor: amount,
+        currency: (data.get('currency') ?? '').trim().toUpperCase(),
+        date: data.get('date') ?? '',
+        vs: data.get('vs')?.trim() || undefined,
+        paymentKind: (data.get('paymentKind') ?? 'full') as PaymentKind,
+      },
+      'ui',
+    );
+    if (intake.status === 'review' && intake.reason === 'unique_match') {
+      const [candidate] = JSON.parse(intake.candidates) as string[];
+      const id = await proposeDocuments(
+        scope,
+        actor,
+        {
+          reason: 'Potvrzení jediné shody dokladu',
+          operations: [
+            { kind: 'confirm_document_match', intakeId: intake.id, transactionId: candidate },
+          ],
+        },
+        'ui',
+      );
+      return c.redirect(`${base}/zmeny/${encodeURIComponent(id)}`, 303);
+    }
+    return c.redirect(`${base}/doklady/parovani/${encodeURIComponent(intake.id)}`, 303);
+  });
+  app.get('/parovani', async (c) => {
+    const scope = c.get('tenant'),
+      base = `/t/${encodeURIComponent(scope.tenantId)}/doklady`,
+      filter = MATCH_FILTERS.includes(c.req.query('filtr') ?? '')
+        ? c.req.query('filtr')!
+        : 'kontrola',
+      offset = safeOffset(c.req.query('offset'));
+    const r = await listIntakes(scope, { filter, limit: 25, offset });
+    const names: Record<string, string> = {
+      kontrola: 'Ke kontrole',
+      ceka: 'Čeká na platbu',
+      sparovano: 'Spárováno',
+      odmitnuto: 'Odmítnuto',
+      vse: 'Vše',
+    };
+    const rows = r.items
+      .map(
+        (i) =>
+          `<tr><td>${escape(formatDate(String(i.receivedAt)))}<br><span class="muted">${escape(SOURCE_LABELS[String(i.origin)] ?? String(i.origin))}</span></td><td class="document-text">${scrollText(String(i.name), 'Název dokladu')}</td><td class="num">${escape(amountText(i.amountMinor, i.currency))}${i.documentDate ? `<br>${escape(formatDate(String(i.documentDate)))}` : ''}${i.vs ? `<br>VS ${escape(String(i.vs))}` : ''}</td><td>${escape(STATUS_LABELS[String(i.status)] ?? String(i.status))}<br><span class="muted">${escape(String(i.reasonText))}</span></td><td><a href="${base}/parovani/${encodeURIComponent(String(i.id))}">Detail</a></td></tr>`,
+      )
+      .join('');
+    return c.html(
+      await tenantPage(
+        c,
+        'Párování dokladů',
+        `<div class="documents"><h1>Párování dokladů ${infoTip('parovani', `Doklad se automaticky připojí jen z e-mailu a jen při jediné shodě měny, částky a data (okno −${WINDOW_BEFORE} až +${WINDOW_AFTER} dní), s přesně stejným VS nebo bez VS u platby. Ostatní čeká na vaše rozhodnutí.`, 'Nápověda k párování')}</h1><p><a href="${base}">← Doklady</a></p><form class="filters"><label>Stav <select name="filtr">${Object.entries(
+          names,
+        )
+          .map(
+            ([k, v]) =>
+              `<option value="${k}"${k === filter ? ' selected' : ''}>${escape(v)}</option>`,
+          )
+          .join(
+            '',
+          )}</select></label>${button('Filtrovat', { variant: 'secondary', icon: 'filter' })}</form><div class="table-wrap" role="region" aria-label="Doklady k párování" tabindex="0"><table class="document-list"><thead><tr><th>Přijato</th><th>Doklad</th><th>Údaje</th><th>Stav</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="5">Žádné doklady.</td></tr>'}</tbody></table></div>${r.nextOffset !== null ? `<a href="${base}/parovani?${new URLSearchParams({ filtr: filter, offset: String(r.nextOffset) })}">Další</a>` : ''}</div>`,
+      ),
+    );
+  });
+  app.get('/parovani/:id', async (c) => {
+    const scope = c.get('tenant'),
+      base = `/t/${encodeURIComponent(scope.tenantId)}/doklady`,
+      d = await intakeDetail(scope, c.req.param('id')),
+      self = `${base}/parovani/${encodeURIComponent(d.id)}`;
+    const email = d.source.email as Record<string, string | null> | null;
+    const source =
+      d.source.origin === 'email'
+        ? email
+          ? `E-mail přijatý ${escape(formatDate(String(email.received_at)))} od ${escape(String(email.header_from ?? email.envelope_from))}, předmět „${escape(String(email.subject ?? ''))}“. <a href="/t/${encodeURIComponent(scope.tenantId)}/emaily?${new URLSearchParams({ hledat: String(email.subject ?? '') })}#prijate">E-maily</a>`
+          : 'E-mail rodiny (záznam zprávy už není dostupný).'
+        : escape(SOURCE_LABELS[d.source.origin] ?? d.source.origin);
+    const f = d.facts;
+    const candidates = d.candidates
+      .map(
+        (t) =>
+          `<tr><td>${escape(formatDate(String(t.bookedAt)))}</td><td class="document-text">${scrollText([String(t.accountName ?? ''), String(t.counterpartyName ?? '')].join('\n'), 'Pohyb')}</td><td class="num">${escape(amountText(t.amountMinor, t.currency))}</td><td>${t.vs ? escape(String(t.vs)) : '–'}</td><td>${t.hasDocument ? 'Má doklad' : ''}<form method="post" action="${self}/navrh"><input type="hidden" name="kind" value="confirm_document_match"><input type="hidden" name="transactionId" value="${escape(String(t.id))}">${button('Navrhnout vazbu', { icon: 'link' })}</form><a href="/t/${encodeURIComponent(scope.tenantId)}/pohyby?id=${encodeURIComponent(String(t.id))}">Pohyb</a></td></tr>`,
+      )
+      .join('');
+    const actions = [
+      d.autoChangeSetId && d.activeLinks.length
+        ? `<form method="post" action="${self}/vratit">${button('Vrátit automatické párování', { variant: 'reject', icon: 'undo' })}</form>`
+        : '',
+      d.status !== 'dismissed' && !d.activeLinks.length
+        ? `<form class="stack" method="post" action="${self}/navrh"><input type="hidden" name="kind" value="dismiss_document_match"><label>Poznámka k odmítnutí<input name="note" maxlength="1000"></label>${button('Navrhnout odmítnutí párování', { variant: 'reject', icon: 'close' })}</form>`
+        : '',
+    ].join('');
+    return c.html(
+      await tenantPage(
+        c,
+        'Párování dokladu',
+        `<div class="documents"><h1>Párování dokladu</h1><p><a href="${base}/parovani">← Párování dokladů</a></p><section class="card"><h2>${escape(STATUS_LABELS[d.status] ?? d.status)}</h2><p>${escape(d.reasonText)}</p>${d.decisionNote ? `<p>Poznámka: ${escape(d.decisionNote)}</p>` : ''}<p>Spárované pohyby: ${d.activeLinks.length ? d.activeLinks.map((l) => `<a href="/t/${encodeURIComponent(scope.tenantId)}/pohyby?id=${encodeURIComponent(l.transactionId)}">pohyb</a>`).join(', ') : 'žádné'}</p></section><section class="card"><h2>Doklad a zdroj</h2><p class="document-text">${scrollText(d.document.name, 'Název dokladu')}</p><p>${escape(d.document.mime)}, ${d.document.size.toLocaleString('cs-CZ')} B, SHA-256 <code>${escape(d.document.sha256)}</code></p><p>Zdroj: ${source}${d.source.receivedCount > 1 ? ` (přijato ${d.source.receivedCount}×, bez dalšího originálu)` : ''}</p><form method="post" action="${base}/stahnout/prijem/${encodeURIComponent(d.id)}">${button('Stáhnout originál', { variant: 'secondary', icon: 'download' })}</form></section><section class="card"><h2>Údaje dokladu</h2><dl><dt>Původ údajů</dt><dd>${escape(f.source ? (SOURCE_LABELS[f.source] ?? f.source) : 'chybí')}${f.reference ? ` (${escape(f.reference)})` : ''}</dd><dt>Částka k úhradě</dt><dd>${escape(amountText(f.amountMinor, f.currency))}</dd><dt>Datum dokladu</dt><dd>${f.documentDate ? escape(formatDate(f.documentDate)) : 'chybí'}</dd><dt>Variabilní symbol</dt><dd>${f.vs ? escape(f.vs) : 'neuveden'}</dd><dt>Druh platby</dt><dd>${escape(KIND_LABELS[f.paymentKind] ?? f.paymentKind)}</dd>${f.issue ? `<dt>Chybějící údaje</dt><dd>${escape(f.issue)}</dd>` : ''}</dl>${d.window ? `<p class="muted">Hledá se v období ${escape(formatDate(d.window.from))} – ${escape(formatDate(d.window.to))}.</p>` : ''}</section><section class="card"><h2>Kandidáti (${d.candidateCount})</h2>${d.candidateCount > d.candidates.length ? `<p class="muted">Zobrazeno prvních ${d.candidates.length}.</p>` : ''}<div class="table-wrap" role="region" aria-label="Kandidátní pohyby" tabindex="0"><table><thead><tr><th>Datum</th><th>Účet a protistrana</th><th>Částka</th><th>VS</th><th></th></tr></thead><tbody>${candidates || '<tr><td colspan="5">Žádní kandidáti.</td></tr>'}</tbody></table></div><p class="muted">Navržená vazba se uloží až po vašem potvrzení konkrétní sady; dílčí ani souhrnné platby se nerozdělují.</p></section>${actions}</div>`,
+      ),
+    );
+  });
+  app.post('/parovani/:id/navrh', async (c) => {
+    const scope = c.get('tenant'),
+      data = await form(c),
+      intakeId = c.req.param('id');
+    const kind = data.get('kind');
+    const op =
+      kind === 'confirm_document_match'
+        ? { kind, intakeId, transactionId: data.get('transactionId') }
+        : kind === 'dismiss_document_match'
+          ? { kind, intakeId, note: data.get('note') ?? '' }
+          : null;
+    if (!op) throw new ToolError('Neplatná operace.');
+    const id = await proposeDocuments(
+      scope,
+      { userId: c.get('user').id },
+      {
+        reason:
+          kind === 'confirm_document_match'
+            ? 'Ruční potvrzení párování dokladu'
+            : 'Ruční odmítnutí párování dokladu',
+        operations: [op],
+      },
+      'ui',
+    );
+    return c.redirect(
+      `/t/${encodeURIComponent(scope.tenantId)}/zmeny/${encodeURIComponent(id)}`,
+      303,
+    );
+  });
+  app.post('/parovani/:id/vratit', async (c) => {
+    const scope = c.get('tenant');
+    await revertAutoLink(scope, c.get('user').id, c.req.param('id'));
+    return c.redirect(
+      `/t/${encodeURIComponent(scope.tenantId)}/doklady/parovani/${encodeURIComponent(c.req.param('id'))}`,
+      303,
+    );
+  });
+  app.post('/stahnout/prijem/:id', async (c) =>
+    intakeOriginal(c.get('tenant'), c.env.FILES, c.get('user').id, c.req.param('id')),
   );
   return app;
 }

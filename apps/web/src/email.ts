@@ -1,5 +1,8 @@
 import PostalMime from 'postal-mime';
+import { NO_FACTS, isIsdoc, parseIsdoc, parseSpd, type DocumentFacts } from './documents/facts';
+import { REASONS, receiveEmailDocument } from './documents/matching';
 import { errorSummary } from './log';
+import { ToolError } from './mcp/tools';
 import { parseAlert } from './statements/alerts';
 import {
   importAlert,
@@ -8,7 +11,7 @@ import {
   StatementInputError,
   sha256Bytes,
 } from './statements/import';
-import type { Line } from './statements/pdf';
+import { extractLines, type Line } from './statements/pdf';
 import { TenantScope } from './tenancy';
 import type { Bindings } from './types';
 
@@ -23,8 +26,10 @@ export interface AttachmentResult {
   sha256?: string;
   transactionId?: string | null;
   notificationKey?: string | null;
+  /** Doklad (RFIN-36) uložený odděleně od výpisů a zaevidovaný k párování. */
+  documentIntakeId?: string;
   filename: string | null;
-  status: ImportResult['status'] | 'error';
+  status: ImportResult['status'] | 'error' | 'document';
   imported: number;
   skipped: number;
   message: string | null;
@@ -164,6 +169,168 @@ function isStatementAttachment(a: { mimeType: string; filename: string | null })
   );
 }
 
+type MailAttachment = {
+  mimeType: string;
+  filename: string | null;
+  disposition?: string | null | undefined;
+  related?: boolean | undefined;
+  content: ArrayBuffer | Uint8Array | string;
+};
+const MAX_ISDOC_BYTES = 1024 * 1024;
+
+export function isIsdocAttachment(a: MailAttachment): boolean {
+  if (/\.isdoc$/i.test(a.filename ?? '')) return true;
+  const type = a.mimeType.toLowerCase();
+  if (!/^(application|text)\/xml$/.test(type) && !/\.xml$/i.test(a.filename ?? '')) return false;
+  const bytes = toBytes(a.content);
+  return bytes.length <= MAX_ISDOC_BYTES && isIsdoc(new TextDecoder().decode(bytes));
+}
+
+/** Originál dokladu: PDF nebo PNG jako skutečná příloha, ne vložený obrázek podpisu. */
+function isDocumentOriginal(a: MailAttachment): boolean {
+  if (a.disposition === 'inline' || a.related) return false;
+  const type = a.mimeType.toLowerCase();
+  return (
+    type === 'application/pdf' || type === 'image/png' || /\.(pdf|png)$/i.test(a.filename ?? '')
+  );
+}
+
+/**
+ * Doklad místo výpisu: zpráva s fakturou ISDOC, nebo předmět (po Re:/Fwd:) začínající slovem
+ * doklad, faktura či účtenka. Ostatní PDF dál zpracovává import výpisů.
+ */
+export function isDocumentEmail(subject: string | null, attachments: MailAttachment[]): boolean {
+  const topic = (subject ?? '').trim().replace(/^(?:(?:re|fw|fwd|tr|pd|vs)\s*:\s*)+/i, '');
+  return (
+    attachments.some(isIsdocAttachment) ||
+    /^(?:doklad|faktura|účtenka|uctenka)(?![\p{L}\p{N}])/iu.test(topic)
+  );
+}
+
+async function pdfText(data: Uint8Array): Promise<string> {
+  return (await extractLines(data)).map((l) => l.text).join('\n');
+}
+
+/**
+ * Uloží originály dokladů z jedné zprávy a zaeviduje je k párování. Údaje bere jen ze strukturovaného
+ * zdroje (jediná příloha ISDOC k jedinému originálu, nebo řetězec SPD v textu PDF), nikdy z názvu souboru.
+ */
+export async function importDocumentAttachments(
+  scope: TenantScope,
+  files: R2Bucket,
+  input: {
+    emailId: string;
+    originals: { filename: string | null; data: Uint8Array }[];
+    isdocs: { filename: string | null; data: Uint8Array }[];
+    text?: ((data: Uint8Array) => Promise<string>) | undefined;
+  },
+): Promise<AttachmentResult[]> {
+  const results: AttachmentResult[] = [];
+  if (!input.originals.length) {
+    for (const x of input.isdocs)
+      results.push({
+        filename: x.filename,
+        status: 'error',
+        imported: 0,
+        skipped: 0,
+        message: 'Faktura ISDOC bez originálu PDF nebo PNG se neukládá; pošlete ji i s PDF.',
+      });
+    return results;
+  }
+  let shared: DocumentFacts | null = null;
+  if (input.isdocs.length > 1)
+    shared = NO_FACTS('Více příloh ISDOC v jedné zprávě nelze jednoznačně přiřadit.');
+  else if (input.isdocs.length === 1 && input.originals.length > 1)
+    shared = NO_FACTS('ISDOC nelze jednoznačně přiřadit k jednomu z více originálů.');
+  else if (input.isdocs.length === 1) {
+    const data = input.isdocs[0]!.data;
+    shared =
+      data.length > MAX_ISDOC_BYTES
+        ? NO_FACTS('Příloha ISDOC je příliš velká.')
+        : parseIsdoc(
+            new TextDecoder().decode(data),
+            'isdoc:' + (await sha256Bytes(data)).slice(0, 16),
+          );
+  }
+  for (const { filename, data } of input.originals) {
+    const sha256 = await sha256Bytes(data);
+    try {
+      let facts = shared;
+      if (!facts) {
+        let text = '';
+        try {
+          if (data[0] === 0x25) text = await (input.text ?? pdfText)(data);
+        } catch {
+          text = '';
+        }
+        facts =
+          parseSpd(text) ??
+          NO_FACTS(
+            'Doklad neobsahuje strukturované údaje (ISDOC ani platební řetězec SPD v textu).',
+          );
+      }
+      const r = await receiveEmailDocument(scope, files, {
+        data,
+        filename,
+        emailId: input.emailId,
+        facts,
+      });
+      const i = r.intake;
+      results.push({
+        filename,
+        sha256,
+        documentIntakeId: i.id,
+        status: 'document',
+        imported: 0,
+        skipped: r.duplicate ? 1 : 0,
+        message: r.duplicate
+          ? 'Stejný doklad už byl přijat; nevznikl druhý originál ani vazba.'
+          : i.status === 'linked'
+            ? 'Doklad automaticky spárován s pohybem.'
+            : i.status === 'waiting'
+              ? 'Doklad uložen, čeká na odpovídající platbu.'
+              : i.reason
+                ? `Doklad ke kontrole: ${REASONS[i.reason]}`
+                : 'Doklad uložen.',
+      });
+    } catch (err) {
+      if (!(err instanceof ToolError)) console.error('email document failed', errorSummary(err));
+      results.push({
+        filename,
+        sha256,
+        status: 'error',
+        imported: 0,
+        skipped: 0,
+        message: err instanceof ToolError ? err.message : 'Doklad se nepodařilo uložit',
+      });
+    }
+  }
+  return results;
+}
+
+/** Přílohy rozdělené na výpisy a doklady; doklady jen u zprávy rozpoznané jako doklad. */
+export function splitAttachments(subject: string | null, attachments: MailAttachment[]) {
+  const document = isDocumentEmail(subject, attachments);
+  const isdocs = document ? attachments.filter(isIsdocAttachment) : [];
+  const originals = document
+    ? attachments.filter((a) => !isdocs.includes(a) && isDocumentOriginal(a))
+    : [];
+  const statements = attachments.filter(
+    (a) =>
+      !isdocs.includes(a) &&
+      !originals.includes(a) &&
+      isStatementAttachment(a) &&
+      (!document || /\.(csv|xlsx)$/i.test(a.filename ?? '')),
+  );
+  return { document, isdocs, originals, statements };
+}
+
+const QUARANTINE_EXT: Record<string, string> = {
+  statement: 'pdf',
+  original: 'doklad',
+  isdoc: 'isdoc',
+};
+
 /**
  * Handler Email Workeru. Neznámou adresu odmítne. Zprávu na adresu rodiny vždy zaeviduje,
  * ale výpisy importuje jen od povolených odesílatelů.
@@ -172,6 +339,7 @@ export async function receiveEmail(
   message: Pick<ForwardableEmailMessage, 'from' | 'to' | 'raw' | 'rawSize' | 'setReject'>,
   env: Pick<Bindings, 'DB' | 'FILES' | 'EMAIL_DOMAIN' | 'PDF_PASSWORD_KEY'>,
   extract?: (data: Uint8Array, passwords?: string[]) => Promise<Line[]>,
+  documentText?: (data: Uint8Array) => Promise<string>,
 ): Promise<void> {
   const domain = env.EMAIL_DOMAIN?.toLowerCase();
   const to = message.to.toLowerCase();
@@ -236,13 +404,15 @@ export async function receiveEmail(
   }
 
   const headerFrom = email.from?.address ?? null;
-  const pdfs = email.attachments.filter(isStatementAttachment);
-  const base = { headerFrom, subject: email.subject ?? null, attachments: pdfs.length };
+  const parts = splitAttachments(email.subject ?? null, email.attachments);
+  const pdfs = parts.statements;
+  const count = pdfs.length + parts.originals.length + parts.isdocs.length;
+  const base = { headerFrom, subject: email.subject ?? null, attachments: count };
   const snippet = bodyText(email.text, email.html).slice(0, TEXT_CHARS) || null;
-  if (pdfs.length > MAX_EMAIL_ATTACHMENTS) {
+  if (count > MAX_EMAIL_ATTACHMENTS) {
     await record('error', {
       ...base,
-      snippet: `Zpráva má ${pdfs.length} příloh s výpisy, zpracuje se nejvýš ${MAX_EMAIL_ATTACHMENTS}. Výpisy pošlete ve více zprávách nebo je nahrajte ručně.`,
+      snippet: `Zpráva má ${count} příloh s výpisy nebo doklady, zpracuje se nejvýš ${MAX_EMAIL_ATTACHMENTS}. Pošlete je ve více zprávách nebo je nahrajte ručně.`,
     });
     return;
   }
@@ -259,14 +429,19 @@ export async function receiveEmail(
     .all<{ pattern: string }>();
   const patterns = senders.results.map((r) => r.pattern);
   if (!senderAllowed(patterns, [message.from, headerFrom])) {
-    // Přílohy se uschovají, aby šel výpis nahrát dodatečně po povolení odesílatele.
+    // Přílohy se uschovají, aby šel výpis či doklad nahrát dodatečně po povolení odesílatele.
+    const held = [
+      ...pdfs.map((a) => ({ a, kind: 'statement' })),
+      ...parts.originals.map((a) => ({ a, kind: 'original' })),
+      ...parts.isdocs.map((a) => ({ a, kind: 'isdoc' })),
+    ];
     await Promise.all(
-      pdfs.map((a, i) =>
+      held.map(({ a, kind }, i) =>
         env.FILES.put(
-          `${quarantinePrefix(inbox.tenant_id, id)}${i}.${/\.csv$/i.test(a.filename ?? '') ? 'csv' : /\.xlsx$/i.test(a.filename ?? '') ? 'xlsx' : 'pdf'}`,
+          `${quarantinePrefix(inbox.tenant_id, id)}${i}.${kind !== 'statement' ? QUARANTINE_EXT[kind] : /\.csv$/i.test(a.filename ?? '') ? 'csv' : /\.xlsx$/i.test(a.filename ?? '') ? 'xlsx' : 'pdf'}`,
           toBytes(a.content),
           {
-            customMetadata: { filename: encodeURIComponent(a.filename ?? '') },
+            customMetadata: { filename: encodeURIComponent(a.filename ?? ''), kind },
           },
         ),
       ),
@@ -275,7 +450,7 @@ export async function receiveEmail(
     await record('sender_not_allowed', { ...base, snippet });
     return;
   }
-  if (pdfs.length === 0) {
+  if (count === 0) {
     await keepRaw();
     const alert = await importAlertText(scope, snippet, null);
     if (alert) await record('processed', { ...base, snippet, result: [alert] });
@@ -283,13 +458,21 @@ export async function receiveEmail(
     return;
   }
 
-  const results = await importAttachments(
-    scope,
-    env.FILES,
-    pdfs.map((a) => ({ filename: a.filename, data: toBytes(a.content) })),
-    null,
-    env.PDF_PASSWORD_KEY,
-    extract,
-  );
+  const results = [
+    ...(await importAttachments(
+      scope,
+      env.FILES,
+      pdfs.map((a) => ({ filename: a.filename, data: toBytes(a.content) })),
+      null,
+      env.PDF_PASSWORD_KEY,
+      extract,
+    )),
+    ...(await importDocumentAttachments(scope, env.FILES, {
+      emailId: id,
+      originals: parts.originals.map((a) => ({ filename: a.filename, data: toBytes(a.content) })),
+      isdocs: parts.isdocs.map((a) => ({ filename: a.filename, data: toBytes(a.content) })),
+      text: documentText,
+    })),
+  ];
   await record('processed', { ...base, result: results });
 }
