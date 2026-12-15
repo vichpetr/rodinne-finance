@@ -14,9 +14,12 @@ export class Where {
   readonly clauses: string[] = [];
   readonly params: unknown[] = [];
 
-  add(clause: (param: string) => string, value: unknown): void {
+  /** Vrátí zástupný symbol parametru, aby ho mohla použít i jiná větev téhož dotazu. */
+  add(clause: (param: string) => string, value: unknown): string {
     this.params.push(value);
-    this.clauses.push(clause(`?${this.params.length + 1}`));
+    const param = `?${this.params.length + 1}`;
+    this.clauses.push(clause(param));
+    return param;
   }
 
   raw(clause: string): void {

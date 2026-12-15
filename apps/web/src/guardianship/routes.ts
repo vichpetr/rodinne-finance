@@ -112,9 +112,7 @@ function sourceLinks(scope: TenantScope, data: ReportData, line: LineTotal): str
     const s = data.sources.get(id);
     if (!s) return `<li>${escape(id)}</li>`;
     const label = `${formatDate(s.date)} · ${s.account ?? 'hotovost'} · ${s.counterparty ?? s.category ?? ''} · ${money(s.amount, s.currency)}`;
-    return s.cash
-      ? `<li>${escape(label)} (hotovost, <a href="/t/${encodeURIComponent(scope.tenantId)}/hotovost">Hotovost</a>)</li>`
-      : `<li><a href="/t/${encodeURIComponent(scope.tenantId)}/pohyby?id=${encodeURIComponent(id)}">${escape(label)}</a></li>`;
+    return `<li><a href="/t/${encodeURIComponent(scope.tenantId)}/pohyby?id=${encodeURIComponent(id)}">${escape(label)}</a>${s.cash ? ' (hotovost)' : ''}</li>`;
   });
   const costs = line.costs.map((id) => {
     const cost = data.report.costs.find((c) => c.id === id);

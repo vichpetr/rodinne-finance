@@ -10,7 +10,9 @@ import {
 } from './statements/reconciliation';
 import { escape, formatDate, tenantPage } from './layout';
 import { setFlash } from './flash';
-import { callout, infoTip, label as withIcon } from './ui';
+import { callout, infoTip, label as withIcon, linkButton } from './ui';
+import { cashBase, cashKind, cashToasts } from './cash/routes';
+import { cashCzkSql, LINKED_CASH_JOIN } from './cash/ledger';
 import {
   containsSql,
   filterForm,
@@ -77,11 +79,26 @@ interface TxRow {
   owner_person_id: string | null;
   owner_name: string | null;
   account_name: string;
-  account_id: string;
+  account_id: string | null;
   statement_id: string | null;
   covering_statement_id: string | null;
   reconciliation_state: string;
+  source: 'bank' | 'cash';
+  recipient_person_id: string | null;
+  recipient_name: string | null;
 }
+
+/** Hodnota filtru účtu: jen hotovostní pohyby (RFIN-65). */
+const CASH = 'hotovost';
+const CASH_MISMATCH_SQL = `(ce.category_id IS NOT NULL AND EXISTS (SELECT 1 FROM categories k WHERE k.tenant_id = ?1 AND k.id = ce.category_id AND NOT ${fitsSql('k', 'ce.amount')}))`;
+/**
+ * Kč hodnota bankovního pohybu v součtech Pohybů: uložený přepočet (koruny i bez něj) po odečtu propojených
+ * hotovostních útrat stejně jako `LEDGER_SQL`, takže výběr z bankomatu a útrata nejsou dva výdaje.
+ */
+const BANK_CZK = `(CASE WHEN l.native IS NULL THEN coalesce(t.amount_czk, CASE WHEN t.currency = 'CZK' THEN t.amount END)
+  WHEN l.czk IS NULL THEN NULL
+  ELSE coalesce(t.amount_czk, CASE WHEN t.currency = 'CZK' THEN t.amount END) + l.czk END)`;
+const CASH_TYPE_SQL = `CASE WHEN ce.recipient_person_id IS NOT NULL THEN 'internal_transfer' WHEN ce.amount < 0 THEN 'expense' ELSE 'income' END`;
 
 export interface CategoryOption {
   id: string;
@@ -186,18 +203,51 @@ export function transactionRoutes() {
       hledat: search.value,
     };
     const pageNo = pageNumber(c.req.query('strana'));
+    // Bankovní pohyby (alias t) a hotovost (alias ce, RFIN-65) sdílí číslované parametry jednoho dotazu.
     const where = new Where();
-    if (filter.id) where.add((p) => `t.id = ${p}`, filter.id);
-    if (Object.hasOwn(RECONCILIATION_LABELS, filter.kontrola))
+    const cash: string[] = [];
+    const both = (value: unknown, bank: (p: string) => string, own: (p: string) => string) =>
+      cash.push(own(where.add(bank, value)));
+    if (filter.id)
+      both(
+        filter.id,
+        (p) => `t.id = ${p}`,
+        (p) => `ce.id = ${p}`,
+      );
+    if (Object.hasOwn(RECONCILIATION_LABELS, filter.kontrola)) {
       where.add((p) => `(${RECONCILIATION_SQL}) = ${p}`, filter.kontrola);
-    if (filter.ucet) where.add((p) => `t.account_id = ${p}`, filter.ucet);
-    if (filter.kategorie === NONE) where.raw('t.category_id IS NULL');
-    else if (filter.kategorie === MISMATCH) where.raw(MISMATCH_SQL);
-    else if (filter.kategorie) where.add((p) => `t.category_id = ${p}`, filter.kategorie);
-    if (filter.osoba === NONE) where.raw(`${PERSON_SQL} IS NULL`);
-    else if (filter.osoba) where.add((p) => `${PERSON_SQL} = ${p}`, filter.osoba);
-    if (filter.typ === 'bez') where.raw('t.type IS NULL');
-    else if (
+      cash.push('0');
+    }
+    if (filter.ucet === CASH) where.raw('0');
+    else if (filter.ucet) {
+      where.add((p) => `t.account_id = ${p}`, filter.ucet);
+      cash.push('0');
+    }
+    if (filter.kategorie === NONE) {
+      where.raw('t.category_id IS NULL');
+      cash.push('ce.category_id IS NULL');
+    } else if (filter.kategorie === MISMATCH) {
+      where.raw(MISMATCH_SQL);
+      cash.push(CASH_MISMATCH_SQL);
+    } else if (filter.kategorie)
+      both(
+        filter.kategorie,
+        (p) => `t.category_id = ${p}`,
+        (p) => `ce.category_id = ${p}`,
+      );
+    if (filter.osoba === NONE) {
+      where.raw(`${PERSON_SQL} IS NULL`);
+      cash.push('ce.person_id IS NULL');
+    } else if (filter.osoba)
+      both(
+        filter.osoba,
+        (p) => `${PERSON_SQL} = ${p}`,
+        (p) => `ce.person_id = ${p}`,
+      );
+    if (filter.typ === 'bez') {
+      where.raw('t.type IS NULL');
+      cash.push('0');
+    } else if (
       [
         'income',
         'expense',
@@ -207,19 +257,43 @@ export function transactionRoutes() {
         'tenant_transfer',
       ].includes(filter.typ)
     )
-      where.add((p) => `t.type = ${p}`, filter.typ);
-    if (filter.smer === 'prijem') where.raw('t.amount > 0');
-    if (filter.smer === 'vydaj') where.raw('t.amount < 0');
-    if (filter.od) where.add((p) => `t.booked_at >= ${p}`, filter.od);
-    if (filter.do) where.add((p) => `substr(t.booked_at, 1, 10) <= ${p}`, filter.do);
-    if (search.error) where.raw('0');
-    else if (filter.hledat) {
-      where.add(
+      both(
+        filter.typ,
+        (p) => `t.type = ${p}`,
+        (p) => `${CASH_TYPE_SQL} = ${p}`,
+      );
+    if (filter.smer === 'prijem') {
+      where.raw('t.amount > 0');
+      cash.push('ce.amount > 0');
+    }
+    if (filter.smer === 'vydaj') {
+      where.raw('t.amount < 0');
+      cash.push('ce.amount < 0');
+    }
+    if (filter.od)
+      both(
+        filter.od,
+        (p) => `t.booked_at >= ${p}`,
+        (p) => `ce.occurred_at >= ${p}`,
+      );
+    if (filter.do)
+      both(
+        filter.do,
+        (p) => `substr(t.booked_at, 1, 10) <= ${p}`,
+        (p) => `ce.occurred_at <= ${p}`,
+      );
+    if (search.error) {
+      where.raw('0');
+      cash.push('0');
+    } else if (filter.hledat) {
+      both(
+        filter.hledat,
         (p) =>
           containsSql(['t.counterparty_name', 't.counterparty_account', 't.message', 't.vs'], p),
-        filter.hledat,
+        (p) => containsSql(['ce.note'], p),
       );
     }
+    const cashWhere = cash.map((clause) => ` AND (${clause})`).join('');
     const [rows, totals, accounts, categories, persons] = await Promise.all([
       tenant
         .prepare(
@@ -227,20 +301,36 @@ export function transactionRoutes() {
              t.message, t.vs, t.kind, t.category_id, t.classified_by, t.person_id, t.type, t.rule_id, t.recurrence,
              (SELECT name FROM categories WHERE tenant_id=?1 AND id=t.category_id) AS current_category_name,
              a.owner_person_id, (SELECT name FROM persons WHERE tenant_id=?1 AND id=a.owner_person_id) AS owner_name, a.name AS account_name, t.account_id, t.statement_id,
-             ${COVERING_STATEMENT_SQL} AS covering_statement_id, (${RECONCILIATION_SQL}) AS reconciliation_state
+             ${COVERING_STATEMENT_SQL} AS covering_statement_id, (${RECONCILIATION_SQL}) AS reconciliation_state,
+             'bank' AS source, NULL AS recipient_person_id, NULL AS recipient_name
            FROM transactions t JOIN accounts a ON a.tenant_id = t.tenant_id AND a.id = t.account_id
            WHERE t.tenant_id = ?1${where.sql()}
-           ORDER BY t.booked_at DESC, t.id
+           UNION ALL
+           SELECT ce.id, ce.occurred_at, ce.amount, ce.currency, NULL, NULL, NULL, ce.note, NULL, NULL, ce.category_id,
+             NULL, ce.person_id, ${CASH_TYPE_SQL}, NULL, NULL,
+             (SELECT name FROM categories WHERE tenant_id=?1 AND id=ce.category_id),
+             ce.person_id, (SELECT name FROM persons WHERE tenant_id=?1 AND id=ce.person_id), 'Hotovost', NULL, NULL,
+             NULL, '', 'cash', ce.recipient_person_id,
+             (SELECT name FROM persons WHERE tenant_id=?1 AND id=ce.recipient_person_id)
+           FROM cash_entries ce WHERE ce.tenant_id = ?1${cashWhere}
+           ORDER BY booked_at DESC, source, id
            LIMIT ${PAGE_SIZE} OFFSET ${(pageNo - 1) * PAGE_SIZE}`,
           ...where.params,
         )
         .all<TxRow>(),
       tenant
         .prepare(
-          `SELECT count(*) AS n,
-             coalesce(sum(CASE WHEN t.amount > 0 THEN coalesce(t.amount_czk, CASE WHEN t.currency = 'CZK' THEN t.amount END) END), 0) AS income,
-             coalesce(sum(CASE WHEN t.amount < 0 THEN coalesce(t.amount_czk, CASE WHEN t.currency = 'CZK' THEN t.amount END) END), 0) AS expense
-           FROM transactions t WHERE t.tenant_id = ?1${where.sql()}`,
+          `SELECT sum(n) AS n, sum(income) AS income, sum(expense) AS expense FROM (
+           SELECT count(*) AS n,
+             coalesce(sum(CASE WHEN t.amount > 0 THEN ${BANK_CZK} END), 0) AS income,
+             coalesce(sum(CASE WHEN t.amount < 0 THEN ${BANK_CZK} END), 0) AS expense
+           FROM transactions t ${LINKED_CASH_JOIN} WHERE t.tenant_id = ?1${where.sql()}
+           UNION ALL
+           SELECT count(*),
+             coalesce(sum(CASE WHEN ce.amount > 0 THEN ${cashCzkSql('ce', 'cw')} END), 0),
+             coalesce(sum(CASE WHEN ce.amount < 0 AND ce.recipient_person_id IS NULL THEN ${cashCzkSql('ce', 'cw')} END), 0)
+           FROM cash_entries ce LEFT JOIN transactions cw ON cw.tenant_id = ?1 AND cw.id = ce.withdrawal_transaction_id
+           WHERE ce.tenant_id = ?1${cashWhere})`,
           ...where.params,
         )
         .first<{ n: number; income: number; expense: number }>(),
@@ -256,7 +346,20 @@ export function transactionRoutes() {
       Object.entries({ ...filter, strana: pageNo > 1 ? String(pageNo) : '' }).filter(([, v]) => v),
     ).toString();
 
+    const cashCategoryCell = (t: TxRow) => {
+      const current = t.category_id ? categories.find((k) => k.id === t.category_id) : undefined;
+      const mismatch =
+        current && !categoryFitsAmount(current.direction, t.amount)
+          ? `<div class="error-text" data-direction-mismatch>Kategorie ${MISMATCH_LABEL} pohybu</div>`
+          : '';
+      const edit = canEdit
+        ? `<div><a href="${escape(`${cashBase(tenant)}/${encodeURIComponent(t.id)}`)}">Upravit</a></div>`
+        : '';
+      return `${escape(t.category_id ? (label.get(t.category_id) ?? '?') : '–')}${mismatch}${edit}`;
+    };
+
     const categoryCell = (t: TxRow) => {
+      if (t.source === 'cash') return cashCategoryCell(t);
       const by = t.classified_by ? CLASSIFIED[t.classified_by] : null;
       const byNote = by ? `<div class="muted">${escape(by)}</div>` : '';
       const current = t.category_id ? categories.find((k) => k.id === t.category_id) : undefined;
@@ -296,6 +399,12 @@ export function transactionRoutes() {
           <noscript>Pro automatické ukládání zapněte JavaScript.</noscript></form>${mismatch}<div class="muted" data-classified-note>${escape(by ?? '')}</div>`;
     };
 
+    const personCell = (t: TxRow) => {
+      if (t.source === 'bank') return t.owner_person_id ? (t.owner_name ?? '?') : UNKNOWN_OWNER;
+      if (cashKind(t) === 'handover') return `${t.owner_name ?? '?'} → ${t.recipient_name ?? '?'}`;
+      return t.owner_person_id ? (t.owner_name ?? '?') : 'neuvedena';
+    };
+
     const reconciliation = (t: TxRow) => {
       const label = RECONCILIATION_LABELS[t.reconciliation_state];
       if (!label) return '';
@@ -310,11 +419,11 @@ export function transactionRoutes() {
       ? `<div class="table-wrap"><table><thead><tr><th>Datum</th><th>Účet</th><th>Protistrana</th><th>Zpráva</th><th class="num">Částka</th><th>Kategorie</th><th class="col-person">Osoba</th></tr></thead><tbody>${rows.results
           .map(
             (t) =>
-              `<tr id="${escape(t.id)}"><td class="nowrap">${escape(formatDate(t.booked_at))}${reconciliation(t)}</td><td>${escape(t.account_name)}</td>` +
+              `<tr id="${escape(t.id)}"${t.source === 'cash' ? ' data-cash' : ''}><td class="nowrap">${escape(formatDate(t.booked_at))}${reconciliation(t)}</td><td>${t.source === 'cash' ? '<span class="chip chip-app">Hotovost</span>' : escape(t.account_name)}</td>` +
               `<td class="wrap">${escape(t.counterparty_name ?? '')}${t.counterparty_account ? `<div class="muted">${escape(t.counterparty_account)}</div>` : ''}</td>` +
               `<td class="wrap">${escape(t.message ?? '')}${t.vs ? `<div class="muted">VS ${escape(t.vs)}</div>` : ''}${t.kind ? `<div class="muted">${escape(t.kind)}</div>` : ''}</td>` +
               `<td class="num ${t.amount < 0 ? 'neg' : 'pos'}">${escape(formatAmount(t.amount, t.currency))}${t.currency !== 'CZK' && t.amount_czk !== null ? `<div class="muted">≈ ${escape(formatAmount(t.amount_czk))}</div>` : ''}</td>` +
-              `<td>${categoryCell(t)}</td><td class="col-person" data-owner>${escape(t.owner_person_id ? (t.owner_name ?? '?') : UNKNOWN_OWNER)}</td></tr>`,
+              `<td>${categoryCell(t)}</td><td class="col-person" data-owner>${escape(personCell(t))}</td></tr>`,
           )
           .join('')}</tbody></table></div>`
       : '<p class="muted">Žádné pohyby.</p>';
@@ -331,7 +440,7 @@ export function transactionRoutes() {
         selectField(
           'ucet',
           'Účet',
-          accounts.results.map((a) => [a.id, a.name]),
+          [...accounts.results.map((a): [string, string] => [a.id, a.name]), [CASH, 'Hotovost']],
           filter.ucet,
         ),
         selectField(
@@ -393,9 +502,12 @@ export function transactionRoutes() {
         c,
         'Pohyby',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
-          `<section data-autosave data-user="${escape(c.get('user').id)}" data-server-time="${Date.now()}"><h1>Pohyby ${infoTip('pohyby', 'Pohyby čekající na výpis jsou předběžné a jsou zahrnuté do součtů. Nespárované pohyby už pokrývá výpis se zkontrolovanými zůstatky, včetně třídenní tolerance data. Upravit jde jen kategorie; nabízejí se jen kategorie použitelné pro příjem, nebo výdaj podle znaménka částky. Osoba pohybu je vždy vlastník účtu a mění se jen u účtu.', 'Nápověda k pohybům')}</h1><p><a href="/t/${encodeURIComponent(tenant.tenantId)}/ke-schvaleni?typ=pravidla">Návrhy pravidel z oprav</a></p>${filters}${searchError}${summary}${table}${pager(base, filter, pageNo, totals?.n ?? 0)}` +
+          `<section data-autosave data-user="${escape(c.get('user').id)}" data-server-time="${Date.now()}"><h1>Pohyby ${infoTip('pohyby', 'Pohyby čekající na výpis jsou předběžné a jsou zahrnuté do součtů. Nespárované pohyby už pokrývá výpis se zkontrolovanými zůstatky, včetně třídenní tolerance data. U bankovního pohybu jde upravit jen kategorie; nabízejí se jen kategorie použitelné pro příjem, nebo výdaj podle znaménka částky. Osoba bankovního pohybu je vždy vlastník účtu a mění se jen u účtu. Výběr z bankomatu i vklad hotovosti jsou běžné bankovní pohyby. Hotovost, která účtem neprošla (např. dárek), zapíše vlastník jako hotovostní pohyb: má štítek Hotovost a započítává se do součtů, Přehledů i Rozpočtu; cizí měna hotovosti se do součtů v CZK nepřepočítává.', 'Nápověda k pohybům')}</h1>${canEdit ? `<p>${linkButton('Přidat hotovostní pohyb', `${base}/hotovost/novy`, { icon: 'cash', variant: 'secondary' })}</p>` : ''}<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/ke-schvaleni?typ=pravidla">Návrhy pravidel z oprav</a></p>${filters}${searchError}${summary}${table}${pager(base, filter, pageNo, totals?.n ?? 0)}` +
           '<p class="muted">Výběr kategorie se ukládá automaticky; upravený řádek zůstane do obnovení i při změně filtru.</p></section>',
-        canEdit ? `<script defer src="${TRANSACTION_JS_URL}"></script>` : '',
+        {
+          head: canEdit ? `<script defer src="${TRANSACTION_JS_URL}"></script>` : '',
+          toasts: cashToasts(c),
+        },
       ),
       search.error ? 400 : 200,
     );

@@ -1,4 +1,4 @@
-import { cashRoutes } from './cash/routes';
+import { cashRoutes, legacyCashRedirect } from './cash/routes';
 import { catalogRoutes } from './catalog/routes';
 import { documentRoutes } from './documents/routes';
 import { driveRoutes } from './drive/routes';
@@ -247,9 +247,11 @@ export function createApp(provider: IdentityProvider = google) {
   app.route('/t/:tenantId/ucty', accountRoutes());
   app.route('/t/:tenantId/pravidla', learningRoutes());
   app.route('/t/:tenantId/pravidla', ruleRoutes());
+  app.route('/t/:tenantId/pohyby/hotovost', cashRoutes());
   app.route('/t/:tenantId/pohyby', transactionRoutes());
   app.route('/t/:tenantId/ke-kontrole', reviewRoutes());
-  app.route('/t/:tenantId/hotovost', cashRoutes());
+  app.all('/t/:tenantId/hotovost', legacyCashRedirect);
+  app.all('/t/:tenantId/hotovost/*', legacyCashRedirect);
   app.route('/t/:tenantId/prehledy', reportRoutes());
   app.route('/t/:tenantId/rozpocet', budgetRoutes());
   app.route('/t/:tenantId/obalky', envelopeRoutes());

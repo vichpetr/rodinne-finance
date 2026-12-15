@@ -637,9 +637,7 @@ export function budgetRoutes() {
             : 'Ve zvoleném období není žádná zahrnutá splátka úvěru.';
       const table = `<div class="table-wrap"><table><thead><tr><th>Položka</th><th class="num">Pohyby</th><th class="num">Částka</th><th class="num">V Kč</th></tr></thead><tbody>${OPERATING_ROLES.map(roleRow).join('')}${totalRow('Provozní výsledek', result.operating, result.operatingCzk)}${LOAN_ROLES.map(roleRow).join('')}${totalRow('Peněžní tok po splátce úvěru', result.cashflow, result.cashflowCzk)}</tbody></table></div><p>${escape(loanNote)}</p><p class="muted">Výsledek z doložených plateb ve zvoleném období (${escape(formatDate(p.filter.from))} – ${escape(formatDate(p.filter.to))}); není to účetní ani daňový zisk. Příjmy kladně, náklady a splátky záporně.</p>`;
       const rowLink = (r: RentalSourceRow) =>
-        r.cash
-          ? `/t/${encodeURIComponent(scope.tenantId)}/hotovost`
-          : `/t/${encodeURIComponent(scope.tenantId)}/pohyby?id=${encodeURIComponent(r.id)}`;
+        `/t/${encodeURIComponent(scope.tenantId)}/pohyby?id=${encodeURIComponent(r.id)}`;
       const rowCells = (r: RentalSourceRow) =>
         `<td>${escape(formatDate(r.booked_at))}</td><td><a href="${escape(rowLink(r))}">${escape(r.description ?? (r.cash ? 'Hotovost' : 'Pohyb'))}</a></td><td>${escape(r.account_id ? (accountNames.get(r.account_id) ?? '') : r.cash ? 'hotovost' : '')}</td><td>${escape(categoryLabel(labels, r.category_id))}</td><td class="num">${escape(money(r.amount, r.currency))}</td>`;
       const included = result.included.length

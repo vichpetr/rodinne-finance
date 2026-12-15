@@ -7,9 +7,9 @@ import {
 } from '../changes';
 import { categoryFitsAmount } from '../category-direction';
 import type { TenantScope } from '../tenancy';
-import { currencyOf, type CashPerson, type ParsedCash, signedAmount } from './parse';
+import { currencyOf, signedAmount, type NewCash } from './parse';
 
-/** Popisy sad změn hotovosti; vrácení na stránce Hotovost přijme jen sadu s jedním z nich. */
+/** Popisy sad změn hotovosti; vrácení přijme jen sadu s jedním z nich (propojení jsou jen starší sady RFIN-22). */
 export const CASH_DESCRIPTIONS = {
   create: 'Hotovost: nový záznam',
   edit: 'Hotovost: oprava záznamu',
@@ -18,129 +18,9 @@ export const CASH_DESCRIPTIONS = {
   delete: 'Hotovost: smazání záznamu',
 } as const;
 
-/** Útrata smí být nejdřív 3 dny před zaúčtováním výběru (posun zaúčtování) a nejpozději 60 dní po něm. */
+/** Útrata propojená s výběrem (jen starší záznamy RFIN-22) smí být nejdřív 3 dny před zaúčtováním výběru a nejpozději 60 dní po něm; stejné okno hlídá trigger v D1 (migrace 0028). */
 export const LINK_DAYS_BEFORE = 3;
 export const LINK_DAYS_AFTER = 60;
-/** Nejvýš tolik kandidátů se nabídne; víc znamená zkrácený seznam, ne „žádná shoda“. */
-export const CANDIDATE_LIMIT = 50;
-
-/**
- * Vzory výběru hotovosti nad textem pohybu obaleným mezerami a převedeným na malá písmena ASCII; [^a-z] je hranice
- * slova („bezhotovostní“ tedy ne). Stejné vzory používá SQL (GLOB, před LIMIT) i `isAtmWithdrawal`.
- */
-export const ATM_GLOBS = [
-  '*[^a-z]bankomat*',
-  '*[^a-z]atm[^a-z]*',
-  '*[^a-z]hotovost*',
-  '*[^a-z]cash withdrawal[^a-z]*',
-] as const;
-const ATM_FIELDS = ['kind', 'bank_category', 'message', 'counterparty_name'] as const;
-
-const globRegex = (glob: string) =>
-  new RegExp(
-    `^${glob
-      .split(/(\*|\[\^a-z\])/)
-      .map((part) =>
-        part === '*'
-          ? '[\\s\\S]*'
-          : part === '[^a-z]'
-            ? '[^a-z]'
-            : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
-      )
-      .join('')}$`,
-    'u',
-  );
-const ATM_REGEXES = ATM_GLOBS.map(globRegex);
-/** Jako SQLite lower(): mění jen písmena A–Z. */
-const asciiLower = (v: string) => v.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
-
-export function atmText(value: string | null): boolean {
-  if (value === null) return false;
-  const text = ` ${asciiLower(value)} `;
-  return ATM_REGEXES.some((re) => re.test(text));
-}
-
-/** SQL podmínka shodná s `atmText` pro alias `t`. */
-export const ATM_SQL = `(${ATM_FIELDS.flatMap((f) =>
-  ATM_GLOBS.map((g) => `(' ' || lower(t.${f}) || ' ') GLOB '${g}'`),
-).join(' OR ')})`;
-
-export type BankText = {
-  kind: string | null;
-  bank_category: string | null;
-  message: string | null;
-  counterparty_name: string | null;
-};
-
-/** Doložený výběr z bankomatu: odchozí bankovní pohyb, který banka popsala jako výběr hotovosti. */
-export function isAtmWithdrawal(t: BankText & { amount: number }): boolean {
-  return t.amount < 0 && ATM_FIELDS.some((f) => atmText(t[f]));
-}
-
-export type Withdrawal = {
-  id: string;
-  booked_at: string;
-  amount: number;
-  currency: string;
-  account_name: string | null;
-  type: string | null;
-  consumed: number;
-  remaining: number;
-};
-
-/** Výběry z bankomatu; `truncated`, když jich odpovídá víc než `limit` (zobrazí se nejnovější). */
-export type WithdrawalList = { items: Withdrawal[]; truncated: boolean };
-
-export async function withdrawals(
-  scope: TenantScope,
-  opts: {
-    from: string;
-    to: string;
-    currency?: string;
-    excludeEntry?: string | null;
-    limit?: number;
-    /** Jen výběry, ke kterým jde nově připojit útratu této výše (typ a zbývající objem). */
-    minRemaining?: number;
-  },
-): Promise<WithdrawalList> {
-  const limit = opts.limit ?? 2000;
-  const rows = await scope
-    .prepare(
-      `SELECT * FROM (SELECT t.id, t.booked_at, t.amount, t.currency, t.type, t.kind, t.bank_category, t.message,
-        t.counterparty_name, a.name AS account_name,
-        (SELECT coalesce(sum(-c.amount), 0) FROM cash_entries c WHERE c.tenant_id = ?1
-          AND c.withdrawal_transaction_id = t.id AND c.id IS NOT ?5) AS consumed
-       FROM transactions t LEFT JOIN accounts a ON a.tenant_id = ?1 AND a.id = t.account_id
-       WHERE t.tenant_id = ?1 AND t.amount < 0 AND substr(t.booked_at, 1, 10) BETWEEN ?2 AND ?3
-         AND (?4 IS NULL OR t.currency = ?4) AND ${ATM_SQL}
-         AND (?7 IS NULL OR t.type IS NULL OR t.type IN ('expense', 'internal_transfer'))) w
-       WHERE ?7 IS NULL OR -w.amount - w.consumed >= ?7
-       ORDER BY w.booked_at DESC, w.id LIMIT ?6`,
-      opts.from,
-      opts.to,
-      opts.currency ?? null,
-      opts.excludeEntry ?? null,
-      limit + 1,
-      opts.minRemaining ?? null,
-    )
-    .all<BankText & Omit<Withdrawal, 'remaining'>>();
-  return {
-    truncated: rows.results.length > limit,
-    items: rows.results
-      .slice(0, limit)
-      .filter(isAtmWithdrawal)
-      .map((r) => ({
-        id: r.id,
-        booked_at: r.booked_at,
-        amount: r.amount,
-        currency: r.currency,
-        account_name: r.account_name,
-        type: r.type,
-        consumed: r.consumed,
-        remaining: -r.amount - r.consumed,
-      })),
-  };
-}
 
 export function addDays(iso: string, days: number): string {
   const d = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
@@ -148,40 +28,16 @@ export function addDays(iso: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** Výběry, ze kterých útrata (kladná částka v setinách) mohla být zaplacena: měna, data a zbývající objem. */
-export async function linkCandidates(
-  scope: TenantScope,
-  spend: { amount: number; currency: string; date: string; excludeEntry?: string | null },
-): Promise<WithdrawalList> {
-  return withdrawals(scope, {
-    from: addDays(spend.date, -LINK_DAYS_AFTER),
-    to: addDays(spend.date, LINK_DAYS_BEFORE),
-    currency: spend.currency,
-    excludeEntry: spend.excludeEntry ?? null,
-    limit: CANDIDATE_LIMIT,
-    minRemaining: spend.amount,
-  });
-}
+export type CashPerson = { id: string; name: string; active: number; user_id: string | null };
 
-export async function activePersons(scope: TenantScope): Promise<CashPerson[]> {
+export async function cashPersons(scope: TenantScope): Promise<CashPerson[]> {
   return (
     await scope
-      .prepare('SELECT id, name FROM persons WHERE tenant_id = ?1 AND active = 1 ORDER BY name, id')
+      .prepare(
+        'SELECT id, name, active, user_id FROM persons WHERE tenant_id = ?1 ORDER BY name, id',
+      )
       .all<CashPerson>()
   ).results;
-}
-
-/** Shrnutí výsledku rozkladu, které se porovná při uložení s tím, co uživatel viděl v náhledu. */
-export function fingerprint(p: ParsedCash): string {
-  return JSON.stringify([
-    p.kind,
-    p.amount,
-    p.currency,
-    p.personId,
-    p.recipientId,
-    p.purpose,
-    p.date,
-  ]);
 }
 
 export class CashError extends Error {}
@@ -215,22 +71,21 @@ const activePerson = (id: string): ChangeSnapshot => ({
 });
 
 export const STALE =
-  'Záznam nebo související údaje (osoba, kategorie, výběr) se mezitím změnily, třeba v jiné kartě. Nic se neuložilo; obnovte stránku a změnu zopakujte.';
+  'Záznam nebo související údaje (osoba, kategorie) se mezitím změnily, třeba v jiné kartě. Nic se neuložilo; obnovte stránku a změnu zopakujte.';
 
 /** Chyby D1 přeložené do češtiny; jiné chyby nechá probublat. */
 export function cashFailure(error: unknown): string | null {
   const text = String(error);
   if (/cash withdrawal capacity/i.test(text))
-    return 'Výběr z bankomatu už nemá dost nevyúčtované hotovosti, nebo nesedí měna či datum. Nic se neuložilo.';
+    return 'Částka nebo datum nesedí s výběrem z bankomatu, se kterým je starší záznam propojený. Nic se neuložilo.';
   if (/invalid cash entry/i.test(text)) return 'Záznam hotovosti není platný. Nic se neuložilo.';
   if (/constraint|NOT NULL/i.test(text)) return STALE;
   return null;
 }
 
 export type SaveInput = {
-  parsed: ParsedCash;
+  entry: NewCash;
   categoryId: string | null;
-  withdrawalId: string | null;
   requestId: string;
   userId: string;
 };
@@ -241,34 +96,13 @@ export async function saveCash(
   input: SaveInput,
 ): Promise<{ changeSetId: string; entryId: string }> {
   scope.require('transactions', 'write');
-  const { parsed } = input;
-  const amount = signedAmount(parsed);
-  const expected: ChangeSnapshot[] = [activePerson(parsed.personId)];
-  if (parsed.recipientId) expected.push(activePerson(parsed.recipientId));
-  let categoryId: string | null = null;
-  if (parsed.kind === 'handover') {
-    if (input.categoryId) throw new CashError('Předání hotovosti nemá kategorii.');
-  } else {
-    if (!input.categoryId) throw new CashError('Zvolte kategorii.');
-    const c = await category(scope, input.categoryId, amount);
-    expected.push(categorySnapshot(c));
-    categoryId = c.id;
-  }
-  if (input.withdrawalId) {
-    if (parsed.kind !== 'expense')
-      throw new CashError('S výběrem z bankomatu jde propojit jen výdaj.');
-    const ok = (
-      await linkCandidates(scope, {
-        amount: parsed.amount,
-        currency: parsed.currency,
-        date: parsed.date,
-      })
-    ).items.some((w) => w.id === input.withdrawalId);
-    if (!ok)
-      throw new CashError(
-        'Zvolený výběr z bankomatu k této útratě nesedí nebo už nemá dost hotovosti.',
-      );
-  }
+  const { entry } = input;
+  const amount = signedAmount(entry);
+  const expected: ChangeSnapshot[] = [];
+  if (entry.personId) expected.push(activePerson(entry.personId));
+  if (!input.categoryId) throw new CashError('Zvolte kategorii.');
+  const c = await category(scope, input.categoryId, amount);
+  expected.push(categorySnapshot(c));
   const entryId = crypto.randomUUID();
   const ops: Operation[] = [
     {
@@ -276,14 +110,14 @@ export async function saveCash(
       entity: 'cash_entries',
       values: {
         id: entryId,
-        occurred_at: parsed.date,
+        occurred_at: entry.date,
         amount,
-        currency: parsed.currency,
-        person_id: parsed.personId,
-        recipient_person_id: parsed.recipientId,
-        category_id: categoryId,
-        note: parsed.purpose,
-        withdrawal_transaction_id: input.withdrawalId,
+        currency: entry.currency,
+        person_id: entry.personId,
+        recipient_person_id: null,
+        category_id: c.id,
+        note: entry.purpose,
+        withdrawal_transaction_id: null,
       },
     },
   ];
@@ -422,10 +256,10 @@ export type EditInput = {
   amount: number;
   note: string;
   categoryId: string | null;
-  personId: string | null;
+  /** Null = výslovně bez osoby; undefined = pole formulář neposlal, osoba se nemění. */
+  personId?: string | null | undefined;
 };
 
-/** Oprava data, částky, účelu, kategorie a osoby; směr (výdaj, příjem, předání) zůstává. Null = beze změny. */
 /** Datum propojené útraty musí zůstat v okně výběru; stejné okno hlídá trigger v D1 (migrace 0028). */
 async function checkLinkWindow(
   scope: TenantScope,
@@ -439,10 +273,11 @@ async function checkLinkWindow(
   const booked = w.booked_at.slice(0, 10);
   if (date < addDays(booked, -LINK_DAYS_BEFORE) || date > addDays(booked, LINK_DAYS_AFTER))
     throw new CashError(
-      `Útrata propojená s výběrem z bankomatu zaúčtovaným ${booked.split('-').reverse().join('. ')} může mít datum nejdřív ${LINK_DAYS_BEFORE} dny před ním a nejpozději ${LINK_DAYS_AFTER} dní po něm. Pro jiné datum nejdřív zrušte propojení s výběrem.`,
+      `Útrata propojená s výběrem z bankomatu zaúčtovaným ${booked.split('-').reverse().join('. ')} může mít datum nejdřív ${LINK_DAYS_BEFORE} dny před ním a nejpozději ${LINK_DAYS_AFTER} dní po něm. Pro jiné datum záznam smažte a zapište znovu.`,
     );
 }
 
+/** Oprava data, částky, popisu, kategorie a osoby; směr (výdaj, příjem, předání) zůstává. */
 export async function editCash(
   scope: TenantScope,
   userId: string,
@@ -468,9 +303,9 @@ export async function editCash(
       expected.push(categorySnapshot(c));
       values.category_id = c.id;
     }
-    // Empty or unchanged person keeps the historical (possibly inactive) one; only a new choice must be active.
-    if (input.personId && input.personId !== entry.person_id) {
-      expected.push(activePerson(input.personId));
+    // Unchanged person keeps the historical (possibly inactive) one; only a new choice must be active.
+    if (input.personId !== undefined && input.personId !== entry.person_id) {
+      if (input.personId) expected.push(activePerson(input.personId));
       values.person_id = input.personId;
     }
   }
@@ -483,69 +318,6 @@ export async function editCash(
     expected,
   );
   return { changeSetId, entry: { ...entry, ...values } as CashEntry };
-}
-
-export async function linkCash(
-  scope: TenantScope,
-  userId: string,
-  entry: CashEntry,
-  withdrawalId: string,
-): Promise<string> {
-  scope.require('transactions', 'write');
-  if (entry.withdrawal_transaction_id) throw new CashError('Záznam už je s výběrem propojený.');
-  if (!(entry.amount < 0) || entry.recipient_person_id)
-    throw new CashError('S výběrem z bankomatu jde propojit jen výdaj.');
-  const ok = (
-    await linkCandidates(scope, {
-      amount: -entry.amount,
-      currency: entry.currency,
-      date: entry.occurred_at,
-      excludeEntry: entry.id,
-    })
-  ).items.some((w) => w.id === withdrawalId);
-  if (!ok)
-    throw new CashError(
-      'Zvolený výběr z bankomatu k této útratě nesedí nebo už nemá dost hotovosti.',
-    );
-  return apply(
-    scope,
-    userId,
-    CASH_DESCRIPTIONS.link,
-    [
-      {
-        action: 'update',
-        entity: 'cash_entries',
-        id: entry.id,
-        values: { withdrawal_transaction_id: withdrawalId },
-      },
-    ],
-    [entrySnapshot(entry)],
-  );
-}
-
-export async function unlinkCash(
-  scope: TenantScope,
-  userId: string,
-  entry: CashEntry,
-  expectedWithdrawal: string,
-): Promise<string> {
-  scope.require('transactions', 'write');
-  if (entry.withdrawal_transaction_id !== expectedWithdrawal)
-    throw new CashError('Záznam už s tímto výběrem propojený není.');
-  return apply(
-    scope,
-    userId,
-    CASH_DESCRIPTIONS.unlink,
-    [
-      {
-        action: 'update',
-        entity: 'cash_entries',
-        id: entry.id,
-        values: { withdrawal_transaction_id: null },
-      },
-    ],
-    [entrySnapshot(entry)],
-  );
 }
 
 export async function deleteCash(
@@ -574,7 +346,7 @@ export function parseMoneyInput(raw: string, currency: string): number | string 
     const found = marker.exec(v);
     if (!found) break;
     if (currencyOf((found[1] ?? found[2])!) !== currency)
-      return `Oprava měnu nemění: záznam je v ${currency}. Napište jen částku, případně záznam smažte a zapište znovu.`;
+      return `Měna u částky nesedí s měnou záznamu (${currency}). Napište jen číslo.`;
     v = v.slice(0, found.index) + v.slice(found.index + found[0].length);
   }
   const m = /^(\d{1,3}(?: \d{3})+|\d+)(?:[.,](\d{1,3}))?$/.exec(v);

@@ -1,6 +1,6 @@
 # Automatické ukládání pohybů
 
-Vlastník mění v existujícím bankovním pohybu kategorii přímo ve výpisu. Osoba pohybu je jen ke čtení: vždy aktuální vlastník účtu, u účtu bez vlastníka „vlastník účtu neznámý“ (RFIN-51). Změny se po 300 ms bez dalšího výběru odešlou; odchod z pole nebo Enter odešle čekající volbu ihned. Úprava nevytváří bankovní platbu. Vytváření hotovosti zůstává samostatné.
+Vlastník mění v existujícím bankovním pohybu kategorii přímo ve výpisu. Osoba pohybu je jen ke čtení: vždy aktuální vlastník účtu, u účtu bez vlastníka „vlastník účtu neznámý“ (RFIN-51). Změny se po 300 ms bez dalšího výběru odešlou; odchod z pole nebo Enter odešle čekající volbu ihned. Úprava nevytváří bankovní platbu. Hotovostní pohyby jsou ve stejném seznamu, ale opravují se na vlastní stránce (docs/cash.md).
 
 Řádek rozlišuje čekání, probíhající uložení, potvrzené uložení a neuloženou chybu (společný indikátor Ukládám… / Uloženo / Neuloženo, viz docs/ui.md). Zelené oznámení (společný toast vpravo dole) přijde až po platném potvrzení serveru; zmizí po pěti sekundách, při najetí nebo fokusu se čas pozastaví. Chybu je nutné zavřít ručně; zavření oznámení neodstraní chybový stav řádku. Oznámení neberou fokus, tlačítko Zavřít funguje z klávesnice; Escape zavírá pouze oznámení, uvnitř kterého je fokus.
 
