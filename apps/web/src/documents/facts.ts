@@ -64,14 +64,26 @@ function text(xml: string, name: string): string | null {
   if (inner === null || /</.test(inner)) return null;
   return inner.trim();
 }
+/** Atributy počátečních značek elementu, s uvozovkami i apostrofy. */
+function startTags(xml: string, name: string): Map<string, string>[] {
+  return [...xml.matchAll(new RegExp(`<${tag(name)}((?:\\s[^>]*)?)/?>`, 'g'))].map(
+    (m) =>
+      new Map(
+        [...m[1]!.matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].map((a) => [
+          a[1]!.replace(/^[\w.-]+:/, ''),
+          (a[2] ?? a[3] ?? '').trim(),
+        ]),
+      ),
+  );
+}
 const count = (xml: string, name: string) =>
   (xml.match(new RegExp(`<${tag(name)}[\\s>/]`, 'g')) ?? []).length;
 
 /** Rozpozná ISDOC (fakturu ve formátu XML) podle kořene a jmenného prostoru. */
 export function isIsdoc(content: string): boolean {
-  return new RegExp(`<${tag('Invoice')}\\s[^>]*xmlns(?::[\\w.-]+)?="${ISDOC_NS}"`).test(
-    content.slice(0, 4096),
-  );
+  return new RegExp(
+    `<${tag('Invoice')}\\s[^>]*xmlns(?::[\\w.-]+)?\\s*=\\s*(["'])\\s*${ISDOC_NS.replace(/[.]/g, '\\.')}\\s*\\1`,
+  ).test(content.slice(0, 4096));
 }
 
 /**
@@ -110,7 +122,11 @@ export function parseIsdoc(xml: string, ref: string): DocumentFacts {
   if (deposits === null || claimed === null) issues.push('neplatný údaj o zálohách');
   if (issues.length) return NO_FACTS(`ISDOC: ${issues.join(', ')}.`);
   const summary = (deposits ?? 0) > 0 || (claimed ?? 0) > 0;
-  const partial = payments > 1 || /partialPayment\s*=\s*"(?:true|1)"/.test(means ?? '');
+  const partial =
+    payments > 1 ||
+    startTags(means ?? '', 'Payment').some((a) =>
+      ['true', '1'].includes((a.get('partialPayment') ?? '').toLowerCase()),
+    );
   return {
     source: 'isdoc',
     ref,

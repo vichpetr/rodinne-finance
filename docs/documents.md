@@ -75,7 +75,7 @@ Kandidáti jsou jen pohyby téže rodiny v okně −30 až +45 dní od data dokl
 
 - **Automatická vazba** jen u e-mailového zdroje a jen při jediné shodě měny, částky a data: buď s přesně stejným VS, nebo s jediným kandidátem bez VS u platby. Samotná částka při víc kandidátech nestačí.
 - **Ke kontrole** s konkrétním důvodem (`reason`): chybí údaje, víc shod, platba se stejným VS v jiné měně, jediný kandidát s jiným VS, dílčí/souhrnná platba (i stejný VS s jinou částkou), refundace, kandidát už má aktivní doklad, jiný soubor se stejnými údaji (možný opakovaný import), do 45 dnů žádná platba, jediná shoda z ručního/MCP zdroje, nebo už dříve ručně rozhodnuto/vráceno. Dílčí a souhrnné platby se nikdy nevážou jako plná úhrada; rozdělené vazby nepodporujeme, doklad i kandidáti zůstávají.
-- **Čeká na platbu**: kompletní údaje bez kandidáta. Noční cron (`runDocumentMatching`) čekající znovu vyhodnotí (nejvýš 200 na rodinu a běh).
+- **Čeká na platbu**: kompletní údaje bez kandidáta. Noční cron (`runDocumentMatching`) čekající znovu vyhodnotí (nejvýš 200 na rodinu a běh, nejdéle nevyhodnocené první, takže se při limitu střídají).
 - Ruční a MCP údaje se nikdy neváží samy: u jediné shody vznikne návrh sady (MCP vrací náhled, UI přesměruje na `/zmeny/:id`), který vlastník výslovně potvrdí.
 
 ### Atomicita, audit a undo

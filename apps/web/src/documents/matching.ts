@@ -358,6 +358,13 @@ export async function evaluateIntake(
         // Ztracený souběh: druhé vyhodnocení už uvidí aktivní vazbu nebo změněný stav.
         if (attempt > 0) {
           console.error('document auto link failed', errorSummary(error));
+          await scope
+            .prepare(
+              'UPDATE document_intakes SET evaluated_at=?3 WHERE tenant_id=?1 AND id=?2',
+              id,
+              now(),
+            )
+            .run();
           return { intake: (await loadIntake(scope, id))! };
         }
         continue;
@@ -368,10 +375,13 @@ export async function evaluateIntake(
 }
 
 /** Noční nové vyhodnocení příjmů, které čekají na platbu (nebo se nestihly vyhodnotit). */
-export async function reevaluateIntakes(scope: TenantScope, today?: string) {
+export async function reevaluateIntakes(scope: TenantScope, today?: string, limit = 200) {
+  // Nejdéle nevyhodnocené první, aby se při limitu vystřídaly všechny čekající doklady.
   const rows = await scope
     .prepare(
-      `SELECT id FROM document_intakes WHERE tenant_id=?1 AND status IN ('pending','waiting') ORDER BY created_at,id LIMIT 200`,
+      `SELECT id FROM document_intakes WHERE tenant_id=?1 AND status IN ('pending','waiting')
+       ORDER BY evaluated_at IS NOT NULL, evaluated_at, created_at, id LIMIT ?2`,
+      limit,
     )
     .all<{ id: string }>();
   const result = { examined: rows.results.length, linked: 0, review: 0 };

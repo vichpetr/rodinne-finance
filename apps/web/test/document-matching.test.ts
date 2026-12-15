@@ -18,6 +18,7 @@ import { finalizeUpload, putPart, startUpload } from '../src/documents/upload';
 import { isDocumentEmail, receiveEmail } from '../src/email';
 import { runDocumentMatching } from '../src/maintenance';
 import { decideApproved } from '../src/mcp/approved-changes';
+import { reevaluateIntakes } from '../src/documents/matching';
 import { DOCUMENT_TOOLS } from '../src/documents/tools';
 import { TenantScope, type Module } from '../src/tenancy';
 import { minimalPdf } from './statements/helpers';
@@ -267,6 +268,25 @@ describe('document facts', () => {
     expect(parseIsdoc('<!DOCTYPE x><Invoice/>', 'r').issue).toMatch(/DTD/);
     expect(parseIsdoc('<Invoice xmlns="urn:other"/>', 'r').issue).toMatch(/není ISDOC/);
   });
+
+  it('recognizes ISDOC attributes in either quote style', () => {
+    const base = new TextDecoder().decode(isdoc({}));
+    for (const attr of [
+      "partialPayment='true'",
+      "partialPayment = '1'",
+      'partialPayment="1"',
+      'partialPayment = "TRUE"',
+    ])
+      expect(parseIsdoc(base.replace('partialPayment="false"', attr), 'r').kind).toBe('partial');
+    expect(parseIsdoc(base, 'r').kind).toBe('full');
+    const single = base.replace(
+      'xmlns="http://isdoc.cz/namespace/2013"',
+      "xmlns = 'http://isdoc.cz/namespace/2013'",
+    );
+    expect(parseIsdoc(single, 'r')).toMatchObject({ source: 'isdoc', amount: 121000 });
+    expect(parseIsdoc(base.replace('isdoc.cz', 'isdocXcz'), 'r').issue).toMatch(/není ISDOC/);
+  });
+
   it('reads a printed SPD payment string and refuses incomplete or ambiguous ones', () => {
     expect(parseSpd('Platba SPD*1.0*AM:450.00*CC:CZK*X-VS:0042*DT:20260310')).toMatchObject({
       source: 'spd',
@@ -440,6 +460,26 @@ describe('email document intake', () => {
     expect(run.t1).toMatchObject({ examined: 1, linked: 1 });
     expect(await activeLinks('late')).toBe(1);
     expect(await activeLinks('early')).toBe(0);
+  });
+
+  it('rotates the nightly batch so later waiting documents are not starved', async () => {
+    const n = `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 201)`;
+    await sql(
+      `${n} INSERT INTO document_uploads(tenant_id,id,user_id,client_id,name,expected_hash,size,next_part,state,mime,document_id,expires_at,created_at)
+       SELECT 't1','u'||i,'owner','c'||i,'x.pdf',printf('%064d',i),1,1,'verified','application/pdf','d'||i,'2020-01-01','2020-01-01T00:00:00.000Z' FROM n`,
+    );
+    await sql(
+      `${n} INSERT INTO document_intakes(tenant_id,id,sha256,upload_id,document_id,origin,facts_source,facts_ref,amount,currency,document_date,vs,status,evaluated_at,created_at)
+       SELECT 't1','i'||i,printf('%064d',i),'u'||i,'d'||i,'email','isdoc','test',1000+i,'CZK',?1,CAST(i AS TEXT),'waiting',
+         CASE WHEN i < 201 THEN '2026-01-01T00:00:00.000Z' END,printf('2020-01-01T00:%02d:%02d.000Z',i/60,i%60) FROM n`,
+      day(),
+    );
+    const run = await reevaluateIntakes(scope(), day());
+    expect(run.examined).toBe(200);
+    const last = await one<{ evaluated_at: string | null }>(
+      "SELECT evaluated_at FROM document_intakes WHERE id='i201'",
+    );
+    expect(last!.evaluated_at).not.toBeNull();
   });
 
   it('gives up waiting after the window with a concrete reason', async () => {
