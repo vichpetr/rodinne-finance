@@ -1,3 +1,4 @@
+import { CZK } from '../financial-summary';
 import { Where } from '../listing';
 import { LEDGER_SQL } from '../reports';
 import type { TenantScope } from '../tenancy';
@@ -44,7 +45,7 @@ function ledgerWhere(filter: BudgetFilter): Where {
 
 /** Pravidelnost pohybu: spárovaná úhrada předplatného rodiny má přednost, jinak `transactions.recurrence`. */
 const CLASSIFIED = `SELECT t.*, sp.frequency AS sub_frequency, tx.recurrence, tx.recurrence_source,
-    coalesce(t.amount_czk, CASE WHEN t.currency = 'CZK' THEN t.amount END) AS czk_value
+    ${CZK} AS czk_value
   FROM filtered t
   LEFT JOIN transactions tx ON tx.tenant_id = ?1 AND tx.id = t.id AND t.reconciliation_state IS NOT 'cash'
   LEFT JOIN (SELECT p.transaction_id, s.frequency FROM subscription_payments p

@@ -193,6 +193,13 @@ export type RentalResult<R extends SourceRow = SourceRow> = {
   splitAvailable: boolean;
 };
 
+/** Částka v Kč stejně jako `CZK` ve financial-summary: uložený přepočet, jinak CZK přímo, jinak neznámá. */
+export function czkAmount(
+  row: Pick<SourceRow, 'amount' | 'amount_czk' | 'currency'>,
+): number | null {
+  return row.amount_czk ?? (row.currency === 'CZK' ? row.amount : null);
+}
+
 const TRANSFERS = new Set(['internal_transfer', 'tenant_transfer']);
 
 const applies = (m: Mapping, row: SourceRow) => {
@@ -275,10 +282,11 @@ export function rentalResult<R extends SourceRow>(
       mapping.share_numerator,
       mapping.share_denominator,
     );
+    const czk = czkAmount(row);
     const czkPart =
-      row.amount_czk === null
+      czk === null
         ? null
-        : splitShare(row.amount_czk, mapping.share_numerator, mapping.share_denominator).part;
+        : splitShare(czk, mapping.share_numerator, mapping.share_denominator).part;
     included.push({ row, mapping, part, rest, czkPart });
     const total = roles[mapping.role];
     addMoney(total.amount, row.currency, part);

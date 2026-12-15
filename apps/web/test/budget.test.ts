@@ -371,6 +371,9 @@ describe('pronajímaná nemovitost', () => {
     expect(html).toContain(money(-400000, 'CZK'));
     expect(html).toContain(money(1500000 - 400000, 'CZK'));
     expect(html).toContain('Rozdělení na jistinu a úrok není k dispozici u 1 splátek');
+    // CZK pohyby bez uloženého amount_czk mají známou částku v Kč, nikoli chybějící přepočet.
+    expect(html).not.toContain('chybí přepočet');
+    expect(html).not.toContain('Chybí přepočet do Kč');
     expect(html).toContain('není to účetní ani daňový zisk');
     // Zbytek splátky zůstává domácnosti, součet = původní částka.
     expect(html).toContain(money(-800000, 'CZK'));

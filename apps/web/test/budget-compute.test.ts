@@ -269,6 +269,18 @@ describe('výsledek pronajímané nemovitosti', () => {
     expect(r.operating.size).toBe(0);
   });
 
+  it('CZK pohyb bez uloženého přepočtu se do Kč počítá původní částkou', () => {
+    const r = rentalResult(
+      'flat',
+      [mapping({ share_numerator: 1, share_denominator: 3 })],
+      [row({ amount: 100000, amount_czk: null }), row({ amount: -1000, amount_czk: null })],
+    );
+    expect(r.operatingCzk).toEqual({ known: 33333n - 333n, missing: 0 });
+    expect(r.cashflowCzk.missing).toBe(0);
+    expect(r.roles.rent.czkMissing).toBe(0);
+    expect(r.included[0]!.czkPart).toBe(33333);
+  });
+
   it('chybějící kurz se počítá jako neznámý, ne nula, a měny se nesčítají', () => {
     const r = rentalResult(
       'flat',
