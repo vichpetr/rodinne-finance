@@ -1,5 +1,6 @@
 import { addDays } from '../contracts/compute';
 import { lastDay } from '../reports';
+import { gaps as uncovered } from '../review/coverage';
 
 /**
  * Roční podklad k vyúčtování opatrovnictví (RFIN-39) bez přístupu k datům. Pracuje jen s doloženými údaji:
@@ -319,6 +320,22 @@ export function computeReport(input: ReportInput): GuardianshipReport {
       own
         .filter((t) => t.currency === account.currency && t.date >= start && t.date <= end)
         .reduce((s, t) => s + BigInt(t.amount), 0n);
+    const openedOn = account.opened_at?.slice(0, 10);
+    const closedOn = account.closed_at?.slice(0, 10);
+    const holes = uncovered(
+      {
+        from: openedOn && openedOn > from ? openedOn : from,
+        to: closedOn && closedOn < asOf ? closedOn : asOf,
+      },
+      input.statements
+        .filter((st) => st.account_id === account.id && st.period_from && st.period_to)
+        .map((st) => ({ from: st.period_from!.slice(0, 10), to: st.period_to!.slice(0, 10) })),
+    );
+    if (holes.length)
+      gap(
+        'statement_coverage',
+        `Účet ${account.name}: výpisy nepokrývají ${holes.map((h) => (h.from === h.to ? h.from : `${h.from} až ${h.to}`)).join(', ')}; pohyby ani zůstatky za toto období nejsou doložené.`,
+      );
     const opening = balanceAt(input.statements, account.id, addDays(from, -1));
     const closing = balanceAt(input.statements, account.id, asOf);
     const yearCheck = continuity(opening, closing, sum(from, asOf));
@@ -537,16 +554,12 @@ export function computeReport(input: ReportInput): GuardianshipReport {
   if (fxMissing)
     gap(
       'fx_missing',
-      `${fxMissing} pohybů v cizí měně nemá kurz ČNB; přepočet na Kč je u nich neznámý. Součty v původní měně platí.`,
-      [],
-      false,
+      `${fxMissing} pohybů v cizí měně nemá kurz ČNB; přepočet na Kč je u nich neznámý, proto je podklad neúplný. Součty v původní měně platí.`,
     );
   if (input.costs.some((c) => inPeriod(c.incurred_on) && c.currency !== 'CZK'))
     gap(
       'fx_costs',
-      'Náklady opatrovníka v cizí měně se na Kč nepřepočítávají; uvedeny jsou v původní měně.',
-      [],
-      false,
+      'Náklady opatrovníka v cizí měně se na Kč nepřepočítávají; součet v Kč je neznámý, proto je podklad neúplný. Uvedeny jsou v původní měně.',
     );
   const external = input.external.filter((e) => inPeriod(e.date));
   if (external.length)

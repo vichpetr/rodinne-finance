@@ -52,6 +52,9 @@ párování není, proto ani otisk vstupů.
   výpisu začínajícího prvním dnem; konečný obdobně k `asOf`. Ověřený jen importovaný výpis s oběma zůstatky a nulovou
   odchylkou; jinak `unverified`, žádný výpis `missing`, rozdílné hodnoty `conflict`. Kalendářní dny včetně
   přestupných let a konců měsíců.
+- Pokrytí: sjednocení období výpisů účtu (`gaps` z `review/coverage.ts`, RFIN-28) musí pokrýt rok do `asOf` v otevřeném
+  období účtu; každý nepokrytý úsek je blokující mezera `statement_coverage` s daty. Stačí čtvrtletní i roční výpisy,
+  měsíční se nevyžadují.
 - Návaznost: konečný − počáteční − součet pohybů účtu v jeho měně, za rok i po měsících. Neznámý zůstatek je neznámý,
   nikdy nula; měsíc bez zůstatků není mezera, nesedící měsíc ano.
 - Příjmy a výdaje z `LEDGER_SQL` (hotovost a výběry jako v Přehledech) podle mapování kategorií; nenamapované jdou do
@@ -64,7 +67,8 @@ párování není, proto ani otisk vstupů.
   není automatické proplacení.
 - Úhrady předplatných z karty jiné domácnosti (RFIN-32) se jen vypíší (zmrazené údaje vazby), bez čtení cizí domácnosti.
 - Částky po měnách v nejmenších jednotkách; Kč jen z `transactions.amount_czk` (kurz ČNB ke dni pohybu, uvedený
-  zdroj). Chybí-li kurz, je Kč neznámé (`fx_missing`); náklady opatrovníka v cizí měně se nepřepočítávají.
+  zdroj). Chybí-li kurz, je Kč neznámé a podklad neúplný (`fx_missing`, blokující); náklady opatrovníka v cizí měně
+  se nepřepočítávají, takže součet v Kč je neznámý a podklad také neúplný (`fx_costs`, blokující).
 - `complete` = žádná blokující mezera. Každý řádek odkazuje na zdrojové pohyby (`/pohyby?id=…`) nebo náklady.
 
 ## Výstup

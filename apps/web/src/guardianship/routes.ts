@@ -198,11 +198,11 @@ function reportPage(scope: TenantScope, data: ReportData, year: number): string 
   const status = r.complete
     ? callout(
         'info',
-        `<p><strong>Podklady k ${escape(formatDate(r.asOf))} jsou úplné a zůstatky navazují.</strong></p>`,
+        `<p><strong>Podklady k ${escape(formatDate(r.asOf))} jsou úplné: výpisy pokrývají celé období, zůstatky navazují a částky v Kč mají kurz.</strong></p>`,
       )
     : callout(
         'warning',
-        `<p><strong>Neúplný nebo neověřený podklad k ${escape(formatDate(r.asOf))}.</strong> Chybějící výpis, kurz nebo zůstatek není nula ani odsouhlasení.</p>`,
+        `<p><strong>Neúplný nebo neověřený podklad k ${escape(formatDate(r.asOf))}.</strong> Nepokryté období výpisem, chybějící kurz nebo zůstatek není nula ani odsouhlasení.</p>`,
       );
   const costs = r.costs.length
     ? `<div class="table-wrap"><table><thead><tr><th>Datum</th><th>Účel</th><th>Druh</th><th class="num">Částka</th><th>Plátce</th><th>Doklad / zdroj</th><th>Řádek</th><th class="num">Proplaceno k ${escape(formatDate(r.asOf))}</th><th class="num">Zbývá</th><th class="num">Proplaceno později</th></tr></thead><tbody>${r.costs
@@ -378,7 +378,7 @@ export function reportCsv(data: ReportData): string {
       null,
       null,
       null,
-      `k ${r.asOf}`,
+      `k ${r.asOf}; blokujících mezer ${r.gaps.filter((g) => g.blocking).length}`,
     ],
   ];
   for (const g of r.gaps)

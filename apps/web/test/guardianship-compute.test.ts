@@ -117,6 +117,76 @@ describe('doložené zůstatky a návaznost', () => {
     expect(a.months.find((m) => m.month === '2024-03')!.continuity.state).toBe('unknown');
   });
 
+  it('nepokryté měsíce mezi výpisy jsou blokující mezera s daty, i když zůstatky souhlasí', () => {
+    const r = computeReport(
+      base({
+        statements: [
+          st('jan', '2024-01-01', '2024-01-31', 10_000, 10_000),
+          st('dec', '2024-12-01', '2024-12-31', 10_000, 10_000),
+        ],
+        bankTx: [],
+        ledger: [],
+      }),
+    );
+    expect(r.accounts[0]!.continuity.state).toBe('ok');
+    expect(r.complete).toBe(false);
+    expect(r.gaps).toEqual([
+      {
+        code: 'statement_coverage',
+        blocking: true,
+        message:
+          'Účet Účet A: výpisy nepokrývají 2024-02-01 až 2024-11-30; pohyby ani zůstatky za toto období nejsou doložené.',
+        refs: [],
+      },
+    ]);
+  });
+
+  it('čtvrtletní i roční výpisy pokrývající rok stačí; pokrytí jen v otevřeném období účtu', () => {
+    const quarterly = computeReport(
+      base({
+        statements: [
+          st('q1', '2024-01-01', '2024-03-31', 10_000, 7_000),
+          st('q2', '2024-04-01', '2024-06-30', 7_000, 7_000),
+          st('q3', '2024-07-01', '2024-09-30', 7_000, 12_000),
+          st('q4', '2024-10-01', '2024-12-31', 12_000, 12_000),
+        ],
+      }),
+    );
+    expect(quarterly.gaps).toEqual([]);
+    expect(quarterly.complete).toBe(true);
+    const yearly = computeReport(
+      base({ statements: [st('y', '2024-01-01', '2024-12-31', 10_000, 12_000)] }),
+    );
+    expect(yearly.complete).toBe(true);
+    const opened = computeReport(
+      base({
+        accounts: [
+          {
+            id: 'a',
+            name: 'Účet A',
+            currency: 'CZK',
+            tracked: 1,
+            opened_at: '2024-03-01',
+            closed_at: null,
+          },
+        ],
+        statements: [st('s', '2024-03-01', '2024-12-31', 0, 0)],
+        bankTx: [],
+        ledger: [],
+      }),
+    );
+    expect(opened.gaps.map((g) => g.code)).not.toContain('statement_coverage');
+    const partial = computeReport(
+      base({
+        asOf: '2024-05-15',
+        statements: [st('s', '2024-01-01', '2024-04-30', 10_000, 7_000)],
+      }),
+    );
+    expect(partial.gaps.find((g) => g.code === 'statement_coverage')!.message).toContain(
+      '2024-05-01 až 2024-05-15',
+    );
+  });
+
   it('chybějící výpis není nula: zůstatek nedoložený, rok neúplný', () => {
     const r = computeReport(
       base({ statements: [st('s1', '2024-01-01', '2024-06-30', 10_000, 7_000)] }),
@@ -230,8 +300,8 @@ describe('příjmy a výdaje', () => {
       { currency: 'EUR', amountMinor: 700, czkMinor: null },
     ]);
     expect(food.transactions).toEqual(['t1', 't4', 't5']);
-    expect(r.gaps.find((g) => g.code === 'fx_missing')).toMatchObject({ blocking: false });
-    expect(r.complete).toBe(true);
+    expect(r.gaps.find((g) => g.code === 'fx_missing')).toMatchObject({ blocking: true });
+    expect(r.complete).toBe(false);
   });
 
   it('bez typu a bez mapování je neúplné, nikoli nula', () => {
@@ -408,7 +478,8 @@ describe('náklady opatrovníka a dorovnání', () => {
     expect(r.costTotals.incurred).toEqual([
       { currency: 'EUR', amountMinor: 2_000, czkMinor: null },
     ]);
-    expect(r.gaps.map((g) => [g.code, g.blocking])).toEqual([['fx_costs', false]]);
+    expect(r.gaps.map((g) => [g.code, g.blocking])).toEqual([['fx_costs', true]]);
+    expect(r.complete).toBe(false);
   });
 
   it('datum stavu mimo rok se odmítne', () => {

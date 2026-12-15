@@ -528,7 +528,14 @@ describe('roční podklad', () => {
     expect(main.continuity).toEqual({ state: 'ok', movementsMinor: 20_000, differenceMinor: 0 });
     expect(r.accounts.find((a) => a.id === 't1-s')!.opening.state).toBe('missing');
     expect(r.complete).toBe(false);
-    expect(r.gaps.map((g) => g.code)).toEqual(['balance_missing', 'balance_missing']);
+    expect(r.gaps.map((g) => g.code)).toEqual([
+      'statement_coverage',
+      'balance_missing',
+      'balance_missing',
+    ]);
+    expect(r.gaps[0]!.message).toBe(
+      'Účet Spořicí: výpisy nepokrývají 2025-01-01 až 2025-12-31; pohyby ani zůstatky za toto období nejsou doložené.',
+    );
     expect(JSON.stringify(r)).not.toContain('t2-x');
   });
 
@@ -543,7 +550,8 @@ describe('roční podklad', () => {
       { currency: 'CZK', amountMinor: 5_000, czkMinor: 5_000 },
       { currency: 'EUR', amountMinor: 1_500, czkMinor: null },
     ]);
-    expect(r.gaps.find((g) => g.code === 'fx_missing')).toMatchObject({ blocking: false });
+    expect(r.gaps.find((g) => g.code === 'fx_missing')).toMatchObject({ blocking: true });
+    expect(r.complete).toBe(false);
     expect(r.gaps.find((g) => g.code === 'account_currency')).toMatchObject({
       blocking: true,
       refs: ['eur1', 'eur2'],
