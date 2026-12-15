@@ -553,6 +553,101 @@ describe('úplnost: rozporné hranice výpisů a účty bez kontroly', () => {
   });
 });
 
+describe('aktivní období účtu a kurz u dorovnání', () => {
+  const acc = (patch: { opened_at?: string | null; closed_at?: string | null }) => [
+    {
+      id: 'a',
+      name: 'Účet A',
+      currency: 'CZK',
+      tracked: 1,
+      opened_at: null,
+      closed_at: null,
+      ...patch,
+    },
+  ];
+  it('účet otevřený v březnu: zůstatky a návaznost od otevření, podklad úplný', () => {
+    const r = computeReport(
+      base({
+        accounts: acc({ opened_at: '2024-03-01' }),
+        statements: [st('s', '2024-03-01', '2024-12-31', 0, 2_000)],
+        bankTx: [
+          { id: 't3', account_id: 'a', date: '2024-03-10', amount: -3_000, currency: 'CZK' },
+          { id: 't2', account_id: 'a', date: '2024-08-15', amount: 5_000, currency: 'CZK' },
+        ],
+        ledger: [
+          row('t3', '2024-03-10', -3_000, 'expense', 'food'),
+          row('t2', '2024-08-15', 5_000, 'income', 'pension'),
+        ],
+      }),
+    );
+    expect(r.gaps).toEqual([]);
+    expect(r.complete).toBe(true);
+    expect(r.accounts[0]!.opening).toMatchObject({ date: '2024-02-29', amountMinor: 0 });
+    expect(r.accounts[0]!.continuity).toEqual({
+      state: 'ok',
+      movementsMinor: 2_000,
+      differenceMinor: 0,
+    });
+  });
+
+  it('účet zrušený v září: konečný zůstatek ke dni zrušení, podklad úplný', () => {
+    const r = computeReport(
+      base({
+        accounts: acc({ closed_at: '2024-09-30' }),
+        statements: [st('s', '2024-01-01', '2024-09-30', 10_000, 12_000)],
+      }),
+    );
+    expect(r.gaps).toEqual([]);
+    expect(r.complete).toBe(true);
+    expect(r.accounts[0]!.closing).toMatchObject({ date: '2024-09-30', amountMinor: 12_000 });
+  });
+
+  it('dorovnání v cizí měně bez kurzu blokuje, i když proplácí náklad loňského roku', () => {
+    const r = computeReport(
+      base({
+        accounts: [
+          ...acc({}),
+          {
+            id: 'e',
+            name: 'Účet EUR',
+            currency: 'EUR',
+            tracked: 1,
+            opened_at: null,
+            closed_at: null,
+          },
+        ],
+        statements: [...base().statements, st('se', '2024-01-01', '2024-12-31', 100, 0, 1, 'e')],
+        bankTx: [
+          ...base().bankTx,
+          { id: 'p', account_id: 'e', date: '2024-03-01', amount: -100, currency: 'EUR' },
+        ],
+        ledger: [
+          ...base().ledger,
+          { ...row('p', '2024-03-01', -100, 'expense', null, 'EUR', null), account_id: 'e' },
+        ],
+        costs: [cost('old', '2023-12-20', 100, 'EUR')],
+        settlements: [
+          {
+            id: 'S',
+            transaction_id: 'p',
+            account_id: 'e',
+            paid_on: '2024-03-01',
+            amount: -100,
+            currency: 'EUR',
+            note: null,
+          },
+        ],
+        allocations: [
+          { id: 'A', settlement_id: 'S', cost_id: 'old', amount: 100, currency: 'EUR' },
+        ],
+      }),
+    );
+    expect(r.gaps.map((g) => [g.code, g.blocking])).toEqual([['fx_missing', true]]);
+    expect(r.complete).toBe(false);
+    expect(r.totals.expense).toEqual([{ currency: 'CZK', amountMinor: 3_000, czkMinor: 3_000 }]);
+  });
+});
+
 describe('náklady opatrovníka a dorovnání', () => {
   it('částečné a meziroční proplacení nemění rok nákladu ani se nezapočte dvakrát', () => {
     const settlements = [

@@ -379,9 +379,10 @@ export function computeReport(input: ReportInput): GuardianshipReport {
         'statement_coverage',
         `Účet ${account.name}: výpisy nepokrývají ${missing.map(span).join(', ')}; pohyby ani zůstatky za toto období nejsou doložené.`,
       );
-    const opening = balanceAt(input.statements, account.id, addDays(from, -1));
-    const closing = balanceAt(input.statements, account.id, asOf);
-    const yearCheck = continuity(opening, closing, sum(from, asOf));
+    // Zůstatky a návaznost jen v aktivním období účtu v roce (stejné jako pokrytí).
+    const opening = balanceAt(input.statements, account.id, addDays(range.from, -1));
+    const closing = balanceAt(input.statements, account.id, range.to);
+    const yearCheck = continuity(opening, closing, sum(range.from, range.to));
     const accountMonths = months.map((month) => {
       const start = `${month}-01`;
       const end = lastDay(month) < asOf ? lastDay(month) : asOf;
@@ -410,7 +411,7 @@ export function computeReport(input: ReportInput): GuardianshipReport {
       boundaries.add(addDays(st.period_from!.slice(0, 10), -1));
     }
     for (const d of [...boundaries].sort()) {
-      if (d < from || d >= asOf) continue;
+      if (d < range.from || d >= range.to) continue;
       const b = balanceAt(input.statements, account.id, d);
       if (b.state === 'conflict')
         gap(
@@ -517,13 +518,15 @@ export function computeReport(input: ReportInput): GuardianshipReport {
   let fxMissing = 0;
 
   for (const row of input.ledger) {
-    if (!inPeriod(row.date) || settled.has(row.id)) continue;
+    if (!inPeriod(row.date)) continue;
     if (row.account_id !== null && !checked.has(row.account_id)) continue;
+    // Kurz i u dorovnání, i když do příjmů a výdajů nevstupuje.
+    if (row.currency !== 'CZK' && row.amount_czk === null) fxMissing++;
+    if (settled.has(row.id)) continue;
     if (row.type === null) {
       untyped.push(row.id);
       continue;
     }
-    if (row.currency !== 'CZK' && row.amount_czk === null) fxMissing++;
     if (row.type === 'internal_transfer') {
       transfers.count++;
       transfers.totals.add(row.currency, row.amount, row.amount_czk);
