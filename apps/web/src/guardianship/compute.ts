@@ -306,11 +306,21 @@ export function computeReport(input: ReportInput): GuardianshipReport {
     gap('period_open', `Rok není uzavřený: podklad je jen k ${asOf}, další měsíce chybí.`);
 
   const accounts: AccountReport[] = [];
+  const checked = new Set<string>();
   for (const account of input.accounts) {
     if (!account.tracked) continue;
-    if (account.opened_at && account.opened_at.slice(0, 10) > asOf) continue;
-    if (account.closed_at && account.closed_at.slice(0, 10) < from) continue;
     const own = input.bankTx.filter((t) => t.account_id === account.id && inPeriod(t.date));
+    const used = [
+      ...own.map((t) => t.date),
+      ...input.ledger
+        .filter((r) => r.account_id === account.id && inPeriod(r.date))
+        .map((r) => r.date),
+    ].sort();
+    const outside =
+      (account.opened_at && account.opened_at.slice(0, 10) > asOf) ||
+      (account.closed_at && account.closed_at.slice(0, 10) < from);
+    if (outside && !used.length) continue;
+    checked.add(account.id);
     const foreign = own.filter((t) => t.currency !== account.currency);
     if (foreign.length)
       gap(
@@ -328,6 +338,10 @@ export function computeReport(input: ReportInput): GuardianshipReport {
       from: openedOn && openedOn > from ? openedOn : from,
       to: closedOn && closedOn < asOf ? closedOn : asOf,
     };
+    // Pohyb mimo evidované otevření či zrušení účtu musí být také doložený výpisem.
+    if (range.from > range.to) Object.assign(range, { from: used[0]!, to: used.at(-1)! });
+    if (used.length && used[0]! < range.from) range.from = used[0]!;
+    if (used.length && used.at(-1)! > range.to) range.to = used.at(-1)!;
     const ownStatements = input.statements.filter(
       (st) => st.account_id === account.id && st.period_from && st.period_to,
     );
@@ -390,12 +404,34 @@ export function computeReport(input: ReportInput): GuardianshipReport {
         'continuity_mismatch',
         `Účet ${account.name}: počáteční zůstatek a pohyby nedávají konečný zůstatek (rozdíl ${yearCheck.differenceMinor} v nejmenších jednotkách ${account.currency}); pohyby nebo výpis chybí.`,
       );
-    for (const m of accountMonths)
-      if (m.continuity.state === 'mismatch')
+    const boundaries = new Set<string>();
+    for (const st of ownStatements) {
+      boundaries.add(st.period_to!.slice(0, 10));
+      boundaries.add(addDays(st.period_from!.slice(0, 10), -1));
+    }
+    for (const d of [...boundaries].sort()) {
+      if (d < from || d >= asOf) continue;
+      const b = balanceAt(input.statements, account.id, d);
+      if (b.state === 'conflict')
         gap(
-          'continuity_mismatch',
-          `Účet ${account.name}: měsíc ${m.month} nenavazuje (rozdíl ${m.continuity.differenceMinor} v nejmenších jednotkách ${account.currency}).`,
+          'balance_conflict',
+          `Účet ${account.name}: zůstatek k ${d} se mezi výpisy liší; navazující výpisy si odporují.`,
+          b.statementIds,
         );
+    }
+    for (const st of imported) {
+      const span = interval(st);
+      if (span.from < from || span.to > asOf) continue;
+      if (st.opening_balance === null || st.closing_balance === null) continue;
+      const difference =
+        BigInt(st.closing_balance) - BigInt(st.opening_balance) - sum(span.from, span.to);
+      if (difference !== 0n)
+        gap(
+          'statement_mismatch',
+          `Účet ${account.name}: výpis za ${span.from} až ${span.to} nenavazuje na pohyby (rozdíl ${difference} v nejmenších jednotkách ${account.currency}).`,
+          [st.id],
+        );
+    }
     accounts.push({
       id: account.id,
       name: account.name,
@@ -406,6 +442,46 @@ export function computeReport(input: ReportInput): GuardianshipReport {
       months: accountMonths,
     });
   }
+  const excluded = input.ledger.filter(
+    (r) =>
+      inPeriod(r.date) &&
+      r.account_id !== null &&
+      !checked.has(r.account_id) &&
+      !input.settlements.some((st) => st.transaction_id === r.id),
+  );
+  if (excluded.length)
+    gap(
+      'unchecked_excluded',
+      `${excluded.length} pohybů z nesledovaných účtů (bez kontroly výpisy) není v příjmech, výdajích ani převodech.`,
+      excluded.map((r) => r.id),
+      false,
+    );
+  const trackedAccounts = new Set(input.accounts.filter((a) => a.tracked).map((a) => a.id));
+  const costsInPeriod = new Set(
+    input.costs.filter((c) => inPeriod(c.incurred_on)).map((c) => c.id),
+  );
+  // Dorovnání z jiného roku, které snižuje náklad tohoto období, musí být aspoň ze sledovaného účtu.
+  const settlementsUnchecked = input.settlements.filter((st) =>
+    inPeriod(st.paid_on)
+      ? !checked.has(st.account_id)
+      : st.paid_on < from &&
+        !trackedAccounts.has(st.account_id) &&
+        input.allocations.some((a) => a.settlement_id === st.id && costsInPeriod.has(a.cost_id)),
+  );
+  if (settlementsUnchecked.length)
+    gap(
+      'settlement_unchecked',
+      `${settlementsUnchecked.length} dorovnání z účtu, který se nekontroluje výpisy; proplacení není doložené.`,
+      settlementsUnchecked.map((st) => st.transaction_id),
+    );
+  const manualCash = input.ledger.filter((r) => inPeriod(r.date) && r.account_id === null);
+  if (manualCash.length)
+    gap(
+      'cash_manual',
+      `${manualCash.length} hotovostních položek bez vazby na výběr je doloženo jen ručním zápisem; výpisem je ověřit nelze.`,
+      manualCash.map((r) => r.id),
+      false,
+    );
   if (!accounts.length)
     gap(
       'no_accounts',
@@ -442,6 +518,7 @@ export function computeReport(input: ReportInput): GuardianshipReport {
 
   for (const row of input.ledger) {
     if (!inPeriod(row.date) || settled.has(row.id)) continue;
+    if (row.account_id !== null && !checked.has(row.account_id)) continue;
     if (row.type === null) {
       untyped.push(row.id);
       continue;

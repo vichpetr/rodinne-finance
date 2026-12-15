@@ -58,8 +58,9 @@ párování není, proto ani otisk vstupů.
   mezera `statement_coverage` s daty, úsek doložený jen výpisem ke kontrole (`needs_review`, pohyby nenaimportované)
   blokující `statement_pending` („výpis čeká na kontrolu“). Takový výpis slouží jen k diagnostice zůstatků
   (neověřený). Neúspěšné a duplicitní výpisy se nepočítají vůbec. Stačí čtvrtletní i roční výpisy.
-- Návaznost: konečný − počáteční − součet pohybů účtu v jeho měně, za rok i po měsících. Neznámý zůstatek je neznámý,
-  nikdy nula; měsíc bez zůstatků není mezera, nesedící měsíc ano.
+- Návaznost: konečný − počáteční − součet pohybů účtu v jeho měně za rok a za každý naimportovaný výpis uvnitř
+  období; rozdílné zůstatky na kterékoli hranici výpisů jsou rozpor. Měsíční přehled je jen informace; měsíc bez
+  zůstatků se nevyžaduje. Neznámý zůstatek je neznámý, nikdy nula.
 - Příjmy a výdaje z `LEDGER_SQL` (hotovost a výběry jako v Přehledech) podle mapování kategorií; nenamapované jdou do
   „Nezařazené příjmy/výdaje“ (blokující mezera), pohyb bez typu také. Vlastní převody (`internal_transfer`) jsou
   vyloučené a vypsané zvlášť, investice, mimořádné a převody mezi rodinami také zvlášť. Pohyby dorovnání do příjmů
@@ -74,6 +75,24 @@ párování není, proto ani otisk vstupů.
   rodinami), je Kč neznámé a podklad neúplný (`fx_missing`, blokující); náklady opatrovníka v cizí měně
   se nepřepočítávají, takže součet v Kč je neznámý a podklad také neúplný (`fx_costs`, blokující).
 - `complete` = žádná blokující mezera. Každý řádek odkazuje na zdrojové pohyby (`/pohyby?id=…`) nebo náklady.
+
+## Co znamená úplný
+
+`complete` = žádná blokující mezera. Každý vstup do součtů má kontrolu, která úplnost podmiňuje:
+
+| Vstup                                                           | Co ho dokládá (blokující mezery)                                                                                                                                                                                                                                                                                                                                                                           |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bankovní pohyby sledovaného účtu (i hotovost navázaná na výběr) | pokrytí roku naimportovanými výpisy v otevřeném období účtu, rozšířeném o dny s pohyby (`statement_coverage`, `statement_pending`); doložený počáteční a konečný zůstatek (`balance_missing`/`unverified`/`conflict`); návaznost za rok (`continuity_mismatch`) a za každý výpis (`statement_mismatch`); shodné zůstatky na hranicích výpisů (`balance_conflict`); pohyby v měně účtu (`account_currency`) |
+| Pohyby nesledovaného účtu                                       | do součtů nevstupují; jen informace `unchecked_excluded` s odkazy                                                                                                                                                                                                                                                                                                                                          |
+| Hotovost bez vazby na výběr                                     | ruční evidence, ve výdajích je; jen informace `cash_manual` (výpisem ji ověřit nelze)                                                                                                                                                                                                                                                                                                                      |
+| Zařazení pohybů                                                 | typ (`untyped`) a potvrzené mapování kategorie na řádek (`unmapped`)                                                                                                                                                                                                                                                                                                                                       |
+| Kurz na Kč                                                      | `fx_missing` u každého vykázaného pohybu (příjmy, výdaje, převody, investice, mimořádné, mezi rodinami); `fx_costs` u nákladů opatrovníka v cizí měně                                                                                                                                                                                                                                                      |
+| Náklady opatrovníka                                             | povinný zdroj (DB), výdajový řádek (`unmapped`), měna (`fx_costs`); proplacení jen přiřazením dorovnání                                                                                                                                                                                                                                                                                                    |
+| Dorovnání                                                       | skutečný pohyb (triggery), z účtu kontrolovaného v tomto podkladu, u dřívějšího dorovnání aspoň ze sledovaného účtu (`settlement_unchecked`); celé přiřazené (`settlement_unallocated`)                                                                                                                                                                                                                    |
+| Účty                                                            | aspoň jeden kontrolovaný účet (`no_accounts`)                                                                                                                                                                                                                                                                                                                                                              |
+| Období                                                          | rok uzavřený k `asOf` (`period_open`)                                                                                                                                                                                                                                                                                                                                                                      |
+
+Úhrady předplatných z cizí karty a proplacení nákladů jiných let se jen vypisují a do součtů nevstupují.
 
 ## Výstup
 

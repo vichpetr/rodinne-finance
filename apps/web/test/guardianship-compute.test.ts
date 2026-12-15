@@ -415,6 +415,144 @@ describe('úplnost bez účtů a kurzy mimo příjmy a výdaje', () => {
   });
 });
 
+describe('úplnost: rozporné hranice výpisů a účty bez kontroly', () => {
+  const quiet = { bankTx: [], ledger: [] };
+  it('rozporné zůstatky na hranici čtvrtletních výpisů blokují', () => {
+    const r = computeReport(
+      base({
+        ...quiet,
+        statements: [
+          st('q1', '2024-01-01', '2024-03-31', 100, 100),
+          st('q2', '2024-04-01', '2024-06-30', 200, 200),
+          st('q3', '2024-07-01', '2024-09-30', 200, 200),
+          st('q4', '2024-10-01', '2024-12-31', 100, 100),
+        ],
+      }),
+    );
+    expect(r.complete).toBe(false);
+    expect(r.gaps.map((g) => [g.code, g.blocking, g.refs])).toEqual([
+      ['balance_conflict', true, ['q1', 'q2']],
+      ['balance_conflict', true, ['q3', 'q4']],
+    ]);
+  });
+
+  it('výpis, který nesedí na své pohyby, blokuje i když se rozdíly za rok vyruší', () => {
+    const r = computeReport(
+      base({
+        ...quiet,
+        statements: [
+          st('h1', '2024-01-01', '2024-06-30', 100, 150),
+          st('h2', '2024-07-01', '2024-12-31', 150, 100),
+        ],
+      }),
+    );
+    expect(r.accounts[0]!.continuity.state).toBe('ok');
+    expect(r.complete).toBe(false);
+    expect(r.gaps.map((g) => [g.code, g.refs])).toEqual([
+      ['statement_mismatch', ['h1']],
+      ['statement_mismatch', ['h2']],
+    ]);
+  });
+
+  it('pohyby nesledovaného účtu nejsou v součtech, jen v informaci; dorovnání z něj blokuje', () => {
+    const untracked = {
+      id: 'u',
+      name: 'Nesledovaný',
+      currency: 'CZK',
+      tracked: 0,
+      opened_at: null,
+      closed_at: null,
+    };
+    const input = base();
+    const r = computeReport({
+      ...input,
+      accounts: [...input.accounts, untracked],
+      ledger: [
+        ...input.ledger,
+        { ...row('u1', '2024-03-01', -500, 'expense', 'food'), account_id: 'u' },
+      ],
+    });
+    expect(r.totals.expense).toEqual([{ currency: 'CZK', amountMinor: 3_000, czkMinor: 3_000 }]);
+    expect(r.gaps).toEqual([
+      {
+        code: 'unchecked_excluded',
+        blocking: false,
+        message:
+          '1 pohybů z nesledovaných účtů (bez kontroly výpisy) není v příjmech, výdajích ani převodech.',
+        refs: ['u1'],
+      },
+    ]);
+    expect(r.complete).toBe(true);
+    const settled = computeReport({
+      ...input,
+      accounts: [...input.accounts, untracked],
+      costs: [cost('c1', '2024-03-01', 500)],
+      settlements: [
+        {
+          id: 'S',
+          transaction_id: 'u2',
+          account_id: 'u',
+          paid_on: '2024-03-05',
+          amount: -500,
+          currency: 'CZK',
+          note: null,
+        },
+      ],
+      allocations: [{ id: 'A', settlement_id: 'S', cost_id: 'c1', amount: 500, currency: 'CZK' }],
+    });
+    expect(settled.gaps.map((g) => [g.code, g.blocking])).toEqual([['settlement_unchecked', true]]);
+    const earlier = computeReport({
+      ...input,
+      accounts: [...input.accounts, untracked],
+      costs: [cost('c1', '2024-03-01', 500)],
+      settlements: [
+        {
+          id: 'S',
+          transaction_id: 'u2',
+          account_id: 'u',
+          paid_on: '2023-12-20',
+          amount: -500,
+          currency: 'CZK',
+          note: null,
+        },
+      ],
+      allocations: [{ id: 'A', settlement_id: 'S', cost_id: 'c1', amount: 500, currency: 'CZK' }],
+    });
+    expect(earlier.gaps.map((g) => g.code)).toEqual(['settlement_unchecked']);
+  });
+
+  it('sledovaný účet s pohyby mimo evidované otevření se kontroluje, ruční hotovost je jen informace', () => {
+    const r = computeReport(
+      base({
+        accounts: [
+          {
+            id: 'a',
+            name: 'Účet A',
+            currency: 'CZK',
+            tracked: 1,
+            opened_at: null,
+            closed_at: '2023-12-31',
+          },
+        ],
+        statements: [],
+        ledger: [
+          ...base().ledger,
+          { ...row('cash1', '2024-04-01', -200, 'expense', 'food'), account_id: null },
+        ],
+      }),
+    );
+    expect(r.accounts.map((a) => a.id)).toEqual(['a']);
+    expect(r.gaps.map((g) => [g.code, g.blocking])).toEqual([
+      ['statement_coverage', true],
+      ['balance_missing', true],
+      ['balance_missing', true],
+      ['cash_manual', false],
+    ]);
+    expect(r.gaps[0]!.message).toContain('2024-02-29 až 2024-08-15');
+    expect(r.totals.expense).toEqual([{ currency: 'CZK', amountMinor: 3_200, czkMinor: 3_200 }]);
+  });
+});
+
 describe('náklady opatrovníka a dorovnání', () => {
   it('částečné a meziroční proplacení nemění rok nákladu ani se nezapočte dvakrát', () => {
     const settlements = [
