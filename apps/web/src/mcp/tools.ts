@@ -16,6 +16,8 @@ export type ToolContext = {
   userId: string;
   connectionId: string;
   files?: R2Bucket | undefined;
+  /** Secret PDF_PASSWORD_KEY pro uložená hesla k zamčeným PDF výpisům. */
+  passwordKey?: string | undefined;
 };
 
 /** Chyba, jejíž text smí vidět klient. Ostatní chyby se klientovi neprozrazují. */
@@ -56,6 +58,7 @@ export function registerFamilyTool(
   attempts: AttemptLog,
   tool: AnyFamilyTool,
   files?: R2Bucket,
+  passwordKey?: string,
 ): void {
   // Po spuštění zápisu nejde z chyby poznat, zda se data změnila.
   const failed =
@@ -85,7 +88,7 @@ export function registerFamilyTool(
           return text(`K této akci nemáte oprávnění (${scope}).`, true);
         }
         started = true;
-        const result = await tool.run(args, { tenant, userId, connectionId, files });
+        const result = await tool.run(args, { tenant, userId, connectionId, files, passwordKey });
         const masked = maskAccounts(result);
         const output = JSON.stringify(tool.formatOutput ? tool.formatOutput(masked) : masked);
         await attempts.finish(callId, 'ok');

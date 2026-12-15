@@ -2,6 +2,7 @@ import { CATALOG_TOOLS } from '../catalog/tools';
 import { DOCUMENT_TOOLS } from '../documents/tools';
 import { INVESTMENT_TOOLS } from '../investments/tools';
 import { SUBSCRIPTION_TOOLS } from '../subscriptions/tools';
+import { STATEMENT_TOOLS } from '../statements/tools';
 import { WRITE_TOOLS } from './write-tools';
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
 import {
@@ -24,6 +25,7 @@ const silent = { debug() {}, info() {}, warn() {}, error() {} };
 /** Doménové nástroje serveru. */
 export const FAMILY_TOOLS: readonly AnyFamilyTool[] = [
   ...WRITE_TOOLS,
+  ...STATEMENT_TOOLS,
   ...CATALOG_TOOLS,
   ...DOCUMENT_TOOLS,
   ...INVESTMENT_TOOLS,
@@ -49,6 +51,7 @@ export async function serveMcp(
   attempts: AttemptLog,
   tools: readonly AnyFamilyTool[],
   files?: R2Bucket,
+  passwordKey?: string,
 ): Promise<Response> {
   const handler = createMcpHandler(
     () => {
@@ -56,7 +59,8 @@ export async function serveMcp(
         { name: 'rodinne-finance', version: '1.0.0' },
         { capabilities: { tools: { listChanged: false } } },
       );
-      for (const tool of tools) registerFamilyTool(server, db, principal, attempts, tool, files);
+      for (const tool of tools)
+        registerFamilyTool(server, db, principal, attempts, tool, files, passwordKey);
       return server;
     },
     {

@@ -158,6 +158,7 @@ describe('MCP read contracts', () => {
         'apply_changes',
         'reject_changes',
         'revert_changes',
+        'upload_statement',
         'propose_category_catalog',
         'propose_category_catalog_undo',
         'start_document_upload',
