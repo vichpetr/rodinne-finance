@@ -177,6 +177,35 @@ describe('čisté jmění k datu', () => {
     });
   });
 
+  it('vyloučený produkt (pohledávka, uzavřený) nevrátí do součtu účetní ocenění jeho účtu', () => {
+    const input = empty();
+    input.accounts.push(account('inv', 'investment'), account('inv2', 'investment'));
+    input.accountValuations.push(
+      { id: 'av1', account_id: 'inv', as_of: '2026-11-30', currency: 'CZK', value: 10_000_00 },
+      { id: 'av2', account_id: 'inv2', as_of: '2026-11-30', currency: 'CZK', value: 4_000_00 },
+    );
+    input.products.push(
+      { id: 'p1', name: 'Půjčka', currency: 'CZK', account_id: 'inv', closed_at: null },
+      {
+        id: 'p2',
+        name: 'Starý fond',
+        currency: 'CZK',
+        account_id: 'inv2',
+        closed_at: '2026-10-01',
+      },
+    );
+    input.loans.push(loan('r', { direction: 'receivable', product_id: 'p1' }));
+    input.balances.push(balance('r', '2026-11-30', 10_000_00));
+    const nw = netWorthAt(input, '2026-12-01');
+    expect(nw.excluded.map((e) => [e.refId, e.reason])).toEqual(
+      expect.arrayContaining([
+        ['inv', 'replaced_by_products'],
+        ['inv2', 'replaced_by_products'],
+      ]),
+    );
+    expect(nw.currencies[0]).toMatchObject({ assets: 10_000_00n, liabilities: 0n });
+  });
+
   it('rozdílné zdroje produktu bez výběru jsou rozpor; vybraný snímek rozhodne; uzavření se nepočítá', () => {
     const input = empty();
     input.products.push({

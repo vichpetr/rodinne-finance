@@ -353,6 +353,7 @@ function productItems(input: NetWorthInput, date: string, items: Item[], exclude
   const receivableProducts = new Set(input.loans.map((l) => l.product_id).filter(Boolean));
   const productAccounts = new Set<string>();
   for (const p of input.products) {
+    if (p.account_id) productAccounts.add(p.account_id);
     if (receivableProducts.has(p.id)) {
       excluded.push({
         class: 'investment',
@@ -366,7 +367,6 @@ function productItems(input: NetWorthInput, date: string, items: Item[], exclude
       excluded.push({ class: 'investment', refId: p.id, name: p.name, reason: 'closed' });
       continue;
     }
-    if (p.account_id) productAccounts.add(p.account_id);
     const rows = latest(
       input.productValuations.filter((v) => v.product_id === p.id),
       date,

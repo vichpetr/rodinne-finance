@@ -279,16 +279,15 @@ async function paymentCandidates(scope: TenantScope, loan: LoanInput, today: str
     .prepare(
       `SELECT t.id, t.booked_at, t.amount, t.counterparty_name, a.name AS account_name FROM transactions t
        JOIN accounts a ON a.tenant_id = t.tenant_id AND a.id = t.account_id
-       WHERE t.tenant_id = ?1 AND t.currency = ?2 AND t.booked_at >= ?3 AND (?4 IS NULL OR t.account_id = ?4)
+       WHERE t.tenant_id = ?1 AND t.currency = ?2 AND t.booked_at >= ?3
          AND ${loan.direction === 'liability' ? 't.amount < 0' : 't.amount > 0'}
          AND NOT EXISTS (SELECT 1 FROM loan_payments p WHERE p.tenant_id = ?1 AND p.transaction_id = t.id)
          AND NOT EXISTS (SELECT 1 FROM subscription_payments p WHERE p.transaction_tenant_id = ?1 AND p.transaction_id = t.id)
          AND NOT EXISTS (SELECT 1 FROM subscription_participant_payments p WHERE p.tenant_id = ?1 AND p.transaction_id = t.id)
          AND NOT EXISTS (SELECT 1 FROM investment_flows f WHERE f.tenant_id = ?1 AND (f.transaction_id = t.id OR f.pair_transaction_id = t.id))
-       ORDER BY (?5 IS NOT NULL AND abs(t.amount) = ?5) DESC, t.booked_at DESC, t.id LIMIT 60`,
+       ORDER BY (?4 IS NOT NULL AND abs(t.amount) = ?4) DESC, t.booked_at DESC, t.id LIMIT 60`,
       loan.currency,
       `${Number(today.slice(0, 4)) - 2}${today.slice(4)}`,
-      loan.account_id,
       loan.installment_amount,
     )
     .all<{

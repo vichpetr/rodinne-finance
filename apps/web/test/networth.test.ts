@@ -476,6 +476,18 @@ describe('čisté jmění: výpočet a přístup', () => {
     expect((await get('/t/t1/jmeni/uvery/nic')).status).toBe(404);
   });
 
+  it('nabídka pohybů ke splátce bere odchozí pohyby z běžného účtu, ne jen z úvěrového', async () => {
+    await seed();
+    const day = new Date().toISOString().slice(0, 10);
+    await tx('repay', day, -1_200_000);
+    await tx('income', day, 1_200_000);
+    await tx('foreign', day, -1_200_000, 't2-b', 't2');
+    const detail = await html(await get('/t/t1/jmeni/uvery/mortgage'));
+    expect(detail).toContain('<option value="repay">');
+    expect(detail).not.toContain('<option value="income">');
+    expect(detail).not.toContain('<option value="foreign">');
+  });
+
   it('host jen s modulem jmění vidí bankovní a investiční části jen jako souhrn; bez modulu nic', async () => {
     await seed();
     const guest = scope('t1', 'guest', ['networth']);
