@@ -1360,6 +1360,37 @@ describe('catalog preview page (RFIN-63)', () => {
     expect(undo).not.toContain('undefined');
   });
 
+  it('shows categories removed by undoing a creation-only change', async () => {
+    const created = await proposeCatalog(scope, user, {
+      reason: 'Jen nová kategorie',
+      categories: [
+        { id: id('a'), name: 'Původní A', kind: 'expense', sort: 0 },
+        { id: id('b'), name: 'Původní B', kind: 'expense', sort: 1 },
+        { id: id('n'), name: 'Syntetická novinka', kind: 'expense', sort: 2 },
+      ],
+      mapping: [
+        { sourceId: id('a'), targetId: id('a') },
+        { sourceId: id('b'), targetId: id('b') },
+      ],
+    });
+    await applyProposed(scope, created, user);
+    const undoId = await proposeCatalogUndo(scope, user, created);
+    const html = await (
+      await app.request(
+        `https://app.test/t/${tenant}/kategorie/zmeny/${undoId}`,
+        { headers: { cookie: await session(user) } },
+        bindings(),
+      )
+    ).text();
+    expect(tile(html, 'Odstraněné')).toBe(1);
+    expect(tile(html, 'Nové kategorie')).toBe(0);
+    const tree = between(html, '<h2>Katalog po změně</h2>', '<h2>Kam se přesunou pohyby</h2>');
+    expect(tree).toMatch(/Syntetická novinka<\/span>.*?diff-removed">Odstraní se/s);
+    expect(between(html, '<h1>', '<h2>Souhrn</h2>')).toContain(
+      'Z katalogu se úplně odstraní 1 kategorie.',
+    );
+  });
+
   async function setup2() {
     return proposeCatalog(scope, user, {
       ...plan(),

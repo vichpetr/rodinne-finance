@@ -19,6 +19,7 @@ type Change = {
   parentId: string | null;
   isNew: boolean;
   archived: boolean;
+  removed: boolean;
   restored: boolean;
   oldName: string | null;
   movedFrom: { parentId: string | null } | null;
@@ -64,6 +65,7 @@ export function catalogDiff(p: Preview) {
       parentId,
       isNew: !old,
       archived: gone,
+      removed: false,
       restored,
       oldName: live && String(old!.name) !== String(row.name) ? String(old!.name) : null,
       movedFrom:
@@ -73,10 +75,27 @@ export function catalogDiff(p: Preview) {
       gained: gained.get(id) ?? 0,
     });
   }
+  for (const [id, old] of p.before)
+    if (!p.after.has(id))
+      nodes.set(id, {
+        id,
+        name: String(old.name),
+        kind: String(old.kind),
+        sort: Number(old.sort ?? 0),
+        parentId: str(old.parent_id),
+        isNew: false,
+        archived: false,
+        removed: true,
+        restored: false,
+        oldName: null,
+        movedFrom: null,
+        gained: 0,
+      });
   // Smazaná kategorie zůstane na původním místě, jen když tam rodič ve stromu pořád je.
   for (const n of nodes.values()) {
     const parent = n.parentId ? nodes.get(n.parentId) : undefined;
-    if (n.parentId && (!parent || (parent.archived && !n.archived))) n.parentId = null;
+    const gone = (x: Change) => x.archived || x.removed;
+    if (n.parentId && (!parent || (gone(parent) && !gone(n)))) n.parentId = null;
   }
   const all = [...nodes.values()];
   const ruleIds = new Set(p.review.operations.filter((o) => o.entity === 'rules').map((o) => o.id));
@@ -98,6 +117,7 @@ export function catalogDiff(p: Preview) {
       renamed: all.filter((n) => n.oldName !== null).length,
       moved: all.filter((n) => n.movedFrom).length,
       archived: all.filter((n) => n.archived).length,
+      removed: all.filter((n) => n.removed).length,
       restored: all.filter((n) => n.restored).length,
       transactions: draft.bulkCount,
       bank,
@@ -109,9 +129,18 @@ export function catalogDiff(p: Preview) {
 }
 
 const changed = (n: Change) =>
-  n.isNew || n.archived || n.restored || n.oldName !== null || n.movedFrom !== null || n.gained > 0;
+  n.isNew ||
+  n.archived ||
+  n.removed ||
+  n.restored ||
+  n.oldName !== null ||
+  n.movedFrom !== null ||
+  n.gained > 0;
 
-function badge(kind: 'new' | 'renamed' | 'moved' | 'archived' | 'restored', text: string) {
+function badge(
+  kind: 'new' | 'renamed' | 'moved' | 'archived' | 'removed' | 'restored',
+  text: string,
+) {
   return `<span class="diff-badge diff-${kind}">${escape(text)}</span>`;
 }
 
@@ -125,7 +154,7 @@ function tree(p: Preview, diff: ReturnType<typeof catalogDiff>) {
   for (const list of children.values())
     list.sort(
       (a, b) =>
-        Number(a.archived) - Number(b.archived) ||
+        Number(a.archived || a.removed) - Number(b.archived || b.removed) ||
         a.sort - b.sort ||
         a.name.localeCompare(b.name, 'cs'),
     );
@@ -144,6 +173,10 @@ function tree(p: Preview, diff: ReturnType<typeof catalogDiff>) {
     const parts: string[] = [];
     if (n.isNew) parts.push(badge('new', 'Nová'));
     if (n.restored) parts.push(badge('restored', 'Obnovená'));
+    if (n.removed)
+      parts.push(
+        `${badge('removed', 'Odstraní se')} <span class="muted">kategorie z katalogu úplně zmizí</span>`,
+      );
     if (n.oldName !== null)
       parts.push(
         `${badge('renamed', 'Přejmenovaná')} <span class="muted">dříve „${escape(n.oldName)}“</span>`,
@@ -176,7 +209,7 @@ function tree(p: Preview, diff: ReturnType<typeof catalogDiff>) {
   const row = (n: Change, depth: number): string => {
     const kids = depth > 10 ? [] : (children.get(n.id) ?? []);
     const open = kids.some((k) => touched(k, depth + 1));
-    const line = `<div class="cat-row d${Math.min(depth, 4)}${changed(n) ? ' diff-changed' : ''}"><div class="cat-label">${kids.length ? '<span class="cat-chevron" aria-hidden="true"></span>' : '<span class="cat-spacer"></span>'}<span class="cat-dot${depth ? ' sub' : ''}"></span><span class="cat-name${depth ? '' : ' top'}${n.archived ? ' diff-gone' : ''}" title="${escape(n.name)}">${escape(n.name)}</span>${kids.length && !open ? `<span class="muted cat-kids">${kids.length === 1 ? '1 podkategorie' : `${kids.length} podkategorie`}, beze změny</span>` : ''}</div><div class="diff-note">${notes(n)}</div></div>`;
+    const line = `<div class="cat-row d${Math.min(depth, 4)}${changed(n) ? ' diff-changed' : ''}"><div class="cat-label">${kids.length ? '<span class="cat-chevron" aria-hidden="true"></span>' : '<span class="cat-spacer"></span>'}<span class="cat-dot${depth ? ' sub' : ''}"></span><span class="cat-name${depth ? '' : ' top'}${n.archived || n.removed ? ' diff-gone' : ''}" title="${escape(n.name)}">${escape(n.name)}</span>${kids.length && !open ? `<span class="muted cat-kids">${kids.length === 1 ? '1 podkategorie' : `${kids.length} podkategorie`}, beze změny</span>` : ''}</div><div class="diff-note">${notes(n)}</div></div>`;
     if (!kids.length) return `<div class="cat-leaf">${line}</div>`;
     return `<details class="cat-node"${open ? ' open' : ''}><summary>${line}</summary>${kids.map((k) => row(k, depth + 1)).join('')}</details>`;
   };
@@ -205,6 +238,7 @@ function summary(d: ReturnType<typeof catalogDiff>['counts']) {
     tile('Přejmenované', d.renamed),
     tile('Přesunuté', d.moved),
     tile('Smazané (archivované)', d.archived),
+    ...(d.removed ? [tile('Odstraněné', d.removed)] : []),
     ...(d.restored ? [tile('Obnovené', d.restored)] : []),
     tile(
       'Pohyby se změnou kategorie',
@@ -235,11 +269,13 @@ function lead(status: string, d: ReturnType<typeof catalogDiff>['counts'], undo:
   const subject = undo
     ? 'se vrátí dřívější podoba katalogu kategorií'
     : 'se změní katalog kategorií';
+  const kat = (n: number) =>
+    `${n.toLocaleString('cs-CZ')} ${n === 1 || (n >= 2 && n <= 4) ? 'kategorie' : 'kategorií'}`;
   if (status === 'proposed')
-    return `Po potvrzení ${subject} podle náhledu níže${what ? ` a ${what} se změní kategorie` : ''}.`;
+    return `Po potvrzení ${subject} podle náhledu níže${what ? ` a ${what} se změní kategorie` : ''}.${d.removed ? ` Z katalogu se úplně odstraní ${kat(d.removed)}.` : ''}`;
   if (status === 'rejected')
     return `Návrh byl odmítnut, nic se nezměnilo. Níže je pro kontrolu, co navrhoval.`;
-  return `Touto změnou ${undo ? 'se vrátila dřívější podoba katalogu kategorií' : 'se změnil katalog kategorií'}${what ? ` a ${what} se změnila kategorie` : ''}.`;
+  return `Touto změnou ${undo ? 'se vrátila dřívější podoba katalogu kategorií' : 'se změnil katalog kategorií'}${what ? ` a ${what} se změnila kategorie` : ''}.${d.removed ? ` Z katalogu se úplně odstranila ${kat(d.removed)}.` : ''}`;
 }
 
 export function catalogPreviewBody(opts: {

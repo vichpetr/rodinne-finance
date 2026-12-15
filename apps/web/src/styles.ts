@@ -65,7 +65,7 @@ export const CSS = `
 .diff-new { background: var(--ok-bg); color: var(--ok-text); }
 .diff-renamed, .diff-restored { background: var(--info-bg); color: var(--info-text); }
 .diff-moved { background: var(--warn-bg); color: var(--warn-text); }
-.diff-archived { background: var(--error-bg); color: var(--error-text); }
+.diff-archived, .diff-removed { background: var(--error-bg); color: var(--error-text); }
 .diff-gone { text-decoration: line-through; color: var(--muted); }
 .diff-gain { font-size: .85rem; color: var(--ok-text); }
 .cat-row.diff-changed { box-shadow: inset 3px 0 0 var(--accent); }
