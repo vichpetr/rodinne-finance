@@ -640,6 +640,15 @@ export async function listApprovedSets(
     args,
   );
 }
+// Vrácená evidence čistého jmění dědí měnu (a směr úvěru) rodiče; přejmenování vrácení neblokuje.
+function revertReference(s: ChangeSnapshot): ChangeSnapshot {
+  if (s.values === null) return s;
+  if (s.entity === 'networth_assets') return { ...s, values: { currency: s.values.currency } };
+  if (s.entity === 'loans')
+    return { ...s, values: { currency: s.values.currency, direction: s.values.direction } };
+  return s;
+}
+
 export async function decideApproved(
   scope: TenantScope,
   id: string,
@@ -662,19 +671,23 @@ export async function decideApproved(
           scope,
           id,
           userId,
-          review.snapshots.filter(
-            (s) =>
-              [
-                'accounts',
-                'persons',
-                'categories',
-                'documents',
-                'investment_products',
-                'investment_plans',
-                'transactions',
-              ].includes(s.entity) &&
-              !review.operations.some((op) => op.entity === s.entity && op.id === s.id),
-          ),
+          review.snapshots
+            .filter(
+              (s) =>
+                [
+                  'accounts',
+                  'persons',
+                  'categories',
+                  'documents',
+                  'investment_products',
+                  'investment_plans',
+                  'transactions',
+                  'networth_assets',
+                  'loans',
+                ].includes(s.entity) &&
+                !review.operations.some((op) => op.entity === s.entity && op.id === s.id),
+            )
+            .map((s) => revertReference(s)),
           [],
           source,
         ),

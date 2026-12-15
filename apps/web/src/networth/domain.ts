@@ -113,13 +113,23 @@ export async function proposeNetWorth(
     targets.add(`${entity}:${id}`);
   };
 
-  const [assets, values, loans, balances, rates, payments] = await Promise.all([
-    byIds(scope, 'networth_assets', ASSET_COLUMNS, pick('assetId')),
+  const [values, balances, rates, payments] = await Promise.all([
     byIds(scope, 'networth_asset_values', ASSET_VALUE_COLUMNS, pick('valueId')),
-    byIds(scope, 'loans', LOAN_COLUMNS, pick('loanId')),
     byIds(scope, 'loan_balances', BALANCE_COLUMNS, pick('balanceId')),
     byIds(scope, 'loan_rates', RATE_COLUMNS, pick('rateId')),
     byIds(scope, 'loan_payments', PAYMENT_COLUMNS, pick('paymentId')),
+  ]);
+  const parents = (field: string, ...loaded: Loaded[]) =>
+    loaded.flatMap((m) => [...m.values()].map((row) => String(row[field])));
+  const [assets, loans] = await Promise.all([
+    byIds(scope, 'networth_assets', ASSET_COLUMNS, [
+      ...pick('assetId'),
+      ...parents('asset_id', values),
+    ]),
+    byIds(scope, 'loans', LOAN_COLUMNS, [
+      ...pick('loanId'),
+      ...parents('loan_id', balances, rates, payments),
+    ]),
   ]);
   const [persons, properties, accounts, products, documents, transactions] = await Promise.all([
     byIds(scope, 'persons', 'id, name, active', [...pick('ownerPersonId'), ...pick('personId')]),
@@ -281,6 +291,7 @@ export async function proposeNetWorth(
       case 'remove_asset_value':
         target('networth_asset_values', op.valueId);
         if (!values.has(op.valueId)) throw fail(BAD_REF);
+        assetOf(String(values.get(op.valueId)!.asset_id));
         ops.push({ action: 'delete', entity: 'networth_asset_values', id: op.valueId });
         break;
       case 'set_loan': {
@@ -408,6 +419,7 @@ export async function proposeNetWorth(
       case 'remove_loan_balance':
         target('loan_balances', op.balanceId);
         if (!balances.has(op.balanceId)) throw fail(BAD_REF);
+        loanOf(String(balances.get(op.balanceId)!.loan_id));
         ops.push({ action: 'delete', entity: 'loan_balances', id: op.balanceId });
         break;
       case 'set_loan_rate': {
@@ -459,6 +471,7 @@ export async function proposeNetWorth(
       case 'remove_loan_payment':
         target('loan_payments', op.paymentId);
         if (!payments.has(op.paymentId)) throw fail(BAD_REF);
+        loanOf(String(payments.get(op.paymentId)!.loan_id));
         ops.push({ action: 'delete', entity: 'loan_payments', id: op.paymentId });
         break;
     }

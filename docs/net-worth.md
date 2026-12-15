@@ -97,7 +97,8 @@ navázané úvěry a majetek; výsledek nemovitosti z mapování plateb se tím 
 - Zápisy jen aktuální vlastník: každý formulář i MCP `propose_networth_changes` vytvoří neměnný návrh politiky
   `mcp_networth_v1` (před/po, snapshoty odkazů a CAS), který vlastník výslovně potvrdí v náhledu `/zmeny/:id`
   nebo přes `apply_changes`; audit a vrácení ve stejné D1 dávce (`revert_changes` / „Potvrdit vrácení“). Žádné SQL
-  ani obecný zápis.
+  ani obecný zápis. Odebrání ocenění, jistiny či splátky si uloží měnu (u úvěru i směr) rodiče; vrácení sady po
+  jejich změně se odmítne, přejmenování ho neblokuje.
 
 ## MCP
 

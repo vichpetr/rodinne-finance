@@ -378,6 +378,55 @@ describe('čisté jmění: zápisy přes schvalovanou sadu', () => {
     ]);
   });
 
+  it('vrácení odebrané evidence po změně měny či směru rodiče se odmítne', async () => {
+    const ASSET: NetWorthOp = {
+      kind: 'set_asset',
+      assetId: 'car',
+      name: 'Auto',
+      assetKind: 'vehicle',
+      currency: 'CZK',
+    };
+    await apply([
+      ASSET,
+      {
+        kind: 'record_asset_value',
+        valueId: 'cv',
+        assetId: 'car',
+        asOf: '2026-01-31',
+        valueMinor: 200_000_00,
+        sourceRef: 'inzerce',
+        sourceDate: '2026-01-31',
+        verification: 'unverified',
+      },
+      { ...LOAN, accountId: null },
+      {
+        kind: 'record_loan_balance',
+        balanceId: 'lb',
+        loanId: 'mortgage',
+        asOf: '2026-06-30',
+        principalMinor: 1_000_00,
+        sourceRef: 'výpis',
+        sourceDate: '2026-07-01',
+        verification: 'verified',
+      },
+    ]);
+    const removeValue = await apply([{ kind: 'remove_asset_value', valueId: 'cv' }]);
+    const removeBalance = await apply([{ kind: 'remove_loan_balance', balanceId: 'lb' }]);
+    await apply([{ ...ASSET, currency: 'EUR' }]);
+    await apply([{ ...LOAN, accountId: null, direction: 'receivable' }]);
+    await expect(decideApproved(scope(), removeValue, 'owner', 'revert', 'ui')).rejects.toThrow();
+    await expect(decideApproved(scope(), removeBalance, 'owner', 'revert', 'ui')).rejects.toThrow();
+    expect(await count('SELECT count(*) AS n FROM networth_asset_values')).toBe(0);
+    expect(await count('SELECT count(*) AS n FROM loan_balances')).toBe(0);
+    await apply([ASSET]);
+    await apply([{ ...LOAN, accountId: null }]);
+    await apply([{ ...ASSET, name: 'Auto (přejmenované)' }]);
+    await decideApproved(scope(), removeValue, 'owner', 'revert', 'ui');
+    await decideApproved(scope(), removeBalance, 'owner', 'revert', 'ui');
+    expect(await count('SELECT count(*) AS n FROM networth_asset_values')).toBe(1);
+    expect(await count('SELECT count(*) AS n FROM loan_balances')).toBe(1);
+  });
+
   it('překryv sazeb hlídá i schválení: dva dříve vytvořené návrhy neprojdou oba', async () => {
     await apply([LOAN]);
     const rateOp = (rateId: string, validFrom: string, validTo?: string): NetWorthOp => ({
