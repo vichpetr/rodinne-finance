@@ -58,7 +58,7 @@ export const catalogSchema = fromJsonSchema<CatalogInput>({
 });
 export const normalizeCategoryName = (value: string) =>
   value.normalize('NFKC').trim().replace(/\s+/gu, ' ');
-const keyName = (value: string) => normalizeCategoryName(value).toLocaleLowerCase('cs');
+export const keyName = (value: string) => normalizeCategoryName(value).toLocaleLowerCase('cs');
 const canonical = (value: unknown) =>
   JSON.stringify(
     Object.fromEntries(Object.entries(value as object).sort(([a], [b]) => a.localeCompare(b))),

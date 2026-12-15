@@ -10,6 +10,7 @@ import {
   KINDS,
   childrenOf,
   descendants,
+  isDirectCategorySet,
   loadTree,
   options,
   pathOf,
@@ -44,25 +45,35 @@ export function manageRoutes(app: Hono<AppEnv>) {
       done?.k === 'catalog_done' && done.id
         ? await scope
             .prepare(
-              "SELECT id, description, status, json_extract(review,'$.catalog.undoOf') AS undo_of FROM change_sets WHERE tenant_id=?1 AND id=?2 AND json_extract(review,'$.policy')=?3",
+              "SELECT id, description, status, source, operations, json_extract(review,'$.policy') AS policy, json_extract(review,'$.catalog.undoOf') AS undo_of FROM change_sets WHERE tenant_id=?1 AND id=?2",
               done.id,
-              CATALOG_POLICY,
             )
             .first<{
               id: string;
               description: string | null;
               status: string;
+              source: string;
+              operations: string | null;
+              policy: string | null;
               undo_of: string | null;
             }>()
         : null;
-    const toasts: Toast[] = doneSet
+    const quickSet =
+      doneSet &&
+      (doneSet.policy === CATALOG_POLICY ||
+        (doneSet.policy === null && isDirectCategorySet(doneSet.operations)))
+        ? doneSet
+        : null;
+    // Vrácení přímé sady je sada systému (revertChangeSet), katalogové má undoOf v review.
+    const undone = Boolean(quickSet && (quickSet.undo_of || quickSet.source === 'system'));
+    const toasts: Toast[] = quickSet
       ? [
           {
             kind: 'success',
-            text: doneSet.undo_of ? 'Změna vrácena.' : `Hotovo: ${doneSet.description ?? ''}.`,
-            ...(doneSet.status === 'applied' && !doneSet.undo_of
+            text: undone ? 'Změna vrácena.' : `Hotovo: ${quickSet.description ?? ''}.`,
+            ...(quickSet.status === 'applied' && !undone
               ? {
-                  action: `<form method="post" action="${base}/vratit/${encodeURIComponent(doneSet.id)}"><input type="hidden" name="druh" value="${kind}"><button type="submit">Vrátit</button></form>`,
+                  action: `<form method="post" action="${base}/vratit/${encodeURIComponent(quickSet.id)}"><input type="hidden" name="druh" value="${kind}"><button type="submit">Vrátit</button></form>`,
                 }
               : {}),
           },
@@ -184,7 +195,7 @@ ${archived.length ? `<details class="cat-archived"><summary>Smazané kategorie s
       input = { action, id, targetId: data.get('kam') === 'target' ? opt(data.get('cil')) : null };
     else throw new ToolError('Neznámá úprava kategorie.');
     const result = await quickChange(scope, c.get('user').id, input);
-    setFlash(c, 'catalog_done', { id: result.changeSetId });
+    if (result.changeSetId) setFlash(c, 'catalog_done', { id: result.changeSetId });
     return c.redirect(
       `${baseOf(scope.tenantId)}?${new URLSearchParams({ druh: result.kind })}`,
       303,

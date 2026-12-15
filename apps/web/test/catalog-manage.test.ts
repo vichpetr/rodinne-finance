@@ -4,7 +4,9 @@ import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { flashCookie, flashOf } from './helpers/flash';
 import { TenantScope } from '../src/tenancy';
-import { quickChange } from '../src/catalog/manage';
+import { applyOrReject, quickChange, updateCategory } from '../src/catalog/manage';
+import { proposeCatalog } from '../src/catalog/domain';
+import { applyProposed, rejectProposed } from '../src/changes';
 
 let tenant: string, user: string, scope: TenantScope, cookie: string;
 const id = (s: string) => tenant + '-' + s;
@@ -212,5 +214,282 @@ describe('category tree management', () => {
         .first('n'),
     ).toBe(0);
     expect((await category('groc'))?.name).toBe('Potraviny');
+  });
+
+  it('renames as one direct audited change of one categories row', async () => {
+    const res = await post('/upravit', { akce: 'rename', id: id('groc'), nazev: 'Nákup jídla' });
+    expect(res.status).toBe(303);
+    const sets = await scope
+      .prepare('SELECT id,status,source,operations,review FROM change_sets WHERE tenant_id=?1')
+      .all<{
+        id: string;
+        status: string;
+        source: string;
+        operations: string;
+        review: string | null;
+      }>();
+    expect(sets.results).toHaveLength(1);
+    const set = sets.results[0]!;
+    expect(set).toMatchObject({ status: 'applied', source: 'ui', review: null });
+    expect(JSON.parse(set.operations)).toEqual([
+      { action: 'update', entity: 'categories', id: id('groc'), values: { name: 'Nákup jídla' } },
+    ]);
+    expect(flashOf(res)?.id).toBe(set.id);
+    const audit = await scope
+      .prepare(
+        'SELECT entity,entity_id,action,before,after,source,user_id FROM audit_log WHERE tenant_id=?1 AND change_set_id=?2',
+        set.id,
+      )
+      .all<Record<string, string>>();
+    expect(audit.results).toEqual([
+      {
+        entity: 'categories',
+        entity_id: id('groc'),
+        action: 'update',
+        before: JSON.stringify({ name: 'Potraviny' }),
+        after: JSON.stringify({ name: 'Nákup jídla' }),
+        source: 'ui',
+        user_id: user,
+      },
+    ]);
+    // Uložení beze změny nevytvoří žádnou sadu.
+    expect(
+      (await quickChange(scope, user, { action: 'rename', id: id('groc'), name: ' Nákup  jídla' }))
+        .changeSetId,
+    ).toBeNull();
+  });
+
+  it('rejects duplicate names case-insensitively after NFKC normalization', async () => {
+    const clash = await post('/upravit', {
+      akce: 'rename',
+      id: id('groc'),
+      nazev: 'ＲＥＳＴＡＵＲＡＣＥ',
+    });
+    expect(clash.status).toBe(409);
+    expect(await clash.text()).toContain('už je kategorie „Restaurace“');
+    await expect(
+      quickChange(scope, user, { action: 'rename', id: id('food'), name: 'mzda <B>' }),
+    ).rejects.toThrow('už je kategorie „Mzda <b>“');
+    await expect(
+      quickChange(scope, user, { action: 'rename', id: id('groc'), name: '   ' }),
+    ).rejects.toThrow('nesmí být prázdný');
+    await expect(
+      quickChange(scope, user, { action: 'move', id: id('cafe'), parentId: id('food') }),
+    ).resolves.toMatchObject({ changeSetId: expect.any(String) });
+    await sql(
+      `INSERT INTO categories(id,tenant_id,name,kind,parent_id,sort,archived) VALUES
+        (?1,?3,'KAVÁRNY','expense',?4,6,0),(?2,?3,'Archiv','expense',?5,7,1)`,
+      id('cafe2'),
+      id('old'),
+      tenant,
+      id('rest'),
+      id('food'),
+    );
+    await expect(
+      quickChange(scope, user, { action: 'move', id: id('cafe2'), parentId: id('food') }),
+    ).rejects.toThrow('už je kategorie „Kavárny“');
+    await expect(
+      quickChange(scope, user, { action: 'rename', id: id('groc'), name: 'Archiv' }),
+    ).rejects.toThrow('smazaná kategorie se stejným názvem');
+    await expect(
+      quickChange(scope, user, { action: 'rename', id: id('old'), name: 'Kafe' }),
+    ).rejects.toThrow('už byla smazána');
+    expect(
+      await scope
+        .prepare("SELECT count(*) AS n FROM change_sets WHERE tenant_id=?1 AND status<>'applied'")
+        .first('n'),
+    ).toBe(0);
+  });
+
+  it('validates moves: kind, cycles and maximum depth', async () => {
+    await sql(
+      `INSERT INTO categories(id,tenant_id,name,kind,parent_id,sort) VALUES
+        (?1,?5,'Úroveň 4','expense',?6,6),(?2,?5,'Úroveň 5','expense',?1,7),
+        (?3,?5,'Samostatná','expense',NULL,8),(?4,?5,'Pod samostatnou','expense',?3,9)`,
+      id('l4'),
+      id('l5'),
+      id('solo'),
+      id('solo2'),
+      tenant,
+      id('cafe'),
+    );
+    await expect(
+      quickChange(scope, user, { action: 'move', id: id('solo2'), parentId: id('l5') }),
+    ).rejects.toThrow('víc než 5 úrovní');
+    await expect(
+      quickChange(scope, user, { action: 'move', id: id('solo'), parentId: id('l4') }),
+    ).rejects.toThrow('víc než 5 úrovní');
+    await expect(
+      quickChange(scope, user, { action: 'move', id: id('rest'), parentId: id('l4') }),
+    ).rejects.toThrow('vlastní podkategorii');
+    await expect(
+      quickChange(scope, user, { action: 'move', id: id('groc'), parentId: id('salary') }),
+    ).rejects.toThrow('stejného druhu');
+    const ok = await quickChange(scope, user, {
+      action: 'move',
+      id: id('solo2'),
+      parentId: id('l4'),
+    });
+    expect(ok.changeSetId).toEqual(expect.any(String));
+    expect((await category('solo2'))?.parent_id).toBe(id('l4'));
+  });
+
+  it('undoes a direct move through revertChangeSet and refuses a stale undo', async () => {
+    const moved = await post('/upravit', { akce: 'move', id: id('cafe'), rodic: id('groc') });
+    const setId = flashOf(moved)!.id!;
+    expect((await category('cafe'))?.parent_id).toBe(id('groc'));
+    const undo = await post(`/vratit/${setId}`, { druh: 'expense' });
+    expect(undo.status).toBe(303);
+    expect((await category('cafe'))?.parent_id).toBe(id('rest'));
+    const statuses = await scope
+      .prepare('SELECT status,source FROM change_sets WHERE tenant_id=?1 ORDER BY created_at,id')
+      .all<{ status: string; source: string }>();
+    expect(statuses.results.map((r) => `${r.source}:${r.status}`).sort()).toEqual([
+      'system:applied',
+      'ui:reverted',
+    ]);
+    const shown = await app.request(
+      'https://app.test' + String(undo.headers.get('location')),
+      { headers: { cookie: `${cookie}; ${flashCookie(undo)}` } },
+      bindings(),
+    );
+    const page = await shown.text();
+    expect(page).toContain('Změna vrácena.');
+    expect(page).not.toContain('/vratit/');
+    expect((await post(`/vratit/${setId}`, { druh: 'expense' })).status).toBe(409);
+
+    const renamed = flashOf(
+      await post('/upravit', { akce: 'rename', id: id('groc'), nazev: 'Drogerie' }),
+    )!.id!;
+    await quickChange(scope, user, { action: 'rename', id: id('groc'), name: 'Drogerie a jídlo' });
+    const stale = await post(`/vratit/${renamed}`, { druh: 'expense' });
+    expect(stale.status).toBe(409);
+    expect(await stale.text()).toContain('nejde vrátit');
+    expect((await category('groc'))?.name).toBe('Drogerie a jídlo');
+  });
+
+  it('a direct rename bumps the catalog revision so an older pending proposal cannot apply', async () => {
+    const rows = await scope
+      .prepare('SELECT id,name,kind,sort,parent_id FROM categories WHERE tenant_id=?1')
+      .all<{ id: string; name: string; kind: string; sort: number; parent_id: string | null }>();
+    const proposal = await proposeCatalog(
+      scope,
+      user,
+      {
+        reason: 'Syntetická přestavba',
+        categories: rows.results.map((r) => ({
+          id: r.id,
+          name: r.id === id('salary') ? 'Výplata' : r.name,
+          kind: r.kind,
+          sort: r.sort,
+          parentId: r.parent_id,
+        })),
+        mapping: rows.results.map((r) => ({ sourceId: r.id, targetId: r.id })),
+      },
+      'ui',
+    );
+    // Pending návrh rychlé úpravy dál blokuje.
+    const blocked = await post('/upravit', { akce: 'rename', id: id('groc'), nazev: 'Nákup' });
+    expect(blocked.status).toBe(409);
+    expect(await blocked.text()).toContain('Čeká rozpracovaná hromadná přestavba');
+    // Souběžná přímá úprava (mimo kontrolu pending návrhu) zvýší revision.
+    await updateCategory(scope, user, { action: 'rename', id: id('groc'), name: 'Nákup' });
+    await expect(applyProposed(scope, proposal, user)).rejects.toThrow();
+    expect((await category('salary'))?.name).toBe('Mzda <b>');
+    expect((await category('groc'))?.name).toBe('Nákup');
+    await rejectProposed(scope, proposal, user);
+    expect(
+      (await post('/upravit', { akce: 'rename', id: id('groc'), nazev: 'Jídlo domů' })).status,
+    ).toBe(303);
+  });
+
+  it('refuses a direct edit when the user is no longer an active owner', async () => {
+    await sql('UPDATE users SET disabled=1 WHERE id=?1', user);
+    await expect(
+      updateCategory(scope, user, { action: 'rename', id: id('groc'), name: 'Nákup' }),
+    ).rejects.toThrow('mezitím změnily');
+    expect((await category('groc'))?.name).toBe('Potraviny');
+    expect(
+      await scope.prepare('SELECT count(*) AS n FROM change_sets WHERE tenant_id=?1').first('n'),
+    ).toBe(0);
+  });
+
+  describe('catalog quick change apply failure', () => {
+    async function proposal() {
+      const rows = await scope
+        .prepare('SELECT id,name,kind,sort,parent_id FROM categories WHERE tenant_id=?1')
+        .all<{ id: string; name: string; kind: string; sort: number; parent_id: string | null }>();
+      return proposeCatalog(
+        scope,
+        user,
+        {
+          reason: 'Syntetická nová kategorie',
+          categories: [
+            ...rows.results.map((r) => ({
+              id: r.id,
+              name: r.name,
+              kind: r.kind,
+              sort: r.sort,
+              parentId: r.parent_id,
+            })),
+            { id: id('new'), name: 'Nová', kind: 'expense', sort: 10, parentId: null },
+          ],
+          mapping: rows.results.map((r) => ({ sourceId: r.id, targetId: r.id })),
+        },
+        'ui',
+      );
+    }
+    const status = (setId: string) =>
+      scope
+        .prepare('SELECT status FROM change_sets WHERE tenant_id=?1 AND id=?2', setId)
+        .first('status');
+    const failingApply = async () => {
+      throw new Error('D1_ERROR: synthetic failure');
+    };
+
+    it('rejects the proposal after a failed apply, retrying the reject', async () => {
+      const setId = await proposal();
+      let calls = 0;
+      await expect(
+        applyOrReject(scope, setId, user, {
+          apply: failingApply,
+          reject: async (s, i, u) => {
+            if (++calls < 3) throw new Error('D1_ERROR: synthetic reject failure');
+            await rejectProposed(s, i, u);
+          },
+        }),
+      ).rejects.toThrow('nic se nezměnilo');
+      expect(calls).toBe(3);
+      expect(await status(setId)).toBe('rejected');
+      expect(
+        (await post('/upravit', { akce: 'rename', id: id('groc'), nazev: 'Nákup' })).status,
+      ).toBe(303);
+    });
+
+    it('tells the owner when the proposal stays pending', async () => {
+      const setId = await proposal();
+      await expect(
+        applyOrReject(scope, setId, user, {
+          apply: failingApply,
+          reject: async () => {
+            throw new Error('D1_ERROR: synthetic reject failure');
+          },
+        }),
+      ).rejects.toThrow('zůstal v „Ke schválení“');
+      expect(await status(setId)).toBe('proposed');
+    });
+
+    it('treats an apply that committed before failing as success', async () => {
+      const setId = await proposal();
+      await applyOrReject(scope, setId, user, {
+        apply: async (s, i, u) => {
+          await applyProposed(s, i, u);
+          throw new Error('network lost after commit');
+        },
+        reject: rejectProposed,
+      });
+      expect(await status(setId)).toBe('applied');
+      expect((await category('new'))?.name).toBe('Nová');
+    });
   });
 });
