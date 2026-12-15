@@ -150,6 +150,10 @@ export function transactionWhere(args: TransactionInput): Where {
   if (args.recurrence) w.add((p) => `t.recurrence = ${p}`, args.recurrence);
   if (args.direction)
     w.raw(`t.amount ${args.direction === 'in' ? '>' : args.direction === 'out' ? '<' : '='} 0`);
+  if ((args.tagIds?.length ?? 0) > 10)
+    throw new ToolError(
+      `Filtr tagIds smí obsahovat nejvýš 10 tagů (zadáno ${args.tagIds!.length}).`,
+    );
   for (const tag of args.tagIds ?? [])
     w.add(
       (p) =>

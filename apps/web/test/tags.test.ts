@@ -5,7 +5,15 @@ import { sha256Hex } from '../src/crypto';
 import { maskAccounts } from '../src/mcp/mask';
 import { FAMILY_TOOLS } from '../src/mcp/server';
 import { TenantScope } from '../src/tenancy';
-import { normalizeTagName, tagKey, TagError } from '../src/tags/domain';
+import {
+  createTag,
+  normalizeTagName,
+  renameTag,
+  setTagArchived,
+  tagKey,
+  TagError,
+} from '../src/tags/domain';
+import { transactionWhere } from '../src/mcp/read-common';
 import { parseTagSave } from '../src/tags/save';
 
 const BASE = 'https://finance.example';
@@ -366,6 +374,31 @@ describe('tag catalog', () => {
     ).rejects.toThrow(/not allowed/);
   });
 
+  it('rechecks current ownership at commit time for every catalog write', async () => {
+    const scope = owner();
+    const before = await counts();
+    for (const demote of [
+      "UPDATE memberships SET role = 'member' WHERE user_id = 'owner'",
+      "UPDATE users SET disabled = 1 WHERE id = 'owner'",
+    ]) {
+      await env.DB.prepare(demote).run();
+      await expect(createTag(scope, 'owner', 'projekt C')).rejects.toThrow();
+      await expect(renameTag(scope, 'owner', 'trip', 'cesta', 'dovolená')).rejects.toThrow();
+      await expect(setTagArchived(scope, 'owner', 'trip', true)).rejects.toThrow();
+      await env.DB.batch([
+        env.DB.prepare("UPDATE memberships SET role = 'owner' WHERE user_id = 'owner'"),
+        env.DB.prepare("UPDATE users SET disabled = 0 WHERE id = 'owner'"),
+      ]);
+    }
+    expect(await counts()).toEqual(before);
+    expect(await env.DB.prepare("SELECT name, archived FROM tags WHERE id='trip'").first()).toEqual(
+      {
+        name: 'dovolená',
+        archived: 0,
+      },
+    );
+  });
+
   it('refuses undo of sets that are not tag changes', async () => {
     expect((await form('/t/t1/tagy/sady/unknown/vratit', {})).status).toBe(404);
   });
@@ -425,6 +458,38 @@ describe('tag filter', () => {
         ['tag', 'old'],
       ]),
     ).toContain('0–0 z 0');
+  });
+});
+
+describe('tag filter limit', () => {
+  it('rejects more than 10 selected tags visibly instead of dropping some', async () => {
+    const query = new URLSearchParams(
+      Array.from({ length: 11 }, (_, i): [string, string] => ['tag', `t${i}`]),
+    );
+    const response = await request(`/t/t1/pohyby?${query}`);
+    expect(response.status).toBe(400);
+    const html = await response.text();
+    expect(html).toContain('Filtr může obsahovat nejvýš 10 tagů (vybráno 11).');
+    expect(html).not.toContain('<tr id="');
+    expect(
+      (
+        await request(
+          `/t/t1/pohyby?${new URLSearchParams(
+            query
+              .getAll('tag')
+              .slice(0, 10)
+              .map((t) => ['tag', t]),
+          )}`,
+        )
+      ).status,
+    ).toBe(200);
+  });
+
+  it('rejects more than 10 MCP tagIds with a clear error', async () => {
+    const tagIds = Array.from({ length: 11 }, (_, i) => `t${i}`);
+    const tool = FAMILY_TOOLS.find((t) => t.name === 'list_transactions')!;
+    expect((await tool.inputSchema['~standard'].validate({ tagIds })).issues).toBeTruthy();
+    expect(() => transactionWhere({ tagIds })).toThrow('nejvýš 10 tagů');
   });
 });
 

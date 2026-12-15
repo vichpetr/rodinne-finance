@@ -206,8 +206,11 @@ export function transactionRoutes() {
     };
     const tagFilter = [...new Set(c.req.queries('tag') ?? [])]
       .map((v) => v.trim())
-      .filter((v) => identifier(v))
-      .slice(0, MAX_FILTER_TAGS);
+      .filter((v) => identifier(v));
+    const tagError =
+      tagFilter.length > MAX_FILTER_TAGS
+        ? `Filtr může obsahovat nejvýš ${MAX_FILTER_TAGS} tagů (vybráno ${tagFilter.length}).`
+        : null;
     const pageNo = pageNumber(c.req.query('strana'));
     // Bankovní pohyby (alias t) a hotovost (alias ce, RFIN-65) sdílí číslované parametry jednoho dotazu.
     const where = new Where();
@@ -288,7 +291,7 @@ export function transactionRoutes() {
         (p) => `substr(t.booked_at, 1, 10) <= ${p}`,
         (p) => `ce.occurred_at <= ${p}`,
       );
-    if (search.error) {
+    if (search.error || tagError) {
       where.raw('0');
       cash.push('0');
     } else if (filter.hledat) {
@@ -301,12 +304,13 @@ export function transactionRoutes() {
     }
     // Tagy (RFIN-53): pohyb musí mít všechny vybrané (AND). EXISTS drží jeden řádek na pohyb pro počet,
     // součty i stránky. Hotovost tagy nemá, s filtrem tagů se proto nezobrazuje.
-    for (const tag of tagFilter)
-      where.add(
-        (p) =>
-          `EXISTS (SELECT 1 FROM transaction_tags tt WHERE tt.tenant_id = ?1 AND tt.transaction_id = t.id AND tt.tag_id = ${p})`,
-        tag,
-      );
+    if (!tagError)
+      for (const tag of tagFilter)
+        where.add(
+          (p) =>
+            `EXISTS (SELECT 1 FROM transaction_tags tt WHERE tt.tenant_id = ?1 AND tt.transaction_id = t.id AND tt.tag_id = ${p})`,
+          tag,
+        );
     if (tagFilter.length) cash.push('0');
     const cashWhere = cash.map((clause) => ` AND (${clause})`).join('');
     const [rows, totals, accounts, categories, persons, tags] = await Promise.all([
@@ -551,9 +555,10 @@ export function transactionRoutes() {
       ? `<p class="muted">Příjmy ${escape(formatAmount(totals.income))}, výdaje ${escape(formatAmount(totals.expense))}, rozdíl ${escape(formatAmount(totals.income + totals.expense))} (v CZK).</p>`
       : '';
 
-    const searchError = search.error
-      ? callout('error', `<p>${escape(search.error)}</p>`, true)
-      : '';
+    const searchError = [search.error, tagError]
+      .filter((e): e is string => !!e)
+      .map((e) => callout('error', `<p>${escape(e)}</p>`, true))
+      .join('');
 
     return c.html(
       await tenantPage(
@@ -567,7 +572,7 @@ export function transactionRoutes() {
           toasts: cashToasts(c),
         },
       ),
-      search.error ? 400 : 200,
+      search.error || tagError ? 400 : 200,
     );
   });
 

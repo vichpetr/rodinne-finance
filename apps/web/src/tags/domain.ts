@@ -1,4 +1,10 @@
-import { applyChanges, ChangeError, changeSnapshotGuard, TAG_SAVE_DESCRIPTION } from '../changes';
+import {
+  applyChanges,
+  ChangeError,
+  changeSnapshotGuard,
+  currentOwnerGuard,
+  TAG_SAVE_DESCRIPTION,
+} from '../changes';
 import type { TenantScope } from '../tenancy';
 
 export const MAX_TAG_NAME = 60;
@@ -123,6 +129,8 @@ export async function createTag(scope: TenantScope, userId: string, raw: string)
     scope,
     { source: 'ui', userId, description: TAG_DESCRIPTIONS.create },
     [{ action: 'insert', entity: 'tags', values: { id, name, name_key: key } }],
+    [],
+    [currentOwnerGuard(scope, userId)],
   ).catch(uniqueFailure);
   return { id, changeSetId };
 }
@@ -158,7 +166,10 @@ export async function renameTag(
     { source: 'ui', userId, description: TAG_DESCRIPTIONS.rename },
     [{ action: 'update', entity: 'tags', id, values: { name, name_key: key } }],
     [],
-    [changeSnapshotGuard(scope, { entity: 'tags', id, values: row })],
+    [
+      currentOwnerGuard(scope, userId),
+      changeSnapshotGuard(scope, { entity: 'tags', id, values: row }),
+    ],
   ).catch(uniqueFailure);
 }
 
@@ -181,6 +192,9 @@ export async function setTagArchived(
     },
     [{ action: 'update', entity: 'tags', id, values: { archived: archived ? 1 : 0 } }],
     [],
-    [changeSnapshotGuard(scope, { entity: 'tags', id, values: row })],
+    [
+      currentOwnerGuard(scope, userId),
+      changeSnapshotGuard(scope, { entity: 'tags', id, values: row }),
+    ],
   ).catch(uniqueFailure);
 }
