@@ -1,5 +1,6 @@
 import { CATALOG_TOOLS } from '../catalog/tools';
 import { DOCUMENT_TOOLS } from '../documents/tools';
+import { ENVELOPE_TOOLS } from '../envelopes/tools';
 import { INVESTMENT_TOOLS } from '../investments/tools';
 import { SUBSCRIPTION_TOOLS } from '../subscriptions/tools';
 import { STATEMENT_TOOLS } from '../statements/tools';
@@ -30,6 +31,7 @@ export const FAMILY_TOOLS: readonly AnyFamilyTool[] = [
   ...DOCUMENT_TOOLS,
   ...INVESTMENT_TOOLS,
   ...SUBSCRIPTION_TOOLS,
+  ...ENVELOPE_TOOLS,
   listTransactions,
   listUnclassified,
   summarizeTransactions,

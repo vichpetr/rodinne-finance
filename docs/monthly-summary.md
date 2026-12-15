@@ -12,15 +12,16 @@ Kód: data `apps/web/src/summary/data.ts`, vykreslení textu a HTML `summary/ren
 Generátor nic nezapisuje a jen znovu používá stávající read modely; sekce sestaví pro konkrétního čtenáře
 (`TenantScope` s jeho rolí a moduly). Bez `transactions:read` se souhrn nesestaví a člověk ho nedostane.
 
-| Sekce                              | Zdroj                                                                           | Poznámka                                                                                                          |
-| ---------------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Stav podkladů                      | `statement_expectations` (RFIN-28), nahrané výpisy                              | Jen očekávání, jejichž kalendářní období končí v měsíci; pokrytí je sjednocení výpisů jako na Ke kontrole.        |
-| Bilance                            | `monthComparison` v `reports.ts` (stejný výpočet jako Přehledy, RFIN-26)        | Měsíc a stejný měsíc o rok dříve, rozdíly stejně jako Přehledy. Hotovost přes `LEDGER_SQL`.                       |
-| Největší výdaje                    | `LEDGER_SQL`, typ výdaj, 5 nejvyšších podle Kč                                  | Kč = uložený přepočet ČNB, u cizí měny i původní částka a měna. Výdaje bez přepočtu se jen spočítají.             |
-| Výdaje podle pravidelnosti         | `bucketStatement` z Rozpočtu (RFIN-27)                                          | Skutečné výdaje, ne očekávané platby; odhad detekce je označený.                                                  |
-| Nové pravidelné platby, změny cen  | `recurring_series` (RFIN-21), `subscriptions` a `subscription_prices` (RFIN-32) | Předplatná jen plnému čtenáři (vlastník, člen). Řady se posuzují k měsíci z jejich plateb, ne z aktuálního stavu. |
-| Vyúčtování, Obálky, Výročí a lhůty | –                                                                               | Označené jako **nedostupné**, nikdy jako nulové.                                                                  |
-| Ke kontrole                        | `GROUPS` z `review/read.ts` (RFIN-28) s filtrem měsíce                          | Jen nenulové skupiny, které čtenář smí vidět; skupiny bez filtru období to řeknou.                                |
+| Sekce                             | Zdroj                                                                           | Poznámka                                                                                                          |
+| --------------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Stav podkladů                     | `statement_expectations` (RFIN-28), nahrané výpisy                              | Jen očekávání, jejichž kalendářní období končí v měsíci; pokrytí je sjednocení výpisů jako na Ke kontrole.        |
+| Bilance                           | `monthComparison` v `reports.ts` (stejný výpočet jako Přehledy, RFIN-26)        | Měsíc a stejný měsíc o rok dříve, rozdíly stejně jako Přehledy. Hotovost přes `LEDGER_SQL`.                       |
+| Největší výdaje                   | `LEDGER_SQL`, typ výdaj, 5 nejvyšších podle Kč                                  | Kč = uložený přepočet ČNB, u cizí měny i původní částka a měna. Výdaje bez přepočtu se jen spočítají.             |
+| Výdaje podle pravidelnosti        | `bucketStatement` z Rozpočtu (RFIN-27)                                          | Skutečné výdaje, ne očekávané platby; odhad detekce je označený.                                                  |
+| Nové pravidelné platby, změny cen | `recurring_series` (RFIN-21), `subscriptions` a `subscription_prices` (RFIN-32) | Předplatná jen plnému čtenáři (vlastník, člen). Řady se posuzují k měsíci z jejich plateb, ne z aktuálního stavu. |
+| Obálky                            | `loadOverview` z `envelopes/read.ts` (RFIN-34)                                  | Stav ke dni sestavení, ne k měsíci; nedostatečné/neověřitelné krytí nebo starý zůstatek = „neúplné“.              |
+| Vyúčtování, Výročí a lhůty        | –                                                                               | Označené jako **nedostupné**, nikdy jako nulové.                                                                  |
+| Ke kontrole                       | `GROUPS` z `review/read.ts` (RFIN-28) s filtrem měsíce                          | Jen nenulové skupiny, které čtenář smí vidět; skupiny bez filtru období to řeknou.                                |
 
 **Úplnost.** Souhrn je úplný, jen když existuje aspoň jedno očekávání výpisu, všechny očekávané výpisy jsou
 nahrané a měsíc nemá chybějící přepočet měn, pohyb bez typu ani předběžnou platbu z oznámení banky. Jinak má

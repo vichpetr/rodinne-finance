@@ -110,6 +110,11 @@ zdrojovým metadatům nevyřazují ani neupravují.
   jednotlivých pohybů je v `list_transactions.recurrence`. Zápis pravidelnosti přes MCP (pravidlo nebo klasifikace)
   ji označí jako výslovnou a detekce ji pak nemění (docs/recurrence.md).
 
+- `list_envelopes` (RFIN-34): obálky (rezerva, velké akce) s cílem, vyčleněnou částkou, plánem (`state`,
+  `remainingMinor`, `contributionMinor`, počet a rozsah měsíčních termínů), krytím a přidělením po účtech (jen
+  `accountId`), doložené zůstatky (`verification`, `stale`, `laterTransactions`) a podklad rezervy (`reserveBasis`).
+  Volitelně `includeArchived`. Jen čtení modulu transactions; zápis obálek přes MCP zatím není (docs/envelopes.md).
+
 ## Lookupy a pravidla — modul transactions
 
 - `list_accounts`: `active` vynecháno = všechny, true = neuzavřené, false = uzavřené;

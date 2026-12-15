@@ -207,6 +207,18 @@ Jak s tím pracovat:
   `UNIQUE (tenant_id, month, user_id, generation)`; `uncertain` se nikdy automaticky neposílá znovu, ruční odeslání
   jen vlastník s vysvětlením. Nastavení a příjemci jen sadami `applyChanges`, odhlášení dělá uživatel sám s auditem.
 
+## Obálky (RFIN-34)
+
+- Obálka (`envelopes`, `envelope_allocations`, migrace 0032) je jen virtuální vyčlenění zůstatku skutečného účtu
+  rodiny: nevzniká převod ani pohyb a nic z ní nevstupuje do příjmů, výdajů ani čistého jmění. Zápisy jen vlastník
+  sadami `applyChanges` (source ui, undo); přidělení hlídá ve stejné D1 dávce i součet přidělení na účtu
+  (`allocationSumGuard`). Měnu přidělení = obálky = účtu a archivaci bez přidělení hlídají triggery pro každého
+  zapisovatele; měny se nepřepočítávají.
+- Krytí se porovnává jen s konečným zůstatkem posledního výpisu (ověřený = importovaný s oběma zůstatky a nulovou
+  odchylkou); chybějící, neověřený či starý (>45 dní) zůstatek se přizná, cíle se nikdy samy nesnižují. Rezerva
+  z výdajů (`LEDGER_SQL`, 12 ukončených měsíců) se vyčíslí jen z úplných dat a cílem je až po potvrzení vlastníkem.
+  Kontrakt v docs/envelopes.md.
+
 ## Investiční evidence
 
 - `mcp_investments_v1` rozšiřuje schvalovací registry o produkty, produktové `valuations`, doložené toky/rozpisy, přesná mapování a potvrzené plány. Původní `mcp_classification_v1` a jeho trusted callery zůstávají podporované. Všechny externí zápisy mají immutable review, aktuální owner CAS a audit/undo ve stejné dávce. Podrobný kontrakt a rollout je v `docs/investments.md`.
