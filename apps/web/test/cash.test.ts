@@ -344,6 +344,105 @@ describe('uložení, opakované odeslání a vrácení', () => {
   });
 });
 
+describe('oprava zachová historickou osobu a kategorii', () => {
+  it('neaktivní osoba a kategorie se změněným směrem zůstanou při opravě jiného pole', async () => {
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO persons (id, tenant_id, name, active) VALUES ('p-byvala', 't1', 'Bývalá', 0)",
+      ),
+      env.DB.prepare(
+        "INSERT INTO cash_entries (id, tenant_id, occurred_at, amount, currency, person_id, category_id, note) VALUES ('h1', 't1', ?1, -5000, 'CZK', 'p-byvala', 'c-jidlo', 'káva'), ('h2', 't1', ?1, -7000, 'CZK', NULL, 'c-jidlo', 'čaj')",
+      ).bind(TODAY),
+      env.DB.prepare("UPDATE categories SET direction = 'income' WHERE id = 'c-jidlo'"),
+    ]);
+    const html = await (await get('/t/t1/hotovost')).text();
+    const form = (id: string) =>
+      new RegExp(`action="/t/t1/hotovost/${id}" data-autosave-form>([\\s\\S]*?)</form>`).exec(
+        html,
+      )![1]!;
+    expect(form('h1')).toMatch(/<option value="p-byvala" selected>Bývalá \(neaktivní\)<\/option>/);
+    expect(form('h1')).toMatch(
+      /<option value="c-jidlo" selected>Jídlo \(nesedí ke směru\)<\/option>/,
+    );
+    expect(form('h2')).toContain('<option value="" selected>neuvedena</option>');
+    expect(form('h2')).not.toContain('value="p-byvala"');
+    // Nová volba se dál nabízí jen aktivní a se správným směrem.
+    expect(form('h2')).toMatch(/<option value="c-jidlo" selected>/);
+    expect(form('h2')).not.toMatch(/value="c-prijem"/);
+
+    const json = { origin: BASE, accept: 'application/json' };
+    const edit = (id: string, osoba: string, extra: Record<string, string> = {}) =>
+      post(
+        `/t/t1/hotovost/${id}`,
+        {
+          datum: TODAY,
+          castka: '50',
+          ucel: 'káva s mlékem',
+          kategorie: 'c-jidlo',
+          osoba,
+          ...extra,
+        },
+        'owner',
+        json,
+      );
+    expect(await (await edit('h1', 'p-byvala')).json()).toMatchObject({ ok: true });
+    expect(await (await edit('h2', '', { castka: '70' })).json()).toMatchObject({ ok: true });
+    expect(
+      (
+        await env.DB.prepare(
+          'SELECT id, person_id, category_id, note FROM cash_entries ORDER BY id',
+        ).all()
+      ).results,
+    ).toEqual([
+      { id: 'h1', person_id: 'p-byvala', category_id: 'c-jidlo', note: 'káva s mlékem' },
+      { id: 'h2', person_id: null, category_id: 'c-jidlo', note: 'káva s mlékem' },
+    ]);
+    const audit = await env.DB.prepare(
+      "SELECT after FROM audit_log WHERE entity = 'cash_entries' AND entity_id = 'h1'",
+    ).first<{ after: string }>();
+    expect(Object.keys(JSON.parse(audit!.after))).toEqual(['note']);
+
+    // Nově zvolená neaktivní osoba ani nově zvolená kategorie s nevhodným směrem neprojdou.
+    const inactive = await edit('h2', 'p-byvala');
+    expect(inactive.status).toBe(400);
+    await env.DB.prepare("UPDATE categories SET direction = 'expense' WHERE id = 'c-jidlo'").run();
+    await env.DB.prepare(
+      "UPDATE cash_entries SET category_id = 'c-hotovost' WHERE id = 'h2'",
+    ).run();
+    await env.DB.prepare("UPDATE categories SET direction = 'income' WHERE id = 'c-jidlo'").run();
+    const wrong = await edit('h2', '');
+    expect(await wrong.json()).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/není určená pro výdaje/),
+    });
+    expect(
+      await env.DB.prepare(
+        "SELECT person_id, category_id FROM cash_entries WHERE id = 'h2'",
+      ).first(),
+    ).toEqual({
+      person_id: null,
+      category_id: 'c-hotovost',
+    });
+  });
+
+  it('náhled nepředvybere kategorii, jejíž směr už k záznamu nesedí', async () => {
+    await env.DB.prepare(
+      "INSERT INTO cash_entries (id, tenant_id, occurred_at, amount, currency, person_id, category_id, note) VALUES ('h1', 't1', ?1, -5000, 'CZK', 'p-jana', 'c-jidlo', 'káva')",
+    )
+      .bind(TODAY)
+      .run();
+    expect((await preview('Jana 50 Kč káva')).html).toMatch(/<option value="c-jidlo" selected>/);
+    await env.DB.prepare("UPDATE categories SET direction = 'income' WHERE id = 'c-jidlo'").run();
+    const html = (await preview('Jana 50 Kč káva')).html;
+    const section = html.slice(
+      html.indexOf('Náhled před uložením'),
+      html.indexOf('</section>', html.indexOf('Náhled před uložením')),
+    );
+    expect(section).toContain('name="kategorie"');
+    expect(section).not.toContain('value="c-jidlo"');
+  });
+});
+
 describe('párování s výběry z bankomatu', () => {
   it('jediný výběr nabídne, více výběrů nehádá, cizí rodinu ani jinou měnu nenabídne', async () => {
     await insertTx('w1', -100000);

@@ -344,11 +344,13 @@ export async function editCash(
   if (input.note !== (entry.note ?? '')) values.note = input.note;
   if (entry.recipient_person_id === null) {
     if (!input.categoryId) throw new CashError('Zvolte kategorii.');
+    // The unchanged historical category is kept even if archived or its direction changed (RFIN-52).
     if (input.categoryId !== entry.category_id) {
       const c = await category(scope, input.categoryId, amount);
       expected.push(categorySnapshot(c));
       values.category_id = c.id;
     }
+    // Empty or unchanged person keeps the historical (possibly inactive) one; only a new choice must be active.
     if (input.personId && input.personId !== entry.person_id) {
       expected.push(activePerson(input.personId));
       values.person_id = input.personId;

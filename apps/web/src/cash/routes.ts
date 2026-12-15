@@ -5,6 +5,7 @@ import { escape, formatDate, tenantPage } from '../layout';
 import { selectField, filterForm } from '../listing';
 import { pragueDate } from '../recurrence/run';
 import { money } from '../recurrence/routes';
+import { categoryFitsAmount, MISMATCH_LABEL } from '../category-direction';
 import { categoryOptions, type CategoryOption } from '../transactions';
 import type { TenantScope } from '../tenancy';
 import type { AppEnv } from '../types';
@@ -75,16 +76,14 @@ function categorySelect(
   current: string | null,
   name = 'kategorie',
 ): string {
-  const fitting = options.filter(
-    (o) =>
-      (!o.archived || o.id === current) &&
-      (o.direction === 'both' ||
-        (amount < 0 ? o.direction === 'expense' : o.direction === 'income')),
-  );
+  const fits = (o: CategoryOption) =>
+    o.direction === 'both' || (amount < 0 ? o.direction === 'expense' : o.direction === 'income');
+  // Historical assignment stays selectable even if archived or its direction changed since; only new choices are filtered.
+  const fitting = options.filter((o) => o.id === current || (!o.archived && fits(o)));
   return `<select name="${name}" required><option value="">– vyberte –</option>${fitting
     .map(
       (o) =>
-        `<option value="${escape(o.id)}"${o.id === current ? ' selected' : ''}>${escape(o.label)}</option>`,
+        `<option value="${escape(o.id)}"${o.id === current ? ' selected' : ''}>${escape(o.label)}${fits(o) ? '' : ` (${MISMATCH_LABEL})`}</option>`,
     )
     .join('')}</select>`;
 }
@@ -143,10 +142,14 @@ async function previewSection(
         : `<p class="muted">Žádný výběr z bankomatu ve stejné měně s dostatkem nevyúčtované hotovosti v okolí data. Útrata se uloží bez propojení.</p>`) +
       `</fieldset>`;
   }
+  const active = await categoryOptions(scope);
+  const suggested = active.find(
+    (o) => o.id === previous?.category_id && categoryFitsAmount(o.direction, signed),
+  );
   const category =
     p.kind === 'handover'
       ? '<p class="muted">Předání hotovosti mezi členy rodiny nemá kategorii a není výdajem rodiny.</p>'
-      : `<label>Kategorie ${categorySelect(await categoryOptions(scope), signed, previous?.category_id ?? null)}</label>`;
+      : `<label>Kategorie ${categorySelect(active, signed, suggested?.id ?? null)}</label>`;
   return (
     `<section class="card stack" aria-labelledby="nahled-nadpis"><h2 id="nahled-nadpis">Náhled před uložením</h2>` +
     `<dl class="cash-preview">${rows.map(([k, v]) => `<dt>${escape(k)}</dt><dd>${escape(v)}</dd>`).join('')}</dl>` +
@@ -174,11 +177,30 @@ type ListRow = {
   w_account: string | null;
 };
 
+/** Aktivní osoby a navíc současná osoba záznamu (i neaktivní nebo žádná), aby ji oprava jiného pole nezměnila. */
+function personOptions(
+  persons: { id: string; name: string; active: number }[],
+  current: string | null,
+): string {
+  const shown = persons.filter((p) => p.active || p.id === current);
+  return (
+    (current === null || !shown.some((p) => p.id === current)
+      ? '<option value="" selected>neuvedena</option>'
+      : '') +
+    shown
+      .map(
+        (p) =>
+          `<option value="${escape(p.id)}"${p.id === current ? ' selected' : ''}>${escape(p.name)}${p.active ? '' : ' (neaktivní)'}</option>`,
+      )
+      .join('')
+  );
+}
+
 async function entryForms(
   scope: TenantScope,
   r: ListRow,
   options: CategoryOption[],
-  persons: { id: string; name: string }[],
+  persons: { id: string; name: string; active: number }[],
 ): Promise<string> {
   const action = `${base(scope)}/${encodeURIComponent(r.id)}`;
   const handover = r.recipient_person_id !== null;
@@ -190,7 +212,7 @@ async function entryForms(
     (handover
       ? ''
       : `<label>Kategorie ${categorySelect(options, r.amount, r.category_id)}</label>` +
-        `<label>Osoba <select name="osoba">${persons.map((p) => `<option value="${escape(p.id)}"${p.id === r.person_id ? ' selected' : ''}>${escape(p.name)}</option>`).join('')}</select></label>`) +
+        `<label>Osoba <select name="osoba">${personOptions(persons, r.person_id)}</select></label>`) +
     `<div class="actions">${button('Uložit opravu', { icon: 'save', attrs: 'data-autosave-submit' })}${saveState()}</div></form>`;
   let link = '';
   if (r.withdrawal_transaction_id)
@@ -282,7 +304,6 @@ export function cashRoutes() {
          WHERE tenant_id = ?1 AND amount < 0 AND recipient_person_id IS NULL AND withdrawal_transaction_id IS NULL GROUP BY currency ORDER BY currency`,
       )
       .all<{ currency: string; n: number; total: number }>();
-    const activePersonRows = allPersons.filter((p) => p.active);
     const rows = await Promise.all(
       list.results.slice(0, LIST_LIMIT).map(async (r) => {
         const kind = r.recipient_person_id ? 'handover' : r.amount < 0 ? 'expense' : 'income';
@@ -294,7 +315,7 @@ export function cashRoutes() {
           : kind === 'expense'
             ? 'bez propojení'
             : '';
-        return `<tr><td>${escape(formatDate(r.occurred_at))}</td><td>${escape(KIND_LABELS[kind])}</td><td>${escape(person)}</td><td>${escape(r.note ?? '')}</td><td>${escape(r.category_id ? (categoryNames.get(r.category_id) ?? '') : '')}</td><td class="num">${escape(money(r.amount, r.currency))}</td><td>${escape(source)}</td>${owner ? `<td>${await entryForms(scope, r, options, activePersonRows)}</td>` : ''}</tr>`;
+        return `<tr><td>${escape(formatDate(r.occurred_at))}</td><td>${escape(KIND_LABELS[kind])}</td><td>${escape(person)}</td><td>${escape(r.note ?? '')}</td><td>${escape(r.category_id ? (categoryNames.get(r.category_id) ?? '') : '')}</td><td class="num">${escape(money(r.amount, r.currency))}</td><td>${escape(source)}</td>${owner ? `<td>${await entryForms(scope, r, options, allPersons)}</td>` : ''}</tr>`;
       }),
     );
     const table = rows.length
