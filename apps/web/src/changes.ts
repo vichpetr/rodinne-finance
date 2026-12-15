@@ -318,6 +318,7 @@ async function plan(
   statements.push(...paymentTypeGuards(scope, ops));
   statements.push(...(await paymentScheduleGuards(scope, ops)));
   statements.push(...(await participantPaymentGuards(scope, ops)));
+  const matchGuards = context.undo ? [] : documentMatchGuards(scope, ops, currentRows);
   for (const op of ops) {
     const spec = ENTITIES[op.entity]!;
     let id: string;
@@ -471,6 +472,8 @@ async function plan(
       ),
     );
   }
+  // Postcondition after this set's own link writes, so two targets in one set also conflict.
+  statements.push(...matchGuards);
   if (corrections.size) {
     const learning = await planLearning(scope, [...corrections.values()]);
     if (learning.operations.length) {
@@ -482,6 +485,53 @@ async function plan(
     }
   }
   return statements;
+}
+
+/** Potvrzené párování (RFIN-36) nesmí připojit doklad k pohybu, který už má aktivní jiný doklad. */
+function documentMatchGuards(
+  scope: TenantScope,
+  ops: Operation[],
+  rows: Map<string, Row | undefined>,
+): D1PreparedStatement[] {
+  if (
+    !ops.some(
+      (op) =>
+        op.entity === 'document_intakes' && op.action === 'update' && op.values.status === 'linked',
+    )
+  )
+    return [];
+  const targets = new Map<string, unknown>();
+  for (const op of ops) {
+    if (op.entity !== 'document_links' || op.action === 'delete' || op.values.active !== 1)
+      continue;
+    const row = op.action === 'insert' ? op.values : rows.get(`document_links:${op.id}`);
+    const transaction = String(row?.transaction_id);
+    if (targets.has(transaction) && targets.get(transaction) !== row?.document_id)
+      throw new ChangeError('one transaction cannot receive two matched documents');
+    targets.set(transaction, row?.document_id);
+  }
+  return ops.flatMap((op) => {
+    if (op.entity !== 'document_links' || op.action === 'delete' || op.values.active !== 1)
+      return [];
+    return [
+      op.action === 'insert'
+        ? scope.prepare(
+            `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?2, NULL WHERE EXISTS (
+              SELECT 1 FROM document_links WHERE tenant_id = ?1 AND active = 1 AND transaction_id = ?3 AND document_id <> ?4)`,
+            crypto.randomUUID(),
+            op.values.transaction_id,
+            op.values.document_id,
+          )
+        : scope.prepare(
+            `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?2, NULL WHERE EXISTS (
+              SELECT 1 FROM document_links n JOIN document_links o ON o.tenant_id = n.tenant_id
+                AND o.transaction_id = n.transaction_id AND o.document_id <> n.document_id AND o.active = 1
+              WHERE n.tenant_id = ?1 AND n.id = ?3)`,
+            crypto.randomUUID(),
+            op.id,
+          ),
+    ];
+  });
 }
 
 function ruleCategory(actions: unknown): string | null {

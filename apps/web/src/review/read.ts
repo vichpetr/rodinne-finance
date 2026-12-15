@@ -8,6 +8,7 @@ import { ALERT_DATE_TOLERANCE_DAYS } from '../statements/alert-matching';
 import { loadEmailStatements } from '../statements/email-results';
 import { RECONCILIATION_SQL } from '../statements/reconciliation';
 import type { TenantScope } from '../tenancy';
+import { describe, NEEDS_REVIEW_SQL, type Reason } from '../documents/matching';
 import {
   addDays,
   FREQUENCY_LABELS,
@@ -630,6 +631,83 @@ function intakeWhere(f: ReviewFilter): Where {
   return w;
 }
 
+// --- Doklady k párování (RFIN-36) ---------------------------------------------------------------
+
+function documentWhere(f: ReviewFilter): Where {
+  const w = new Where();
+  if (f.from) w.add((p) => `substr(i.created_at, 1, 10) >= ${p}`, f.from);
+  if (f.to) w.add((p) => `substr(i.created_at, 1, 10) <= ${p}`, f.to);
+  return w;
+}
+
+const documentGroup: GroupDef = {
+  key: 'doklady',
+  label: 'Doklady k párování',
+  tone: 'warn',
+  description:
+    'Doklady z e-mailu, ručního nebo MCP nahrání, které se nedají bezpečně připojit samy: chybí údaje, víc shod, jiná měna, dílčí platba, opakovaný import nebo odebraná vazba.',
+  filters: { period: true, account: false },
+  visible: (scope) =>
+    scope.membership.role === 'owner' &&
+    scope.can('documents', 'read') &&
+    scope.can('transactions', 'read'),
+  bulk: (base) => ({ href: `${base}/doklady/parovani`, label: 'Otevřít Párování dokladů' }),
+  count: async (scope, f) => {
+    const w = documentWhere(f);
+    const row = await scope
+      .prepare(
+        `SELECT count(*) AS n FROM document_intakes i WHERE i.tenant_id = ?1 AND ${NEEDS_REVIEW_SQL}${w.sql()}`,
+        ...w.params,
+      )
+      .first<{ n: number }>();
+    return { total: row?.n ?? 0, truncated: false };
+  },
+  load: async (scope, f, _ctx, offset) => {
+    const w = documentWhere(f);
+    const [rows, total] = await scope.batch([
+      scope.prepare(
+        `SELECT i.id, i.created_at, i.status, i.reason, i.amount, i.currency, u.name FROM document_intakes i
+         JOIN document_uploads u ON u.tenant_id = i.tenant_id AND u.id = i.upload_id
+         WHERE i.tenant_id = ?1 AND ${NEEDS_REVIEW_SQL}${w.sql()} ORDER BY i.created_at DESC, i.id
+         LIMIT ${PAGE_SIZE} OFFSET ${offset}`,
+        ...w.params,
+      ),
+      scope.prepare(
+        `SELECT count(*) AS n FROM document_intakes i WHERE i.tenant_id = ?1 AND ${NEEDS_REVIEW_SQL}${w.sql()}`,
+        ...w.params,
+      ),
+    ]);
+    type R = {
+      id: string;
+      created_at: string;
+      status: string;
+      reason: Reason | null;
+      amount: number | null;
+      currency: string | null;
+      name: string;
+    };
+    return {
+      total: (total!.results[0] as { n: number }).n,
+      truncated: false,
+      rows: (rows!.results as R[]).map((r) => ({
+        period: formatDate(r.created_at),
+        subject: `${r.name}${r.amount !== null && r.currency ? ` · ${formatAmount(r.amount, r.currency)}` : ''}`,
+        reason: describe(r.status, r.reason, r.status === 'linked'),
+        state:
+          r.status === 'linked'
+            ? 'Originál zůstává, vazba chybí.'
+            : 'Čeká na rozhodnutí vlastníka.',
+        links: [
+          {
+            href: `${tenantBase(scope)}/doklady/parovani/${encodeURIComponent(r.id)}`,
+            label: 'Párování dokladu',
+          },
+        ],
+      })),
+    };
+  },
+};
+
 // --- Seznam skupin --------------------------------------------------------------------------------
 
 const txBase = (filter: string) => (base: string) => ({
@@ -773,4 +851,5 @@ export const GROUPS: GroupDef[] = [
   }),
   rulesGroup,
   intakeGroup,
+  documentGroup,
 ];

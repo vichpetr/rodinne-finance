@@ -1,6 +1,6 @@
 # Doklady k bankovním pohybům
 
-`/t/:tenantId/doklady` je přehled schválených aktivních příloh. Vlastník může nahrát originál a navrhnout vazbu nebo explicitní očekávání dokladu. Bankovní částka, datum, protistrana a výpis se nemění. Automatické párování je samostatný úkol; upload bankovních výpisů má vlastní existující tok.
+`/t/:tenantId/doklady` je přehled schválených aktivních příloh. Vlastník může nahrát originál a navrhnout vazbu nebo explicitní očekávání dokladu. Bankovní částka, datum, protistrana a výpis se nemění. Automatické párování (RFIN-36) popisuje samostatná sekce níže; upload bankovních výpisů má vlastní existující tok.
 
 ## Formáty, velikost a originál
 
@@ -54,3 +54,38 @@ R2 a D1 nejsou atomické. Selhání před/po PUT ponechá nejvýš neviditelný 
 Migrace `0016_documents.sql` je čistý expand: nové tabulky, indexy, CHECK/FK a triggery, bez přepisu bankovní historie, backfillu nebo změny starých tabulek. Před nasazením koordinátor znovu ověří namespace, D1 preconditions a bod obnovy. Produkční FILES má podle technické kontroly vypnutý veřejný r2.dev přístup a žádnou custom domain; toto musí zůstat pravda. Žádná nová doména/binding/secret není potřeba.
 
 [Workers R2 API](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/) definuje conditional PUT a null při nesplněné podmínce. [Upload API](https://developers.cloudflare.com/r2/objects/upload-objects/) požaduje pro R2 multipart parts 5 MiB mimo poslední část, proto tento protokol používá samostatné malé staging objekty a bounded finální PUT. [D1 migrace](https://developers.cloudflare.com/d1/reference/migrations/) v CI předcházejí Workeru. Rollback staršího Workeru může ponechat aditivní schéma a privátní objekty; nové document policy sady obslouží až znovunasazení podporujícího kódu. Nesnažit se je převést na obecný import ani provozovat destruktivní down migraci.
+
+## Automatické párování (RFIN-36)
+
+Migrace `0033_document_matching.sql` je čistý expand: `document_uploads.origin` (`user` výchozí, `email`), přepsaný kvótový trigger (jen `user`, e-mail má vlastní limit 100 originálů/rodinu/24 h) a nová tabulka `document_intakes` (jeden řádek na obsah v rodině, `UNIQUE(tenant_id, sha256)`), bez backfillu.
+
+### Zdroje a původ údajů
+
+- **E-mail rodiny.** Tenant určuje jen adresa schránky (tajný kód), nikdy obsah přílohy. Zpráva je doklad, když má přílohu ISDOC (`.isdoc` nebo XML s jmenným prostorem `http://isdoc.cz/namespace/2013`), nebo předmět po `Re:`/`Fwd:` začíná slovem _doklad_, _faktura_ či _účtenka_. PDF/PNG takové zprávy se neimportují jako výpis (CSV/XLSX ano); vložené obrázky (inline/related) se ignorují. Nepovolený odesílatel → stávající karanténa (objekty mají `customMetadata.kind`), povolení odesílatele je zpracuje stejnou cestou. Originál projde stejnou validací PDF/PNG, uloží se neměnně pod `document-originals/<tenant>/<sha256>` a vznikne ověřené nahrávání `origin='email'` připsané aktuálnímu aktivnímu vlastníkovi (bez vlastníka se doklad odmítne).
+- **Údaje** (kladná částka k úhradě v nejmenších jednotkách, měna, datum, VS, druh platby) mají vždy zapsaný původ `facts_source`/`facts_ref`; nikdy se neodhadují z názvu souboru ani textu e-mailu:
+  - `isdoc`: jediná příloha ISDOC k jedinému originálu. `IssueDate`, `LocalCurrencyCode`, `LegalMonetaryTotal/PayableAmount`, `PaymentMeans/.../VariableSymbol`. Podporované typy 1 (faktura) a 4 (zálohová); 2 je refundace. Zálohy/odpočty = souhrnná, víc plateb nebo `partialPayment="true"` = dílčí. `ForeignCurrencyCode` jiný než místní, DTD, jiné typy → chybí údaje.
+  - `spd`: platební řetězec `SPD*1.0*…` zapsaný jako **text** v PDF (AM, CC, DT = splatnost, X-VS). QR obrázek se nedekóduje. Víc různých řetězců → chybí údaje.
+  - `ui` / `mcp`: vlastník k vlastnímu ověřenému nahrání zadá údaje v Dokladech, MCP nástroj `register_document_facts`.
+  - Jinak (běžné PDF bez strukturovaných dat, PNG) je doklad ke kontrole s důvodem „chybí údaje“; spolehlivé čtení částky z volného textu PDF neděláme.
+- **VS** se normalizuje explicitně: jen 1–10 číslic, úvodní nuly se odstraní, samé nuly = bez VS. Porovnává se celý symbol, nikdy podřetězec.
+
+### Rozhodnutí
+
+Kandidáti jsou jen pohyby téže rodiny v okně −30 až +45 dní od data dokladu (nejvýš 100, jinak „víc shod“). Výdajový doklad hledá pohyb s opačným znaménkem.
+
+- **Automatická vazba** jen u e-mailového zdroje a jen při jediné shodě měny, částky a data: buď s přesně stejným VS, nebo s jediným kandidátem bez VS u platby. Samotná částka při víc kandidátech nestačí.
+- **Ke kontrole** s konkrétním důvodem (`reason`): chybí údaje, víc shod, platba se stejným VS v jiné měně, jediný kandidát s jiným VS, dílčí/souhrnná platba (i stejný VS s jinou částkou), refundace, kandidát už má aktivní doklad, jiný soubor se stejnými údaji (možný opakovaný import), do 45 dnů žádná platba, jediná shoda z ručního/MCP zdroje, nebo už dříve ručně rozhodnuto/vráceno. Dílčí a souhrnné platby se nikdy nevážou jako plná úhrada; rozdělené vazby nepodporujeme, doklad i kandidáti zůstávají.
+- **Čeká na platbu**: kompletní údaje bez kandidáta. Noční cron (`runDocumentMatching`) čekající znovu vyhodnotí (nejvýš 200 na rodinu a běh, nejdéle nevyhodnocené první, takže se při limitu střídají).
+- Ruční a MCP údaje se nikdy neváží samy: u jediné shody vznikne návrh sady (MCP vrací náhled, UI přesměruje na `/zmeny/:id`), který vlastník výslovně potvrdí.
+
+### Atomicita, audit a undo
+
+Automatická vazba je jedna sada `applyChanges` se zdrojem `import`: případný `documents` insert, `document_links` a `document_intakes.status='linked'` s auditem, ve stejné D1 dávce CAS stavu a údajů příjmu, údajů pohybu a ověřeného nahrávání a guard „pohyb nemá aktivní doklad“. Ze dvou souběžných dokladů na tentýž pohyb projde jen jeden, druhý skončí „kandidát už má doklad“. Opakovaný e-mail či upload stejného obsahu jen zvýší `received_count`; nevznikne druhý originál, příjem ani vazba.
+
+Vlastník v `/t/:tenantId/doklady/parovani` (skupina „Doklady k párování“ i v Ke kontrole) vidí zdroj (e-mail, datum, odesílatel, předmět), hash, údaje s původem, okno a kandidáty; originál stáhne POST tlačítkem se stejnými hlavičkami jako přílohu. Detail nabízí i ruční výběr libovolného pohybu téže rodiny bez aktivního dokladu (období a hledání podle protistrany či VS), nezávisle na uložených kandidátech, takže lze připojit i doklad bez údajů nebo po odebrané vazbě. Potvrzení (`confirm_document_match`; server odmítne cizí pohyb, pohyb s aktivním jiným dokladem i dva doklady na jeden pohyb v téže sadě, při návrhu i postcondition guardem za zápisy vazeb v D1 dávce schválení; unique index nepoužíváme, protože ruční `link_document` dovoluje víc dokladů u jednoho pohybu) a odmítnutí (`dismiss_document_match`) jsou operace stejné politiky `mcp_documents_v1` (UI i `propose_document_changes`), zapisují se až schválením sady. Automatickou vazbu lze vrátit (undo sady, originál i pohyb zůstávají) nebo odebrat přes `unlink_document`; doklad s odebranou vazbou je zpět ke kontrole. Po jakémkoli auditovaném rozhodnutí automatika daný doklad už nikdy sama neváže. Údaje z e-mailu a zdroj příjmu jsou v D1 neměnné (trigger), ruční/MCP údaje lze opravit jen před vazbou.
+
+Seznam a detail párování (`list_document_matches`, `get_document_match`) vidí jen aktuální vlastník s transactions read; host ani documents-only host neuvidí staging ani kandidáty. MCP výstupy procházejí globálním maskováním.
+
+### Google Disk (follow-up)
+
+Připojení Disku z RFIN-9 má jen scope `drive.file` (soubory vytvořené aplikací), takže faktury uložené uživatelem na Disku server číst nemůže a nový široký scope nepřidáváme. Podporovaná cesta je MCP: klient s vlastním přístupem ke Disku přečte fakturu, nahraje ji přes `start/upload/finalize_document_upload` a údaje (VS, částka, měna, datum) zadá `register_document_facts` (původ `mcp`), vazbu pak vlastník potvrdí. Přímý import z Disku by vyžadoval provozní aktivaci: Google Picker v UI (API klíč a povolené Picker API v Google Cloud projektu, JS v prohlížeči, stále `drive.file` jen pro vybrané soubory), nebo citlivý scope `drive.readonly` s ověřením aplikace u Googlu. Ani jedno není součástí RFIN-36.

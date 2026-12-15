@@ -127,7 +127,13 @@ export async function download(
     await obj.body.cancel();
     return new Response('Odkaz není dostupný nebo vypršel.', { status: 404 });
   }
-  return new Response(obj.body, {
+  return originalResponse(obj.body, row);
+}
+export function originalResponse(
+  body: ReadableStream,
+  row: { name: string; size: number; mime: string },
+): Response {
+  return new Response(body, {
     headers: {
       'Content-Type': row.mime,
       'Content-Disposition': disposition(row.name, row.mime),

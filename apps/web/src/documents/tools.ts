@@ -3,6 +3,13 @@ import { dateSchema, idSchema, pageProperties, readTool, type PageInput } from '
 import { ToolError, type AnyFamilyTool, type ToolContext } from '../mcp/tools';
 import { documentProposalSchema, proposeDocuments } from './domain';
 import { PART_SIZE } from './files';
+import {
+  intakeDetail,
+  listIntakes,
+  MATCH_FILTERS,
+  registerFacts,
+  type FactsInput,
+} from './matching';
 import { createGrant, listDocuments, missingDocuments } from './read';
 import { finalizeUpload, putPart, startUpload, uploadStatus } from './upload';
 const sha = { type: 'string', pattern: '^[a-f0-9]{64}$' };
@@ -82,7 +89,7 @@ const status = write<{ uploadId: string }>(
 const proposal: AnyFamilyTool = {
   ...write(
     'propose_document_changes',
-    'Navrhne 1–20 vazeb ověřeného nahrávání na pohyb, odebrání vazby nebo explicitních očekávání dokladu. Obchodní metadata/vazby se změní až po výslovném potvrzení konkrétního před/po přes apply_changes nebo vlastnické UI. Unlink nikdy nemaže originál; undo neobnoví staré přístupové odkazy.',
+    'Navrhne 1–20 vazeb ověřeného nahrávání na pohyb, odebrání vazby, explicitních očekávání dokladu, potvrzení kandidáta párování (confirm_document_match) nebo jeho odmítnutí (dismiss_document_match). Obchodní metadata/vazby se změní až po výslovném potvrzení konkrétního před/po přes apply_changes nebo vlastnické UI. Unlink nikdy nemaže originál; undo neobnoví staré přístupové odkazy.',
     {},
     [],
     async (args, ctx) => {
@@ -98,12 +105,59 @@ const proposal: AnyFamilyTool = {
     openWorldHint: false,
   },
 };
+const facts = write<FactsInput>(
+  'register_document_facts',
+  'Zaeviduje k vlastnímu ověřenému nahrávání údaje pro párování (původ mcp): kladná částka k úhradě v nejmenších jednotkách, měna ISO, datum dokladu (vystavení či splatnost) a volitelně VS (1–10 číslic, úvodní nuly se ignorují; porovnává se jen přesně). paymentKind partial/summary/refund se nikdy neváže jako plná úhrada. Hledá se jen ve vlastní rodině v okně −30 až +45 dní. Nic samo nepřipojí: u jediné shody vrátí návrh sady k výslovnému potvrzení, jinak stav ke kontrole s důvodem. Opakované zadání téhož obsahu nevytvoří druhý doklad ani vazbu.',
+  {
+    uploadId: idSchema,
+    amountMinor: { type: 'integer', minimum: 1, maximum: 9007199254740991 },
+    currency: { type: 'string', pattern: '^[A-Z]{3}$' },
+    date: dateSchema,
+    vs: { type: 'string', pattern: '^[0-9]{1,10}$' },
+    paymentKind: { type: 'string', enum: ['full', 'partial', 'summary', 'refund'] },
+  },
+  ['uploadId', 'amountMinor', 'currency', 'date'],
+  async (args, ctx) => {
+    const intake = await registerFacts(ctx.tenant, ctx, args, 'mcp');
+    const detail = await intakeDetail(ctx.tenant, intake.id);
+    if (intake.status !== 'review' || intake.reason !== 'unique_match') return { match: detail };
+    const id = await proposeDocuments(ctx.tenant, ctx, {
+      reason: 'Potvrzení jediné shody dokladu',
+      operations: [
+        {
+          kind: 'confirm_document_match',
+          intakeId: intake.id,
+          transactionId: detail.candidates[0]!.id as string,
+        },
+      ],
+    });
+    return { match: detail, proposal: await getApprovedPreview(ctx.tenant, id, { limit: 5 }) };
+  },
+);
+const matches = readTool<PageInput & { filter?: string }>(
+  'list_document_matches',
+  'Doklady k párování (e-mail, ručně, MCP) s důvodem: kontrola (výchozí), ceka, sparovano, odmitnuto, vse. Jen aktuální vlastník; neschválený staging hosté nevidí. Údaje dokladu mají původ (isdoc, spd, ui, mcp). Živý výpis; po změně začít offset 0.',
+  'documents',
+  { ...pageProperties, filter: { type: 'string', enum: MATCH_FILTERS } },
+  (a, c) => listIntakes(c.tenant, a),
+);
+const match = readTool<{ intakeId: string }>(
+  'get_document_match',
+  'Detail dokladu k párování: zdroj (e-mail, nahrání), hash, údaje s původem, okno data a kandidátní pohyby téže rodiny. Vazbu nebo odmítnutí navrhněte přes propose_document_changes (confirm_document_match, dismiss_document_match); rozhoduje až výslovné schválení.',
+  'documents',
+  { intakeId: idSchema },
+  (a, c) => intakeDetail(c.tenant, a.intakeId),
+  ['intakeId'],
+);
 export const DOCUMENT_TOOLS: readonly AnyFamilyTool[] = [
   start,
   part,
   finish,
   status,
   proposal,
+  facts,
+  matches,
+  match,
   readTool<PageInput & { transactionId?: string; search?: string }>(
     'list_documents',
     'Pouze schválené aktivní přílohy. Documents-only host nevidí bankovní ledger ani transactionId; filtr transactionId vyžaduje také transactions:read. Živý výpis, po změně začít offset 0; při offsetLimitReached zúžit vyhledávání.',

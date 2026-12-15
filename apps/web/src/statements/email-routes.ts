@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import {
   importAlertText,
   importAttachments,
+  importDocumentAttachments,
   inboxAddress,
   newLocalPart,
   normalizeAddress,
@@ -343,24 +344,32 @@ export function emailSettingsRoutes() {
 
     const prefix = quarantinePrefix(tenant.tenantId, emailId);
     const listed = await c.env.FILES.list({ prefix, include: ['customMetadata'] });
-    const attachments = [];
+    type Held = { filename: string | null; data: Uint8Array };
+    const attachments: Held[] = [];
+    const originals: Held[] = [];
+    const isdocs: Held[] = [];
     for (const object of listed.objects.sort((a, b) => a.key.localeCompare(b.key))) {
       const body = await c.env.FILES.get(object.key);
       if (!body) continue;
       const name = object.customMetadata?.filename;
-      attachments.push({
+      const item = {
         filename: name ? decodeURIComponent(name) : null,
         data: new Uint8Array(await body.arrayBuffer()),
-      });
+      };
+      const kind = object.customMetadata?.kind;
+      (kind === 'original' ? originals : kind === 'isdoc' ? isdocs : attachments).push(item);
     }
-    const results = await importAttachments(
-      tenant,
-      c.env.FILES,
-      attachments,
-      user.id,
-      c.env.PDF_PASSWORD_KEY,
-    );
-    if (attachments.length === 0) {
+    const results = [
+      ...(await importAttachments(
+        tenant,
+        c.env.FILES,
+        attachments,
+        user.id,
+        c.env.PDF_PASSWORD_KEY,
+      )),
+      ...(await importDocumentAttachments(tenant, c.env.FILES, { emailId, originals, isdocs })),
+    ];
+    if (listed.objects.length === 0) {
       const alert = await importAlertText(tenant, row.snippet, user.id);
       if (alert) results.push(alert);
     }

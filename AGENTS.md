@@ -83,7 +83,7 @@ Jak s tím pracovat:
 - Delivery: direct — `main` = produkce, každý merge se nasadí
 - Merge: agent — agent merguje sám přes merge bránu (cross-review SAFE od druhého modelu, zelené CI, `--match-head-commit`); dokud není projekt ve fázi ostrého testování, smí agent mergovat i bez review druhým modelem, když ten není k dispozici (Petr 11. 12. 2026); pak přejít na kontrolovanější režim
 - Release: každý merge do `main` = nasazení do produkce; smoke `GET /healthz`; rollback předchozí verze Workeru (`wrangler rollback`) + D1 Time Travel nebo noční export D1 v R2 (`backups/YYYY-MM-DD/`, 35 dní)
-- Crony Workeru: `30 1 * * *` záloha D1 do R2, týdenní šifrovaná záloha rodin s připojeným Google Diskem (po R2, každá rodina nejvýš jednou za 7 dní), noční údržba (vlastní převody, detekce pravidelných plateb), měsíční souhrn e-mailem (jen když je zapnutý, docs/monthly-summary.md) a kurzy; `20 * * * *` kurzy ČNB (`fx_rates`, stahuje roky z API ČNB `api.cnb.cz/cnbapi/exrates`) a přepočet cizích měn na Kč (`amount_czk`, jen systém přes sady změn)
+- Crony Workeru: `30 1 * * *` záloha D1 do R2, týdenní šifrovaná záloha rodin s připojeným Google Diskem (po R2, každá rodina nejvýš jednou za 7 dní), noční údržba (vlastní převody, detekce pravidelných plateb, párování dokladů čekajících na platbu), měsíční souhrn e-mailem (jen když je zapnutý, docs/monthly-summary.md) a kurzy; `20 * * * *` kurzy ČNB (`fx_rates`, stahuje roky z API ČNB `api.cnb.cz/cnbapi/exrates`) a přepočet cizích měn na Kč (`amount_czk`, jen systém přes sady změn)
 - Consult before: default
 - AI provider(s): Anthropic (Claude přes MCP, volitelně API pro PDF výpisy)
 - Checks: `pnpm check` (citlivá data, lint, formát, typecheck, testy) / plná: `pnpm check` + E2E (od RFIN-4)
@@ -123,6 +123,7 @@ Jak s tím pracovat:
 - MCP zůstává 1 MiB; bounded upload 10 MiB/40 částí po 256 KiB používá staging objekty, nikoli R2 multipart. UI limituje stream před parse. Podporované formáty a lifecycle/selhání jsou v docs/documents.md.
 - Download je pouze attachment/nosniff/sandbox/no-store; krátký náhodný hashovaný odkaz vyžaduje přihlášení stejného uživatele i aktuální modul/vazbu/connection. Unlink zruší vydané granty i pro pozdější undo; originál se nemaže. Žádné veřejné R2 URL/klíče ani obecný URL fetch.
 - Documents-only host nevidí bankovní ledger/context ani unapproved staging. Očekávané/chybějící doklady potřebují také transactions read. Nepřidávat bankovní detaily do obecného guest DTO.
+- Párování (RFIN-36, migrace 0033, `documents/matching.ts`): doklad z e-mailu rodiny (ISDOC nebo předmět doklad/faktura/účtenka) je `document_uploads.origin='email'` + `document_intakes`; tenant určuje jen schránka. Údaje jen s doloženým původem (ISDOC, textový SPD, ruční/MCP), VS přesně bez úvodních nul. Automaticky váže jen e-mail a jen jedinou shodu měny/částky/data (sada `applyChanges` source import s CAS a guardem „pohyb bez aktivního dokladu“); vše ostatní ke kontrole s důvodem, ruční/MCP údaje vždy přes schválení. Po auditovaném rozhodnutí nebo undo už automatika neváže. Disk z RFIN-9 zůstává `drive.file`; detail a follow-up v docs/documents.md.
 
 ## Automatické ukládání pohybů
 

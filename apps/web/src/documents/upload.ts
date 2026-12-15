@@ -144,7 +144,7 @@ const partKey = (scope: TenantScope, id: string, index: number) =>
   `document-staging/${scope.tenantId}/${id}/${index}`;
 export const objectKey = (scope: TenantScope, sha: string) =>
   `document-originals/${scope.tenantId}/${sha}`;
-async function immutablePut(
+export async function immutablePut(
   bucket: R2Bucket,
   key: string,
   bytes: Uint8Array,

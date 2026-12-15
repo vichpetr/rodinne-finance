@@ -166,6 +166,7 @@ describe('MCP read contracts', () => {
         'finalize_document_upload',
         'get_document_upload',
         'propose_document_changes',
+        'register_document_facts',
         'propose_investment_changes',
         'propose_subscription_changes',
         'propose_subscription_matches',
