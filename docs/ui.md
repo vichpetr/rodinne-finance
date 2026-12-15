@@ -1,4 +1,4 @@
-# Rozložení a společné prvky UI (RFIN-55, RFIN-56, RFIN-57, RFIN-58, RFIN-59, RFIN-60)
+# Rozložení a společné prvky UI (RFIN-21, RFIN-55, RFIN-56, RFIN-57, RFIN-58, RFIN-59, RFIN-60)
 
 Stránky pod `/t/:tenantId/` vykresluje `tenantPage` (`apps/web/src/layout.ts`): horní lišta s přepínačem
 domácnosti, levé menu, drobečková navigace „Domácnost / Skupina / Stránka“ a obsah. Přihlášení, výběr
@@ -152,6 +152,21 @@ pravidla (`enabled = 1`) v pořadí klasifikace (`priority`, `created_at`, `id`)
   k zamčeným PDF. POST endpointy jsou stejné, jen pod `/emaily/…`.
 - Staré adresy `/vypisy/email…` přesměrují: GET 303 na stejnou cestu pod `/emaily` včetně dotazu, ostatní metody 307
   (formulář ze staré otevřené stránky se pošle znovu na novou adresu se stejným tělem, oprávnění ověří cílová routa).
+
+## Pravidelné platby (RFIN-21)
+
+`/t/:tenantId/pravidelne-platby` (`apps/web/src/recurrence/routes.ts`, menu Transakce) čte `recurring_series` pro
+každého s `transactions:read`; host bez tohoto modulu dostane 403 a položku v menu nevidí. Tabulka ukazuje protistranu,
+účet a směr, interval, obvyklou částku, poslední platbu, změnu částky (stará → nová od data, řádek „Nová částka“,
+když se poslední platba liší od doložené částky), počet plateb a stav (probíhá / skončila, předpokládaný další
+termín jen informativně, počet pohybů s jinak nastavenou pravidelností). Filtr: probíhající, skončené, se změnou
+částky, sporné; nejvýš 500 řádků. Ikona „i“ u nadpisu vysvětluje, jak se pravidelnost určuje a co detekce
+nepřepíše (podrobně docs/recurrence.md).
+
+Jen vlastník vidí sekci „Výjimky z pravidla jednorázových plateb“ (zaškrtnutí kategorií, auditovaná sada `ui`
+s CAS, posledních pět změn s tlačítkem Vrátit) a tlačítko „Přepočítat teď“ (nejvýš 1000 změn, hláška s počty).
+Přehled domácnosti v bloku „Vyžaduje pozornost“ ukazuje probíhající řady s novou částkou a řady ve sporu s odkazem
+na filtrovanou stránku.
 
 ## Správa domácností a správce aplikace (RFIN-60)
 

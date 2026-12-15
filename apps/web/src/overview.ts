@@ -38,6 +38,8 @@ interface Stats {
   transactions: number;
   last_booked: string | null;
   waiting_account: number;
+  amount_changes: number;
+  recurrence_conflicts: number;
 }
 
 interface ImportRow {
@@ -86,7 +88,10 @@ export async function householdOverview(c: Context<AppEnv>) {
            (SELECT COUNT(*) FROM transactions WHERE tenant_id = ?1) AS transactions,
            (SELECT MAX(booked_at) FROM transactions WHERE tenant_id = ?1) AS last_booked,
            (SELECT COUNT(*) FROM statements WHERE tenant_id = ?1 AND status = 'needs_review'
-              AND error LIKE 'Účet % není v této rodině evidovaný') AS waiting_account`,
+              AND error LIKE 'Účet % není v této rodině evidovaný') AS waiting_account,
+           (SELECT COUNT(*) FROM recurring_series WHERE tenant_id = ?1 AND status = 'active'
+              AND amount_changed = 1) AS amount_changes,
+           (SELECT COUNT(*) FROM recurring_series WHERE tenant_id = ?1 AND conflicts > 0) AS recurrence_conflicts`,
       )
       .first<Stats>(),
     tenant
@@ -148,6 +153,22 @@ export async function householdOverview(c: Context<AppEnv>) {
         'info',
         `${plural(badges.blocked, 'e-mail', 'e-maily', 'e-mailů')} od nepovoleného odesílatele za posledních 30 dní`,
         `${base}/emaily?stav=sender_not_allowed`,
+      ),
+    );
+  if (stats?.amount_changes)
+    items.push(
+      attentionItem(
+        'warn',
+        `${plural(stats.amount_changes, 'pravidelná platba má', 'pravidelné platby mají', 'pravidelných plateb má')} novou částku`,
+        `${base}/pravidelne-platby?stav=zmena`,
+      ),
+    );
+  if (stats?.recurrence_conflicts)
+    items.push(
+      attentionItem(
+        'info',
+        `${plural(stats.recurrence_conflicts, 'pravidelná řada nesouhlasí', 'pravidelné řady nesouhlasí', 'pravidelných řad nesouhlasí')} s nastavenou pravidelností`,
+        `${base}/pravidelne-platby?stav=spor`,
       ),
     );
   const attention =
