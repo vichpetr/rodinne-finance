@@ -473,6 +473,7 @@ export async function applyChanges(
   meta: ChangeMeta,
   ops: Operation[],
   expected: Snapshot[] = [],
+  guards: D1PreparedStatement[] = [],
 ): Promise<string> {
   const id = crypto.randomUUID();
   for (let attempt = 0; ; attempt++) {
@@ -480,6 +481,7 @@ export async function applyChanges(
     const writes = await plan(scope, id, meta, ops, meta.description ?? null, context);
     try {
       await scope.batch([
+        ...guards,
         ...expected.map((snapshot) => snapshotGuard(scope, snapshot)),
         scope.prepare(
           `INSERT INTO change_sets (id, tenant_id, author_user_id, source, description, status, applied_at, operations)
@@ -498,6 +500,7 @@ export async function applyChanges(
         attempt > 0 ||
         !context.generated ||
         expected.length ||
+        guards.length ||
         !ops.every((op) => op.entity === 'transactions') ||
         !isLearningRace(error)
       )
@@ -902,6 +905,7 @@ export async function revertChangeSet(
   changeSetId: string,
   userId: string,
   expected: ChangeSnapshot[] = [],
+  guards: D1PreparedStatement[] = [],
 ): Promise<string> {
   const set = await scope
     .prepare('SELECT status,review FROM change_sets WHERE tenant_id = ?1 AND id = ?2', changeSetId)
@@ -978,6 +982,7 @@ export async function revertChangeSet(
   );
   await scope.batch([
     currentOwnerGuard(scope, userId),
+    ...guards,
     ...expected.map((snapshot) => changeSnapshotGuard(scope, snapshot)),
     changeSnapshotGuard(scope, {
       entity: 'change_sets',

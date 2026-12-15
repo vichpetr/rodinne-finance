@@ -1,11 +1,22 @@
-import { applyProposed, rejectProposed, type Row } from '../changes';
+import {
+  applyChanges,
+  applyProposed,
+  currentOwnerGuard,
+  rejectProposed,
+  revertChangeSet,
+  type Operation,
+  type Row,
+} from '../changes';
 import { escape } from '../layout';
+import { inferTransferRoles, transferCategories } from '../pairing';
 import { ToolError } from '../mcp/tools';
 import { button, iconLink, linkButton } from '../ui';
 import type { TenantScope } from '../tenancy';
 import {
+  MAX_CATEGORY_DEPTH,
   catalogOwner,
   catalogRows,
+  keyName,
   normalizeCategoryName,
   proposeCatalog,
   type Definition,
@@ -144,39 +155,36 @@ function describe(tree: Map<string, Node>, a: QuickAction): string {
   }
 }
 
+type DirectAction = Extract<QuickAction, { action: 'rename' | 'move' }>;
+
+const PENDING_BLOCK =
+  'Čeká rozpracovaná hromadná přestavba katalogu. Dokud ji nepotvrdíte nebo neodmítnete, nejde kategorie upravovat.';
+const STUCK =
+  'Úpravu kategorie se nepodařilo provést a její návrh zůstal v „Ke schválení“. Otevřete ho tam a odmítněte, jinak blokuje další úpravy kategorií.';
+const UNCONFIRMED =
+  'Úpravu kategorie se nepodařilo potvrdit. Obnovte stránku, zkontrolujte strom kategorií a případně to zkuste znovu.';
+
 /**
- * Jedna úprava katalogu z vlastnického UI. Vlastník ji výslovně potvrdil formulářem,
- * proto se neměnný návrh vytvoří a hned provede; selhání apply návrh odmítne, aby neblokoval další.
+ * Jedna úprava kategorií z vlastnického UI; odeslání formuláře je výslovné potvrzení.
+ * Přejmenování a přesun mění jediný řádek `categories` přímou auditovanou sadou.
+ * Nová kategorie a smazání (přemapuje pohyby a pravidla) jdou přes katalogový návrh,
+ * který se hned provede; selhání apply návrh odmítne, aby neblokoval další úpravy.
  */
 export async function quickChange(
   scope: TenantScope,
   userId: string,
   a: QuickAction,
-): Promise<{ changeSetId: string; kind: string; message: string }> {
+): Promise<{ changeSetId: string | null; kind: string; message: string }> {
+  if (a.action === 'rename' || a.action === 'move') {
+    catalogOwner(scope);
+    if (await pendingCatalog(scope)) throw new ToolError(PENDING_BLOCK);
+    return updateCategory(scope, userId, a);
+  }
   const tree = await loadTree(scope);
   const { categories, mapping } = currentPlan(tree);
   let kind: string;
   let message: string;
-  if (a.action === 'rename') {
-    const node = active(tree, a.id);
-    const name = normalizeCategoryName(a.name);
-    if (!name) throw new ToolError('Název kategorie nesmí být prázdný.');
-    categories.set(node.id, { ...categories.get(node.id)!, name });
-    kind = node.kind;
-    message = `Kategorie „${node.name}“ přejmenována na „${name}“. Pohyby i pravidla zůstaly.`;
-  } else if (a.action === 'move') {
-    const node = active(tree, a.id);
-    if (a.parentId !== null) {
-      const parent = active(tree, a.parentId);
-      if (parent.kind !== node.kind)
-        throw new ToolError('Nadřazená kategorie musí být stejného druhu.');
-      if (parent.id === node.id || descendants(tree, node.id).some((d) => d.id === parent.id))
-        throw new ToolError('Kategorii nelze přesunout pod sebe ani pod vlastní podkategorii.');
-    }
-    categories.set(node.id, { ...categories.get(node.id)!, parentId: a.parentId });
-    kind = node.kind;
-    message = `Kategorie „${node.name}“ přesunuta pod ${a.parentId ? `„${pathOf(tree, a.parentId)}“` : 'hlavní kategorie'}.`;
-  } else if (a.action === 'create') {
+  if (a.action === 'create') {
     const name = normalizeCategoryName(a.name);
     if (!name) throw new ToolError('Název kategorie nesmí být prázdný.');
     if (!KINDS[a.kind]) throw new ToolError('Neznámý druh kategorie.');
@@ -218,20 +226,302 @@ export async function quickChange(
   return { changeSetId, kind, message };
 }
 
-async function applyOrReject(scope: TenantScope, id: string, userId: string) {
-  try {
-    await applyProposed(scope, id, userId);
-  } catch (e) {
-    await rejectProposed(scope, id, userId).catch(() => undefined);
-    throw e;
+/** Otisk struktury celého katalogu; guard s ním odmítne souběžnou změnu názvů, rodičů či archivace. */
+const STRUCTURE_SQL =
+  "SELECT coalesce(json_group_array(json_array(id,parent_id,name,kind,archived)),'[]') FROM (SELECT id,parent_id,name,kind,archived FROM categories WHERE tenant_id=?1 ORDER BY id)";
+
+async function structure(scope: TenantScope): Promise<string> {
+  const row = await scope.prepare(`SELECT (${STRUCTURE_SQL}) AS fp`).first<{ fp: string }>();
+  return row!.fp;
+}
+
+function structureGuard(scope: TenantScope, fingerprint: string) {
+  return scope.prepare(
+    `INSERT INTO change_sets(tenant_id,id,source) SELECT ?1,?2,NULL WHERE (${STRUCTURE_SQL}) IS NOT ?3`,
+    crypto.randomUUID(),
+    fingerprint,
+  );
+}
+
+async function structureTree(scope: TenantScope): Promise<Map<string, Node>> {
+  const rows = await catalogRows(scope, 'categories');
+  return new Map(
+    rows.map((r) => {
+      const id = String(r.id);
+      return [
+        id,
+        {
+          id,
+          name: String(r.name),
+          kind: String(r.kind),
+          sort: Number(r.sort ?? 0),
+          parentId: typeof r.parent_id === 'string' ? r.parent_id : null,
+          archived: r.archived === 1,
+          count: 0,
+          sum: 0,
+          rules: 0,
+        },
+      ];
+    }),
+  );
+}
+
+function assertFreeName(
+  tree: Map<string, Node>,
+  node: Node,
+  parentId: string | null,
+  name: string,
+) {
+  const key = keyName(name);
+  for (const other of tree.values()) {
+    if (other.id === node.id || other.parentId !== parentId) continue;
+    if (!other.archived && keyName(other.name) === key)
+      throw new ToolError(
+        `Pod ${parentId ? `„${pathOf(tree, parentId)}“` : 'hlavními kategoriemi'} už je kategorie „${other.name}“. Zvolte jiný název.`,
+      );
+    // UNIQUE(tenant_id,parent_id,name) platí i pro archivované řádky, NULL rodiče ale ignoruje.
+    if (other.archived && parentId !== null && other.name === name)
+      throw new ToolError(
+        'Pod stejnou nadřazenou kategorií je smazaná kategorie se stejným názvem. Zvolte jiný název.',
+      );
   }
 }
 
-/** Vrácení provedené katalogové sady jedním potvrzením vlastníka (čerstvá inverse sada). */
+const levelOf = (tree: Map<string, Node>, id: string) => {
+  let level = 0;
+  for (let at = tree.get(id); at; at = at.parentId ? tree.get(at.parentId) : undefined)
+    if (++level > tree.size) break;
+  return level;
+};
+const heightOf = (tree: Map<string, Node>, id: string): number =>
+  1 + Math.max(0, ...childrenOf(tree, id).map((c) => heightOf(tree, c.id)));
+
+/** Ověří přejmenování nebo přesun proti aktuálnímu stromu; null znamená beze změny. */
+function directOperation(
+  tree: Map<string, Node>,
+  a: DirectAction,
+): { values: Row; kind: string; message: string } | null {
+  const node = active(tree, a.id);
+  if (a.action === 'rename') {
+    const name = normalizeCategoryName(a.name);
+    if (!name) throw new ToolError('Název kategorie nesmí být prázdný.');
+    if (name.length > 200) throw new ToolError('Název kategorie může mít nejvýš 200 znaků.');
+    if (name === node.name) return null;
+    assertFreeName(tree, node, node.parentId, name);
+    return {
+      values: { name },
+      kind: node.kind,
+      message: `Kategorie „${node.name}“ přejmenována na „${name}“. Pohyby i pravidla zůstaly.`,
+    };
+  }
+  if (a.parentId === node.parentId) return null;
+  if (a.parentId !== null) {
+    const parent = active(tree, a.parentId);
+    if (parent.kind !== node.kind)
+      throw new ToolError('Nadřazená kategorie musí být stejného druhu.');
+    if (parent.id === node.id || descendants(tree, node.id).some((d) => d.id === parent.id))
+      throw new ToolError('Kategorii nelze přesunout pod sebe ani pod vlastní podkategorii.');
+    if (levelOf(tree, parent.id) + heightOf(tree, node.id) > MAX_CATEGORY_DEPTH)
+      throw new ToolError(
+        `Po přesunu by strom kategorií měl víc než ${MAX_CATEGORY_DEPTH} úrovní.`,
+      );
+  }
+  assertFreeName(tree, node, a.parentId, node.name);
+  return {
+    values: { parent_id: a.parentId },
+    kind: node.kind,
+    message: `Kategorie „${node.name}“ přesunuta pod ${a.parentId ? `„${pathOf(tree, a.parentId)}“` : 'hlavní kategorie'}.`,
+  };
+}
+
+/**
+ * Přejmenování nebo přesun jako jedna okamžitě provedená auditovaná sada nad jedním řádkem.
+ * Guard aktuálního vlastníka a otisk struktury katalogu jsou ve stejné D1 dávce jako zápis.
+ * Změna řádku zvýší katalogový revision, takže případný pending katalogový návrh už nepůjde provést.
+ */
+export async function updateCategory(scope: TenantScope, userId: string, a: DirectAction) {
+  catalogOwner(scope);
+  const fingerprint = await structure(scope);
+  const tree = await structureTree(scope);
+  const op = directOperation(tree, a);
+  const kind = active(tree, a.id).kind;
+  if (!op) return { changeSetId: null, kind, message: 'Beze změny.' };
+  const changeSetId = await applyChanges(
+    scope,
+    { source: 'ui', userId, description: describe(tree, a) },
+    [
+      { action: 'update', entity: 'categories', id: a.id, values: op.values },
+      ...(kind === 'transfer' && 'name' in op.values ? await pinTransferRoles(scope) : []),
+    ],
+    [],
+    [currentOwnerGuard(scope, userId), structureGuard(scope, fingerprint)],
+  ).catch((error: unknown) => {
+    throw friendlyDirect(error);
+  });
+  return { changeSetId, kind: op.kind, message: op.message };
+}
+
+/**
+ * Bez category_roles odvozuje párování role převodů z názvů (pairing.transferCategories).
+ * Přejmenování převodové kategorie proto nejdřív zapíše dosavadní volbu výslovně, aby se párování nezměnilo.
+ */
+async function pinTransferRoles(scope: TenantScope): Promise<Operation[]> {
+  const configured = await scope
+    .prepare('SELECT count(*) AS n FROM category_roles WHERE tenant_id=?1')
+    .first<number>('n');
+  if (configured) return [];
+  const roles = await transferCategories(scope);
+  return (['tracked', 'untracked'] as const)
+    .filter((id) => roles[id] !== null)
+    .map((id) => ({
+      action: 'insert' as const,
+      entity: 'category_roles',
+      values: { id, category_id: roles[id] },
+    }));
+}
+
+/**
+ * Undo přejmenování smaže i role, které tehdy zapsalo. Párování by pak znovu odhadovalo z názvů,
+ * proto se undo povolí jen tehdy, když odhad po vrácení názvu dá stejné role jako ty dnešní.
+ */
+async function assertRolesSurviveUndo(scope: TenantScope, id: string, restoredName: string) {
+  const [roles, rows] = await Promise.all([
+    scope
+      .prepare('SELECT id, category_id FROM category_roles WHERE tenant_id=?1')
+      .all<{ id: string; category_id: string | null }>(),
+    scope
+      .prepare(
+        "SELECT id, name, sort FROM categories WHERE tenant_id = ?1 AND kind = 'transfer' AND archived = 0",
+      )
+      .all<{ id: string; name: string; sort: number }>(),
+  ]);
+  const inferred = inferTransferRoles(
+    rows.results
+      .map((r) => (r.id === id ? { ...r, name: restoredName } : r))
+      .sort((x, y) => x.sort - y.sort || (x.name < y.name ? -1 : x.name > y.name ? 1 : 0)),
+  );
+  const current = (role: string) => roles.results.find((r) => r.id === role)?.category_id ?? null;
+  if (current('tracked') !== inferred.tracked || current('untracked') !== inferred.untracked)
+    throw new ToolError(
+      'Tuto úpravu už nejde vrátit, změnilo by to zařazování převodů mezi vlastními účty. Kategorii přejmenujte zpět ručně.',
+    );
+}
+
+function friendlyDirect(error: unknown): Error {
+  if (error instanceof ToolError) return error;
+  if (error instanceof Error && /constraint|changed/i.test(error.message))
+    return new ToolError('Kategorie se mezitím změnily. Obnovte stránku a zkuste to znovu.');
+  console.error('category update failed', error);
+  return new ToolError(UNCONFIRMED);
+}
+
+/** Přímá sada z quickChange: jediná úprava názvu nebo rodiče jedné kategorie. */
+export function isDirectCategorySet(operations: string | null): boolean {
+  if (!operations) return false;
+  const ops = JSON.parse(operations) as Operation[];
+  const op = ops[0];
+  if (!op || ops.slice(1).some((o) => o.action !== 'insert' || o.entity !== 'category_roles'))
+    return false;
+  if (op.action !== 'update' || op.entity !== 'categories') return false;
+  const keys = Object.keys(op.values).join();
+  return keys === 'name' || keys === 'parent_id';
+}
+
+type ApplyDeps = {
+  apply: (scope: TenantScope, id: string, userId: string) => Promise<void>;
+  reject: (scope: TenantScope, id: string, userId: string) => Promise<void>;
+};
+
+const statusOf = (scope: TenantScope, id: string) =>
+  scope
+    .prepare('SELECT status FROM change_sets WHERE tenant_id=?1 AND id=?2', id)
+    .first<string>('status');
+
+/**
+ * Provede čerstvý katalogový návrh. Při selhání ho opakovaně zkusí odmítnout; když to nejde,
+ * řekne vlastníkovi, že návrh zůstal v „Ke schválení“. Apply, které ve skutečnosti proběhlo, je úspěch.
+ */
+export async function applyOrReject(
+  scope: TenantScope,
+  id: string,
+  userId: string,
+  deps: ApplyDeps = { apply: applyProposed, reject: rejectProposed },
+): Promise<void> {
+  try {
+    await deps.apply(scope, id, userId);
+    return;
+  } catch (error) {
+    for (let attempt = 0; attempt <= 3; attempt++) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 50 * attempt));
+      const status = await statusOf(scope, id).catch(() => undefined);
+      if (status === 'applied') return;
+      if (status !== undefined && status !== 'proposed') {
+        if (error instanceof ToolError) throw error;
+        console.error('catalog quick change failed', error);
+        throw new ToolError(
+          'Úpravu kategorie se nepodařilo provést, nic se nezměnilo. Obnovte stránku a zkuste to znovu.',
+        );
+      }
+      if (attempt < 3) await deps.reject(scope, id, userId).catch(() => undefined);
+    }
+    console.error('catalog quick change left a pending proposal', id, error);
+    throw new ToolError(STUCK);
+  }
+}
+
+/** Vrácení rychlé úpravy: přímá sada přes revertChangeSet, katalogová čerstvou inverse sadou. */
 export async function quickUndo(scope: TenantScope, userId: string, changeSetId: string) {
-  const inverse = await proposeCatalogUndo(scope, userId, changeSetId, 'ui');
-  await applyOrReject(scope, inverse, userId);
-  return inverse;
+  catalogOwner(scope);
+  const set = await scope
+    .prepare(
+      "SELECT status, source, operations, json_extract(review,'$.policy') AS policy FROM change_sets WHERE tenant_id=?1 AND id=?2",
+      changeSetId,
+    )
+    .first<{ status: string; source: string; operations: string | null; policy: string | null }>();
+  if (set?.policy === CATALOG_POLICY) {
+    const inverse = await proposeCatalogUndo(scope, userId, changeSetId, 'ui');
+    await applyOrReject(scope, inverse, userId);
+    return inverse;
+  }
+  if (!set || set.policy !== null || set.source !== 'ui' || !isDirectCategorySet(set.operations))
+    throw new ToolError('Úprava kategorie nebyla nalezena.');
+  if (set.status !== 'applied') throw new ToolError('Tuto úpravu už nejde vrátit.');
+  const ops = JSON.parse(set.operations!) as Operation[];
+  const op = ops[0] as Extract<Operation, { action: 'update' }>;
+  const audit = await scope
+    .prepare(
+      "SELECT before FROM audit_log WHERE tenant_id=?1 AND change_set_id=?2 AND entity='categories' AND entity_id=?3",
+      changeSetId,
+      op.id,
+    )
+    .first<{ before: string | null }>();
+  const before = audit?.before ? (JSON.parse(audit.before) as Row) : null;
+  if (!before) throw new ToolError('Úprava kategorie nebyla nalezena.');
+  const fingerprint = await structure(scope);
+  const tree = await structureTree(scope);
+  const node = active(tree, op.id);
+  if (Object.entries(op.values).some(([k, v]) => (k === 'name' ? node.name : node.parentId) !== v))
+    throw new ToolError('Kategorie se od té doby změnila, tuto úpravu už nejde vrátit.');
+  const inverse: DirectAction =
+    'name' in op.values
+      ? { action: 'rename', id: op.id, name: String(before.name) }
+      : {
+          action: 'move',
+          id: op.id,
+          parentId: typeof before.parent_id === 'string' ? before.parent_id : null,
+        };
+  directOperation(tree, inverse);
+  if (ops.some((o) => o.entity === 'category_roles'))
+    await assertRolesSurviveUndo(scope, op.id, String(before.name));
+  return revertChangeSet(
+    scope,
+    changeSetId,
+    userId,
+    [],
+    [structureGuard(scope, fingerprint)],
+  ).catch((error: unknown) => {
+    throw friendlyDirect(error);
+  });
 }
 
 export async function pendingCatalog(scope: TenantScope) {
