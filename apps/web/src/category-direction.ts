@@ -16,6 +16,11 @@ export const RULE_DIRECTION_MISMATCH =
   'Kategorie pravidla nesedí ke směru, který podmínky pravidla připouštějí (směr nebo rozsah částky). Upravte podmínky nebo zvolte jinou kategorii.';
 export const MISMATCH_LABEL = 'nesedí ke směru';
 
+/** Návrh směru podle účetního druhu; převody a investice zůstávají pro obojí. */
+export function directionForKind(kind: unknown): CategoryDirection {
+  return kind === 'income' ? 'income' : kind === 'expense' ? 'expense' : 'both';
+}
+
 export const isCategoryDirection = (value: unknown): value is CategoryDirection =>
   typeof value === 'string' && (CATEGORY_DIRECTIONS as readonly string[]).includes(value);
 
