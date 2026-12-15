@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { cashCzkSql, LINKED_CASH_JOIN } from './cash/ledger';
+import { CATEGORY_CLOSURE_CTE } from './category-tree';
 import { callout } from './ui';
 import { escape, page, tenantPage } from './layout';
 import { filterForm, selectField, Where } from './listing';
@@ -237,17 +238,131 @@ function moneyTable(
   return `<div class="table-wrap"><table><thead><tr><th class="${identityClass}">${escape(label)}</th><th class="num">Příjmy</th><th class="num">Výdaje</th><th class="num">Bilance</th><th class="num">Míra úspor</th><th class="num">Vloženo do investic</th><th class="num">Mimořádné pohyby</th><th>Úplnost dostupných dat</th></tr></thead><tbody>${rows.map((r) => `<tr><td class="${identityClass}">${link(r) ? `<a class="report-name" href="${escape(link(r))}">${escape(name(r))}</a>` : escape(name(r))}</td><td class="num">${escape(valueText(r, 'income'))}</td><td class="num">${escape(valueText(r, 'expense', -1))}</td><td class="num">${escape(balanceText(r))}</td><td class="num">${escape(savingRate(r))}</td><td class="num">${escape(valueText(r, 'investment', -1))}</td><td class="num">${escape(valueText(r, 'extraordinary'))}</td><td>${rowQuality(r)}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
-function categoryTable(
-  rows: Summary[],
+type CategoryInfo = {
+  id: string;
+  parent_id: string | null;
+  name: string;
+  archived: number;
+};
+type TreeRow = Summary & { level: 'direct' | 'tree'; period: 'current' | 'previous' };
+const EMPTY = { count: 0, untyped: 0, uncategorized: 0, unsafe: 0 } as Summary;
+
+/**
+ * Kategorie jako strom (RFIN-61): řádek kategorie nese součet celé větve (přímo v ní i ve všech podkategoriích),
+ * takže se pohyb na každé úrovni počítá právě jednou. Rozbalení přes <details> funguje bez JavaScriptu.
+ */
+function categoryTree(
+  rows: TreeRow[],
+  categories: CategoryInfo[],
   kind: string,
   months: number,
   total: Summary,
-  link: (id: string | null) => string,
+  link: (id: string | null, subtree: boolean) => string,
 ): string {
   if (!rows.length) return '<p class="muted">Nic za zvolené období.</p>';
+  const pick = (level: TreeRow['level'], period: TreeRow['period']) =>
+    new Map(
+      rows
+        .filter((r) => r.level === level && r.period === period)
+        .map((r) => [r.group_id, r as Summary]),
+    );
+  const direct = pick('direct', 'current'),
+    directPrevious = pick('direct', 'previous'),
+    tree = pick('tree', 'current'),
+    treePrevious = pick('tree', 'previous');
+  const byId = new Map(categories.map((c) => [c.id, c]));
+  const shown = new Set(
+    [...tree.keys(), ...treePrevious.keys()].filter((id): id is string => !!id && byId.has(id)),
+  );
+  const isRoot = (id: string) => {
+    const parent = byId.get(id)!.parent_id;
+    return !parent || !byId.has(parent);
+  };
+  const children = new Map<string, string[]>();
+  for (const id of shown)
+    if (!isRoot(id)) {
+      const parent = byId.get(id)!.parent_id!;
+      children.set(parent, [...(children.get(parent) ?? []), id]);
+    }
+  const reached = new Set<string>();
+  const visit = (id: string) => {
+    if (reached.has(id)) return;
+    reached.add(id);
+    for (const child of children.get(id) ?? []) visit(child);
+  };
+  for (const id of shown) if (isRoot(id)) visit(id);
   const sign = kind === 'expense' ? -1 : 1;
-  const max = Math.max(1, ...rows.map((r) => Math.abs(known(r, kind))));
-  return `<div class="table-wrap"><table class="bars"><thead><tr><th class="report-label">Kategorie</th><th class="num">Celkem</th><th class="num">Měsíčně</th><th class="num">Podíl</th><th class="num">Pohyby</th><th>Úplnost</th><th class="bar-col"><span class="sr-only">Graf</span></th></tr></thead><tbody>${rows.map((r) => `<tr><td class="report-label"><a class="report-name" href="${escape(link(r.group_id))}">${escape(r.name ?? 'Bez kategorie')}</a></td><td class="num">${escape(valueText(r, kind, sign))}</td><td class="num">${escape(czk(averageMinor(known(r, kind) * sign, months)))}${missing(r) ? ' (známý mezisoučet)' : ''}</td><td class="num">${escape(!missing(total) && known(total, kind) !== 0 ? percent(known(r, kind), known(total, kind)) : '–')}</td><td class="num">${r.count}</td><td>${rowQuality(r)}</td><td class="bar-col"><span class="hbar ${kind === 'expense' ? 's-expense' : 's-income'}" style="width:${((Math.abs(known(r, kind)) / max) * 100).toFixed(1)}%"></span></td></tr>`).join('')}</tbody></table></div>`;
+  const abs = (r: Summary | undefined) => Math.abs(r ? known(r, kind) : 0);
+  const max = Math.max(1, ...[...tree.values(), ...direct.values()].map(abs));
+  const order = (
+    a: string | null,
+    b: string | null,
+    current: Map<string | null, Summary>,
+    previous: Map<string | null, Summary>,
+  ) =>
+    abs(current.get(b)) - abs(current.get(a)) ||
+    abs(previous.get(b)) - abs(previous.get(a)) ||
+    (a ? (byId.get(a)?.name ?? a) : '').localeCompare(b ? (byId.get(b)?.name ?? b) : '', 'cs');
+
+  const row = (
+    depth: number,
+    label: string,
+    current: Summary,
+    previous: Summary,
+    expandable: boolean,
+  ) =>
+    `<div class="rt-row d${Math.min(depth, 5)}"><span class="rt-label">${expandable ? '<span class="cat-chevron" aria-hidden="true"></span>' : '<span class="cat-spacer"></span>'}${label}</span><span class="num">${escape(valueText(current, kind, sign))}</span><span class="num">${escape(czk(averageMinor(known(current, kind) * sign, months)))}${missing(current) ? ' (známý mezisoučet)' : ''}</span><span class="num">${escape(!missing(total) && known(total, kind) !== 0 ? percent(known(current, kind), known(total, kind)) : '–')}</span><span class="num">${escape(valueText(previous, kind, sign))}</span><span class="num">${n(current, 'count')}</span><span>${rowQuality(current)}</span><span class="bar-col"><span class="hbar ${kind === 'expense' ? 's-expense' : 's-income'}" style="width:${((abs(current) / max) * 100).toFixed(1)}%"></span></span></div>`;
+  const nameLink = (id: string | null, text: string, subtree: boolean, archived = false) =>
+    `<a class="report-name" href="${escape(link(id, subtree))}">${escape(text)}</a>${archived ? '<span class="muted"> (archivovaná)</span>' : ''}`;
+
+  const node = (id: string, depth: number): string => {
+    const info = byId.get(id)!;
+    const kids = (children.get(id) ?? []).sort((a, b) => order(a, b, tree, treePrevious));
+    const current = tree.get(id) ?? EMPTY,
+      previous = treePrevious.get(id) ?? EMPTY;
+    if (!kids.length)
+      return row(depth, nameLink(id, info.name, false, !!info.archived), current, previous, false);
+    const own = direct.get(id),
+      ownPrevious = directPrevious.get(id);
+    const ownRow =
+      own || ownPrevious
+        ? row(
+            depth + 1,
+            nameLink(id, `Přímo v kategorii ${info.name}`, false),
+            own ?? EMPTY,
+            ownPrevious ?? EMPTY,
+            false,
+          )
+        : '';
+    return `<details class="rt-node"><summary>${row(depth, nameLink(id, info.name, true, !!info.archived), current, previous, true)}</summary>${ownRow}${kids.map((k) => node(k, depth + 1)).join('')}</details>`;
+  };
+
+  const roots: string[] = [];
+  const flat: (string | null)[] = [];
+  for (const id of shown) {
+    if (isRoot(id)) roots.push(id);
+    else if (!reached.has(id)) flat.push(id);
+  }
+  for (const id of new Set([...direct.keys(), ...directPrevious.keys()]))
+    if (id === null || !byId.has(id)) flat.push(id);
+  roots.sort((a, b) => order(a, b, tree, treePrevious));
+  flat.sort((a, b) => order(a, b, direct, directPrevious));
+  const flatRow = (id: string | null) => {
+    const info = id ? byId.get(id) : undefined;
+    return row(
+      0,
+      nameLink(
+        id,
+        id === null ? 'Bez kategorie' : (info?.name ?? 'Neznámá kategorie'),
+        false,
+        !!info?.archived,
+      ),
+      direct.get(id) ?? EMPTY,
+      directPrevious.get(id) ?? EMPTY,
+      false,
+    );
+  };
+  return `<div class="table-wrap"><div class="rtree"><div class="rt-row rt-head"><span>Kategorie</span><span class="num">Celkem</span><span class="num">Měsíčně</span><span class="num">Podíl</span><span class="num">Stejné měsíce loni</span><span class="num">Pohyby</span><span>Úplnost</span><span class="bar-col"><span class="sr-only">Graf</span></span></div>${roots.map((id) => node(id, 0)).join('')}${flat.map(flatRow).join('')}</div></div>`;
 }
 
 const CASH_CZK = cashCzkSql('c', 'w');
@@ -295,6 +410,38 @@ function summaryStatement(
     `WITH ledger AS (${LEDGER_SQL}), filtered AS MATERIALIZED (
       SELECT * FROM ledger t WHERE 1 = 1${w.sql()}
     ) SELECT ${group ? `${group} AS group_id,` : ''} ${COLUMNS}${extra} FROM filtered t ${join}${group ? ` GROUP BY ${group}` : ''}${suffix}`,
+    ...w.params,
+  );
+}
+
+/**
+ * Jedna typová tabulka kategorií pro vybrané období i stejné měsíce o rok dříve: `direct` podle kategorie
+ * pohybu, `tree` podle každého předka (včetně kategorie samotné). Období se mohou překrývat, proto UNION ALL.
+ */
+function categoryTreeStatement(
+  tenant: TenantScope,
+  w: Where,
+  kind: string,
+  current: [string, string],
+  previous: [string, string],
+): D1PreparedStatement {
+  w.raw(`t.type = '${kind}'`);
+  const range = ([start, end]: [string, string]) =>
+    `t.booked_at >= ${w.param(`${start}-01`)} AND substr(t.booked_at, 1, 10) <= ${w.param(lastDay(end))}`;
+  const currentRange = range(current),
+    previousRange = range(previous);
+  return tenant.prepare(
+    `WITH RECURSIVE ${CATEGORY_CLOSURE_CTE}, ledger AS (${LEDGER_SQL}), filtered AS MATERIALIZED (
+      SELECT t.*, 'current' AS period FROM ledger t WHERE ${currentRange}${w.sql()}
+      UNION ALL
+      SELECT t.*, 'previous' AS period FROM ledger t WHERE ${previousRange}${w.sql()}
+    )
+    SELECT 'direct' AS level, t.period, t.category_id AS group_id, ${COLUMNS}
+      FROM filtered t GROUP BY t.period, t.category_id
+    UNION ALL
+    SELECT 'tree' AS level, t.period, cc.ancestor_id AS group_id, ${COLUMNS}
+      FROM filtered t JOIN category_closure cc ON cc.category_id = t.category_id
+      GROUP BY t.period, cc.ancestor_id`,
     ...w.params,
   );
 }
@@ -454,17 +601,8 @@ export function reportRoutes() {
     const query = (w: Where, group = '', join = '', extra = '', suffix = '') =>
       summaryStatement(tenant, w, group, join, extra, suffix);
     const selected = scope(from, to);
-    const categoryQuery = (kind: string) => {
-      const w = scope(from, to);
-      w.raw(`t.type = '${kind}'`);
-      return query(
-        w,
-        't.category_id',
-        'LEFT JOIN categories cat ON cat.tenant_id = ?1 AND cat.id = t.category_id',
-        ', cat.name',
-        ` ORDER BY abs(${kind}_known) DESC, group_id`,
-      );
-    };
+    const categoryQuery = (kind: string) =>
+      categoryTreeStatement(tenant, scope(), kind, [from, to], [previousFrom, previousTo]);
     let results: D1Result[];
     try {
       results = await tenant.batch([
@@ -489,6 +627,7 @@ export function reportRoutes() {
         ),
         tenant.prepare('SELECT id, name FROM accounts WHERE tenant_id = ?1 ORDER BY name'),
         tenant.prepare('SELECT id, name, active FROM persons WHERE tenant_id = ?1 ORDER BY name'),
+        tenant.prepare('SELECT id, parent_id, name, archived FROM categories WHERE tenant_id = ?1'),
       ]);
       for (const result of results.slice(0, 7))
         for (const raw of result.results) {
@@ -518,6 +657,7 @@ export function reportRoutes() {
     const lists = {
       accounts: results[7]!.results as { id: string; name: string }[],
       persons: results[8]!.results as { id: string; name: string; active: number }[],
+      categories: results[9]!.results as CategoryInfo[],
     };
     const drill = (extra: Record<string, string>) =>
       `${txBase}?${new URLSearchParams({
@@ -616,8 +756,9 @@ export function reportRoutes() {
         (r) => r.group_id!,
       )}
       <h2>Stejné měsíce předchozího roku</h2>${comparison}<p>${escape(differences)}</p><p class="muted">Obě období používají stejný účet a osobu. Rozdíly dostupných částek nejsou potvrzením úplné historie obou období.</p>
-      <h2>Výdaje podle kategorií</h2>${categoryTable(rows(3), 'expense', months.length, total, (id) => drill({ kategorie: id ?? 'bez', typ: 'expense' }))}
-      <h2>Příjmy podle kategorií</h2>${categoryTable(rows(4), 'income', months.length, total, (id) => drill({ kategorie: id ?? 'bez', typ: 'income' }))}
+      <h2>Výdaje podle kategorií</h2>${categoryTree(rows(3) as TreeRow[], lists.categories, 'expense', months.length, total, (id, subtree) => drill({ kategorie: id ?? 'bez', typ: 'expense', ...(subtree ? { podkategorie: '1' } : {}) }))}
+      <h2>Příjmy podle kategorií</h2>${categoryTree(rows(4) as TreeRow[], lists.categories, 'income', months.length, total, (id, subtree) => drill({ kategorie: id ?? 'bez', typ: 'income', ...(subtree ? { podkategorie: '1' } : {}) }))}
+      <p class="muted">Nadřazená kategorie ukazuje součet celé větve: pohyby přímo v ní i ve všech podkategoriích (každý pohyb jednou); rozbalením uvidíte podkategorie a řádek „Přímo v kategorii“. Archivované kategorie zůstávají pod svou nadřazenou. Sloupec „Stejné měsíce loni“ používá stejný účet, osobu a typ.</p>
       <h2>Podle osob</h2>${moneyTable(
         rows(5),
         'Osoba',

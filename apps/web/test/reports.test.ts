@@ -225,8 +225,8 @@ describe('správnost finančního přehledu', () => {
     expect(html).not.toContain('Bez typu: null');
     expect(html).toContain('bez typu: 0');
 
-    expect(html).toMatch(/Jídlo<\/a><\/td><td class="num">-123,45 Kč/);
-    expect(html).toMatch(/Mzda<\/a><\/td><td class="num">-200 Kč/);
+    expect(html).toMatch(/Jídlo<\/a><\/span><span class="num">-123,45 Kč/);
+    expect(html).toMatch(/Mzda<\/a><\/span><span class="num">-200 Kč/);
     expect(html).toMatch(
       /Jana Testová<\/a><\/td><td class="num">-200 Kč<\/td><td class="num">-123,45 Kč<\/td><td class="num">-76,55 Kč/,
     );

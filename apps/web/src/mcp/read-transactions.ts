@@ -1,3 +1,4 @@
+import { CATEGORY_CLOSURE_CTE } from '../category-tree';
 import { aggregateColumns, KINDS } from '../financial-summary';
 import { RECONCILIATION_SQL } from '../statements/reconciliation';
 import { PERSON_SQL } from '../transactions';
@@ -165,6 +166,7 @@ export const listUnclassified = readTool<
       args.categoryMissing !== undefined ||
       args.typeMissing !== undefined ||
       args.categoryId ||
+      args.includeDescendants !== undefined ||
       args.type
     ) {
       throw new ToolError(
@@ -181,7 +183,9 @@ export const listUnclassified = readTool<
   },
 );
 
-type SummaryInput = TransactionInput & { groupBy?: 'month' | 'category' | 'person' | 'account' };
+type SummaryInput = TransactionInput & {
+  groupBy?: 'month' | 'category' | 'categoryRoot' | 'person' | 'account';
+};
 type Aggregate = Record<string, number | string | null> & {
   group_id: string | null;
   count: number;
@@ -241,12 +245,15 @@ function summaryRow(row: Aggregate) {
 
 export const summarizeTransactions = readTool<SummaryInput>(
   'summarize_transactions',
-  'Souhrn v CZK podle typu jako Přehledy. Příjmy/výdaje oddělené od investic a mimořádných pohybů; převody a neurčený typ mimo bilanci. Chybějící FX dává totalMinor=null a známý mezisoučet. Nejvýš 3660 dnů; výchozí období 12 měsíců do dneška. groupBy month/category/person/account; skupiny stránkované. sourceQuality počítá zdrojové stavy včetně předběžných alertů odděleně od FX complete; confirmed znamená jen vazbu na výpis, ne ověřenou úplnost zůstatků.',
+  'Souhrn v CZK podle typu jako Přehledy. Příjmy/výdaje oddělené od investic a mimořádných pohybů; převody a neurčený typ mimo bilanci. Chybějící FX dává totalMinor=null a známý mezisoučet. Nejvýš 3660 dnů; výchozí období 12 měsíců do dneška. groupBy month/category/categoryRoot/person/account; skupiny stránkované. Kategorie tvoří strom: categoryRoot seskupí každý pohyb pod kořenovou kategorii jeho větve (skupiny se nepřekrývají); groupBy=category s includeDescendants=true dá každé kategorii součet celé její větve včetně podkategorií a parentId (skupiny se překrývají, jejich součet není totals). Bez includeDescendants se seskupuje přesně podle kategorie pohybu. sourceQuality počítá zdrojové stavy včetně předběžných alertů odděleně od FX complete; confirmed znamená jen vazbu na výpis, ne ověřenou úplnost zůstatků.',
   'transactions',
   {
     ...transactionProperties,
     ...pageProperties,
-    groupBy: { type: 'string', enum: ['month', 'category', 'person', 'account'] },
+    groupBy: {
+      type: 'string',
+      enum: ['month', 'category', 'categoryRoot', 'person', 'account'],
+    },
   },
   async (args, { tenant }) => {
     period(args.from, args.to);
@@ -258,22 +265,41 @@ export const summarizeTransactions = readTool<SummaryInput>(
       new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() - 11, 1))
         .toISOString()
         .slice(0, 10);
-    const w = transactionWhere({ ...args, from, to });
+    const groupBy = args.groupBy ?? 'month';
+    const subtreeGroups = groupBy === 'category' && args.includeDescendants === true;
+    if (args.includeDescendants && !args.categoryId && !subtreeGroups)
+      throw new ToolError('includeDescendants vyžaduje categoryId nebo groupBy=category.');
+    const w = transactionWhere({
+      ...args,
+      from,
+      to,
+      includeDescendants: Boolean(args.categoryId && args.includeDescendants),
+    });
     if ((Date.parse(to) - Date.parse(from)) / 86400000 > 3660)
       throw new ToolError('Souhrn smí zahrnovat nejvýš 3660 dnů.');
     const { limit, offset } = pagination(args);
-    const groupBy = args.groupBy ?? 'month';
-    const groupSql = {
-      month: 'substr(t.booked_at, 1, 7)',
-      category: 't.category_id',
-      person: PERSON_SQL,
-      account: 't.account_id',
-    }[groupBy];
+    const groupSql = subtreeGroups
+      ? 'coalesce(cc.ancestor_id, t.category_id)'
+      : {
+          month: 'substr(t.booked_at, 1, 7)',
+          category: 't.category_id',
+          categoryRoot: 'coalesce(cr.root_id, t.category_id)',
+          person: PERSON_SQL,
+          account: 't.account_id',
+        }[groupBy];
+    const treeJoin = subtreeGroups
+      ? 'LEFT JOIN category_closure cc ON cc.category_id = t.category_id'
+      : groupBy === 'categoryRoot'
+        ? 'LEFT JOIN category_root cr ON cr.category_id = t.category_id'
+        : '';
     // Materializace brání opakovanému ověřování pokrytí alertu pro každý čítač.
-    const filtered = `WITH filtered AS MATERIALIZED (
+    const filtered = `WITH ${treeJoin ? `RECURSIVE ${CATEGORY_CLOSURE_CTE}, ` : ''}filtered AS MATERIALIZED (
       SELECT t.booked_at, t.amount, t.amount_czk, t.currency, t.type, t.category_id,
         t.account_id, (${RECONCILIATION_SQL}) AS reconciliation_state
       FROM transactions t WHERE t.tenant_id = ?1${w.sql()})`;
+    const parent = subtreeGroups
+      ? `, ${readText(`(SELECT p.parent_id FROM categories p WHERE p.tenant_id = ?1 AND p.id = ${groupSql})`, 'parent_id')}`
+      : '';
     const [total, groups] = await Promise.all([
       tenant
         .prepare(
@@ -283,7 +309,7 @@ export const summarizeTransactions = readTool<SummaryInput>(
         .first<Aggregate>(),
       tenant
         .prepare(
-          `${filtered} SELECT ${readText(groupSql, 'group_id')}, ${aggregateColumns()} FROM filtered t
+          `${filtered} SELECT ${readText(groupSql, 'group_id')}${parent}, ${aggregateColumns()} FROM filtered t ${treeJoin}
         GROUP BY ${groupSql} ORDER BY ${groupSql} ASC LIMIT ?${w.params.length + 2} OFFSET ?${w.params.length + 3}`,
           ...w.params,
           limit + 1,
@@ -298,10 +324,13 @@ export const summarizeTransactions = readTool<SummaryInput>(
       units: 'signed_minor_units',
       conversion: 'stored_amount_czk_or_native_czk; transaction booked date',
       groupBy,
+      ...(subtreeGroups ? { includeDescendants: true, groupsOverlap: true } : {}),
+      ...(args.categoryId && args.includeDescendants ? { categoryFilter: 'subtree' } : {}),
       totals: summaryRow(total!),
       groups: paged(
         groups.results.map((r) => ({
           groupId: r.group_id,
+          ...(subtreeGroups ? { parentId: r.parent_id } : {}),
           omittedFields: omittedFields(r),
           ...summaryRow(r),
         })),

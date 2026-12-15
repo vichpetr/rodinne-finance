@@ -165,6 +165,13 @@ pravidla (`enabled = 1`) v pořadí klasifikace (`priority`, `created_at`, `id`)
   u filtrů, prázdným seznamem a zadanou hodnotou ve formuláři. Ostatní filtry a stránkování (odkazy drží text
   v adrese) fungují s hledáním beze změny.
 
+## Přehledy podle stromu kategorií (RFIN-61)
+
+Tabulky kategorií v Přehledech jsou rozbalovací strom (`<details>`, mřížka `.rtree`/`.rt-row` místo `<table>`): kořen
+se součtem celé větve, uvnitř „Přímo v kategorii …“ a podkategorie. Filtr Pohybů má zaškrtávátko „včetně
+podkategorií“ (`podkategorie=1`), které s vybranou kategorií zahrne celou její větev do výpisu, počtu i součtů.
+Detail v docs/reports.md.
+
 ## Pravidelné platby (RFIN-21)
 
 `/t/:tenantId/pravidelne-platby` (`apps/web/src/recurrence/routes.ts`, menu Transakce) čte `recurring_series` pro

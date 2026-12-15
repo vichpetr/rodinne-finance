@@ -533,6 +533,17 @@ table.bars .bar-col { width: 30%; min-width: 80px; }
 .reports .report-label.report-period { width: 7rem; min-width: 7rem; white-space: nowrap; }
 .reports .report-name { display: block; width: 14rem; max-height: 8rem; overflow: auto; overflow-wrap: anywhere; white-space: normal; }
 .reports .report-status { display: grid; gap: .25rem; min-width: 14rem; max-width: 20rem; }
+.reports .rtree { min-width: 72rem; }
+.reports .rt-row { display: grid; grid-template-columns: minmax(16rem, 2fr) repeat(2, minmax(7rem, 1fr)) 5rem minmax(7rem, 1fr) 4rem minmax(14rem, 2fr) minmax(5rem, 1fr); gap: 12px; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--border); }
+.reports .rt-row .num { text-align: right; font-variant-numeric: tabular-nums; }
+.reports .rt-head { font-weight: 600; color: var(--muted); }
+.reports .rt-label { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.reports .rt-label .report-name { width: auto; }
+.reports .rt-row.d1 .rt-label { padding-left: 20px; } .reports .rt-row.d2 .rt-label { padding-left: 40px; } .reports .rt-row.d3 .rt-label { padding-left: 60px; } .reports .rt-row.d4 .rt-label { padding-left: 80px; } .reports .rt-row.d5 .rt-label { padding-left: 100px; }
+.reports .rt-node > summary { list-style: none; cursor: pointer; }
+.reports .rt-node > summary::-webkit-details-marker { display: none; }
+.reports .rt-node > summary:hover > .rt-row { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.reports .rt-node[open] > summary .cat-chevron::before { transform: rotate(45deg); }
 
 .tx-edit { display: flex; flex-direction: column; gap: .4rem; min-width: 13rem; }
 .tx-edit select { max-width: 22rem; width: 100%; }

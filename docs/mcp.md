@@ -67,6 +67,12 @@ indikátorem sourceTextRedacted a takový text je pouze pro zobrazení.
   vlastníka)/kategorie. Filtr `personId` i `groupBy=person` používají vlastníka účtu jako UI a přehledy;
   označené null znamená vynechaný nepodporovaný identifikátor. Skupiny se řadí vzestupně
   podle původního ID a neslučují se kvůli vynechání.
+  Strom kategorií (RFIN-61, docs/reports.md): `includeDescendants=true` u `list_transactions` a
+  `summarize_transactions` rozšíří filtr `categoryId` na celou větev (bez `categoryId` je to chyba, kromě
+  `groupBy=category` v souhrnu). `summarize_transactions` s `groupBy=category` a `includeDescendants=true` vrací pro
+  každou kategorii součet celé její větve a `parentId`; skupiny se překrývají (`groupsOverlap: true`), jejich součet
+  není `totals`. `groupBy=categoryRoot` seskupí každý pohyb pod kořen jeho větve (bez překryvu). Výchozí chování
+  bez těchto voleb je beze změny; výstup prochází stejným maskováním. `list_unclassified` volbu nepřijímá.
 
 `type`: `income`, `expense`, `internal_transfer`, `investment`, `extraordinary`,
 `tenant_transfer`. `recurrence`: `one_off`, `monthly`, `quarterly`, `yearly`, `irregular`.

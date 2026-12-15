@@ -16,10 +16,15 @@ export class Where {
 
   /** Vrátí zástupný symbol parametru, aby ho mohla použít i jiná větev téhož dotazu. */
   add(clause: (param: string) => string, value: unknown): string {
-    this.params.push(value);
-    const param = `?${this.params.length + 1}`;
+    const param = this.param(value);
     this.clauses.push(clause(param));
     return param;
+  }
+
+  /** Parametr bez podmínky, pro použití jinde v dotazu. */
+  param(value: unknown): string {
+    this.params.push(value);
+    return `?${this.params.length + 1}`;
   }
 
   raw(clause: string): void {
