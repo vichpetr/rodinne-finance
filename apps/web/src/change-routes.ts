@@ -246,6 +246,49 @@ const CONTRACT_VALUES: Record<string, string> = {
   weeks: 'týdny',
   months: 'kalendářní měsíce',
 };
+const GUARDIANSHIP_TITLES: Record<string, string> = {
+  guardianship_settings: 'Nastavení opatrovnictví',
+  guardianship_lines: 'Řádek podkladu k vyúčtování',
+  guardianship_line_mappings: 'Mapování kategorie na řádek podkladu',
+  guardianship_costs: 'Náklad hrazený opatrovníkem',
+  guardianship_settlements: 'Dorovnání skutečným pohybem',
+  guardianship_allocations: 'Přiřazení dorovnání k nákladu',
+  guardianship_narratives: 'Slovní část zprávy',
+};
+const GUARDIANSHIP_LABELS: Record<string, string> = {
+  enabled: 'Zapnuto',
+  ward_label: 'Označení opatrovance pro tisk',
+  case_ref: 'Spisová značka',
+  note: 'Poznámka',
+  kind: 'Druh',
+  name: 'Název',
+  sort: 'Pořadí',
+  archived: 'Archivováno',
+  line_id: 'Řádek podkladu',
+  category_id: 'Kategorie',
+  incurred_on: 'Datum nákladu',
+  purpose: 'Účel',
+  amount: 'Částka',
+  currency: 'Měna',
+  payer: 'Plátce',
+  payer_person_id: 'Plátce (osoba)',
+  source_ref: 'Doklad / zdroj',
+  document_id: 'Doklad',
+  transaction_id: 'Bankovní pohyb',
+  account_id: 'Bankovní účet',
+  paid_on: 'Datum pohybu',
+  settlement_id: 'Dorovnání',
+  cost_id: 'Náklad',
+  year: 'Rok',
+  title: 'Nadpis',
+  body: 'Text',
+};
+const GUARDIANSHIP_VALUES: Record<string, string> = {
+  income: 'Příjem',
+  expense: 'Výdaj',
+  cost: 'Náklad',
+  travel: 'Cestovní náhrada (doložená částka)',
+};
 const NETWORTH_TITLES: Record<string, string> = {
   networth_assets: 'Aktivum',
   networth_asset_values: 'Ocenění aktiva',
@@ -446,19 +489,24 @@ function operationCard(
   const isDocument = op.entity.startsWith('document');
   const subscription = op.entity.startsWith('subscription');
   const contract = Object.hasOwn(CONTRACT_TITLES, op.entity);
+  const guardianship = Object.hasOwn(GUARDIANSHIP_TITLES, op.entity);
   const fieldLabel = (key: string) =>
     contract && Object.hasOwn(CONTRACT_LABELS, key)
       ? CONTRACT_LABELS[key]!
-      : Object.hasOwn(NETWORTH_TITLES, op.entity) && Object.hasOwn(NETWORTH_LABELS, key)
-        ? NETWORTH_LABELS[key]!
-        : subscription && Object.hasOwn(SUBSCRIPTION_LABELS, key)
-          ? SUBSCRIPTION_LABELS[key]!
-          : label(key);
+      : guardianship && Object.hasOwn(GUARDIANSHIP_LABELS, key)
+        ? GUARDIANSHIP_LABELS[key]!
+        : Object.hasOwn(NETWORTH_TITLES, op.entity) && Object.hasOwn(NETWORTH_LABELS, key)
+          ? NETWORTH_LABELS[key]!
+          : subscription && Object.hasOwn(SUBSCRIPTION_LABELS, key)
+            ? SUBSCRIPTION_LABELS[key]!
+            : label(key);
   const investment = op.entity.startsWith('investment_') || op.entity === 'valuations';
-  const networth = Object.hasOwn(NETWORTH_TITLES, op.entity) || contract;
-  const values = contract ? CONTRACT_VALUES : NETWORTH_VALUES;
+  const networth = Object.hasOwn(NETWORTH_TITLES, op.entity) || contract || guardianship;
+  const values = contract ? CONTRACT_VALUES : guardianship ? GUARDIANSHIP_VALUES : NETWORTH_VALUES;
   const title = networth
-    ? (contract ? CONTRACT_TITLES : NETWORTH_TITLES)[op.entity]!
+    ? (contract ? CONTRACT_TITLES : guardianship ? GUARDIANSHIP_TITLES : NETWORTH_TITLES)[
+        op.entity
+      ]!
     : subscription
       ? SUBSCRIPTION_TITLES[op.entity]!
       : isDocument
@@ -608,7 +656,7 @@ export function changeRoutes() {
       await changePage(
         c,
         'Náhled změn',
-        `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/ke-schvaleni">← Ke schválení</a></p><h1>Náhled konkrétní sady</h1><p>${escape(result.id)} – ${escape(STATES[result.status] ?? result.status)}</p><p>Důvod: ${escape(result.reason ?? '')}</p><p>Autor: ${escape(result.authorUserId ?? 'neznámý')}; vytvořeno ${escape(result.createdAt)}; operací ${result.operationCount}.</p><p>Změny níže jsou neměnné. Při změně kontextu se schválení odmítne. Politika sady: ${result.module === 'contracts' ? 'smlouvy a pojistky; údaje jen se zdrojem, neznámé hodnoty nejsou nula, potvrzené termíny mají přednost před odhadem a jeden pohyb se započte jen jednou' : result.module === 'networth' ? 'čisté jmění; ocenění, jistina a sazby jen doložené, celá splátka není snížení jistiny a jeden pohyb se započte jen jednou' : result.module === 'subscriptions' ? 'předplatná; očekávaná platba není zaplacený pohyb a jedna úhrada se započte jen jednou' : result.module === 'investments' ? 'investiční evidence; změna hodnoty není výnos' : result.module === 'documents' ? 'doklady; odebrání vazby zachová originál a vrácení vazby neoživí staré přístupové odkazy' : 'klasifikace; potvrzené opravy se učí ve stejné auditované sadě'}.</p>${bankContext}${candidates}${result.operations.items.map((op, index) => operationCard(op, start + index + 1, result)).join('')}${result.referencesTruncated ? '<p>Část názvů odkazovaných záznamů není na této stránce zobrazena.</p>' : ''}${result.operations.nextOffset !== null ? `<a href="${base}?offset=${result.operations.nextOffset}">Další operace</a>` : ''}<p>Auditních záznamů: ${result.auditCount}. <a href="${base}/audit">Zobrazit audit</a></p>${actions}`,
+        `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/ke-schvaleni">← Ke schválení</a></p><h1>Náhled konkrétní sady</h1><p>${escape(result.id)} – ${escape(STATES[result.status] ?? result.status)}</p><p>Důvod: ${escape(result.reason ?? '')}</p><p>Autor: ${escape(result.authorUserId ?? 'neznámý')}; vytvořeno ${escape(result.createdAt)}; operací ${result.operationCount}.</p><p>Změny níže jsou neměnné. Při změně kontextu se schválení odmítne. Politika sady: ${result.policy === 'mcp_guardianship_v1' ? 'opatrovnictví; podklad jen z doložených údajů, odhad ani schválený nárok není platba a jeden pohyb se započte jen jednou' : result.module === 'contracts' ? 'smlouvy a pojistky; údaje jen se zdrojem, neznámé hodnoty nejsou nula, potvrzené termíny mají přednost před odhadem a jeden pohyb se započte jen jednou' : result.module === 'networth' ? 'čisté jmění; ocenění, jistina a sazby jen doložené, celá splátka není snížení jistiny a jeden pohyb se započte jen jednou' : result.module === 'subscriptions' ? 'předplatná; očekávaná platba není zaplacený pohyb a jedna úhrada se započte jen jednou' : result.module === 'investments' ? 'investiční evidence; změna hodnoty není výnos' : result.module === 'documents' ? 'doklady; odebrání vazby zachová originál a vrácení vazby neoživí staré přístupové odkazy' : 'klasifikace; potvrzené opravy se učí ve stejné auditované sadě'}.</p>${bankContext}${candidates}${result.operations.items.map((op, index) => operationCard(op, start + index + 1, result)).join('')}${result.referencesTruncated ? '<p>Část názvů odkazovaných záznamů není na této stránce zobrazena.</p>' : ''}${result.operations.nextOffset !== null ? `<a href="${base}?offset=${result.operations.nextOffset}">Další operace</a>` : ''}<p>Auditních záznamů: ${result.auditCount}. <a href="${base}/audit">Zobrazit audit</a></p>${actions}`,
       ),
     );
   });

@@ -133,6 +133,7 @@ const NAV: { label: string; items: NavItem[] }[] = [
         show: (t) => t.can('contracts', 'read'),
       },
       { label: 'Měsíční souhrn', icon: 'send', href: '/souhrn', show: txRead },
+      { label: 'Opatrovnictví', icon: 'shield', href: '/opatrovnictvi', show: owner },
     ],
   },
   {

@@ -1,0 +1,80 @@
+# Opatrovnictví: podklad k ročnímu vyúčtování (RFIN-39)
+
+Stránka `/t/:tenantId/opatrovnictvi` (menu Opatrovnictví), roční podklad `/opatrovnictvi/:rok?k=YYYY-MM-DD`,
+export `/opatrovnictvi/:rok/export.csv` a MCP nástroje `get_guardianship_report` a `propose_guardianship_changes`.
+Čte i zapisuje **jen aktuální vlastník** domácnosti; člen ani host modul nevidí (ani v menu), MCP nástroje vlastníka
+ověřují při každém volání. Opatrovanec má vlastní domácnost, opatrovník je jejím vlastníkem; žádný přístup k jiné
+domácnosti ani k jejím bankovním údajům nevzniká.
+
+Kód: čistý výpočet `apps/web/src/guardianship/compute.ts` (testy `test/guardianship-compute.test.ts`), čtení
+`guardianship/read.ts`, návrhy `guardianship/domain.ts` + `guardianship/schema.ts`, politika `guardianship/policy.ts`
+(`mcp_guardianship_v1`), stránky a CSV `guardianship/routes.ts`, MCP `guardianship/tools.ts`, D1/MCP/HTTP testy
+`test/guardianship.test.ts`. Migrace 0036, jen nové tabulky a triggery, bez backfillu. Žádný nový secret, binding
+ani cron.
+
+**Výstup je jen podklad – návrh k přepsání.** Není ověřeným soudním formulářem ani podaným vyúčtováním; aplikace nic
+nikam neodesílá. Upozornění je na stránce, v tisku, v CSV i ve výstupu MCP.
+
+## Evidence (vše jen v D1)
+
+- `guardianship_settings`: zapnutí modulu, označení opatrovance a spisová značka (volný text vlastníka), poznámka.
+  Bez zapnutí se nic nepočítá ani nenavrhuje (kromě sady, která modul zapíná).
+- `guardianship_lines`: výstupní řádky výkazu (`income`/`expense`), pořadí, archivace. Žádné názvy v kódu.
+- `guardianship_line_mappings`: kategorie → řádek; kategorie nejvýš jednou, druh řádku musí sedět (trigger).
+  Druh řádku s mapováním nebo náklady nejde změnit.
+- `guardianship_costs`: náklad hrazený opatrovníkem – datum vzniku, účel, druh (`cost`/`travel`), částka > 0 a měna,
+  plátce (text, volitelně osoba), povinný zdroj (`source_ref`), volitelně doklad RFIN-35 a výdajový řádek.
+  Cestovné je doložená částka schválená vlastníkem, nikdy sazba z tabulky. Odhad ani přiznaný nárok není platba.
+- `guardianship_settlements`: skutečný bankovní pohyb domácnosti jako dorovnání (kopie účtu, dne, částky se
+  znaménkem a měny; trigger ji porovná s pohybem, vlastní převod odmítne). `UNIQUE (tenant_id, transaction_id)`
+  a triggery v obou směrech proti úhradám smluv, splátkám, předplatným, platbám účastníků a investičním tokům.
+- `guardianship_allocations`: rozpis dorovnání na náklady. Měna = nákladu = dorovnání; součet na dorovnání ≤ |částka|;
+  čisté proplacení nákladu (odchozí +, vratka −) v mezích 0 … částka nákladu. Vše triggery, takže drží i při souběžně
+  schválených sadách a při undo.
+- `guardianship_narratives`: slovní části za rok (titulek + text), jen ručně; z pohybů se nic neodvozuje.
+
+Zápisy jsou neměnné návrhy (`proposeGuardianship`, nejvýš 50 operací, jeden záznam nejvýš jednou v sadě) se snapshoty
+odkazů (řádky, náklady, dorovnání, kategorie, osoby, doklady, pohyby); potvrzuje je vlastník v náhledu sady
+(`/zmeny/:id`) nebo přes `apply_changes`. Undo znovu ověřuje snapshoty (měna nákladu, částka a měna dorovnání) ve
+stejné D1 dávce. Dorovnání a přiřazení se jen vkládají a mažou; odpojení dorovnání smaže i jeho přiřazení. Hromadné
+párování není, proto ani otisk vstupů.
+
+## Výpočet podkladu
+
+- Rok a datum „k“ (`asOf`, výchozí dnešek nebo konec roku); datum mimo rok je chyba. Před koncem roku je podklad
+  neúplný (`period_open`).
+- Zůstatky po účtech z výpisů: počáteční = konečný zůstatek výpisu končícího den před začátkem nebo počáteční zůstatek
+  výpisu začínajícího prvním dnem; konečný obdobně k `asOf`. Ověřený jen importovaný výpis s oběma zůstatky a nulovou
+  odchylkou; jinak `unverified`, žádný výpis `missing`, rozdílné hodnoty `conflict`. Kalendářní dny včetně
+  přestupných let a konců měsíců.
+- Návaznost: konečný − počáteční − součet pohybů účtu v jeho měně, za rok i po měsících. Neznámý zůstatek je neznámý,
+  nikdy nula; měsíc bez zůstatků není mezera, nesedící měsíc ano.
+- Příjmy a výdaje z `LEDGER_SQL` (hotovost a výběry jako v Přehledech) podle mapování kategorií; nenamapované jdou do
+  „Nezařazené příjmy/výdaje“ (blokující mezera), pohyb bez typu také. Vlastní převody (`internal_transfer`) jsou
+  vyloučené a vypsané zvlášť, investice, mimořádné a převody mezi rodinami také zvlášť. Pohyby dorovnání do příjmů
+  a výdajů nevstupují.
+- Náklady opatrovníka patří do roku vzniku. Proplaceno = přiřazení z dorovnání do `asOf`, později zaplacené je
+  „proplaceno později“; částečné proplacení, vratka i platba v dalším roce rok nákladu nemění a nezapočítají se dvakrát.
+  Dorovnání nákladů jiných let se vypíše zvlášť. Nepřiřazený zbytek dorovnání je mezera. Příspěvek ani předplatné
+  není automatické proplacení.
+- Úhrady předplatných z karty jiné domácnosti (RFIN-32) se jen vypíší (zmrazené údaje vazby), bez čtení cizí domácnosti.
+- Částky po měnách v nejmenších jednotkách; Kč jen z `transactions.amount_czk` (kurz ČNB ke dni pohybu, uvedený
+  zdroj). Chybí-li kurz, je Kč neznámé (`fx_missing`); náklady opatrovníka v cizí měně se nepřepočítávají.
+- `complete` = žádná blokující mezera. Každý řádek odkazuje na zdrojové pohyby (`/pohyby?id=…`) nebo náklady.
+
+## Výstup
+
+Stránka je tisknutelná (tisk skryje menu a formuláře; sbalené zdroje se tisknou jen rozbalené). CSV má BOM,
+středníky, desetinnou čárku, `no-store`, přílohu a ochranu proti vzorcům. MCP výstup prochází společným maskováním.
+
+## Nasazení a rollback
+
+Migrace 0036 je jen rozšíření. Starý Worker nové tabulky ignoruje, ale triggery 0036 zůstávají a brání tomu, aby starý
+kód zabral pohyb už použitý jako dorovnání (to je žádoucí). Rollback Workeru proto stačí; tabulky se nemažou.
+
+## Otevřené a odložené
+
+- Přístup člena domácnosti (jen čtení) – nyní jen vlastník.
+- Opačný pohled přes domácnosti (platby z účtu opatrovance evidované jinou domácností) se nečte; navazuje na
+  nedodané párování převodů mezi rodinami (RFIN-20).
+- Přepočet nákladů opatrovníka v cizí měně, hromadné párování dorovnání, šablona konkrétního soudního formuláře.

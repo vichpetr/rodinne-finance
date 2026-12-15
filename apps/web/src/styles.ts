@@ -561,6 +561,19 @@ form.stack input[type='radio'] { padding: 0; }
   .cash-preview { grid-template-columns: 1fr; }
   .cash-preview dd { margin-bottom: 6px; }
 }
+
+/* Opatrovnictví (RFIN-39): tisknutelný podklad */
+.guardianship-sources { margin: 4px 0 0; padding-left: 1.25rem; font-size: .9em; }
+.guardianship-narrative p { white-space: pre-wrap; }
+@media print {
+  .sidebar, .app-topbar, .skip-link, .toasts, .no-print, .guardianship-report form { display: none !important; }
+  .guardianship-report details { display: block; }
+  .guardianship-report details > summary { display: none; }
+  .guardianship-report a { color: inherit; text-decoration: none; }
+  .guardianship-report .table-wrap { overflow: visible; }
+  .guardianship-report table { font-size: 10pt; }
+  .guardianship-report h2 { break-after: avoid; }
+}
 `;
 
 /** Krátký otisk obsahu do adresy souboru, aby prohlížeč po nasazení nebral starou verzi z mezipaměti. */
