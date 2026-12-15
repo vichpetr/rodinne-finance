@@ -352,7 +352,11 @@ function bankItems(input: NetWorthInput, date: string, items: Item[], excluded: 
 }
 
 function productItems(input: NetWorthInput, date: string, items: Item[], excluded: Excluded[]) {
-  const receivableProducts = new Set(input.loans.map((l) => l.product_id).filter(Boolean));
+  const receivableProducts = new Set(
+    input.loans
+      .filter((l) => l.product_id && existsAt(l.opened_on, l.closed_on, date) === null)
+      .map((l) => l.product_id),
+  );
   const productAccounts = new Set<string>();
   for (const p of input.products) {
     if (p.account_id) productAccounts.add(p.account_id);
@@ -794,8 +798,16 @@ export function loanSchedule(
     }
     const due = dueDate(month, loan.installment_day);
     if (loan.maturity_on !== null && due > loan.maturity_on) {
-      stop = 'maturity';
-      balloon = remaining;
+      while (extraIndex < usable.length && usable[extraIndex]!.paid_on <= loan.maturity_on) {
+        const p = BigInt(usable[extraIndex]!.principal!);
+        remaining -= p > remaining ? remaining : p;
+        extraIndex++;
+      }
+      if (remaining === 0n) stop = 'repaid';
+      else {
+        stop = 'maturity';
+        balloon = remaining;
+      }
       break;
     }
     let extraPrincipal = 0n;

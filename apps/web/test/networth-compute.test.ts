@@ -206,6 +206,40 @@ describe('čisté jmění k datu', () => {
     expect(nw.currencies[0]).toMatchObject({ assets: 10_000_00n, liabilities: 0n });
   });
 
+  it('produkt pohledávky se vylučuje jen od jejího založení; dřívější ocenění zůstává', () => {
+    const input = empty();
+    input.products.push({
+      id: 'p',
+      name: 'Půjčka',
+      currency: 'CZK',
+      account_id: null,
+      closed_at: null,
+    });
+    input.productValuations.push({
+      id: 'v',
+      product_id: 'p',
+      as_of: '2025-12-31',
+      currency: 'CZK',
+      value: 10_000,
+      state: 'valid',
+      selected: 1,
+      source_ref: 'smlouva',
+      verification: 'verified',
+    });
+    input.loans.push(
+      loan('r', { direction: 'receivable', product_id: 'p', opened_on: '2026-01-01' }),
+    );
+    input.balances.push(balance('r', '2026-01-01', 10_000));
+    const december = netWorthAt(input, '2025-12-31');
+    expect(december.currencies[0]).toMatchObject({ assets: 10_000n, complete: true });
+    expect(december.excluded.map((e) => [e.refId, e.reason])).toEqual([['r', 'not_open']]);
+    const january = netWorthAt(input, '2026-01-31');
+    expect(january.currencies[0]).toMatchObject({ assets: 10_000n });
+    expect(january.excluded.map((e) => [e.refId, e.reason])).toEqual([
+      ['p', 'receivable_in_loans'],
+    ]);
+  });
+
   it('rozdílné zdroje produktu bez výběru jsou rozpor; vybraný snímek rozhodne; uzavření se nepočítá', () => {
     const input = empty();
     input.products.push({
@@ -398,6 +432,26 @@ describe('úvěry: sazba, úrok a kalendář', () => {
     );
     expect(balloon).toMatchObject({ stop: 'maturity', balloon: 8_000n });
     expect(balloon.rows.map((r) => r.status)).toEqual(['unmatched', 'planned']);
+  });
+
+  it('mimořádná úhrada do dne splatnosti se započte před zbytkem ke splatnosti', () => {
+    const s = loanSchedule(
+      { installment_amount: 100, installment_day: 15, maturity_on: '2026-02-20', currency: 'CZK' },
+      [balance('l', '2026-01-31', 1_000)],
+      [rate('2020-01-01', '12')],
+      [
+        payment('2026-02-18', 910, {
+          kind: 'extra',
+          principal: 910,
+          interest: 0,
+          fees: 0,
+          split_source_ref: 'potvrzení',
+        }),
+      ],
+      '2026-01-31',
+    );
+    expect(s.rows.map((r) => r.due)).toEqual(['2026-02-15']);
+    expect(s).toMatchObject({ stop: 'repaid', balloon: null });
   });
 
   it('splátku po splatnosti už nepočítá: zbytek je jednorázově ke splatnosti', () => {
