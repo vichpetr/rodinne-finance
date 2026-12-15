@@ -186,6 +186,9 @@ Jak s tím pracovat:
 - Nemovitost a mapování (`rental_properties`, `rental_property_mappings`, migrace 0029) jsou jen data v D1, žádné
   názvy, kategorie ani podíly v kódu. Podíl je výslovný zlomek s dokladem, bez něj „nenastaveno“; nikdy odhad
   z popisu pohybu. Převody mezi vlastními účty nejsou nájemní příjem ani náklad. Kontrakt v docs/budget.md.
+- Splátky úvěrů (RFIN-64) jsou samostatná sekce Rozpočtu pro tento a příští měsíc jen s modulem `networth` (host bez
+  něj nevidí nic); jen otevřené úvěry, ne pohledávky. Očekávaná splátka je evidovaná, jinak označený odhad z poslední
+  pravidelné splátky, jinak neznámá (nikdy nula); měny zvlášť, Kč jen kurzem ČNB k dnešku. Součty rozpočtu nemění.
 
 ## Ke kontrole (RFIN-28)
 

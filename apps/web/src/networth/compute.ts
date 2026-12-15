@@ -875,3 +875,31 @@ export function loanSchedule(
     assumptions,
   };
 }
+
+export type ClosedLoanInterest =
+  | { kind: 'documented'; amount: bigint; payments: number }
+  | { kind: 'estimate'; amount: bigint; payments: number }
+  | { kind: 'unknown'; reason: 'no_payments' | 'no_principal' | 'incomplete' };
+
+/**
+ * Úrok za celý uzavřený úvěr (RFIN-64): součet úroků doložených rozpisů, mají-li rozpis všechny evidované platby;
+ * jinak odhad „součet splátek − původní jistina“ (zahrnuje i poplatky). Neznámý úrok je unknown, nikdy nula.
+ */
+export function closedLoanInterest(
+  loan: Pick<LoanInput, 'original_principal'>,
+  payments: Pick<LoanPayment, 'amount' | 'interest'>[],
+): ClosedLoanInterest {
+  if (!payments.length) return { kind: 'unknown', reason: 'no_payments' };
+  if (payments.every((p) => p.interest !== null))
+    return {
+      kind: 'documented',
+      amount: payments.reduce((s, p) => s + BigInt(p.interest!), 0n),
+      payments: payments.length,
+    };
+  if (loan.original_principal === null) return { kind: 'unknown', reason: 'no_principal' };
+  const amount =
+    payments.reduce((s, p) => s + BigInt(p.amount), 0n) - BigInt(loan.original_principal);
+  return amount < 0n
+    ? { kind: 'unknown', reason: 'incomplete' }
+    : { kind: 'estimate', amount, payments: payments.length };
+}

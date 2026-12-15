@@ -52,8 +52,10 @@ import {
   STALE,
   type MappingInput,
 } from './domain';
+import { loanBudget, type CzkTotal, type LoanMonth, type LoanMonthLine } from './loans';
 import {
   bucketStatement,
+  loanBudgetData,
   mappingsStatement,
   paidStatement,
   propertiesStatement,
@@ -355,6 +357,86 @@ async function propertyNetWorth(scope: TenantScope, propertyId: string, today: s
   return `<h2>V čistém jmění</h2><ul class="plain">${loans}${assets}</ul><p class="muted">Podíl úvěru je výslovně zadaný s dokladem; výsledek nemovitosti výše z něj nic nepřepočítává.</p>`;
 }
 
+const MONTH_NAMES = [
+  'leden',
+  'únor',
+  'březen',
+  'duben',
+  'květen',
+  'červen',
+  'červenec',
+  'srpen',
+  'září',
+  'říjen',
+  'listopad',
+  'prosinec',
+];
+const monthName = (month: string) =>
+  `${MONTH_NAMES[Number(month.slice(5)) - 1]} ${month.slice(0, 4)}`;
+
+const LOAN_HELP = `<p>Kolik peněz bude potřeba na splátky úvěrů v tomto a příštím kalendářním měsíci, nezávisle na zvoleném období a filtrech. Zahrnují se jen úvěry (závazky) z Čistého jmění, které v daném měsíci nejsou uzavřené, nejsou po splatnosti a už byly založené; pohledávky se nezahrnují.</p><p>Očekávaná splátka je evidovaná pravidelná splátka úvěru (den po konci měsíce se zkrátí na poslední den). Bez ní je to odhad z poslední pravidelné platby; bez obojího je splátka neznámá a počítá se zvlášť, nikdy jako nula. Zaplaceno = v měsíci je evidovaná pravidelná splátka; mimořádné úhrady se uvádějí jen pro informaci. Částky jsou po měnách, Kč jen kurzem ČNB k dnešku.</p>`;
+
+function loanStatus(l: LoanMonthLine): string {
+  const cur = l.loan.currency;
+  if (l.status === 'paid')
+    return `zaplaceno ${money(safeMinor(Number(l.paid!)), cur)}${l.paidCount > 1 ? ` (${l.paidCount} platby)` : ''}`;
+  return l.status === 'overdue' ? '<span class="error-text">po splatnosti</span>' : 'čeká';
+}
+
+function loanExpected(l: LoanMonthLine): string {
+  if (l.expected === null) return 'neznámá';
+  const amount = escape(money(safeMinor(Number(l.expected)), l.loan.currency));
+  return l.basis === 'last_payment'
+    ? `${amount} <span class="muted">(odhad z poslední platby ${escape(formatDate(l.basisDate))})</span>`
+    : amount;
+}
+
+function czkLine(t: CzkTotal): string {
+  const rates = t.rates.length
+    ? ` <span class="muted">(kurz ČNB: ${t.rates.map((r) => `${escape(r.currency)} ${escape(String(r.czkPerUnit).replace('.', ','))} k ${escape(formatDate(r.rateDate))}`).join(', ')})</span>`
+    : '';
+  const missing = t.missingRates.length
+    ? ` <span class="muted">(známý mezisoučet, bez kurzu: ${escape(t.missingRates.join(', '))})</span>`
+    : '';
+  return `${escape(money(safeMinor(Number(t.known)), 'CZK'))}${missing}${rates}`;
+}
+
+function loanMonthHtml(scope: TenantScope, m: LoanMonth): string {
+  const jmeni = `/t/${encodeURIComponent(scope.tenantId)}/jmeni/uvery`;
+  const title = `${m.current ? 'Tento měsíc' : 'Příští měsíc'} (${monthName(m.month)})`;
+  if (!m.lines.length) return `<h3>${escape(title)}</h3><p class="muted">Žádný otevřený úvěr.</p>`;
+  const rows = m.lines
+    .map(
+      (l) =>
+        `<tr><td><a href="${jmeni}/${encodeURIComponent(l.loan.id)}">${escape(l.loan.name)}</a> <span class="muted">(${escape(l.loan.counterparty)})</span></td><td>${l.due ? escape(formatDate(l.due)) : '<span class="muted">neurčeno</span>'}</td><td class="num">${loanExpected(l)}</td><td>${loanStatus(l)}</td><td class="num">${l.extraCount ? `${escape(money(safeMinor(Number(l.extra)), l.loan.currency))} <span class="muted">(${l.extraCount}×)</span>` : '–'}</td></tr>`,
+    )
+    .join('');
+  const totals = m.currencies
+    .map((t) => {
+      const amount = (v: bigint) => escape(money(safeMinor(Number(v)), t.currency));
+      const unknown = (n: number) => (n ? ` + neznámá splátka: ${n}` : '');
+      return `<tr><td>${escape(t.currency)}</td><td class="num">${amount(t.expected)}${unknown(t.unknown)}${t.estimated ? ` <span class="muted">(z toho odhad: ${t.estimated})</span>` : ''}</td><td class="num">${amount(t.paid)}</td><td class="num"><strong>${amount(t.remaining)}${unknown(t.unknownRemaining)}</strong></td></tr>`;
+    })
+    .join('');
+  return (
+    `<h3>${escape(title)}</h3>` +
+    `<div class="table-wrap"><table><thead><tr><th>Úvěr</th><th>Splatnost</th><th class="num">Očekávaná splátka</th><th>Stav</th><th class="num">Mimořádné úhrady (jen informace)</th></tr></thead><tbody>${rows}</tbody></table></div>` +
+    `<div class="table-wrap"><table><thead><tr><th>Měna</th><th class="num">Očekáváno celkem</th><th class="num">Zaplaceno</th><th class="num">Zbývá zaplatit</th></tr></thead><tbody>${totals}</tbody></table></div>` +
+    `<dl class="budget-summary"><dt>Očekáváno celkem v Kč</dt><dd>${czkLine(m.czkExpected)}</dd><dt>Zbývá zaplatit v Kč</dt><dd>${czkLine(m.czkRemaining)}</dd></dl>` +
+    (m.unknown
+      ? `<p class="muted">Neznámá splátka u ${m.unknown} úvěrů: chybí evidovaná splátka i pravidelná platba. V součtech není (není to nula); doplňte splátku v detailu úvěru.</p>`
+      : '')
+  );
+}
+
+/** Splátky úvěrů tohoto a příštího měsíce; jen s modulem čisté jmění, jinak se sekce nezobrazí vůbec. */
+async function loanSection(scope: TenantScope, today: string): Promise<string> {
+  if (!scope.can('networth', 'read')) return '';
+  const data = await loanBudgetData(scope, today);
+  const months = loanBudget(data.loans, data.payments, data.rates, today);
+  return `<section aria-labelledby="sekce-uvery"><h2 id="sekce-uvery">Splátky úvěrů ${infoTip('uvery', LOAN_HELP, 'Jak se počítají splátky úvěrů')}</h2>${months.map((m) => loanMonthHtml(scope, m)).join('')}</section>`;
+}
+
 export function budgetRoutes() {
   const app = new Hono<AppEnv>();
 
@@ -500,6 +582,7 @@ export function budgetRoutes() {
         `<div class="budget reports"><p><a href="/t/${encodeURIComponent(scope.tenantId)}/prehledy?${escape(query(p))}">← Přehledy</a></p>` +
         `<h1>Rozpočet ${infoTip('rozpocet', HELP, 'Jak rozpočet počítá')}</h1>${filters(base(scope), p, lists, Boolean(c.req.query('od') || c.req.query('do') || p.filter.account || p.filter.person))}` +
         notices.join('') +
+        (await loanSection(scope, today)) +
         sections +
         `<section aria-labelledby="sekce-nahodile"><h2 id="sekce-nahodile">Nahodilé a jednorázové výdaje</h2><p>Zaplaceno: ${escape(moneyMap(ti.amount, -1n, '0'))} <span class="muted">· ${escape(czkText(ti.czk, ti.missing, -1n))} · pohybů ${ti.n}</span></p>${actualTable(incidental, labels, true)}</section>` +
         `<section aria-labelledby="sekce-mimoradne"><h2 id="sekce-mimoradne">Mimořádné pohyby</h2><p>Mimořádné výdaje: ${escape(moneyMap(extraOut.amount, -1n, '0'))}; mimořádné příjmy a vratky: ${escape(moneyMap(extraIn.amount, 1n, '0'))}. Vedou se mimo běžné výdaje (typ pohybu Mimořádné).</p>${actualTable(extraordinary, labels, false)}</section>` +

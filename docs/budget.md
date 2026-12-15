@@ -48,6 +48,34 @@ nikdy nepřepíše (to hlídá `plan()` v `changes.ts`); rozpočet ji jen čte.
 Částky jsou celé haléře po měnách (BigInt), Kč jen z uloženého `amount_czk` nebo CZK; chybějící přepočet se počítá a
 součet v Kč je označen jako známý mezisoučet (stejně jako v Přehledech).
 
+## Splátky úvěrů (RFIN-64)
+
+Samostatná sekce „Splátky úvěrů“ ukazuje, kolik peněz bude potřeba na splátky v **aktuálním a příštím kalendářním
+měsíci** (Europe/Prague), nezávisle na zvoleném období a filtrech účtu a osoby. Součty rozpočtu ani výpočet
+pravidelných plateb nemění. Čistý výpočet `budget/loans.ts` (testy `test/budget-loans.test.ts`), dotaz
+`loanBudgetData` v `budget/read.ts`, HTTP testy `test/budget-loans-http.test.ts`. Bez migrace: čte jen `loans`,
+`loan_payments` a `fx_rates` z RFIN-37.
+
+- **Které úvěry:** jen úvěry (`direction = 'liability'`) rodiny, které v daném měsíci nejsou uzavřené
+  (`closed_on` prázdné nebo po konci měsíce), nejsou po splatnosti (`maturity_on` prázdné nebo nejdřív první den
+  měsíce) a jsou založené (`opened_on` prázdné nebo nejpozději poslední den měsíce). **Pohledávky se nezahrnují**
+  (rozhodnutí kvůli jednoduchosti: sekce odpovídá jen na otázku, kolik se bude platit).
+- **Očekávaná splátka:** evidovaná pravidelná splátka úvěru (`installment_amount` + den); den po konci měsíce se
+  zkrátí na poslední den (únor 28/29, 30denní měsíce) stejně jako v kalendáři (`dueDate`). Bez ní odhad z poslední
+  pravidelné splátky v `loan_payments` do dneška (podle data, při shodě podle ID; částka v měně úvěru), označený
+  „odhad z poslední platby“, se splatností „neurčeno“. Bez obojího je splátka „neznámá“: počítá se zvlášť (počet),
+  nikdy jako nula.
+- **Stav v měsíci:** „zaplaceno“ (s částkou), je-li v `loan_payments` pravidelná splátka s datem v tom měsíci;
+  jinak „čeká“, v aktuálním měsíci „po splatnosti“, když den splatnosti už minul (jen u evidované splátky, odhad
+  splatnost nezná). Mimořádné úhrady pravidelnou splátku nenahrazují, uvádějí se jen pro informaci.
+- **Součty po měnách:** očekáváno celkem, zaplaceno, zbývá zaplatit (očekávané splátky nezaplacených úvěrů) a počty
+  neznámých a odhadnutých splátek; BigInt v nejmenších jednotkách, měny se nesčítají. Kč jen kurzem ČNB z `fx_rates`
+  k **dnešku** pro oba měsíce (`rateAt`/`toCzk` z Čistého jmění: poslední kurz nejvýš 10 dní starý, nejmenší
+  jednotky měny); kurz budoucího dne neexistuje. Chybí-li kurz, Kč je známý mezisoučet se seznamem měn bez kurzu.
+- **Oprávnění:** stránka dál vyžaduje `transactions:read`; sekce se zobrazí jen čtenáři s modulem `networth`
+  (vlastník, člen, host s modulem „čisté jmění“). Host bez něj sekci vůbec nevidí, ani součty, ani názvy úvěrů
+  a protistrany. Odkaz vede na detail úvěru v Čistém jmění.
+
 ## Pronajímaná nemovitost
 
 Nastavitelná evidence v D1 (migrace 0029), v kódu nejsou žádné názvy, kategorie ani částky:
@@ -105,6 +133,7 @@ zdrojových pohybů (víc = upozornění na neúplnost, zužte období).
 - Pohyb placený jinou rodinou (sdílené předplatné) je v očekávání a potvrzených úhradách předplatného, ne mezi
   skutečnými pohyby této rodiny.
 - Vratka, která není ve stejné kategorii (nebo je typu příjem), výdaj nesníží.
+- Splátky úvěrů jsou jen tento a příští měsíc; pohledávky (příjmy ze splátek) sekce neukazuje.
 
 ## Nasazení a rollback
 
