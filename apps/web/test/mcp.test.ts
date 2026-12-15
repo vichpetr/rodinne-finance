@@ -14,8 +14,11 @@ import { createGateway } from '../src/mcp/gateway';
 import { maskAccounts, maskText } from '../src/mcp/mask';
 import { FAMILY_TOOLS } from '../src/mcp/server';
 import { ToolError, type AnyFamilyTool } from '../src/mcp/tools';
-import { TenantScope } from '../src/tenancy';
+import { importStatement } from '../src/statements/import';
+import { MAX_MCP_STATEMENT_BYTES } from '../src/statements/tools';
+import { listMemberships, TenantScope } from '../src/tenancy';
 import type { Bindings } from '../src/types';
+import { RB_CSV } from './statements/csv-fixtures';
 
 const BASE = 'https://app.test';
 const RESOURCE = `${BASE}/mcp`;
@@ -3113,5 +3116,207 @@ describe('category catalog OAuth / SDK approval', () => {
     ).toBe('ca');
     expect(await env.DB.prepare('SELECT count(*) AS n FROM rule_suggestions').first('n')).toBe(0);
     await client.close();
+  });
+});
+
+describe('upload_statement', () => {
+  // Syntetický výpis RB na účet a1 rodiny t1; počítá se se stejnou čtečkou jako nahrání v aplikaci.
+  const csv = RB_CSV.replace(['000000', '1111111111'].join('-') + '/9901', ACCOUNT);
+  const b64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+  const upload = (token: string, args: Record<string, unknown>) =>
+    call(token, 'upload_statement', args);
+  const calls = async () =>
+    (
+      await env.DB.prepare(
+        "SELECT outcome FROM mcp_tool_calls WHERE tool = 'upload_statement' ORDER BY rowid",
+      ).all<{ outcome: string }>()
+    ).results.map((r) => r.outcome);
+  const before = { calls: [] as string[] };
+  beforeEach(async () => {
+    before.calls = await calls();
+  });
+  const newCalls = async () => (await calls()).slice(before.calls.length);
+
+  it('imports through the shared statement pipeline and returns a masked summary', async () => {
+    const owner = (await connect('owner', { write: true })).tokens.access_token;
+    const result = await upload(owner, {
+      fileName: 'vypis.csv',
+      base64: b64(csv),
+      contentType: 'text/csv',
+    });
+    expect(result.error).toBe(false);
+    const summary = JSON.parse(result.text);
+    expect(summary).toMatchObject({
+      status: 'imported',
+      duplicateFile: false,
+      format: 'csv',
+      bank: 'rb',
+      bankName: 'Raiffeisenbank',
+      accountId: 'a1',
+      accountName: 'Účet A',
+      firstUploadedVia: 'mcp',
+      transactionsInStatement: 1,
+      importedCount: 1,
+      alreadyRecordedCount: 0,
+      reviewUrl: `/t/t1/vypisy?id=${summary.statementId}`,
+    });
+    expect(result.text).not.toContain('1234567890');
+    expect(result.text).not.toContain('2222222222');
+    const statement = await env.DB.prepare(
+      'SELECT source, status, format, r2_key, change_set_id, imported_count FROM statements WHERE tenant_id = ?1 AND id = ?2',
+    )
+      .bind('t1', summary.statementId)
+      .first<{ source: string; status: string; r2_key: string; change_set_id: string }>();
+    expect(statement).toMatchObject({
+      source: 'mcp',
+      status: 'imported',
+      format: 'csv',
+      imported_count: 1,
+    });
+    expect(await env.FILES.get(statement!.r2_key)).not.toBeNull();
+    expect(
+      await env.DB.prepare(
+        "SELECT amount, account_id FROM transactions WHERE tenant_id = 't1' AND statement_id = ?1",
+      )
+        .bind(summary.statementId)
+        .all(),
+    ).toMatchObject({ results: [{ amount: -123456, account_id: 'a1' }] });
+    expect(
+      await env.DB.prepare(
+        "SELECT entity, action, user_id FROM audit_log WHERE tenant_id = 't1' AND change_set_id = ?1 AND entity = 'statements'",
+      )
+        .bind(statement!.change_set_id)
+        .first(),
+    ).toEqual({ entity: 'statements', action: 'insert', user_id: 'owner' });
+    expect(await newCalls()).toEqual(['ok']);
+    const audit = JSON.stringify(
+      (await env.DB.prepare("SELECT * FROM mcp_tool_calls WHERE tool = 'upload_statement'").all())
+        .results,
+    );
+    expect(audit).not.toContain(b64(csv).slice(0, 40));
+    expect(audit).not.toContain('vypis.csv');
+  });
+
+  it('reports a duplicate for a file already uploaded through MCP or the app', async () => {
+    const owner = (await connect('owner', { write: true })).tokens.access_token;
+    const scope = new TenantScope(env.DB, (await listMemberships(env.DB, 'owner'))[0]!);
+    const ui = await importStatement(scope, env.FILES, {
+      data: new TextEncoder().encode(csv),
+      filename: 'z-aplikace.csv',
+      source: 'upload',
+      userId: 'owner',
+    });
+    expect(ui.status).toBe('imported');
+    const again = JSON.parse(
+      (await upload(owner, { fileName: 'kopie.csv', base64: b64(csv) })).text,
+    );
+    expect(again).toMatchObject({
+      statementId: ui.statementId,
+      status: 'duplicate',
+      duplicateFile: true,
+      firstUploadedVia: 'upload',
+      importedCount: 0,
+    });
+    // Jiný soubor se stejným pohybem: nový výpis, pohyb se nezdvojí.
+    const overlap = JSON.parse(
+      (await upload(owner, { fileName: 'prekryv.csv', base64: b64(csv + '\n') })).text,
+    );
+    expect(overlap).toMatchObject({
+      status: 'imported',
+      importedCount: 0,
+      alreadyRecordedCount: 1,
+    });
+    expect(await count("transactions WHERE tenant_id = 't1'")).toBe(1);
+    expect(await count("statements WHERE tenant_id = 't1'")).toBe(2);
+  });
+
+  it('keeps an unknown account for review and masks its number', async () => {
+    const owner = (await connect('owner', { write: true })).tokens.access_token;
+    const foreign = ['000000', '5555555555'].join('-') + '/9905';
+    const result = await upload(owner, {
+      fileName: `rb_${foreign.replace('/', '_')}.csv`,
+      base64: b64(csv.replace(ACCOUNT, foreign)),
+    });
+    expect(result.error).toBe(false);
+    const summary = JSON.parse(result.text);
+    expect(summary).toMatchObject({ status: 'needs_review', importedCount: 0, accountId: null });
+    expect(summary.message).toContain('****5555/9905');
+    expect(result.text).not.toContain('5555555555');
+    expect(await count("transactions WHERE tenant_id = 't1'")).toBe(0);
+    expect(
+      await env.DB.prepare('SELECT status, source FROM statements WHERE id = ?1')
+        .bind(summary.statementId)
+        .first(),
+    ).toEqual({ status: 'needs_review', source: 'mcp' });
+  });
+
+  it('refuses members, guests, read grants and a downgraded owner without storing anything', async () => {
+    await env.DB.prepare(
+      "UPDATE memberships SET modules = '[\"transactions\"]' WHERE user_id = 'guest'",
+    ).run();
+    const args = { fileName: 'vypis.csv', base64: b64(csv) };
+    const denied = 'K této akci nemáte oprávnění (mcp:write).';
+    for (const user of ['member', 'guest', 'owner']) {
+      const token = (await connect(user)).tokens.access_token;
+      expect(await upload(token, args)).toEqual({ error: true, text: denied });
+    }
+    const write = (await connect('owner', { write: true })).tokens.access_token;
+    await env.DB.prepare("UPDATE memberships SET role = 'member' WHERE user_id = 'owner'").run();
+    expect(await upload(write, args)).toEqual({ error: true, text: denied });
+    expect(await count('statements')).toBe(0);
+    expect(await newCalls()).toEqual(['denied', 'denied', 'denied', 'denied']);
+  });
+
+  it('is offered as a write tool and refused for an archived household', async () => {
+    const write = (await connect('owner', { write: true })).tokens.access_token;
+    const client = await mcpClient(write);
+    const listed = (await client.listTools()).tools.find((t) => t.name === 'upload_statement');
+    await client.close();
+    expect(listed?.annotations?.readOnlyHint).toBe(false);
+    await env.DB.prepare(
+      "UPDATE tenants SET archived_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = 't1'",
+    ).run();
+    const res = await rpc(write, 'tools/call', {
+      name: 'upload_statement',
+      arguments: { fileName: 'vypis.csv', base64: b64(csv) },
+    });
+    expect(res.status).toBe(401);
+    expect(await count('statements')).toBe(0);
+  });
+
+  it('refuses oversized, unsupported and malformed files with a Czech error', async () => {
+    const owner = (await connect('owner', { write: true })).tokens.access_token;
+    const big = 'a'.repeat(MAX_MCP_STATEMENT_BYTES + 1);
+    const oversize = await upload(owner, { fileName: 'velky.csv', base64: btoa(big) });
+    expect(oversize).toEqual({
+      error: true,
+      text: 'Výpis je přes MCP větší než 700 KiB. Nahrajte ho v aplikaci na stránce Výpisy nebo e-mailem.',
+    });
+    const body = await rpc(owner, 'tools/call', {
+      name: 'upload_statement',
+      arguments: { fileName: 'obri.csv', base64: 'A'.repeat(1024 * 1024) },
+    });
+    expect(body.status).toBe(413);
+    expect(await upload(owner, { fileName: 'poznamky.txt', base64: b64(csv) })).toEqual({
+      error: true,
+      text: 'Soubor není podporované PDF, CSV nebo XLSX',
+    });
+    expect(
+      await upload(owner, {
+        fileName: 'vypis.csv',
+        base64: b64(csv),
+        contentType: 'application/pdf',
+      }),
+    ).toEqual({ error: true, text: 'Obsah souboru neodpovídá uvedenému typu.' });
+    expect(await upload(owner, { fileName: 'vypis.csv', base64: 'není base64' })).toEqual({
+      error: true,
+      text: 'Obsah souboru není platná standardní base64.',
+    });
+    expect(await upload(owner, { fileName: '../vypis.csv', base64: b64(csv) })).toEqual({
+      error: true,
+      text: 'Neplatný název souboru.',
+    });
+    expect(await count('statements')).toBe(0);
+    expect(await newCalls()).toEqual(['error', 'error', 'error', 'error', 'error']);
   });
 });

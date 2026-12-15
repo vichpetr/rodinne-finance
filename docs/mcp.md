@@ -276,7 +276,34 @@ odmítne celou bez zápisu. Undo dřívější sady smí obnovit historickou, dn
 Nesouvisející úprava (typ, pravidelnost) existující nesedící kategorii zachová. Směr do
 snapshotů kategorií v review nepatří, aby změna použitelnosti nezablokovala undo; ověřuje se
 při apply i guardem ve stejné D1 dávce. Tento kontrakt jinak používá nynější nasazený model. Produkty a investiční zápisy mají samostatnou politiku v [investičním kontraktu](investments.md). Smlouvy a
-čisté jmění dále čekají na RFIN-38/37; nahrávání výpisů patří do RFIN-13.
+čisté jmění dále čekají na RFIN-38/37; nahrávání výpisů popisuje oddíl níže (RFIN-13).
+
+## Nahrání výpisu — modul transactions
+
+`upload_statement {fileName, base64, contentType?}` (RFIN-13) potřebuje `mcp:write` a aktuálního vlastníka; člen,
+host, čtecí grant ani archivovaná domácnost nenahrají nic. Spouští tutéž funkci `importStatement` jako nahrání
+v aplikaci a příjem e-mailem: rozpoznání formátu (PDF podle obsahu, CSV/XLSX podle přípony a obsahu) a banky,
+uložení originálu do R2, kontrolu zůstatků, deduplikaci pohybů, zápis přes změnovou sadu s auditem
+(`change_sets.source = 'import'` jako u ostatních importů) a následné zařazení pravidly a párování převodů.
+Výpis má `statements.source = 'mcp'`. Druhý nový pipeline neexistuje.
+
+- `fileName` 1–200 znaků bez lomítek a řídicích znaků; přípona rozhoduje u CSV/XLSX.
+- `base64` je standardní base64 celého souboru, nejvýš 700 KiB po dekódování: base64 s JSON-RPC obálkou se musí
+  vejít do pevného 1 MiB limitu MCP těla (větší tělo odmítne brána 413). Větší výpis se nahraje v aplikaci nebo
+  e-mailem (limit 10 MB). Dělený upload dokladů se pro výpisy nepoužívá: přijímá jen PDF/PNG, odmítá aktivní PDF
+  prvky a ukládá originál jako doklad.
+- `contentType` (volitelně `application/pdf`, `text/csv`, XLSX) musí odpovídat rozpoznanému formátu.
+- Heslo k PDF se nepředává: zamčené PDF se zkusí otevřít hesly uloženými v aplikaci (`PDF_PASSWORD_KEY`), stejně
+  jako v UI.
+
+Výsledek: `statementId`, `status` (`imported`, `duplicate`, `needs_review`, `failed`), `duplicateFile`, `format`,
+`bank`/`bankName`, `accountId`/`accountName`, období, `firstUploadedVia` (zdroj prvního nahrání), počet pohybů ve
+výpisu, `importedCount` (nově zapsané), `alreadyRecordedCount` (pohyby, které rodina už měla), `message` a relativní
+`reviewUrl` na `/t/:tenantId/vypisy?id=…`. Stejný soubor (SHA-256) podruhé vrátí `duplicate` s původním ID, i když
+byl poprvé nahrán v aplikaci nebo e-mailem. Výpis bez evidovaného účtu nebo s nesedícím zůstatkem zůstane
+`needs_review` a nepřečtený `failed`; obojí vlastník dořeší v aplikaci a opakované nahrání je zpracuje znovu.
+Výstup i chybové texty procházejí společným maskováním (čísla účtů v hlášce i v názvu souboru). Volání má řádek
+v `mcp_tool_calls` (bez obsahu, názvu souboru i výsledku); chybný vstup se odmítne dřív, než se cokoli uloží.
 
 ## Doklady — modul documents
 
