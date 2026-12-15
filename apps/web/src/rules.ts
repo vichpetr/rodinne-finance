@@ -218,6 +218,8 @@ export async function loadRules(scope: TenantScope): Promise<Rule[]> {
   }));
 }
 
+export const REAPPLY_DESCRIPTION = 'Pravidla použitá znovu';
+
 export type ClassifyResult = { examined: number; classified: number; changeSetIds: string[] };
 
 /**
@@ -228,14 +230,39 @@ export async function classifyUnclassified(
   scope: TenantScope,
   userId: string | null,
 ): Promise<ClassifyResult> {
+  return runRules(scope, userId, false);
+}
+
+/**
+ * Pustí pravidla znovu na nezařazené pohyby i na pohyby, které dřív zařadilo pravidlo, takže
+ * nové nebo přeřazené pravidlo opraví starší zařazení. Ruční, MCP, importní a spárované
+ * zařazení nemění; zapisuje jen skutečné změny.
+ */
+export async function reapplyRules(
+  scope: TenantScope,
+  userId: string | null,
+): Promise<ClassifyResult> {
+  return runRules(scope, userId, true);
+}
+
+type TxRow = TxForRules & { category_id?: string | null; rule_id?: string | null };
+
+async function runRules(
+  scope: TenantScope,
+  userId: string | null,
+  reapply: boolean,
+): Promise<ClassifyResult> {
   const rules = await loadRules(scope);
+  const where = reapply
+    ? "pair_id IS NULL AND (classified_by = 'rule' OR (classified_by IS NULL AND category_id IS NULL))"
+    : "category_id IS NULL AND (classified_by IS NULL OR classified_by = 'rule')";
   const txs = await scope
     .prepare(
-      `SELECT id, account_id, amount, counterparty_name, counterparty_account, vs, message, kind, bank_category, type, recurrence, recurrence_source FROM transactions
-       WHERE tenant_id = ?1 AND category_id IS NULL AND (classified_by IS NULL OR classified_by = 'rule')
+      `SELECT id, account_id, amount, counterparty_name, counterparty_account, vs, message, kind, bank_category, type, recurrence, recurrence_source, category_id, rule_id FROM transactions
+       WHERE tenant_id = ?1 AND ${where}
        ORDER BY booked_at, id`,
     )
-    .all<TxForRules>();
+    .all<TxRow>();
 
   const directions = new Map(
     (
@@ -250,6 +277,7 @@ export async function classifyUnclassified(
     const rule = classify(rules, tx);
     if (!rule) continue;
     const values: Record<string, unknown> = {};
+    let misfit = false;
     for (const [key, column] of Object.entries(ACTION_COLUMNS)) {
       const v = rule.actions[key as keyof Actions];
       if (v === undefined) continue;
@@ -262,10 +290,19 @@ export async function classifyUnclassified(
       )
         continue;
       // A category that does not fit the sign is skipped; the transaction stays unclassified.
-      if (column === 'category_id' && !categoryFitsAmount(directions.get(v), tx.amount)) continue;
+      if (column === 'category_id' && !categoryFitsAmount(directions.get(v), tx.amount)) {
+        misfit = true;
+        continue;
+      }
       values[column] = v;
     }
-    if (Object.keys(values).length === 0) continue;
+    if (Object.keys(values).length === 0 || (reapply && misfit)) continue;
+    if (
+      reapply &&
+      tx.rule_id === rule.id &&
+      Object.entries(values).every(([k, v]) => tx[k as keyof TxRow] === v)
+    )
+      continue;
     Object.assign(values, { rule_id: rule.id, classified_by: 'rule' });
     ops.push({ action: 'update', entity: 'transactions', id: tx.id, values });
     hits.set(rule.id, (hits.get(rule.id) ?? 0) + 1);
@@ -276,7 +313,11 @@ export async function classifyUnclassified(
     changeSetIds.push(
       await applyChanges(
         scope,
-        { source: 'system', userId, description: 'Zařazení podle pravidel' },
+        {
+          source: 'system',
+          userId,
+          description: reapply ? REAPPLY_DESCRIPTION : 'Zařazení podle pravidel',
+        },
         ops.slice(i, i + MAX_OPERATIONS),
       ),
     );

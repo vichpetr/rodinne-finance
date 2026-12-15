@@ -359,6 +359,66 @@ describe('stránka Pravidla – zápisy přes sadu změn', () => {
   });
 });
 
+describe('stránka Pravidla – použít pravidla znovu', () => {
+  it('přeřadí nezařazené a pravidlem zařazené pohyby, ruční a spárované nechá, undo vrátí', async () => {
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO categories (id, tenant_id, name, kind, direction) VALUES ('shop', 't1', 'Nákupy', 'expense', 'both')",
+      ),
+      env.DB.prepare(
+        `INSERT INTO rules (id, tenant_id, name, priority, conditions, actions, learned) VALUES
+          ('r0', 't1', 'Velký nákup', 1, '{"keyword":"obchod alfa","amountMax":-150}', '{"categoryId":"shop","type":"expense"}', 0)`,
+      ),
+      env.DB.prepare(
+        `INSERT INTO transactions (id, tenant_id, account_id, dedup_key, booked_at, amount, counterparty_name, category_id, rule_id, classified_by, pair_id) VALUES
+          ('x4', 't1', 'a1', 'x4', '2026-01-04', -50, 'Obchod Alfa', NULL, NULL, NULL, NULL),
+          ('x5', 't1', 'a1', 'x5', '2026-01-05', -500, 'Obchod Alfa', 'food', 'r1', 'rule', 'x1')`,
+      ),
+      env.DB.prepare("UPDATE transactions SET type = 'expense' WHERE id = 'x1'"),
+    ]);
+    expect((await post('/t/t1/pravidla/pouzit', {}, 'member')).status).toBe(403);
+
+    const res = await post('/t/t1/pravidla/pouzit', {});
+    expect(res.status).toBe(303);
+    const flash = flashOf(res)!;
+    expect(flash).toMatchObject({ k: 'rules_reapplied', n: { zmeneno: 2, sad: 1 } });
+    const rows = (
+      await env.DB.prepare(
+        "SELECT id, category_id, rule_id, classified_by FROM transactions WHERE tenant_id = 't1' ORDER BY id",
+      ).all<{ id: string; category_id: string; rule_id: string; classified_by: string }>()
+    ).results;
+    expect(rows).toEqual([
+      { id: 'x1', category_id: 'food', rule_id: 'r1', classified_by: 'rule' },
+      { id: 'x2', category_id: 'shop', rule_id: 'r0', classified_by: 'rule' },
+      { id: 'x3', category_id: 'food', rule_id: null, classified_by: 'user' },
+      { id: 'x4', category_id: 'food', rule_id: 'r1', classified_by: 'rule' },
+      { id: 'x5', category_id: 'food', rule_id: 'r1', classified_by: 'rule' },
+    ]);
+    const audit = (await auditFor(flash.id!)).results;
+    expect(audit.map((a) => a.entity_id).sort()).toEqual(['x2', 'x4']);
+
+    const again = flashOf(await post('/t/t1/pravidla/pouzit', {}))!;
+    expect(again.n).toMatchObject({ zmeneno: 0, sad: 0 });
+
+    const undo = await post(`/t/t1/pravidla/pouzito/${flash.id}/vratit`, {});
+    expect(undo.status).toBe(303);
+    expect(flashOf(undo)!.k).toBe('change_reverted');
+    expect((await post(`/t/t1/pravidla/pouzito/${flash.id}/vratit`, {}, 'member')).status).toBe(
+      403,
+    );
+    expect((await post('/t/t1/pravidla/pouzito/neznama/vratit', {})).status).toBe(404);
+    const x2 = await env.DB.prepare(
+      "SELECT category_id, rule_id FROM transactions WHERE id = 'x2'",
+    ).first();
+    expect(x2).toEqual({ category_id: 'food', rule_id: 'r1' });
+    expect(
+      await env.DB.prepare(
+        "SELECT category_id, classified_by FROM transactions WHERE id = 'x4'",
+      ).first(),
+    ).toEqual({ category_id: null, classified_by: null });
+  });
+});
+
 describe('stránka Pravidla – validace', () => {
   const invalid: [string, Record<string, string>, string][] = [
     [

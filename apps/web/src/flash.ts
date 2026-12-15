@@ -117,6 +117,16 @@ const MESSAGES = {
     'success',
     'Pravidlo už zařadilo pohyby, proto je jen vypnuté: zmizelo ze seznamu a pohyby si zařazení ponechají.',
   ),
+  rules_reapplied: (p: FlashPayload) => {
+    const changed = p.n?.zmeneno ?? 0;
+    const sets = p.n?.sad ?? 0;
+    return changed
+      ? {
+          kind: 'success' as const,
+          text: `Pravidla jsou použitá znovu: změněno ${changed.toLocaleString('cs-CZ')} z ${(p.n?.prohlednuto ?? 0).toLocaleString('cs-CZ')} prohlédnutých pohybů${sets > 1 ? ` v ${sets} sadách změn` : ''}.`,
+        }
+      : { kind: 'info' as const, text: 'Pravidla nic nezměnila.' };
+  },
   rule_failed: (p: FlashPayload) => ({
     kind: 'error' as const,
     text: p.s ?? 'Pravidlo se nepodařilo změnit.',

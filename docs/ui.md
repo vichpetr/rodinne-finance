@@ -127,6 +127,12 @@ pravidla (`enabled = 1`) v pořadí klasifikace (`priority`, `created_at`, `id`)
   zmizí.
 - Po uložení i smazání nabídne hláška „Vrátit“ (`POST /zmeny/:id/vratit` se `zpet=pravidla`, návrat jen na pevnou
   cestu stránky Pravidla). Sady jsou i v historii Ke schválení jako „Návrh z aplikace“.
+- **Použít pravidla znovu** (`POST /pravidla/pouzit`, jen vlastník, `reapplyRules` v `rules.ts`): pustí aktuální
+  pravidla na pohyby bez kategorie, které nezařadil člověk, i na pohyby s `classified_by = 'rule'`, takže nové pravidlo
+  s vyšší předností opraví dřívější zařazení jiným pravidlem. Ruční (`user`), MCP a importní zařazení ani spárované
+  převody (`pair_id`) nemění; kategorie proti znaménku pohyb přeskočí celý. Zapisuje jen skutečné změny jako sady
+  `system` „Pravidla použitá znovu“ (po 500 operacích). „Vrátit“ v hlášce (`POST /pravidla/pouzito/:id/vratit`) vrátí
+  všechny sady téhož běhu (stejný autor, do dvou minut od první); jinak se nic jiného než tyto sady vrátit nedá.
 
 ## Přehled domácnosti, Výpisy a E-maily (RFIN-59)
 
