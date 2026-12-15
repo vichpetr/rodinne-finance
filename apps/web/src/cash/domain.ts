@@ -7,7 +7,7 @@ import {
 } from '../changes';
 import { categoryFitsAmount } from '../category-direction';
 import type { TenantScope } from '../tenancy';
-import { fold, type CashPerson, type ParsedCash, signedAmount } from './parse';
+import { type CashPerson, type ParsedCash, signedAmount } from './parse';
 
 /** Popisy sad změn hotovosti; vrácení na stránce Hotovost přijme jen sadu s jedním z nich. */
 export const CASH_DESCRIPTIONS = {
@@ -21,8 +21,49 @@ export const CASH_DESCRIPTIONS = {
 /** Útrata smí být nejdřív 3 dny před zaúčtováním výběru (posun zaúčtování) a nejpozději 60 dní po něm. */
 export const LINK_DAYS_BEFORE = 3;
 export const LINK_DAYS_AFTER = 60;
+/** Nejvýš tolik kandidátů se nabídne; víc znamená zkrácený seznam, ne „žádná shoda“. */
+export const CANDIDATE_LIMIT = 50;
 
-const ATM = /(^|[^a-z])(bankomat[a-z]*|atm|hotovost[a-z]*|cash withdrawal)($|[^a-z])/;
+/**
+ * Vzory výběru hotovosti nad textem pohybu obaleným mezerami a převedeným na malá písmena ASCII; [^a-z] je hranice
+ * slova („bezhotovostní“ tedy ne). Stejné vzory používá SQL (GLOB, před LIMIT) i `isAtmWithdrawal`.
+ */
+export const ATM_GLOBS = [
+  '*[^a-z]bankomat*',
+  '*[^a-z]atm[^a-z]*',
+  '*[^a-z]hotovost*',
+  '*[^a-z]cash withdrawal[^a-z]*',
+] as const;
+const ATM_FIELDS = ['kind', 'bank_category', 'message', 'counterparty_name'] as const;
+
+const globRegex = (glob: string) =>
+  new RegExp(
+    `^${glob
+      .split(/(\*|\[\^a-z\])/)
+      .map((part) =>
+        part === '*'
+          ? '[\\s\\S]*'
+          : part === '[^a-z]'
+            ? '[^a-z]'
+            : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+      )
+      .join('')}$`,
+    'u',
+  );
+const ATM_REGEXES = ATM_GLOBS.map(globRegex);
+/** Jako SQLite lower(): mění jen písmena A–Z. */
+const asciiLower = (v: string) => v.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
+
+export function atmText(value: string | null): boolean {
+  if (value === null) return false;
+  const text = ` ${asciiLower(value)} `;
+  return ATM_REGEXES.some((re) => re.test(text));
+}
+
+/** SQL podmínka shodná s `atmText` pro alias `t`. */
+export const ATM_SQL = `(${ATM_FIELDS.flatMap((f) =>
+  ATM_GLOBS.map((g) => `(' ' || lower(t.${f}) || ' ') GLOB '${g}'`),
+).join(' OR ')})`;
 
 export type BankText = {
   kind: string | null;
@@ -33,10 +74,7 @@ export type BankText = {
 
 /** Doložený výběr z bankomatu: odchozí bankovní pohyb, který banka popsala jako výběr hotovosti. */
 export function isAtmWithdrawal(t: BankText & { amount: number }): boolean {
-  if (!(t.amount < 0)) return false;
-  return [t.kind, t.bank_category, t.message, t.counterparty_name].some(
-    (v) => typeof v === 'string' && ATM.test(fold(v)),
-  );
+  return t.amount < 0 && ATM_FIELDS.some((f) => atmText(t[f]));
 }
 
 export type Withdrawal = {
@@ -50,6 +88,9 @@ export type Withdrawal = {
   remaining: number;
 };
 
+/** Výběry z bankomatu; `truncated`, když jich odpovídá víc než `limit` (zobrazí se nejnovější). */
+export type WithdrawalList = { items: Withdrawal[]; truncated: boolean };
+
 export async function withdrawals(
   scope: TenantScope,
   opts: {
@@ -58,35 +99,47 @@ export async function withdrawals(
     currency?: string;
     excludeEntry?: string | null;
     limit?: number;
+    /** Jen výběry, ke kterým jde nově připojit útratu této výše (typ a zbývající objem). */
+    minRemaining?: number;
   },
-): Promise<Withdrawal[]> {
+): Promise<WithdrawalList> {
+  const limit = opts.limit ?? 2000;
   const rows = await scope
     .prepare(
-      `SELECT t.id, t.booked_at, t.amount, t.currency, t.type, t.kind, t.bank_category, t.message, t.counterparty_name,
-        a.name AS account_name,
+      `SELECT * FROM (SELECT t.id, t.booked_at, t.amount, t.currency, t.type, t.kind, t.bank_category, t.message,
+        t.counterparty_name, a.name AS account_name,
         (SELECT coalesce(sum(-c.amount), 0) FROM cash_entries c WHERE c.tenant_id = ?1
           AND c.withdrawal_transaction_id = t.id AND c.id IS NOT ?5) AS consumed
        FROM transactions t LEFT JOIN accounts a ON a.tenant_id = ?1 AND a.id = t.account_id
        WHERE t.tenant_id = ?1 AND t.amount < 0 AND substr(t.booked_at, 1, 10) BETWEEN ?2 AND ?3
-         AND (?4 IS NULL OR t.currency = ?4)
-       ORDER BY t.booked_at DESC, t.id LIMIT ?6`,
+         AND (?4 IS NULL OR t.currency = ?4) AND ${ATM_SQL}
+         AND (?7 IS NULL OR t.type IS NULL OR t.type IN ('expense', 'internal_transfer'))) w
+       WHERE ?7 IS NULL OR -w.amount - w.consumed >= ?7
+       ORDER BY w.booked_at DESC, w.id LIMIT ?6`,
       opts.from,
       opts.to,
       opts.currency ?? null,
       opts.excludeEntry ?? null,
-      opts.limit ?? 2000,
+      limit + 1,
+      opts.minRemaining ?? null,
     )
     .all<BankText & Omit<Withdrawal, 'remaining'>>();
-  return rows.results.filter(isAtmWithdrawal).map((r) => ({
-    id: r.id,
-    booked_at: r.booked_at,
-    amount: r.amount,
-    currency: r.currency,
-    account_name: r.account_name,
-    type: r.type,
-    consumed: r.consumed,
-    remaining: -r.amount - r.consumed,
-  }));
+  return {
+    truncated: rows.results.length > limit,
+    items: rows.results
+      .slice(0, limit)
+      .filter(isAtmWithdrawal)
+      .map((r) => ({
+        id: r.id,
+        booked_at: r.booked_at,
+        amount: r.amount,
+        currency: r.currency,
+        account_name: r.account_name,
+        type: r.type,
+        consumed: r.consumed,
+        remaining: -r.amount - r.consumed,
+      })),
+  };
 }
 
 export function addDays(iso: string, days: number): string {
@@ -99,19 +152,15 @@ export function addDays(iso: string, days: number): string {
 export async function linkCandidates(
   scope: TenantScope,
   spend: { amount: number; currency: string; date: string; excludeEntry?: string | null },
-): Promise<Withdrawal[]> {
-  const all = await withdrawals(scope, {
+): Promise<WithdrawalList> {
+  return withdrawals(scope, {
     from: addDays(spend.date, -LINK_DAYS_AFTER),
     to: addDays(spend.date, LINK_DAYS_BEFORE),
     currency: spend.currency,
     excludeEntry: spend.excludeEntry ?? null,
-    limit: 500,
+    limit: CANDIDATE_LIMIT,
+    minRemaining: spend.amount,
   });
-  return all.filter(
-    (w) =>
-      w.remaining >= spend.amount &&
-      (w.type === null || ['expense', 'internal_transfer'].includes(w.type)),
-  );
 }
 
 export async function activePersons(scope: TenantScope): Promise<CashPerson[]> {
@@ -214,7 +263,7 @@ export async function saveCash(
         currency: parsed.currency,
         date: parsed.date,
       })
-    ).some((w) => w.id === input.withdrawalId);
+    ).items.some((w) => w.id === input.withdrawalId);
     if (!ok)
       throw new CashError(
         'Zvolený výběr z bankomatu k této útratě nesedí nebo už nemá dost hotovosti.',
@@ -432,7 +481,7 @@ export async function linkCash(
       date: entry.occurred_at,
       excludeEntry: entry.id,
     })
-  ).some((w) => w.id === withdrawalId);
+  ).items.some((w) => w.id === withdrawalId);
   if (!ok)
     throw new CashError(
       'Zvolený výběr z bankomatu k této útratě nesedí nebo už nemá dost hotovosti.',

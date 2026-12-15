@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SAVE_MODEL } from '../src/transaction-script';
-import { TOAST_TIMER } from '../src/ui-script';
+import { APPLY_FIELDS, TOAST_TIMER } from '../src/ui-script';
 import type { SaveInput, SaveSnapshot } from '../src/transaction-save';
 
 const base: SaveSnapshot = {
@@ -193,5 +193,49 @@ describe('toast lifetime', () => {
     expect(remove).not.toHaveBeenCalled();
     timer.close();
     expect(remove).toHaveBeenCalledOnce();
+  });
+});
+
+describe('applyFields po autosave', () => {
+  const applyFields = new Function('return ' + APPLY_FIELDS)() as (
+    form: unknown,
+    fields: unknown,
+    root: unknown,
+  ) => void;
+  type Input = { name: string; value: string; key: string | null };
+  const input = (name: string, value: string, key: string | null = null): Input => ({
+    name,
+    value,
+    key,
+  });
+  const node = (inputs: Input[]) =>
+    inputs.map((i) =>
+      Object.assign(i, { getAttribute: (a: string) => (a === 'data-state-key' ? i.key : null) }),
+    );
+  const scope = (inputs: Input[]) => ({
+    querySelectorAll: (selector: string) =>
+      node(inputs).filter((i) => !selector.includes('data-state-key') || i.key !== null),
+  });
+
+  it('obnoví stav ve všech formulářích téhož záznamu a nic jiného', () => {
+    const edit = input('stav', 'old', 'hotovost:a');
+    const other = input('note', 'x');
+    const link = input('stav', 'old', 'hotovost:a');
+    const remove = input('stav', 'old', 'hotovost:a');
+    const foreign = input('stav', 'old', 'hotovost:b');
+    applyFields(
+      scope([edit, other]),
+      { stav: 'new', note: 5 },
+      scope([edit, other, link, remove, foreign]),
+    );
+    expect([edit.value, link.value, remove.value, foreign.value, other.value]).toEqual([
+      'new',
+      'new',
+      'new',
+      'old',
+      'x',
+    ]);
+    applyFields(scope([edit]), undefined, scope([edit]));
+    expect(edit.value).toBe('new');
   });
 });

@@ -70,6 +70,8 @@ export function confirmAction(opts: {
   question: string;
   confirm: string;
   hidden?: Record<string, string>;
+  /** Další důvěryhodná skrytá pole (HTML ze serveru), např. s datovými atributy. */
+  hiddenHtml?: string;
   /** Spouštěcí tlačítko: obrysová červená pro vratné odebrání, jinak plná. */
   trigger?: 'danger' | 'reject';
 }): string {
@@ -79,7 +81,7 @@ export function confirmAction(opts: {
   return (
     `<details class="confirm"><summary class="button ${opts.trigger ?? 'danger'}">${label(opts.text, opts.icon ?? 'trash')}</summary>` +
     `<div class="confirm-panel" role="group" aria-label="${escape(`Potvrzení: ${opts.text}`)}"><p>${escape(opts.question)}</p>` +
-    `<form method="post" action="${escape(opts.action)}">${fields}<input type="hidden" name="potvrzeno" value="1">` +
+    `<form method="post" action="${escape(opts.action)}">${fields}${opts.hiddenHtml ?? ''}<input type="hidden" name="potvrzeno" value="1">` +
     `${button(opts.confirm, { variant: 'danger', icon: opts.icon ?? 'trash' })}</form></div></details>`
   );
 }

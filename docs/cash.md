@@ -63,18 +63,22 @@ neomezuje jako osoba bankovního pohybu (RFIN-51).
   povinný snímek `stav` (všechna pole záznamu, jak je stránka zobrazila). Server ho porovná s aktuálním záznamem a
   stejný snímek je CAS guardem v D1 dávce zápisu, takže druhá karta s původním stavem nic nepřepíše (ani změnu mezi
   čtením a zápisem) a dostane českou chybu „…se mezitím změnily, třeba v jiné kartě…“. Odpověď autosave vrací
-  `fields.stav` se stavem po uložení a skript ho zapíše do skrytého pole, takže další autosave téže karty navazuje.
+  `fields.stav` se stavem po uložení a skript ho zapíše do všech skrytých polí se stejným `data-state-key`
+  (`hotovost:<id>`: oprava, propojení, zrušení propojení i smazání), takže další akce téže karty navazují.
   Oprava mění jen pole, která se od snímku liší.
 
 ## Propojení s výběrem z bankomatu
 
 - **Doložený výběr** je odchozí bankovní pohyb rodiny, který banka popsala jako výběr hotovosti: `kind`,
-  `bank_category`, `message` nebo `counterparty_name` obsahuje (bez diakritiky, jako samostatné slovo) „bankomat…“,
-  „ATM“, „hotovost…“ nebo „cash withdrawal“ („bezhotovostní“ se nepočítá). Nově propojit lze jen výběr typu
-  výdaj, vlastní převod nebo bez typu.
+  `bank_category`, `message` nebo `counterparty_name` (malá písmena A–Z, hranicí slova je cokoli mimo a–z) obsahuje
+  slovo začínající „bankomat“ nebo „hotovost“, samostatné „ATM“ nebo „cash withdrawal“ („bezhotovostní“ se nepočítá).
+  Vzory `ATM_GLOBS` sdílí SQL (GLOB, filtruje se ještě před LIMIT) i JS predikát a test ověřuje jejich shodu. Nově
+  propojit lze jen výběr typu výdaj, vlastní převod nebo bez typu.
 - **Kandidát** pro útratu: stejná měna, výběr zaúčtovaný nejvýš 3 dny po útratě (posun zaúčtování) a nejdřív 60 dní
   před ní, nevyúčtovaný zbytek ≥ částka útraty. Jediný kandidát je v náhledu předvybraný a viditelný; víc kandidátů
-  nic nepředvybere a uložení bez volby („Nepropojovat“ nebo konkrétní výběr) skončí chybou. Bez kandidáta se útrata
+  nic nepředvybere a uložení bez volby („Nepropojovat“ nebo konkrétní výběr) skončí chybou. Typ, měna, data i zbývající
+  objem se filtrují v SQL; nabídne se nejvýš 50 nejnovějších kandidátů a delší seznam stránka výslovně označí jako
+  zkrácený (nikdy „žádná shoda“). Bez kandidáta se útrata
   uloží bez propojení. Server kandidáta při uložení ověří znovu.
 - **Objem** hlídá trigger `cash_entries_withdrawal_insert/update` (migrace 0028): útrata je záporná, výběr téže rodiny
   je záporný ve stejné měně, útrata není dřív než 3 dny před zaúčtováním výběru a součet všech útrat z výběru

@@ -14,6 +14,7 @@ import {
   activePersons,
   addDays,
   CASH_DESCRIPTIONS,
+  CANDIDATE_LIMIT,
   CashError,
   cashFailure,
   deleteCash,
@@ -38,6 +39,7 @@ import {
 import { MAX_PURPOSE, MAX_SENTENCE, parseCashSentence, validDate } from './parse';
 
 const LIST_LIMIT = 100;
+const TRUNCATED = `<p class="muted">Odpovídajících výběrů je víc než ${CANDIDATE_LIMIT}; zobrazeny jsou nejnovější. Starší výběr propojte, až se seznam zkrátí, nebo zvolte užší datum útraty.</p>`;
 const UNDOABLE = new Set([
   'cash_saved',
   'cash_updated',
@@ -127,7 +129,7 @@ async function previewSection(
   ];
   let link = '';
   if (p.kind === 'expense') {
-    const candidates = await linkCandidates(scope, {
+    const { items: candidates, truncated } = await linkCandidates(scope, {
       amount: p.amount,
       currency: p.currency,
       date: p.date,
@@ -142,7 +144,8 @@ async function previewSection(
                 `<label class="check"><input type="radio" name="vyber" value="${escape(w.id)}" required${candidates.length === 1 ? ' checked' : ''}> ${escape(withdrawalLabel(w))}</label>`,
             )
             .join('') +
-          `<label class="check"><input type="radio" name="vyber" value="zadny" required> Nepropojovat (hotovost odjinud)</label>`
+          `<label class="check"><input type="radio" name="vyber" value="zadny" required> Nepropojovat (hotovost odjinud)</label>` +
+          (truncated ? TRUNCATED : '')
         : `<p class="muted">Žádný výběr z bankomatu ve stejné měně s dostatkem nevyúčtované hotovosti v okolí data. Útrata se uloží bez propojení.</p>`) +
       `</fieldset>`;
   }
@@ -207,7 +210,7 @@ async function entryForms(
   persons: { id: string; name: string; active: number }[],
 ): Promise<string> {
   const action = `${base(scope)}/${encodeURIComponent(r.id)}`;
-  const state = `<input type="hidden" name="stav" value="${escape(entryState(r))}">`;
+  const state = `<input type="hidden" name="stav" value="${escape(entryState(r))}" data-state-key="hotovost:${escape(r.id)}">`;
   const handover = r.recipient_person_id !== null;
   const edit =
     `<form class="stack" method="post" action="${action}" data-autosave-form>${state}` +
@@ -223,14 +226,14 @@ async function entryForms(
   if (r.withdrawal_transaction_id)
     link = `<form class="inline" method="post" action="${action}/odpojit">${state}<input type="hidden" name="vyber" value="${escape(r.withdrawal_transaction_id)}">${button('Zrušit propojení s výběrem', { variant: 'reject', icon: 'unlink' })}</form>`;
   else if (r.amount < 0 && !handover) {
-    const candidates = await linkCandidates(scope, {
+    const { items: candidates, truncated } = await linkCandidates(scope, {
       amount: -r.amount,
       currency: r.currency,
       date: r.occurred_at,
       excludeEntry: r.id,
     });
     link = candidates.length
-      ? `<form class="stack" method="post" action="${action}/propojit">${state}<fieldset><legend>Propojit s výběrem z bankomatu</legend>${candidates
+      ? `<form class="stack" method="post" action="${action}/propojit">${truncated ? TRUNCATED : ''}${state}<fieldset><legend>Propojit s výběrem z bankomatu</legend>${candidates
           .map(
             (w) =>
               `<label class="check"><input type="radio" name="vyber" value="${escape(w.id)}" required> ${escape(withdrawalLabel(w))}</label>`,
@@ -240,7 +243,7 @@ async function entryForms(
   }
   const remove = confirmAction({
     action: `${action}/smazat`,
-    hidden: { stav: entryState(r) },
+    hiddenHtml: state,
     text: 'Smazat záznam',
     question: 'Smazat tento záznam hotovosti? Smazání půjde vrátit v hlášce nebo v historii změn.',
     confirm: 'Smazat',
@@ -282,15 +285,20 @@ export function cashRoutes() {
         preview
       : '';
 
-    const w = await withdrawals(scope, { from: addDays(today, -90), to: today, limit: 2000 });
-    const withdrawalTable = w.length
-      ? `<div class="table-wrap"><table><thead><tr><th>Datum</th><th>Účet</th><th class="num">Výběr</th><th class="num">Vyúčtováno útratami</th><th class="num">Zbývá</th></tr></thead><tbody>${w
-          .map(
-            (x) =>
-              `<tr><td>${escape(formatDate(x.booked_at))}</td><td>${escape(x.account_name ?? '')}</td><td class="num">${escape(money(-x.amount, x.currency))}</td><td class="num">${escape(money(x.consumed, x.currency))}</td><td class="num">${escape(money(x.remaining, x.currency))}${x.remaining > 0 ? ' <span class="muted">nevyúčtováno</span>' : ''}</td></tr>`,
-          )
-          .join('')}</tbody></table></div>`
-      : '<p class="muted">Za posledních 90 dní není žádný výběr z bankomatu rozpoznaný z bankovních pohybů.</p>';
+    const recent = await withdrawals(scope, { from: addDays(today, -90), to: today, limit: 500 });
+    const w = recent.items;
+    const withdrawalTable =
+      (w.length
+        ? `<div class="table-wrap"><table><thead><tr><th>Datum</th><th>Účet</th><th class="num">Výběr</th><th class="num">Vyúčtováno útratami</th><th class="num">Zbývá</th></tr></thead><tbody>${w
+            .map(
+              (x) =>
+                `<tr><td>${escape(formatDate(x.booked_at))}</td><td>${escape(x.account_name ?? '')}</td><td class="num">${escape(money(-x.amount, x.currency))}</td><td class="num">${escape(money(x.consumed, x.currency))}</td><td class="num">${escape(money(x.remaining, x.currency))}${x.remaining > 0 ? ' <span class="muted">nevyúčtováno</span>' : ''}</td></tr>`,
+            )
+            .join('')}</tbody></table></div>`
+        : '<p class="muted">Za posledních 90 dní není žádný výběr z bankomatu rozpoznaný z bankovních pohybů.</p>') +
+      (recent.truncated
+        ? '<p class="muted">Výběrů je víc než 500; zobrazeny jsou nejnovější.</p>'
+        : '');
 
     const where = personFilter ? ' AND (c.person_id = ?2 OR c.recipient_person_id = ?2)' : '';
     const list = await scope
@@ -378,7 +386,7 @@ export function cashRoutes() {
     const choice = str(form.vyber);
     if (parsed.value.kind === 'expense' && !choice) {
       const candidates = await linkCandidates(scope, parsed.value);
-      if (candidates.length)
+      if (candidates.items.length || candidates.truncated)
         return formResult(c, 'cash_failed', back, {
           s: 'Zvolte výběr z bankomatu, ze kterého byla útrata zaplacena, nebo možnost Nepropojovat.',
         });

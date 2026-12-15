@@ -2,7 +2,15 @@ import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../src/app';
 import { applyChanges } from '../src/changes';
-import { editCash, entryState, linkCash, loadEntry, saveCash } from '../src/cash/domain';
+import {
+  ATM_SQL,
+  atmText,
+  editCash,
+  entryState,
+  linkCash,
+  loadEntry,
+  saveCash,
+} from '../src/cash/domain';
 import { parseCashSentence } from '../src/cash/parse';
 import { sha256Hex } from '../src/crypto';
 import { czk, monthTotals } from '../src/reports';
@@ -520,6 +528,31 @@ describe('zastaralý formulář', () => {
     expect(await count("SELECT count(*) AS n FROM cash_entries WHERE id = 'k1'")).toBe(1);
   });
 
+  it('všechny formuláře záznamu sdílí klíč stavu, který autosave obnoví', async () => {
+    await insertTx('w1', -100000);
+    const html = await (await get('/t/t1/hotovost')).text();
+    const inputs = [
+      ...html.matchAll(
+        /<input type="hidden" name="stav" value="([^"]*)" data-state-key="([^"]*)">/g,
+      ),
+    ];
+    const forK1 = inputs.filter((m) => m[2] === 'hotovost:k1');
+    // oprava, propojení a smazání téhož záznamu
+    expect(forK1).toHaveLength(3);
+    expect(new Set(forK1.map((m) => m[1])).size).toBe(1);
+    const tab = forK1[0]![1]!.replace(/&#(\d+);/g, (_, n: string) =>
+      String.fromCharCode(Number(n)),
+    );
+    const res = await edit(tab, '60', 'káva');
+    const body = (await res.json()) as { fields: { stav: string } };
+    expect(body.fields.stav).toBe(await stav('k1'));
+    const linked = await post('/t/t1/hotovost/k1/propojit', {
+      vyber: 'w1',
+      stav: body.fields.stav,
+    });
+    expect(flashOf(linked)?.k).toBe('cash_linked');
+  });
+
   it('změnu mezi kontrolou a zápisem zachytí guard ve stejné D1 dávce', async () => {
     const shown = (await loadEntry(scope(), 'k1'))!;
     await env.DB.prepare("UPDATE cash_entries SET amount = -9000 WHERE id = 'k1'").run();
@@ -539,6 +572,79 @@ describe('zastaralý formulář', () => {
       note: 'káva',
     });
     expect(await count('SELECT count(*) AS n FROM change_sets')).toBe(0);
+  });
+});
+
+describe('rozpoznání výběru z bankomatu', () => {
+  it('SQL podmínka a JS predikát se shodují', async () => {
+    const samples = [
+      'Výběr z bankomatu',
+      'VÝBĚR Z BANKOMATU',
+      'Bankomatů',
+      'ATM Praha',
+      'atm-1',
+      'ŽATM',
+      'satm',
+      'platma',
+      'Bezhotovostní převod',
+      'Výběr hotovosti',
+      'HOTOVOST',
+      'cash withdrawal',
+      'Cash Withdrawal 12',
+      'cash withdrawals',
+      'Platba kartou',
+      '',
+    ];
+    await env.DB.batch(
+      samples.map((kind, i) =>
+        env.DB.prepare(
+          "INSERT INTO transactions (id, tenant_id, account_id, dedup_key, booked_at, amount, kind) VALUES (?1, 't1', 't1-a', ?1, ?2, -100, ?3)",
+        ).bind(`s${i}`, TODAY, kind),
+      ),
+    );
+    const sql = await scope()
+      .prepare(`SELECT id FROM transactions t WHERE tenant_id = ?1 AND ${ATM_SQL}`)
+      .all<{ id: string }>();
+    const fromSql = new Set(sql.results.map((r) => r.id));
+    const fromJs = new Set(samples.flatMap((kind, i) => (atmText(kind) ? [`s${i}`] : [])));
+    expect(fromSql).toEqual(fromJs);
+    expect([...fromJs].map((id) => samples[Number(id.slice(1))])).toEqual([
+      'Výběr z bankomatu',
+      'VÝBĚR Z BANKOMATU',
+      'Bankomatů',
+      'ATM Praha',
+      'atm-1',
+      'ŽATM',
+      'Výběr hotovosti',
+      'HOTOVOST',
+      'cash withdrawal',
+      'Cash Withdrawal 12',
+    ]);
+  });
+
+  it('starší výběr nezmizí za stovkami novějších plateb kartou; zkrácený seznam to řekne', async () => {
+    await insertTx('w-old', -100000, { date: day(-30) });
+    for (let i = 0; i < 600; i += 100)
+      await env.DB.batch(
+        Array.from({ length: 100 }, (_, k) =>
+          env.DB.prepare(
+            "INSERT INTO transactions (id, tenant_id, account_id, dedup_key, booked_at, amount, type, kind) VALUES (?1, 't1', 't1-a', ?1, ?2, -100, 'expense', 'Platba kartou')",
+          ).bind(`card${i + k}`, day(-(k % 20))),
+        ),
+      );
+    const one = await preview('Jana 300 Kč trh');
+    expect(one.html).toMatch(/value="w-old" required checked/);
+    expect(one.html).not.toContain('víc než 50');
+    await env.DB.batch(
+      Array.from({ length: 51 }, (_, k) =>
+        env.DB.prepare(
+          "INSERT INTO transactions (id, tenant_id, account_id, dedup_key, booked_at, amount, type, kind) VALUES (?1, 't1', 't1-a', ?1, ?2, -100000, 'expense', 'Výběr z bankomatu')",
+        ).bind(`atm${k}`, day(-(k % 10))),
+      ),
+    );
+    const many = await preview('Jana 300 Kč trh');
+    expect(many.html).toContain('Odpovídajících výběrů je víc než 50');
+    expect(many.html).not.toContain('value="w-old"');
   });
 });
 
