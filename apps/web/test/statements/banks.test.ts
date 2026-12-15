@@ -14,6 +14,7 @@ import {
   csob,
   fio,
   jt,
+  jtAccount,
   jtCosts,
   jtEmpty,
   kb,
@@ -37,6 +38,7 @@ describe('detectBank', () => {
     ['csob', csob],
     ['fio', fio],
     ['jt', jt],
+    ['jt', jtAccount],
     ['jt', jtCosts],
     ['csas', csasMu],
     ['kb', kb],
@@ -743,6 +745,74 @@ describe('J&T Banka', () => {
       summary: 'Přehled nákladů a pobídek: náklady celkem 12,00 CZK',
     });
     expect(st.valuations).toBeUndefined();
+  });
+
+  it('reads a current account statement', () => {
+    const st = parseStatement(jtAccount);
+    expect(st).toMatchObject({
+      bank: 'jt',
+      accountNumber: '6666666666/9910',
+      currency: 'CZK',
+      statementNo: '2/2026',
+      periodFrom: '2026-03-01',
+      periodTo: '2026-03-31',
+      openingBalance: 100,
+      closingBalance: 5100,
+    });
+    expect(checkBalance(st)).toEqual({ status: 'ok', difference: 0 });
+    expect(
+      st.transactions.map((t) => [
+        t.bookedAt,
+        t.valueAt,
+        t.amount,
+        t.kind,
+        t.counterpartyAccount,
+        t.counterpartyName,
+        t.vs,
+        t.message,
+      ]),
+    ).toEqual([
+      [
+        '2026-03-13',
+        '2026-03-13',
+        50000,
+        'Příchozí úhrada tuzemská',
+        '7777777777/9907',
+        'JAN NOVÁK',
+        null,
+        'Okamžitá platba realizovaná 13. 03. 2026',
+      ],
+      [
+        '2026-03-13',
+        '2026-03-13',
+        -45000,
+        'Investování - nákup',
+        '0001234567.0001/5800',
+        'J&T BANKA, a.s.',
+        null,
+        null,
+      ],
+      [
+        '2026-03-27',
+        '2026-03-27',
+        10000,
+        'Příchozí úhrada tuzemská',
+        '0001234567.0001/5800',
+        'J&T BANKA, a.s.',
+        '100012345',
+        null,
+      ],
+      [
+        '2026-03-30',
+        '2026-03-30',
+        -10000,
+        'Odchozí úhrada tuzemská',
+        '7777777777/9907',
+        null,
+        null,
+        null,
+      ],
+    ]);
   });
 
   it('rejects a statement whose movements do not match the cash balance', () => {

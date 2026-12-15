@@ -1170,3 +1170,102 @@ export const csasMu = [
   L(2, 443, [43, 'VYSVĚTLIVKY']),
   ...csasMuFooter(2),
 ];
+
+function jtAccountFooter(page: number, pages: number) {
+  return [
+    L(page, 796.6, [475.7, 'VÝPIS Z ÚČTU']),
+    L(page, 777.6, [482.7, 'BĚŽNÝ ÚČET']),
+    L(
+      page,
+      78.7,
+      [42.5, `Strana č.: ${page}/${pages}`],
+      [457.6, 'Číslo účtu: 000000-6666666666/9910'],
+    ),
+    L(page, 56.2, [42.5, 'J&T BANKA, a.s., Ulice 1, 100 00 Praha 1, Česká republika']),
+  ];
+}
+
+function jtAccountTableHeader(page: number, y: number) {
+  return [
+    L(
+      page,
+      y,
+      [42.5, 'Datum'],
+      [99.2, 'Typ transakce'],
+      [288.6, 'Číslo protiúčtu'],
+      [501.8, 'Částka (CZK)'],
+    ),
+    L(
+      page,
+      y - 12.5,
+      [42.5, 'Valuta'],
+      [99.2, 'Zpráva pro příjemce'],
+      [288.6, 'Název protiúčtu'],
+      [517, 'Poplatek'],
+    ),
+    L(page, y - 24.7, [99.2, 'Detail transakce']),
+  ];
+}
+
+export const jtAccount = [
+  ...jtAccountFooter(1, 2),
+  L(1, 704.8, [42.5, 'Číslo účtu:'], [138.1, '000000-6666666666/9910']),
+  L(1, 681.3, [42.5, 'Název účtu:'], [138.1, 'NOVÁK, JAN']),
+  L(1, 670, [42.5, 'Měna účtu:'], [138.1, 'CZK']),
+  L(1, 658.6, [42.5, 'Za období:'], [138.1, '01. 03. 2026 - 31. 03. 2026'], [311.8, '10000 Praha']),
+  L(1, 647.3, [42.5, 'Datum výpisu:'], [138.1, '31. 03. 2026']),
+  L(1, 635.9, [42.5, 'Číslo výpisu:'], [138.1, '2/2026']),
+  L(1, 541.8, [42.5, 'Souhrn']),
+  L(1, 529.5, [42.5, 'Aktuální úroková sazba (p.a.):'], [518.7, '0,00 %']),
+  L(1, 171.6, [42.5, 'Počáteční zůstatek'], [515.2, '1,00'], [537.3, 'CZK']),
+  L(1, 160.3, [42.5, 'Obrat kredit (připsáno)'], [488.2, '600,00'], [537.6, 'CZK']),
+  L(1, 149, [42.5, 'z toho připsané hrubé úroky (+)'], [508.5, '0,00'], [537.7, 'CZK']),
+  L(1, 137.6, [42.5, 'Obrat debet (odečteno)'], [485.1, '- 550,00'], [537.6, 'CZK']),
+  L(1, 126.3, [42.5, 'z toho poplatky (-)'], [508.5, '0,00'], [537.7, 'CZK']),
+  L(1, 114.9, [42.5, 'Konečný zůstatek'], [515.2, '51,00'], [537.3, 'CZK']),
+  L(1, 471, [42.5, 'Rozpis transakcí']),
+  ...jtAccountTableHeader(1, 450),
+  L(
+    1,
+    425,
+    [42.5, '13. 03. 2026'],
+    [99.2, 'Příchozí úhrada tuzemská'],
+    [288.6, '000000-7777777777/9907'],
+    [512.4, '500,00'],
+  ),
+  L(1, 412.7, [42.5, '13. 03. 2026'], [99.2, '---'], [288.6, 'JAN NOVÁK']),
+  L(1, 400.6, [99.2, 'Okamžitá platba realizovaná 13. 03. 2026']),
+  L(
+    1,
+    375,
+    [42.5, '13. 03. 2026'],
+    [99.2, 'Investování - nákup'],
+    [288.6, '0001234567.0001'],
+    [509.4, '-450,00'],
+  ),
+  L(1, 362.8, [42.5, '13. 03. 2026'], [99.2, 'Banka protiúčtu: 5800'], [288.6, 'J&T BANKA, a.s.']),
+  L(
+    1,
+    337,
+    [42.5, '27. 03. 2026'],
+    [99.2, 'Příchozí úhrada tuzemská'],
+    [288.6, '0001234567.0001/5800'],
+    [512.4, '100,00'],
+  ),
+  ...jtAccountFooter(2, 2),
+  ...jtAccountTableHeader(2, 740),
+  L(2, 715, [42.5, '27. 03. 2026'], [99.2, 'VS:100012345'], [288.6, 'J&T BANKA, a.s.']),
+  L(
+    2,
+    690,
+    [42.5, '30. 03. 2026'],
+    [99.2, 'Odchozí úhrada tuzemská'],
+    [288.6, '000000-7777777777/9907'],
+    [509.4, '-100,00'],
+  ),
+  L(2, 677.8, [42.5, '30. 03. 2026'], [99.2, 'VS:0000000000'], [520, '0,00']),
+  L(2, 640, [
+    42.5,
+    'Váš vklad je chráněn v rámci zákonného systému pojištění pohledávek z vkladů.',
+  ]),
+].sort((a, b) => a.page - b.page || b.y - a.y);

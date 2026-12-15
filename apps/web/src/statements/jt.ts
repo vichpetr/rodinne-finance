@@ -8,6 +8,7 @@ import {
   parseDate,
   StatementFormatError,
 } from './common';
+import { parseJtAccount } from './jt-account';
 import type { Line } from './pdf';
 import type { ParsedHolding, ParsedStatement, ParsedTransaction } from './types';
 
@@ -108,12 +109,18 @@ function movements(lines: Line[], currency: string): ParsedTransaction[] {
  * J&T Banka: měsíční výpis z investičního portfolia (dřív „Výpis z obchodování“). Snímek tvoří
  * tržní hodnoty pozic a peněžní složka; pohyby peněžní složky (vklady, nákupy, dividendy,
  * poplatky) jsou pohyby účtu portfolia. Roční přehled nákladů a pobídek nemá hodnoty ani pohyby.
+ * Výpis z běžného účtu čte `parseJtAccount`.
  */
 export function parseJt(lines: Line[]): ParsedStatement {
   const portfolio = /^Portfolio:\s*(\d+)/.exec(
     lines.find((l) => l.text.startsWith('Portfolio:'))?.text ?? '',
   );
-  if (!portfolio) throw new StatementFormatError('Chybí číslo portfolia');
+  if (!portfolio) {
+    if (lines.some((l) => l.text.startsWith('BĚŽNÝ ÚČET') || /Měna účtu:/.test(l.text))) {
+      return parseJtAccount(lines);
+    }
+    throw new StatementFormatError('Chybí číslo portfolia');
+  }
   const accountNumber = `${portfolio[1]}/JTBANK`;
 
   if (lines.some((l) => l.text.startsWith('PŘEHLED NÁKLADŮ A POBÍDEK'))) {
