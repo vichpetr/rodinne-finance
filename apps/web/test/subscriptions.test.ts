@@ -494,6 +494,44 @@ describe('párování s platbami', () => {
     expect(await count('subscription_payments')).toBe(0);
   });
 
+  it('hromadné párování neprojde, když na stejném účtu mezitím přibude soupeřící předplatné', async () => {
+    const id = await proposeMatches(scope(), 'owner', { ...opts, to: '2025-01-31' });
+    await apply([
+      definition({ subscriptionId: 'video-b', name: 'Druhá služba' }),
+      { ...price('price-b'), subscriptionId: 'video-b' },
+    ]);
+    await expect(decideApproved(scope(), id, 'owner', 'apply')).rejects.toBeInstanceOf(ToolError);
+    expect(await count('subscription_payments')).toBe(0);
+  });
+
+  it('hromadné párování neprojde, když v okně párování přibude další pohyb', async () => {
+    const id = await proposeMatches(scope(), 'owner', { ...opts, to: '2025-01-31' });
+    await tx('jan-late-import', '2025-01-12');
+    await expect(decideApproved(scope(), id, 'owner', 'apply')).rejects.toBeInstanceOf(ToolError);
+    expect(await count('subscription_payments')).toBe(0);
+    // Pohyb mimo okno párování návrh neruší.
+    const again = await proposeMatches(scope(), 'owner', {
+      ...opts,
+      from: '2025-02-01',
+      to: '2025-02-28',
+    });
+    await tx('summer', '2025-07-01');
+    await decideApproved(scope(), again, 'owner', 'apply');
+    expect(await count('subscription_payments')).toBe(1);
+  });
+
+  it('odstranění navržené před přidáním ceny neprojde (cizí klíč v dávce)', async () => {
+    const remove = await proposeSubscription(scope(), 'owner', {
+      reason: 'Pryč',
+      operations: [{ kind: 'remove_subscription', subscriptionId: 'video' }],
+    });
+    await apply([price('price2', '2025-03-10', 24900)]);
+    await expect(decideApproved(scope(), remove, 'owner', 'apply')).rejects.toBeInstanceOf(
+      ToolError,
+    );
+    expect(await count('subscriptions')).toBe(1);
+  });
+
   it('platba v jiné měně se spáruje jen výslovně a není změnou ceny', async () => {
     await apply([
       { kind: 'link_payment', subscriptionId: 'video', transactionId: 'apr', period: '2025-04-10' },

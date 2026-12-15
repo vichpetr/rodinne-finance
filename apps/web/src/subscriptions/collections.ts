@@ -226,36 +226,118 @@ export async function paymentScheduleGuards(
   );
 }
 
-const PRICES_FINGERPRINT = `SELECT coalesce(json_group_array(x), '[]') AS fp FROM (
-  SELECT id || ':' || valid_from || ':' || amount || ':' || currency AS x
-  FROM subscription_prices WHERE tenant_id = ?1 AND subscription_id = ?3 ORDER BY id)`;
+const MATCH = `s.tenant_id = ?1 AND ((?3 = ?1 AND s.source_tenant_id IS NULL AND s.account_id = ?4)
+  OR (?3 <> ?1 AND s.source_tenant_id = ?3 AND s.source_account_id = ?4))`;
+const ACCOUNT_FINGERPRINT = `SELECT coalesce(json_group_array(x), '[]') AS fp FROM (SELECT x FROM (
+  SELECT json_array('s', s.id, s.frequency, s.status, s.valid_from, s.valid_to, s.pauses, s.account_id,
+    s.source_tenant_id, s.source_account_id, s.counterparty_key, s.vs) AS x FROM subscriptions s WHERE ${MATCH}
+  UNION ALL SELECT json_array('p', p.id, p.subscription_id, p.valid_from, p.amount, p.currency)
+    FROM subscription_prices p JOIN subscriptions s ON s.tenant_id = p.tenant_id AND s.id = p.subscription_id
+    WHERE p.tenant_id = ?1 AND ${MATCH}
+  UNION ALL SELECT json_array('y', y.id, y.subscription_id, y.period, y.transaction_tenant_id, y.transaction_id)
+    FROM subscription_payments y JOIN subscriptions s ON s.tenant_id = y.tenant_id AND s.id = y.subscription_id
+    WHERE y.tenant_id = ?1 AND ${MATCH}) ORDER BY x)`;
+const MOVES_FINGERPRINT = `SELECT coalesce(json_group_array(x), '[]') AS fp FROM (
+  SELECT json_array(id, booked_at, amount, currency, counterparty_name, counterparty_account, vs, type) AS x
+  FROM transactions WHERE tenant_id = ?1 AND account_id = ?3 AND amount < 0 AND booked_at >= ?4 AND booked_at < ?5
+  ORDER BY id)`;
 
-export type PriceFingerprint = { subscriptionId: string; fingerprint: string };
+/**
+ * Kontext, nad kterým hromadné párování vyhodnotilo jednoznačnost: všechna předplatná rodiny placená z účtu
+ * (rozvrh, identita protistrany, ceny, úhrady) a odchozí pohyby účtu v okně párování.
+ */
+export type MatchContext =
+  | { kind: 'account'; payingTenantId: string; accountId: string; fingerprint: string }
+  | {
+      kind: 'moves';
+      payingTenantId: string;
+      accountId: string;
+      from: string;
+      to: string;
+      fingerprint: string;
+    };
 
-export async function priceFingerprints(
+async function payingScope(
   scope: TenantScope,
-  subscriptionIds: string[],
-): Promise<PriceFingerprint[]> {
-  if (!subscriptionIds.length) return [];
-  const results = await scope.batch(
-    subscriptionIds.map((id) => scope.prepare(PRICES_FINGERPRINT.replace('?3', '?2'), id)),
-  );
-  return subscriptionIds.map((subscriptionId, i) => ({
-    subscriptionId,
-    fingerprint: (results[i]!.results[0] as { fp: string }).fp,
-  }));
+  userId: string | null,
+  tenantId: string,
+): Promise<TenantScope> {
+  if (tenantId === scope.tenantId) return scope;
+  const other = userId ? await scope.forMembership(userId, tenantId) : null;
+  if (!other || !other.can('transactions', 'read'))
+    throw new ChangeError('paying household is not readable');
+  return other;
 }
 
-/** Cenová historie předplatného se od návrhu nezměnila (ani vložením nové ceny); jinak selže celá dávka. */
-export function priceFingerprintGuard(
+export async function matchContexts(
   scope: TenantScope,
-  expected: PriceFingerprint,
-): D1PreparedStatement {
-  // The NOT NULL failure aborts the whole batch, as with changeSnapshotGuard.
-  return scope.prepare(
-    `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?2, NULL WHERE (${PRICES_FINGERPRINT}) IS NOT ?4`,
-    crypto.randomUUID(),
-    expected.subscriptionId,
-    expected.fingerprint,
-  );
+  userId: string | null,
+  accounts: { payingTenantId: string; accountId: string }[],
+  window: { from: string; to: string },
+): Promise<MatchContext[]> {
+  const out: MatchContext[] = [];
+  for (const { payingTenantId, accountId } of accounts) {
+    const account = await scope
+      .prepare(
+        ACCOUNT_FINGERPRINT.replaceAll('?3', '?2').replaceAll('?4', '?3'),
+        payingTenantId,
+        accountId,
+      )
+      .first<{ fp: string }>();
+    out.push({ kind: 'account', payingTenantId, accountId, fingerprint: account!.fp });
+    const paying = await payingScope(scope, userId, payingTenantId);
+    const moves = await paying
+      .prepare(
+        MOVES_FINGERPRINT.replace('?3', '?2').replace('?4', '?3').replace('?5', '?4'),
+        accountId,
+        window.from,
+        window.to,
+      )
+      .first<{ fp: string }>();
+    out.push({ kind: 'moves', payingTenantId, accountId, ...window, fingerprint: moves!.fp });
+  }
+  return out;
+}
+
+/** Kontext hromadného párování se od návrhu nezměnil; jinak selže celá dávka (návrh i schválení). */
+export async function matchContextGuards(
+  scope: TenantScope,
+  userId: string | null,
+  contexts: MatchContext[],
+): Promise<D1PreparedStatement[]> {
+  const statements: D1PreparedStatement[] = [];
+  for (const c of contexts) {
+    // The NOT NULL failure aborts the whole batch, as with changeSnapshotGuard.
+    if (c.kind === 'account')
+      statements.push(
+        scope.prepare(
+          `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?2, NULL WHERE (${ACCOUNT_FINGERPRINT.replaceAll(
+            '?4',
+            '?5',
+          ).replaceAll('?3', '?4')}) IS NOT ?3`,
+          crypto.randomUUID(),
+          c.fingerprint,
+          c.payingTenantId,
+          c.accountId,
+        ),
+      );
+    else
+      statements.push(
+        (await payingScope(scope, userId, c.payingTenantId)).prepare(
+          `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?2, NULL WHERE (${MOVES_FINGERPRINT.replace(
+            '?5',
+            '?7',
+          )
+            .replace('?4', '?6')
+            .replace('?3', '?5')}) IS NOT ?3`,
+          crypto.randomUUID(),
+          c.fingerprint,
+          null,
+          c.accountId,
+          c.from,
+          c.to,
+        ),
+      );
+  }
+  return statements;
 }

@@ -66,10 +66,13 @@ rodiny placeným ze stejného účtu, i když se zobrazuje nebo páruje jen jeji
 mimo zvolené období, jejichž okno párování se překrývá s okny splatností v období; vrací se jen období v rozsahu. Hromadný návrh (`proposeMatches`, tlačítko „Navrhnout
 párování jednoznačných plateb“, MCP `propose_subscription_matches`) obsahuje jen `unique` a nejvýš 200 operací;
 při načtení víc než 5000 pohybů účtu se jednoznačnost nehlásí. Nejednoznačné a měnové shody vlastník páruje
-jednotlivě (`link_payment`). Nic se nepřiřadí bez schválení konkrétní sady. Hromadný návrh si v review uloží otisk
-cenové historie dotčených předplatných (`priceFingerprints`, přečtený před vyhodnocením shod) a návrh i schválení ho
-ověří ve stejné D1 dávce: jakákoli změna nebo nová cena mezitím schválení odmítne. Ruční `link_payment` vybírá
-vlastník výslovně a kontrola částky je jen informativní, proto cenu nehlídá.
+jednotlivě (`link_payment`). Nic se nepřiřadí bez schválení konkrétní sady. Hromadný návrh si v review uloží kontext každého
+platícího účtu, ze kterého páruje (`matchContexts`, přečtený před vyhodnocením shod): otisk všech předplatných rodiny
+placených z účtu (rozvrh, stav, identita protistrany a VS, platící účet), jejich cen a úhrad, a otisk odchozích pohybů
+účtu v okně párování (rozsah ± nejširší tolerance splatnosti). Návrh i schválení ho ověří ve stejné D1 dávce; nové,
+změněné či odstraněné soupeřící předplatné, cena, úhrada nebo pohyb v okně schválení odmítne a párování je třeba
+navrhnout znovu. Ruční `link_payment` vybírá vlastník výslovně (podklad pohybu hlídá snapshot, typ a rozvrh guardy,
+kontrola částky je jen informativní), proto kontext účtu nehlídá.
 
 Ruční `link_payment` ověří: období je očekávaná splatnost, pohyb je odchozí platba z platícího účtu, nejvýš jedno
 celé období od splatnosti, není v sadě dvakrát a není už započtený. Souběžné návrhy na stejný pohyb projdou

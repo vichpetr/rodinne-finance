@@ -2,10 +2,10 @@ import { proposeChanges, type ChangeSnapshot, type Operation, type Row } from '.
 import { calendarDate } from '../mcp/read-common';
 import { ToolError } from '../mcp/tools';
 import { opaqueId, ownData } from '../mcp/write-validation';
-import { counterpartyKey } from '../recurrence/detect';
+import { counterpartyKey, DAY_TOLERANCE } from '../recurrence/detect';
 import { parseAccount } from '../statements/common';
 import { TenantAccessError, type TenantScope } from '../tenancy';
-import { priceFingerprints, type PriceFingerprint } from './collections';
+import { matchContexts, type MatchContext } from './collections';
 import { SUBSCRIPTION_POLICY } from './policy';
 import {
   loadSubscriptions,
@@ -143,7 +143,7 @@ export async function proposeSubscription(
   input: unknown,
   sourceKind: ProposalSource = 'mcp',
   maxOperations = MAX_INPUT_OPERATIONS,
-  priceGuards: PriceFingerprint[] = [],
+  contexts: MatchContext[] = [],
 ): Promise<string> {
   requireSubscriptionOwner(scope);
   const all = (input as SubscriptionInput | null)?.operations;
@@ -687,7 +687,7 @@ export async function proposeSubscription(
       [...expected.values()],
       SUBSCRIPTION_POLICY,
       undefined,
-      priceGuards,
+      contexts,
     );
   } catch (error) {
     if (error instanceof ToolError || error instanceof TenantAccessError) throw error;
@@ -698,6 +698,8 @@ export async function proposeSubscription(
 }
 
 export const MAX_MATCH_OPERATIONS = 200;
+/** Kandidáti období v rozsahu leží nejvýš o nejširší toleranci splatnosti mimo něj. */
+const MATCH_REACH = Math.max(...Object.values(DAY_TOLERANCE));
 
 /**
  * Navrhne párování jen jednoznačných shod (jediný volný kandidát ve stejné měně, který nesedí jinam).
@@ -715,11 +717,22 @@ export async function proposeMatches(
   const rows = (await loadSubscriptions(scope, args.subscriptionIds ?? null)).filter(
     (r) => sourceKind === 'ui' || r.source_tenant_id === null,
   );
-  // Jednoznačnost i kontrola částky platí pro cenovou historii přečtenou zde; schválení ji ověří znovu.
-  const fingerprints = await priceFingerprints(
-    scope,
-    rows.map((r) => r.id),
-  );
+  // Kontext každého platícího účtu se přečte před vyhodnocením; návrh i schválení ho ověří ve stejné dávce.
+  const accounts = new Map<string, { payingTenantId: string; accountId: string }>();
+  for (const r of rows) {
+    const accountId = r.account_id ?? r.source_account_id;
+    const payingTenantId = r.source_tenant_id ?? scope.tenantId;
+    if (!accountId || (r.source_tenant_id && sourceKind !== 'ui')) continue;
+    if (r.source_tenant_id) {
+      const other = await scope.forMembership(userId, r.source_tenant_id);
+      if (!other?.can('transactions', 'read')) continue;
+    } else if (!scope.can('transactions', 'read')) continue;
+    accounts.set(`${payingTenantId}\u0000${accountId}`, { payingTenantId, accountId });
+  }
+  const contexts = await matchContexts(scope, userId, [...accounts.values()], {
+    from: addDays(args.from, -MATCH_REACH),
+    to: addDays(args.to, MATCH_REACH + 1),
+  });
   const views = await reconcileSubscriptions(scope, rows, {
     from: args.from,
     to: args.to,
@@ -750,6 +763,13 @@ export async function proposeMatches(
     { reason: 'Párování jednoznačných úhrad předplatných', operations },
     sourceKind,
     MAX_MATCH_OPERATIONS,
-    fingerprints.filter((f) => operations.some((op) => op.subscriptionId === f.subscriptionId)),
+    contexts.filter((c) =>
+      views.some(
+        (v) =>
+          operations.some((op) => op.subscriptionId === v.row.id) &&
+          (v.row.source_tenant_id ?? scope.tenantId) === c.payingTenantId &&
+          (v.row.account_id ?? v.row.source_account_id) === c.accountId,
+      ),
+    ),
   );
 }
