@@ -239,3 +239,35 @@ describe('applyFields po autosave', () => {
     expect(edit.value).toBe('new');
   });
 });
+describe('tag autosave model', () => {
+  it('compares tag sets by value and sends only a real change', async () => {
+    vi.useFakeTimers();
+    const sent: { base: unknown; patch: unknown }[] = [];
+    const model = (
+      create as unknown as (...args: unknown[]) => {
+        choose: (d: unknown) => void;
+        state: () => { pending: boolean; confirmed: unknown };
+      }
+    )(
+      { tag_ids: ['a'] },
+      (body: { base: unknown; patch: unknown }) => {
+        sent.push(body);
+        return Promise.resolve({ saved: body.patch, current: body.patch });
+      },
+      () => {},
+      clock,
+      () => 'k',
+      'owner',
+      ['tag_ids'],
+    );
+    model.choose({ tag_ids: ['a'] });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(sent).toHaveLength(0);
+    model.choose({ tag_ids: ['a', 'b'] });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(sent).toEqual([
+      { requestId: 'k', userId: 'owner', base: { tag_ids: ['a'] }, patch: { tag_ids: ['a', 'b'] } },
+    ]);
+    expect(model.state()).toMatchObject({ pending: false, confirmed: { tag_ids: ['a', 'b'] } });
+  });
+});

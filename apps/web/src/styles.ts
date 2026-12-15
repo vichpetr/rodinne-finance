@@ -264,6 +264,12 @@ body.app { min-height: 100vh; display: flex; flex-direction: column; }
 .chip-rule { background: var(--info-bg); color: var(--info-text); }
 .chip-claude { background: var(--chip-claude-bg); color: var(--chip-claude-text); }
 .chip-app { background: var(--btn-secondary-bg); color: var(--text); }
+.chip-tag { background: transparent; border: 1px solid var(--border); color: var(--muted); font-weight: 500; display: inline-flex; align-items: center; gap: 2px; }
+.chip-tag.archived { border-style: dashed; }
+.chip-tag button { background: none; border: 0; padding: 0 2px; min-height: 0; color: inherit; cursor: pointer; font-size: 0.85rem; line-height: 1; }
+.tx-tags { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 4px; }
+.tx-tags select { font-size: 0.8rem; padding: 0 4px; min-height: 0; width: auto; max-width: 12em; }
+.tag-filter { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
 .rules-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .admin { max-width: 1100px; margin: 0 auto; }
 .admin-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }

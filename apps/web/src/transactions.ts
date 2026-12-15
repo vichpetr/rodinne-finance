@@ -1,7 +1,9 @@
 import { Hono } from 'hono';
 import { TRANSACTION_JS_URL } from './transaction-script';
 import { boundedBody } from './documents/files';
-import { parseSave, saveTransaction, SaveError, SAVE_FIELDS } from './transaction-save';
+import { identifier, parseSave, saveTransaction, SaveError, SAVE_FIELDS } from './transaction-save';
+import { listTags, MAX_FILTER_TAGS, tagsOf, type Tag } from './tags/domain';
+import { parseTagSave, saveTags } from './tags/save';
 import { applyChanges } from './changes';
 import {
   COVERING_STATEMENT_SQL,
@@ -202,6 +204,13 @@ export function transactionRoutes() {
       do: DATE.test(q('do')) ? q('do') : '',
       hledat: search.value,
     };
+    const tagFilter = [...new Set(c.req.queries('tag') ?? [])]
+      .map((v) => v.trim())
+      .filter((v) => identifier(v));
+    const tagError =
+      tagFilter.length > MAX_FILTER_TAGS
+        ? `Filtr může obsahovat nejvýš ${MAX_FILTER_TAGS} tagů (vybráno ${tagFilter.length}).`
+        : null;
     const pageNo = pageNumber(c.req.query('strana'));
     // Bankovní pohyby (alias t) a hotovost (alias ce, RFIN-65) sdílí číslované parametry jednoho dotazu.
     const where = new Where();
@@ -282,7 +291,7 @@ export function transactionRoutes() {
         (p) => `substr(t.booked_at, 1, 10) <= ${p}`,
         (p) => `ce.occurred_at <= ${p}`,
       );
-    if (search.error) {
+    if (search.error || tagError) {
       where.raw('0');
       cash.push('0');
     } else if (filter.hledat) {
@@ -293,8 +302,18 @@ export function transactionRoutes() {
         (p) => containsSql(['ce.note'], p),
       );
     }
+    // Tagy (RFIN-53): pohyb musí mít všechny vybrané (AND). EXISTS drží jeden řádek na pohyb pro počet,
+    // součty i stránky. Hotovost tagy nemá, s filtrem tagů se proto nezobrazuje.
+    if (!tagError)
+      for (const tag of tagFilter)
+        where.add(
+          (p) =>
+            `EXISTS (SELECT 1 FROM transaction_tags tt WHERE tt.tenant_id = ?1 AND tt.transaction_id = t.id AND tt.tag_id = ${p})`,
+          tag,
+        );
+    if (tagFilter.length) cash.push('0');
     const cashWhere = cash.map((clause) => ` AND (${clause})`).join('');
-    const [rows, totals, accounts, categories, persons] = await Promise.all([
+    const [rows, totals, accounts, categories, persons, tags] = await Promise.all([
       tenant
         .prepare(
           `SELECT t.id, t.booked_at, t.amount, t.currency, t.amount_czk, t.counterparty_name, t.counterparty_account,
@@ -339,12 +358,20 @@ export function transactionRoutes() {
         .all<{ id: string; name: string }>(),
       categoryOptions(tenant, true),
       personOptions(tenant),
+      listTags(tenant),
     ]);
+    const rowTags = await tagsOf(
+      tenant,
+      rows.results.filter((t) => t.source === 'bank').map((t) => t.id),
+    );
     const canEdit = tenant.can('transactions', 'write');
     const label = new Map(categories.map((k) => [k.id, k.label]));
-    const back = new URLSearchParams(
-      Object.entries({ ...filter, strana: pageNo > 1 ? String(pageNo) : '' }).filter(([, v]) => v),
-    ).toString();
+    const back = new URLSearchParams([
+      ...Object.entries({ ...filter, strana: pageNo > 1 ? String(pageNo) : '' }).filter(
+        ([, v]) => v,
+      ),
+      ...tagFilter.map((t) => ['tag', t]),
+    ]).toString();
 
     const cashCategoryCell = (t: TxRow) => {
       const current = t.category_id ? categories.find((k) => k.id === t.category_id) : undefined;
@@ -399,6 +426,31 @@ export function transactionRoutes() {
           <noscript>Pro automatické ukládání zapněte JavaScript.</noscript></form>${mismatch}<div class="muted" data-classified-note>${escape(by ?? '')}</div>`;
     };
 
+    const chip = (tag: Tag, remove: boolean) =>
+      `<span class="chip chip-tag${tag.archived ? ' archived' : ''}" data-tag-id="${escape(tag.id)}"${tag.archived ? ' title="Archivovaný tag"' : ''}>${escape(tag.name)}${remove ? `<button type="button" disabled data-tag-remove aria-label="${escape(`Odebrat tag ${tag.name}`)}">×</button>` : ''}</span>`;
+    const activeTags = tags.filter((g) => !g.archived);
+    const tagCell = (t: TxRow) => {
+      if (t.source !== 'bank') return '';
+      const own = rowTags.get(t.id) ?? [];
+      if (!canEdit)
+        return own.length
+          ? `<div class="tx-tags">${own.map((g) => chip(g, false)).join('')}</div>`
+          : '';
+      if (!own.length && !activeTags.length) return '';
+      const ids = own.map((g) => g.id).sort();
+      const options = activeTags
+        .filter((g) => !ids.includes(g.id))
+        .map((g) => `<option value="${escape(g.id)}">${escape(g.name)}</option>`)
+        .join('');
+      return (
+        `<div class="tx-tags" data-tag-row data-action="${escape(`${base}/${encodeURIComponent(t.id)}/tagy`)}" data-snapshot="${escape(JSON.stringify({ tag_ids: ids }))}"><span data-tag-chips>${own.map((g) => chip(g, true)).join('')}</span>` +
+        `<select disabled data-tag-add aria-label="Přidat tag"><option value="">+ tag</option>${options}</select>` +
+        `<span data-save-status class="save-state" data-state="idle" hidden></span>` +
+        `<button hidden data-save-retry class="secondary" type="button">${withIcon('Zkusit znovu', 'refresh')}</button>` +
+        `<a hidden data-save-refresh href="${escape(`${base}?${back}#${encodeURIComponent(t.id)}`)}">Obnovit a porovnat</a></div>`
+      );
+    };
+
     const personCell = (t: TxRow) => {
       if (t.source === 'bank') return t.owner_person_id ? (t.owner_name ?? '?') : UNKNOWN_OWNER;
       if (cashKind(t) === 'handover') return `${t.owner_name ?? '?'} → ${t.recipient_name ?? '?'}`;
@@ -423,7 +475,7 @@ export function transactionRoutes() {
               `<td class="wrap">${escape(t.counterparty_name ?? '')}${t.counterparty_account ? `<div class="muted">${escape(t.counterparty_account)}</div>` : ''}</td>` +
               `<td class="wrap">${escape(t.message ?? '')}${t.vs ? `<div class="muted">VS ${escape(t.vs)}</div>` : ''}${t.kind ? `<div class="muted">${escape(t.kind)}</div>` : ''}</td>` +
               `<td class="num ${t.amount < 0 ? 'neg' : 'pos'}">${escape(formatAmount(t.amount, t.currency))}${t.currency !== 'CZK' && t.amount_czk !== null ? `<div class="muted">≈ ${escape(formatAmount(t.amount_czk))}</div>` : ''}</td>` +
-              `<td>${categoryCell(t)}</td><td class="col-person" data-owner>${escape(personCell(t))}</td></tr>`,
+              `<td>${categoryCell(t)}${tagCell(t)}</td><td class="col-person" data-owner>${escape(personCell(t))}</td></tr>`,
           )
           .join('')}</tbody></table></div>`
       : '<p class="muted">Žádné pohyby.</p>';
@@ -485,31 +537,42 @@ export function transactionRoutes() {
         `<label>Od <input type="date" name="od" value="${escape(filter.od)}"></label>`,
         `<label>Do <input type="date" name="do" value="${escape(filter.do)}"></label>`,
         textField('hledat', 'Hledat', filter.hledat),
+        ...(tags.length
+          ? [
+              `<fieldset class="tag-filter"><legend>Tagy (pohyb má všechny vybrané)</legend>${tags
+                .map(
+                  (g) =>
+                    `<label class="check"><input type="checkbox" name="tag" value="${escape(g.id)}"${tagFilter.includes(g.id) ? ' checked' : ''}> ${escape(g.name)}${g.archived ? ' (archivovaný)' : ''}</label>`,
+                )
+                .join('')}</fieldset>`,
+            ]
+          : []),
         ...(filter.id ? [`<input type="hidden" name="id" value="${escape(filter.id)}">`] : []),
       ],
-      Object.values(filter).some((v) => v !== ''),
+      Object.values(filter).some((v) => v !== '') || tagFilter.length > 0,
     );
     const summary = totals
       ? `<p class="muted">Příjmy ${escape(formatAmount(totals.income))}, výdaje ${escape(formatAmount(totals.expense))}, rozdíl ${escape(formatAmount(totals.income + totals.expense))} (v CZK).</p>`
       : '';
 
-    const searchError = search.error
-      ? callout('error', `<p>${escape(search.error)}</p>`, true)
-      : '';
+    const searchError = [search.error, tagError]
+      .filter((e): e is string => !!e)
+      .map((e) => callout('error', `<p>${escape(e)}</p>`, true))
+      .join('');
 
     return c.html(
       await tenantPage(
         c,
         'Pohyby',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
-          `<section data-autosave data-user="${escape(c.get('user').id)}" data-server-time="${Date.now()}"><h1>Pohyby ${infoTip('pohyby', 'Pohyby čekající na výpis jsou předběžné a jsou zahrnuté do součtů. Nespárované pohyby už pokrývá výpis se zkontrolovanými zůstatky, včetně třídenní tolerance data. U bankovního pohybu jde upravit jen kategorie; nabízejí se jen kategorie použitelné pro příjem, nebo výdaj podle znaménka částky. Osoba bankovního pohybu je vždy vlastník účtu a mění se jen u účtu. Výběr z bankomatu i vklad hotovosti jsou běžné bankovní pohyby. Hotovost, která účtem neprošla (např. dárek), zapíše vlastník jako hotovostní pohyb: má štítek Hotovost a započítává se do součtů, Přehledů i Rozpočtu; cizí měna hotovosti se do součtů v CZK nepřepočítává.', 'Nápověda k pohybům')}</h1>${canEdit ? `<p>${linkButton('Přidat hotovostní pohyb', `${base}/hotovost/novy`, { icon: 'cash', variant: 'secondary' })}</p>` : ''}<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/ke-schvaleni?typ=pravidla">Návrhy pravidel z oprav</a></p>${filters}${searchError}${summary}${table}${pager(base, filter, pageNo, totals?.n ?? 0)}` +
-          '<p class="muted">Výběr kategorie se ukládá automaticky; upravený řádek zůstane do obnovení i při změně filtru.</p></section>',
+          `<section data-autosave data-user="${escape(c.get('user').id)}" data-tags="${escape(JSON.stringify(tags))}" data-server-time="${Date.now()}"><h1>Pohyby ${infoTip('pohyby', 'Pohyby čekající na výpis jsou předběžné a jsou zahrnuté do součtů. Nespárované pohyby už pokrývá výpis se zkontrolovanými zůstatky, včetně třídenní tolerance data. U bankovního pohybu jde upravit jen kategorie; nabízejí se jen kategorie použitelné pro příjem, nebo výdaj podle znaménka částky. Osoba bankovního pohybu je vždy vlastník účtu a mění se jen u účtu. Výběr z bankomatu i vklad hotovosti jsou běžné bankovní pohyby. Hotovost, která účtem neprošla (např. dárek), zapíše vlastník jako hotovostní pohyb: má štítek Hotovost a započítává se do součtů, Přehledů i Rozpočtu; cizí měna hotovosti se do součtů v CZK nepřepočítává. Tagy jsou volitelné doplňkové označení bankovního pohybu vedle jedné kategorie; filtr tagů ukáže pohyby se všemi vybranými tagy (hotovost tagy nemá).', 'Nápověda k pohybům')}</h1>${canEdit ? `<p>${linkButton('Přidat hotovostní pohyb', `${base}/hotovost/novy`, { icon: 'cash', variant: 'secondary' })}</p>` : ''}<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/ke-schvaleni?typ=pravidla">Návrhy pravidel z oprav</a></p>${filters}${searchError}${summary}${table}${pager(base, { ...filter, tag: tagFilter }, pageNo, totals?.n ?? 0)}` +
+          `<p class="muted">Výběr kategorie i tagů se ukládá automaticky; upravený řádek zůstane do obnovení i při změně filtru.${canEdit ? ` Tagy spravujete na stránce <a href="/t/${encodeURIComponent(tenant.tenantId)}/tagy">Tagy</a>.` : ''}</p></section>`,
         {
           head: canEdit ? `<script defer src="${TRANSACTION_JS_URL}"></script>` : '',
           toasts: cashToasts(c),
         },
       ),
-      search.error ? 400 : 200,
+      search.error || tagError ? 400 : 200,
     );
   });
 
@@ -524,6 +587,29 @@ export function transactionRoutes() {
       const bytes = await boundedBody(c.req.raw, 8192);
       const input = parseSave(JSON.parse(new TextDecoder().decode(bytes)));
       const result = await saveTransaction(tenant, c.get('user').id, c.req.param('id'), input);
+      return c.json({ ok: true, requestId: input.requestId, ...result });
+    } catch (error) {
+      if (error instanceof SaveError)
+        return c.json(
+          { error: error.message, ...(error.current ? { current: error.current } : {}) },
+          error.status,
+        );
+      if (error instanceof SyntaxError) return c.json({ error: 'Neplatný JSON.' }, 400);
+      return c.json({ error: 'Uložení se nepodařilo potvrdit. Zkuste znovu.' }, 500);
+    }
+  });
+
+  app.post('/:id/tagy', async (c) => {
+    const tenant = c.get('tenant');
+    tenant.require('transactions', 'write');
+    if (c.req.header('origin') !== new URL(c.req.url).origin)
+      return c.json({ error: 'Neplatný původ požadavku.' }, 403);
+    if (!c.req.header('content-type')?.startsWith('application/json'))
+      return c.json({ error: 'Očekáván JSON požadavek.' }, 400);
+    try {
+      const bytes = await boundedBody(c.req.raw, 8192);
+      const input = parseTagSave(JSON.parse(new TextDecoder().decode(bytes)));
+      const result = await saveTags(tenant, c.get('user').id, c.req.param('id'), input);
       return c.json({ ok: true, requestId: input.requestId, ...result });
     } catch (error) {
       if (error instanceof SaveError)

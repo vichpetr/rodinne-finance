@@ -30,6 +30,15 @@ export const transactionProperties = {
   recurrence: { type: 'string', enum: RECURRENCES },
   direction: { type: 'string', enum: ['in', 'out', 'zero'] },
   search: { type: 'string', minLength: 1, maxLength: 100 },
+  tagIds: {
+    description:
+      'Jen pohyby, které mají všechny uvedené tagy (AND, nejvýš 10 ID z list_tags). Každý pohyb se započítá jednou.',
+    type: 'array',
+    minItems: 1,
+    maxItems: 10,
+    uniqueItems: true,
+    items: idSchema,
+  },
 };
 export type PageInput = { limit?: number; offset?: number };
 export type TransactionInput = PageInput & {
@@ -44,6 +53,7 @@ export type TransactionInput = PageInput & {
   recurrence?: (typeof RECURRENCES)[number];
   direction?: 'in' | 'out' | 'zero';
   search?: string;
+  tagIds?: string[];
 };
 
 export function readTool<T extends object>(
@@ -140,6 +150,16 @@ export function transactionWhere(args: TransactionInput): Where {
   if (args.recurrence) w.add((p) => `t.recurrence = ${p}`, args.recurrence);
   if (args.direction)
     w.raw(`t.amount ${args.direction === 'in' ? '>' : args.direction === 'out' ? '<' : '='} 0`);
+  if ((args.tagIds?.length ?? 0) > 10)
+    throw new ToolError(
+      `Filtr tagIds smí obsahovat nejvýš 10 tagů (zadáno ${args.tagIds!.length}).`,
+    );
+  for (const tag of args.tagIds ?? [])
+    w.add(
+      (p) =>
+        `EXISTS (SELECT 1 FROM transaction_tags tt WHERE tt.tenant_id = ?1 AND tt.transaction_id = t.id AND tt.tag_id = ${p})`,
+      tag,
+    );
   if (args.search)
     w.add(
       (p) =>

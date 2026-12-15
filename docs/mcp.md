@@ -44,7 +44,10 @@ indikátorem sourceTextRedacted a takový text je pouze pro zobrazení.
 ## Pohyby a souhrny — modul transactions
 
 - `list_transactions`: filtry `from`, `to`, `accountId`, `personId`, `categoryId`,
-  `categoryMissing`, `typeMissing`, `type`, `recurrence`, `direction`, `search` a stránkování.
+  `categoryMissing`, `typeMissing`, `type`, `recurrence`, `direction`, `search`, `tagIds` a stránkování.
+  `tagIds` (nejvýš 10) vrací jen pohyby se všemi uvedenými tagy (AND, `EXISTS`, každý pohyb jednou); stejný filtr
+  mají `list_unclassified` a `summarize_transactions`. Každý pohyb má `tags: [{id, name, archived}]` (RFIN-53,
+  docs/tags.md); názvy tagů se maskují jako ostatní texty.
   `categoryMissing`/`typeMissing`: true pouze chybějící, false pouze vyplněné. True nelze
   kombinovat s konkrétním ID/typem stejné dimenze. `direction`: `in` (>0), `out` (<0),
   `zero` (=0). Pořadí `bookedAt DESC, id ASC`. Vrací také `personId` = aktuální vlastník
@@ -125,6 +128,8 @@ zdrojovým metadatům nevyřazují ani neupravují.
 - `list_categories`: `archived=false` výchozí, volitelně `kind`; parent_id,
   parent_name, `direction` (použitelnost podle znaménka, viz níže) a UI štítek `Nadřazená › Kategorie`. Celý strom lze sestavit přes parent_id
   a stránkované lookupy včetně archivovaných. Pořadí sort, name, id.
+- `list_tags`: katalog tagů (RFIN-53), `archived=false` výchozí; id, name, archived a `transactionCount`.
+  Pořadí podle názvu bez rozdílu velikosti písmen. Zápis tagů přes MCP zatím není (spravuje vlastník v UI).
 - `list_rules`: volitelně `enabled` (vynecháno = všechny), priority, enabled, learned,
   hits, last_matched_at, created_at, podmínky/akce. Pořadí priority, created_at, id.
   Podmínky a akce mají whitelist známých klíčů; neznámý/nevalidní JSON znamená

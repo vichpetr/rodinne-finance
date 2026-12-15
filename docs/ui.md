@@ -209,6 +209,15 @@ na filtrovanou stránku.
   Noční export celé D1 do R2 ji dál obsahuje. Obnovení vrací `archived_at` na NULL (auditováno).
 - Odkaz „Správa domácností“ je v přepínači domácnosti a na stránce výběru / bez domácnosti jen pro správce.
 
+## Tagy (RFIN-53)
+
+Bankovní řádek v Pohybech ukazuje tagy jako nenápadné štítky (`chip chip-tag`, archivovaný čárkovaně) pod kategorií.
+Vlastník je odebere × a přidá malým výběrem „+ tag“ jen z aktivních tagů; uložení je automatické se společným
+indikátorem a hláškami jako u kategorie. Bez tagů v katalogu se editor nezobrazí. Filtr Pohybů má skupinu
+zaškrtávátek „Tagy (pohyb má všechny vybrané)“ (AND); hotovost tagy nemá a s filtrem tagů se nezobrazuje. Katalog
+tagů je na stránce `/t/:tenantId/tagy` (odkaz z Kategorií a z patičky Pohybů, bez položky menu): založení,
+přejmenování, archivace/obnovení s hláškou Vrátit a seznamem posledních změn včetně vazeb. Detail v docs/tags.md.
+
 ## Hotovost (RFIN-22, RFIN-65)
 
 Hotovost nemá vlastní stránku ani položku menu; `/t/:tenantId/hotovost` přesměruje na Pohyby. Vlastník přidá
