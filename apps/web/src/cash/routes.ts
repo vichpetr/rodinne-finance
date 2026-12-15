@@ -442,7 +442,7 @@ export function cashRoutes() {
       return formResult(c, 'cash_failed', base(scope), {
         s: 'Datum musí být platné, nejdřív 1. 1. 2000 a ne v budoucnu.',
       });
-    const amount = parseMoneyInput(str(form.castka));
+    const amount = parseMoneyInput(str(form.castka), entry.currency);
     if (typeof amount === 'string') return formResult(c, 'cash_failed', base(scope), { s: amount });
     const note = str(form.ucel).replace(/\s+/g, ' ').trim();
     if (!note || note.length > MAX_PURPOSE)

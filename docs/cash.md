@@ -16,11 +16,11 @@ aktuální vlastník. Žádná externí AI, žádné nové přihlašování ani 
 
 Rozklad (`cash/parse.ts`, čistá funkce, testy v `test/cash-parse.test.ts`):
 
-- **Částka**: právě jedna. Číslo s měnou (`Kč`, `Kc`, `CZK`, `korun`, `,-`, `EUR`, `€`, `USD`, `$`) má přednost před
+- **Částka**: právě jedna. Číslo s měnou před ní nebo za ní (`Kč`, `Kc`, `CZK`, `korun`, `,-`, `EUR`, `€`, `USD`, `$`, `GBP`, `£`; např. „$20“, „EUR 20“, „20 €“) má přednost před
   ostatními čísly („3 rohlíky 45 Kč“ → 45 Kč, účel „3 rohlíky“). Bez měny smí být ve větě jen jedno číslo, jinak chyba.
   Desetinná čárka i tečka s 1–2 místy (99,90 = 99.90 = 9990 haléřů). Mezera jako oddělovač tisíců jen s měnou
   („1 200 Kč“); „1 200“ bez měny je nejednoznačné. Tři číslice za tečkou/čárkou („1.500“) jsou nejednoznačné.
-  Nula, víc než 2 desetinná místa a víc než 10 000 000 jsou chyby. Nezlomitelné mezery se berou jako mezery.
+  Nula, víc než 2 desetinná místa a víc než 10 000 000 jsou chyby. Nezlomitelné mezery se berou jako mezery. Dvě různé měny u jedné částky, značka měny mimo částku (`\p{Sc}`) a nepodporovaný kód vedle čísla (PLN, CHF, zł…) jsou chyby, nikdy koruny. V poli opravy smí být jen měna záznamu; oprava měnu nemění.
   Výsledek je celé číslo v setinách měny (haléře, centy); bez měny CZK.
 - **Osoba**: jen aktivní osoby rodiny (`persons`), porovnání bez diakritiky a velikosti písmen, s běžnými pády
   křestního jména (Anička/Aničku/Aničce, Petr/Petra/Petrovi, Marek/Markovi, Jiří/Jiřímu, Marie/Marii). Celé jméno

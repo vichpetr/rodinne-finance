@@ -24,7 +24,7 @@ export type ParseResult = { ok: true; value: ParsedCash } | { ok: false; errors:
 export const MAX_UNITS = 10_000_000;
 export const MAX_SENTENCE = 300;
 export const MAX_PURPOSE = 200;
-export const CURRENCIES = ['CZK', 'EUR', 'USD'] as const;
+export const CURRENCIES = ['CZK', 'EUR', 'USD', 'GBP'] as const;
 
 export const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
@@ -40,10 +40,22 @@ const CURRENCY_WORDS: Record<string, string> = {
   '€': 'EUR',
   usd: 'USD',
   $: 'USD',
+  gbp: 'GBP',
+  '£': 'GBP',
 };
 
+/** Měna z označení (Kč, EUR, €, $, £…), nebo null. */
+export function currencyOf(marker: string): string | null {
+  return CURRENCY_WORDS[fold(marker)] ?? null;
+}
+
+/** Kódy a značky měn, které aplikace nepodporuje; vedle částky jsou chybou, ne korunami. */
+const UNKNOWN_CURRENCY =
+  /^(pln|huf|chf|jpy|sek|nok|dkk|hrk|rub|uah|cny|cad|aud|bgn|ron|try|zl|zł|ft|zlotych|forintu?)$/u;
+export const SUPPORTED_CURRENCIES = 'Kč (CZK), EUR (€), USD ($) a GBP (£)';
+
 const AMOUNT =
-  /(?<![\p{L}\p{N}.,])([+\-−]\s?)?(\d{1,3}(?: \d{3})+|\d+)(?:([.,])(\d+))?(,[-–—])?(?:\s?(kč|kc|czk|korun[ay]?|eur[oa]?|€|usd|\$))?(?![\p{L}\p{N}])/giu;
+  /(?<![\p{L}\p{N}.,])([+\-−]\s?)?(?:(kč|kc|czk|eur|usd|gbp|€|\$|£)\s?)?([+\-−]\s?)?(\d{1,3}(?: \d{3})+|\d+)(?:([.,])(\d+))?(,[-–—])?(?:\s?(kč|kc|czk|korun[ay]?|eur[oa]?|€|usd|\$|gbp|£))?(?![\p{L}\p{N}])/giu;
 const DATE = /(?<![\p{N}.,])(\d{1,2})\.\s?(\d{1,2})\.(?:\s?(\d{4}))?(?![\p{N}])/gu;
 const ISO_DATE = /(?<![\p{N}-])(\d{4})-(\d{2})-(\d{2})(?![\p{N}])/gu;
 const RELATIVE: Record<string, number> = { dnes: 0, vcera: -1, predevcirem: -2 };
@@ -65,13 +77,22 @@ type Amount = Span & {
 };
 
 function parseAmount(m: RegExpExecArray): Amount {
-  const [text, signRaw, intRaw, sep, frac, dash, unit] = m;
+  const [text, sign1, lead, sign2, intRaw, sep, frac, dash, unit] = m;
   const start = m.index;
   const span = { start, end: start + text.length, text };
+  const signRaw = sign1 ?? sign2;
   const sign: Amount['sign'] = signRaw ? (signRaw.trim() === '+' ? '+' : '-') : null;
-  const currency = unit ? CURRENCY_WORDS[fold(unit)]! : dash ? 'CZK' : null;
-  const marked = Boolean(unit || dash);
+  const leading = lead ? currencyOf(lead) : null;
+  const trailing = unit ? currencyOf(unit) : null;
+  const currency = leading ?? trailing ?? (dash ? 'CZK' : null);
+  const marked = Boolean(lead || unit || dash);
   const base = { ...span, sign, currency, marked, minor: null };
+  if (sign1 && sign2) return { ...base, error: `Částka „${text.trim()}“ má dvě znaménka.` };
+  if (leading && trailing && leading !== trailing)
+    return {
+      ...base,
+      error: `Částka „${text.trim()}“ má dvě různé měny (${leading} a ${trailing}). Ponechte jen jednu.`,
+    };
   const grouped = intRaw!.includes(' ');
   if (grouped && !marked)
     return {
@@ -102,6 +123,26 @@ function parseAmount(m: RegExpExecArray): Amount {
     };
   if (minor === 0) return { ...base, error: 'Částka musí být větší než nula.' };
   return { ...base, minor, error: null };
+}
+
+/** Značka měny mimo rozpoznané částky nebo neznámý kód měny přímo u čísla; nikdy se z nich nestanou koruny. */
+function unknownCurrencies(text: string, amounts: Amount[]): string[] {
+  const errors = new Set<string>();
+  const inside = (i: number) => amounts.some((a) => i >= a.start && i < a.end);
+  for (const m of text.matchAll(/\p{Sc}/gu))
+    if (!inside(m.index) || !currencyOf(m[0]))
+      errors.add(
+        `Neznámá nebo nepřiřazená měna „${m[0]}“. Podporované jsou ${SUPPORTED_CURRENCIES}, značku pište přímo u částky.`,
+      );
+  const bare = (w: string | undefined) => fold((w ?? '').replace(/^[\p{P}]+|[\p{P}]+$/gu, ''));
+  for (const a of amounts) {
+    const before = /(\S+)\s*$/u.exec(text.slice(0, a.start))?.[1];
+    const after = /^\s*(\S+)/u.exec(text.slice(a.end))?.[1];
+    for (const w of [before, after])
+      if (UNKNOWN_CURRENCY.test(bare(w)))
+        errors.add(`Měna „${w}“ není podporovaná. Podporované jsou ${SUPPORTED_CURRENCIES}.`);
+  }
+  return [...errors];
 }
 
 function addDays(iso: string, days: number): string {
@@ -290,6 +331,7 @@ export function parseCashSentence(
     );
   else errors.push('Chybí částka, např. „250 Kč“ nebo „99,90“.');
   if (amount?.error) errors.push(amount.error);
+  errors.push(...unknownCurrencies(text, amounts));
   if (amount) removed.push(amount);
 
   const words: Word[] = [];

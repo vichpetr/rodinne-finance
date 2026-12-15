@@ -7,7 +7,7 @@ import {
 } from '../changes';
 import { categoryFitsAmount } from '../category-direction';
 import type { TenantScope } from '../tenancy';
-import { type CashPerson, type ParsedCash, signedAmount } from './parse';
+import { currencyOf, type CashPerson, type ParsedCash, signedAmount } from './parse';
 
 /** Popisy sad změn hotovosti; vrácení na stránce Hotovost přijme jen sadu s jedním z nich. */
 export const CASH_DESCRIPTIONS = {
@@ -567,11 +567,16 @@ export async function deleteCash(
  * Kladná částka v setinách z pole formuláře: čárka i tečka jako desetinný oddělovač (nejvýš 2 místa),
  * mezery jako oddělovač tisíců. Tři číslice za oddělovačem jsou nejednoznačné.
  */
-export function parseMoneyInput(raw: string): number | string {
-  const v = raw
-    .replace(/[\u00a0\u202f\u2009]/g, ' ')
-    .trim()
-    .replace(/\s*(kč|kc|czk|eur|usd|€|\$)$/i, '');
+export function parseMoneyInput(raw: string, currency: string): number | string {
+  let v = raw.replace(/[\u00a0\u202f\u2009]/g, ' ').trim();
+  const marker = /^(kč|kc|czk|eur|usd|gbp|€|\$|£)\s*|\s*(kč|kc|czk|eur|usd|gbp|€|\$|£)$/i;
+  for (let i = 0; i < 2; i++) {
+    const found = marker.exec(v);
+    if (!found) break;
+    if (currencyOf((found[1] ?? found[2])!) !== currency)
+      return `Oprava měnu nemění: záznam je v ${currency}. Napište jen částku, případně záznam smažte a zapište znovu.`;
+    v = v.slice(0, found.index) + v.slice(found.index + found[0].length);
+  }
   const m = /^(\d{1,3}(?: \d{3})+|\d+)(?:[.,](\d{1,3}))?$/.exec(v);
   if (!m) return 'Částku napište číslem, např. 250 nebo 99,90.';
   if (m[2]?.length === 3)

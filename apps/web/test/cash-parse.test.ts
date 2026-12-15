@@ -69,6 +69,31 @@ describe('rozklad věty o hotovosti', () => {
     expect(errors('Jana 12,345 Kč zmrzlina')).toMatch(/nejednoznačná/);
   });
 
+  it('měnu pozná i před částkou a neznámou nebo spornou nehádá', () => {
+    expect(ok('Jana $20 oběd')).toMatchObject({ amount: 2000, currency: 'USD', purpose: 'oběd' });
+    expect(ok('Jana €20 oběd')).toMatchObject({ amount: 2000, currency: 'EUR', purpose: 'oběd' });
+    expect(ok('Jana € 12,50 oběd')).toMatchObject({ amount: 1250, currency: 'EUR' });
+    expect(ok('Jana £5 čaj')).toMatchObject({ amount: 500, currency: 'GBP' });
+    expect(ok('Jana EUR 20 oběd')).toMatchObject({
+      amount: 2000,
+      currency: 'EUR',
+      purpose: 'oběd',
+    });
+    expect(ok('Jana USD20 oběd')).toMatchObject({ amount: 2000, currency: 'USD' });
+    expect(ok('Jana Kč 20 oběd')).toMatchObject({ amount: 2000, currency: 'CZK', purpose: 'oběd' });
+    expect(ok('Jana -€20 oběd')).toMatchObject({ kind: 'expense', currency: 'EUR' });
+    expect(ok('+$20 prodej Jana')).toMatchObject({ kind: 'income', currency: 'USD' });
+    expect(ok('Jana €20 EUR oběd')).toMatchObject({ currency: 'EUR', amount: 2000 });
+    expect(errors('Jana $20 EUR oběd')).toMatch(/dvě různé měny \(USD a EUR\)/);
+    expect(errors('Jana EUR 20 Kč oběd')).toMatch(/dvě různé měny/);
+    expect(errors('Jana ¥20 oběd')).toMatch(/Neznámá nebo nepřiřazená měna „¥“/);
+    expect(errors('Jana 20 ¥ oběd')).toMatch(/„¥“/);
+    expect(errors('Jana 20 PLN oběd')).toMatch(/Měna „PLN“ není podporovaná/);
+    expect(errors('Jana CHF 20 oběd')).toMatch(/Měna „CHF“ není podporovaná/);
+    expect(errors('Jana 20 zł oběd')).toMatch(/„zł“ není podporovaná/);
+    expect(errors('Jana 20 oběd $')).toMatch(/nepřiřazená měna „\$“/);
+  });
+
   it('hlídá peněžní meze', () => {
     expect(ok('Jana 0,01 Kč drobné').amount).toBe(1);
     expect(ok('Jana 10 000 000 Kč auto').amount).toBe(1_000_000_000);
@@ -178,12 +203,17 @@ describe('rozklad věty o hotovosti', () => {
 
 describe('částka v poli opravy', () => {
   it('přijme čárku i tečku a odmítne nejednoznačnost', () => {
-    expect(parseMoneyInput('99,90')).toBe(9990);
-    expect(parseMoneyInput('99.9')).toBe(9990);
-    expect(parseMoneyInput('1 200 Kč')).toBe(120000);
-    expect(parseMoneyInput('1.500')).toMatch(/nejednoznačná/);
-    expect(parseMoneyInput('0')).toMatch(/větší než nula/);
-    expect(parseMoneyInput('abc')).toMatch(/číslem/);
-    expect(parseMoneyInput('20000000')).toMatch(/příliš vysoká/);
+    expect(parseMoneyInput('99,90', 'CZK')).toBe(9990);
+    expect(parseMoneyInput('99.9', 'CZK')).toBe(9990);
+    expect(parseMoneyInput('1 200 Kč', 'CZK')).toBe(120000);
+    expect(parseMoneyInput('1.500', 'CZK')).toMatch(/nejednoznačná/);
+    expect(parseMoneyInput('0', 'CZK')).toMatch(/větší než nula/);
+    expect(parseMoneyInput('abc', 'CZK')).toMatch(/číslem/);
+    expect(parseMoneyInput('20000000', 'CZK')).toMatch(/příliš vysoká/);
+    expect(parseMoneyInput('€ 12,50', 'EUR')).toBe(1250);
+    expect(parseMoneyInput('12,50 EUR', 'EUR')).toBe(1250);
+    expect(parseMoneyInput('12,50 Kč', 'EUR')).toMatch(/měnu nemění: záznam je v EUR/);
+    expect(parseMoneyInput('$12', 'CZK')).toMatch(/měnu nemění/);
+    expect(parseMoneyInput('12 ¥', 'CZK')).toMatch(/číslem/);
   });
 });
