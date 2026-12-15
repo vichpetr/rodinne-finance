@@ -5,8 +5,8 @@ domácnosti, levé menu, drobečková navigace „Domácnost / Skupina / Stránk
 domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají jednodušší `page` bez menu.
 
 - **Menu** (`NAV` v `layout.ts`) má skupiny Přehledy, Transakce a Domácnost. Viditelnost položky kopíruje
-  kontrolu přístupu její routy (role, moduly hosta), takže menu nikdy nevede na 403. Položky bez stránky
-  (Rozpočet) jsou neaktivní „připravujeme“. Předplatná host s modulem vidí jen ta, kde je účastníkem (RFIN-33). Aktivní položka je nejdelší shoda prefixu cesty
+  kontrolu přístupu její routy (role, moduly hosta), takže menu nikdy nevede na 403. Položka bez stránky
+  (`href` chybí) je neaktivní „připravujeme“. Předplatná host s modulem vidí jen ta, kde je účastníkem (RFIN-33). Aktivní položka je nejdelší shoda prefixu cesty
   (`also` přidává další prefixy, např. detail sady `/zmeny/:id` patří pod Ke schválení).
 - **Odznaky** počítá jeden dotaz přes `TenantScope.prepare`, jen při `transactions:read`: pohyby bez kategorie,
   výpisy ve stavu `failed`; vlastníkovi navíc čekající sady změn (`proposed` s politikou z `CHANGE_POLICIES`)
@@ -204,3 +204,10 @@ na filtrovanou stránku.
 vlastník. Zápis je věta → náhled (GET, nic nezapisuje) → zelené Uložit; opravy existujících záznamů se ukládají
 automaticky (`data-autosave-form`), smazání je za `confirmAction`, po každé změně hláška s Vrátit. Na úzké obrazovce
 se náhled i tlačítka skládají pod sebe. Metoda, limity a vliv na Přehledy v docs/cash.md.
+
+## Rozpočet (RFIN-27)
+
+`/t/:tenantId/rozpocet` (`apps/web/src/budget/routes.ts`, menu Přehledy › Rozpočet, odkaz z Přehledů se stejným
+obdobím, účtem a osobou) čte každý s `transactions:read`; definice předplatných jen vlastník a člen. Detail nemovitosti
+`/rozpocet/nemovitosti/:id`. Nastavení (nemovitost, mapování) jen vlastník: obyčejné formuláře se snímkem `stav`,
+odebrání za `confirmAction`, po každé změně hláška s Vrátit a seznam posledních změn. Metoda a limity v docs/budget.md.

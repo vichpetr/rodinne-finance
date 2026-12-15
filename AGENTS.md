@@ -176,6 +176,16 @@ Jak s tím pracovat:
   protistrany, VS, ID pohybů, kandidáty ani ostatní účastníky, a to ani s modulem pohybů. Host nezapisuje. Nové
   čtení předplatných pro hosta musí jít přes tyto funkce; `requireSubscriptionReader` zůstává jen pro plné čtenáře.
 
+## Rozpočet a pronajímaná nemovitost (RFIN-27)
+
+- Očekávané pravidelné platby se počítají jen z evidence předplatných (splatnost po splatnosti s cenou platnou k ní);
+  rozpočet nevede vlastní částky ani sazby a nic nepřepočítává na měsíce. Skutečné částky čte z `LEDGER_SQL`,
+  frekvenci ze spárované úhrady, jinak z `transactions.recurrence`; odhad detekce vždy označí. Neznámá frekvence,
+  cena či kurz je neznámá, ne nula; měny se nesčítají.
+- Nemovitost a mapování (`rental_properties`, `rental_property_mappings`, migrace 0029) jsou jen data v D1, žádné
+  názvy, kategorie ani podíly v kódu. Podíl je výslovný zlomek s dokladem, bez něj „nenastaveno“; nikdy odhad
+  z popisu pohybu. Převody mezi vlastními účty nejsou nájemní příjem ani náklad. Kontrakt v docs/budget.md.
+
 ## Investiční evidence
 
 - `mcp_investments_v1` rozšiřuje schvalovací registry o produkty, produktové `valuations`, doložené toky/rozpisy, přesná mapování a potvrzené plány. Původní `mcp_classification_v1` a jeho trusted callery zůstávají podporované. Všechny externí zápisy mají immutable review, aktuální owner CAS a audit/undo ve stejné dávce. Podrobný kontrakt a rollout je v `docs/investments.md`.

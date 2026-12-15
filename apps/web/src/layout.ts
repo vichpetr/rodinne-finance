@@ -118,7 +118,7 @@ const NAV: { label: string; items: NavItem[] }[] = [
         href: '/predplatna',
         show: (t) => t.can('subscriptions', 'read'),
       },
-      { label: 'Rozpočet', icon: 'budget', show: txRead },
+      { label: 'Rozpočet', icon: 'budget', href: '/rozpocet', show: txRead },
     ],
   },
   {
