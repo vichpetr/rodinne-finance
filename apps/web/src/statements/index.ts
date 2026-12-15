@@ -56,7 +56,7 @@ const SIGNATURES: [BankId, RegExp][] = [
   ['moneta', /MONETA Money Bank, a\. ?s\./],
   ['partners', /Partners Banka, a\.s\./],
   ['rb', /Raiffeisenbank a\.s\./],
-  ['revolut', /^(Revolut Ltd|Revolut Bank UAB)$/],
+  ['revolut', /^(Revolut Ltd|Revolut Bank UAB)$|Revolut Securities Europe UAB/],
   ['fio', /Pohyby na účtu \d[\d-]*\/2010\b|Fio banka, a\.s\./],
 ];
 

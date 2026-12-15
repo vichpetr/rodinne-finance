@@ -615,6 +615,26 @@ describe('schválení chybějícího účtu z výpisu', () => {
     expect(n!.n).toBe(1);
   });
 
+  it('účet Revolut z výpisu předvyplní jako běžný účet v měně výpisu', async () => {
+    await env.DB.prepare(
+      `INSERT INTO statements (tenant_id, id, r2_key, sha256, source, status, error, bank)
+       VALUES ('t1', 'st-rev', 'statements/t1/x.pdf', 'x', 'upload', 'needs_review',
+         'Účet XX00TEST00000000000001-EUR/REVOLUT není v této rodině evidovaný', 'revolut')`,
+    ).run();
+    const form = await (
+      await app.request(
+        `${BASE}/t/t1/ucty/novy?vypis=st-rev`,
+        { headers: { cookie: await cookie('owner') } },
+        env,
+      )
+    ).text();
+    expect(form).toContain('name="number" value="XX00TEST00000000000001-EUR"');
+    expect(form).toContain('name="bank_code" value="REVOLUT"');
+    expect(form).toContain('name="iban" value="XX00TEST00000000000001"');
+    expect(form).toContain('name="currency" value="EUR"');
+    expect(form).toMatch(/<option value="current" selected>/);
+  });
+
   it('nabízí schválení jen u výpisu, kterému chybí účet', async () => {
     const res = await app.request(
       `${BASE}/t/t1/ucty/novy?vypis=neexistuje`,
