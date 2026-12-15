@@ -190,6 +190,62 @@ const NETWORTH_LABELS: Record<string, string> = {
   fees: 'Poplatky',
   split_source_ref: 'Doklad rozpisu',
 };
+const CONTRACT_LABELS: Record<string, string> = {
+  name: 'Název',
+  kind: 'Druh',
+  provider: 'Poskytovatel',
+  contract_identifier: 'Číslo smlouvy / pojistky',
+  person_id: 'Osoba',
+  currency: 'Měna',
+  payment_frequency: 'Frekvence plateb',
+  payment_anchor_on: 'První splatnost',
+  payment_counterparty_account: 'Protiúčet příjemce',
+  payment_counterparty_name: 'Název příjemce',
+  payment_vs: 'Variabilní symbol',
+  valid_from: 'Platnost od',
+  valid_to: 'Platnost do',
+  term_kind: 'Trvání',
+  period_months: 'Smluvní období (měsíce)',
+  anniversary_on: 'Výroční den',
+  notice_value: 'Výpovědní lhůta',
+  notice_unit: 'Jednotka lhůty',
+  source_ref: 'Zdroj',
+  document_id: 'Doklad',
+  note: 'Poznámka',
+  contract_id: 'Smlouva',
+  amount: 'Částka platby',
+  term_end_on: 'Konec období (potvrzený)',
+  notice_deadline_on: 'Poslední den pro výpověď (potvrzený)',
+  due_on: 'Splatnost',
+  transaction_id: 'Bankovní pohyb',
+  account_id: 'Bankovní účet',
+  paid_on: 'Datum úhrady',
+};
+const CONTRACT_TITLES: Record<string, string> = {
+  contracts: 'Smlouva nebo pojistka',
+  contract_amounts: 'Částka platby smlouvy',
+  contract_deadlines: 'Potvrzený termín smlouvy',
+  contract_payments: 'Úhrada smlouvy skutečným pohybem',
+};
+const CONTRACT_VALUES: Record<string, string> = {
+  insurance: 'Pojištění',
+  energy: 'Energie',
+  telecom: 'Telefon a internet',
+  lease: 'Nájem',
+  service: 'Služba',
+  other: 'Ostatní',
+  monthly: 'Měsíčně',
+  quarterly: 'Čtvrtletně',
+  semiannual: 'Pololetně',
+  yearly: 'Ročně',
+  one_off: 'Jednorázově',
+  fixed: 'Na dobu určitou',
+  renewing: 'S automatickou obnovou',
+  indefinite: 'Na dobu neurčitou',
+  days: 'dny',
+  weeks: 'týdny',
+  months: 'kalendářní měsíce',
+};
 const NETWORTH_TITLES: Record<string, string> = {
   networth_assets: 'Aktivum',
   networth_asset_values: 'Ocenění aktiva',
@@ -389,16 +445,20 @@ function operationCard(
 ): string {
   const isDocument = op.entity.startsWith('document');
   const subscription = op.entity.startsWith('subscription');
+  const contract = Object.hasOwn(CONTRACT_TITLES, op.entity);
   const fieldLabel = (key: string) =>
-    Object.hasOwn(NETWORTH_TITLES, op.entity) && Object.hasOwn(NETWORTH_LABELS, key)
-      ? NETWORTH_LABELS[key]!
-      : subscription && Object.hasOwn(SUBSCRIPTION_LABELS, key)
-        ? SUBSCRIPTION_LABELS[key]!
-        : label(key);
+    contract && Object.hasOwn(CONTRACT_LABELS, key)
+      ? CONTRACT_LABELS[key]!
+      : Object.hasOwn(NETWORTH_TITLES, op.entity) && Object.hasOwn(NETWORTH_LABELS, key)
+        ? NETWORTH_LABELS[key]!
+        : subscription && Object.hasOwn(SUBSCRIPTION_LABELS, key)
+          ? SUBSCRIPTION_LABELS[key]!
+          : label(key);
   const investment = op.entity.startsWith('investment_') || op.entity === 'valuations';
-  const networth = Object.hasOwn(NETWORTH_TITLES, op.entity);
+  const networth = Object.hasOwn(NETWORTH_TITLES, op.entity) || contract;
+  const values = contract ? CONTRACT_VALUES : NETWORTH_VALUES;
   const title = networth
-    ? NETWORTH_TITLES[op.entity]!
+    ? (contract ? CONTRACT_TITLES : NETWORTH_TITLES)[op.entity]!
     : subscription
       ? SUBSCRIPTION_TITLES[op.entity]!
       : isDocument
@@ -446,18 +506,24 @@ function operationCard(
         ? `<p>${escape(String(result.references.find((r) => r.entity === 'subscriptions' && r.id === (context.subscription_id ?? op.id))?.name ?? context.name ?? op.after?.name ?? (op.entity === 'subscriptions' ? title : `Předplatné ${String(context.subscription_id)}`)))}</p>`
         : `<p>${escape(String(context.name ?? op.after?.name ?? title))}</p>`;
   const parentId =
-    op.after?.loan_id ?? op.before?.loan_id ?? op.after?.asset_id ?? op.before?.asset_id;
+    op.after?.loan_id ??
+    op.before?.loan_id ??
+    op.after?.asset_id ??
+    op.before?.asset_id ??
+    op.after?.contract_id ??
+    op.before?.contract_id;
+  const parents = ['loans', 'networth_assets', 'contracts'];
   const parentCurrency = networth
-    ? (result.references.find(
-        (r) => (r.entity === 'loans' || r.entity === 'networth_assets') && r.id === parentId,
-      )?.currency ??
-      result.operations.items.find(
-        (o) => (o.entity === 'loans' || o.entity === 'networth_assets') && o.id === parentId,
-      )?.after?.currency)
+    ? (result.references.find((r) => parents.includes(r.entity) && r.id === parentId)?.currency ??
+      result.operations.items.find((o) => parents.includes(o.entity) && o.id === parentId)?.after
+        ?.currency)
     : undefined;
   const cellValue = (key: string, row: Row) =>
-    networth && typeof row[key] === 'string' && Object.hasOwn(NETWORTH_VALUES, String(row[key]))
-      ? escape(NETWORTH_VALUES[String(row[key])]!)
+    networth &&
+    typeof row[key] === 'string' &&
+    key !== 'name' &&
+    Object.hasOwn(values, String(row[key]))
+      ? escape(values[String(row[key])]!)
       : networth &&
           typeof row[key] === 'number' &&
           [
@@ -542,7 +608,7 @@ export function changeRoutes() {
       await changePage(
         c,
         'Náhled změn',
-        `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/ke-schvaleni">← Ke schválení</a></p><h1>Náhled konkrétní sady</h1><p>${escape(result.id)} – ${escape(STATES[result.status] ?? result.status)}</p><p>Důvod: ${escape(result.reason ?? '')}</p><p>Autor: ${escape(result.authorUserId ?? 'neznámý')}; vytvořeno ${escape(result.createdAt)}; operací ${result.operationCount}.</p><p>Změny níže jsou neměnné. Při změně kontextu se schválení odmítne. Politika sady: ${result.module === 'networth' ? 'čisté jmění; ocenění, jistina a sazby jen doložené, celá splátka není snížení jistiny a jeden pohyb se započte jen jednou' : result.module === 'subscriptions' ? 'předplatná; očekávaná platba není zaplacený pohyb a jedna úhrada se započte jen jednou' : result.module === 'investments' ? 'investiční evidence; změna hodnoty není výnos' : result.module === 'documents' ? 'doklady; odebrání vazby zachová originál a vrácení vazby neoživí staré přístupové odkazy' : 'klasifikace; potvrzené opravy se učí ve stejné auditované sadě'}.</p>${bankContext}${candidates}${result.operations.items.map((op, index) => operationCard(op, start + index + 1, result)).join('')}${result.referencesTruncated ? '<p>Část názvů odkazovaných záznamů není na této stránce zobrazena.</p>' : ''}${result.operations.nextOffset !== null ? `<a href="${base}?offset=${result.operations.nextOffset}">Další operace</a>` : ''}<p>Auditních záznamů: ${result.auditCount}. <a href="${base}/audit">Zobrazit audit</a></p>${actions}`,
+        `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/ke-schvaleni">← Ke schválení</a></p><h1>Náhled konkrétní sady</h1><p>${escape(result.id)} – ${escape(STATES[result.status] ?? result.status)}</p><p>Důvod: ${escape(result.reason ?? '')}</p><p>Autor: ${escape(result.authorUserId ?? 'neznámý')}; vytvořeno ${escape(result.createdAt)}; operací ${result.operationCount}.</p><p>Změny níže jsou neměnné. Při změně kontextu se schválení odmítne. Politika sady: ${result.module === 'contracts' ? 'smlouvy a pojistky; údaje jen se zdrojem, neznámé hodnoty nejsou nula, potvrzené termíny mají přednost před odhadem a jeden pohyb se započte jen jednou' : result.module === 'networth' ? 'čisté jmění; ocenění, jistina a sazby jen doložené, celá splátka není snížení jistiny a jeden pohyb se započte jen jednou' : result.module === 'subscriptions' ? 'předplatná; očekávaná platba není zaplacený pohyb a jedna úhrada se započte jen jednou' : result.module === 'investments' ? 'investiční evidence; změna hodnoty není výnos' : result.module === 'documents' ? 'doklady; odebrání vazby zachová originál a vrácení vazby neoživí staré přístupové odkazy' : 'klasifikace; potvrzené opravy se učí ve stejné auditované sadě'}.</p>${bankContext}${candidates}${result.operations.items.map((op, index) => operationCard(op, start + index + 1, result)).join('')}${result.referencesTruncated ? '<p>Část názvů odkazovaných záznamů není na této stránce zobrazena.</p>' : ''}${result.operations.nextOffset !== null ? `<a href="${base}?offset=${result.operations.nextOffset}">Další operace</a>` : ''}<p>Auditních záznamů: ${result.auditCount}. <a href="${base}/audit">Zobrazit audit</a></p>${actions}`,
       ),
     );
   });

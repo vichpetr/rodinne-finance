@@ -3,6 +3,7 @@ import { DOCUMENT_TOOLS } from '../documents/tools';
 import { ENVELOPE_TOOLS } from '../envelopes/tools';
 import { INVESTMENT_TOOLS } from '../investments/tools';
 import { NETWORTH_TOOLS } from '../networth/tools';
+import { CONTRACT_TOOLS } from '../contracts/tools';
 import { SUBSCRIPTION_TOOLS } from '../subscriptions/tools';
 import { STATEMENT_TOOLS } from '../statements/tools';
 import { WRITE_TOOLS } from './write-tools';
@@ -34,6 +35,7 @@ export const FAMILY_TOOLS: readonly AnyFamilyTool[] = [
   ...SUBSCRIPTION_TOOLS,
   ...ENVELOPE_TOOLS,
   ...NETWORTH_TOOLS,
+  ...CONTRACT_TOOLS,
   listTransactions,
   listUnclassified,
   summarizeTransactions,

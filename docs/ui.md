@@ -1,4 +1,4 @@
-# Rozložení a společné prvky UI (RFIN-21, RFIN-29, RFIN-55, RFIN-56, RFIN-57, RFIN-58, RFIN-59, RFIN-60, RFIN-37)
+# Rozložení a společné prvky UI (RFIN-21, RFIN-29, RFIN-55, RFIN-56, RFIN-57, RFIN-58, RFIN-59, RFIN-60, RFIN-37, RFIN-38)
 
 Stránky pod `/t/:tenantId/` vykresluje `tenantPage` (`apps/web/src/layout.ts`): horní lišta s přepínačem
 domácnosti, levé menu, drobečková navigace „Domácnost / Skupina / Stránka“ a obsah. Přihlášení, výběr
@@ -230,6 +230,15 @@ aktiva a závazky s datem, stářím a zdrojem, nezapočtené položky s důvode
 pohybů/investic vidí banku a investice jen jako souhrn. Detail úvěru: refinanční podklad, doložené jistiny, sazby,
 splátky a neověřený dopočtený kalendář. Formuláře (jen vlastník) vytvoří návrh a přesměrují na jeho náhled ke
 schválení. Kontrakt v docs/net-worth.md.
+
+## Smlouvy a pojistky (RFIN-38)
+
+`/t/:tenantId/smlouvy` (`apps/web/src/contracts/routes.ts`, menu Přehledy › Smlouvy a pojistky) a detail
+`/smlouvy/:id` čte každý s modulem `contracts`; bez něj 403 a položka v menu chybí, host jen s tímto modulem jde
+z přehledu domácnosti rovnou sem. Přehled: seznam smluv s úplností podkladů, nadcházející termíny (`?dni=`, 1–730,
+výchozí 90) s podkladem a s modulem pohybů úhrady ke kontrole za 12 měsíců. Detail: údaje se zdrojem, termíny na
+12 měsíců, potvrzené termíny, částky a s modulem pohybů úhrady po splatnostech (`?od=&do=`) s kandidáty. Formuláře
+(jen vlastník) vytvoří návrh a přesměrují na jeho náhled ke schválení. Kontrakt v docs/contracts.md.
 
 ## Ke kontrole (RFIN-28)
 

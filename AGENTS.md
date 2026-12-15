@@ -235,6 +235,21 @@ Jak s tím pracovat:
 - Host s modulem vidí banku a investice jen jako souhrn po měnách bez detailu, pokud nemá i jejich modul. Žádné reálné
   protistrany, nemovitosti ani částky do repa. Kontrakt v docs/net-worth.md.
 
+## Smlouvy a pojistky (RFIN-38)
+
+- Modul `contracts`, migrace 0035 (`contracts`, `contract_amounts`, `contract_deadlines`, `contract_payments`). Zápisy jen
+  aktuální vlastník přes politiku `mcp_contracts_v1` (i UI formuláře), audit a undo ve stejné dávce; smlouvy se nemažou.
+  Neznámá částka, frekvence, trvání či lhůta je NULL a „neúplné“, nikdy nula. Kontrakt v docs/contracts.md.
+- Termíny: kalendářní měsíce posunem (chybějící den = konec měsíce, bez převodu na 30 dní), řady vždy od kotvy;
+  potvrzený termín má přednost před dopočteným výročím a odhadem výpovědi. Jen podklad, ne právní závěr; nic se
+  neodesílá třetím stranám.
+- Úhrada smlouvy je jen skutečný odchozí pohyb; jeden pohyb nejvýš jednou napříč smlouvami, splátkami, předplatnými
+  a investičními toky (UNIQUE + triggery v obou směrech, nový zapisovatel je nesmí obcházet). Hromadně jen jednoznačné
+  shody, nejvýš 20 v sadě, s otiskem pohybů v okně.
+- `contractIdentifier`/`contract_identifier` (číslo smlouvy) MCP maskování nebere jako účet (jen IBAN); platební klíče
+  (protiúčet) se maskují. Klíče plateb a úhrady jen s `transactions:read`, doklad jen s `documents:read` a bez odkazu
+  ke stažení mimo modul Doklady. Žádná reálná čísla smluv ani poskytovatelé do repa.
+
 ## Investiční evidence
 
 - `mcp_investments_v1` rozšiřuje schvalovací registry o produkty, produktové `valuations`, doložené toky/rozpisy, přesná mapování a potvrzené plány. Původní `mcp_classification_v1` a jeho trusted callery zůstávají podporované. Všechny externí zápisy mají immutable review, aktuální owner CAS a audit/undo ve stejné dávce. Podrobný kontrakt a rollout je v `docs/investments.md`.

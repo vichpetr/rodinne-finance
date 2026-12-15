@@ -1,4 +1,12 @@
 import { bucketStatement, type Bucket } from '../budget/read';
+import { addDays as addDay, ATTENTION, STATE_TEXT } from '../contracts/compute';
+import {
+  BASIS_LABELS,
+  deadlinesOverview,
+  EVENT_LABELS,
+  loadContractData,
+  reconcileAll,
+} from '../contracts/read';
 import { loadOverview } from '../envelopes/read';
 import { amount, planText } from '../envelopes/text';
 import { CZK } from '../financial-summary';
@@ -563,6 +571,68 @@ async function envelopeSection(scope: TenantScope, today: string, base: string) 
   );
 }
 
+/** Dní dopředu, na které souhrn upozorňuje na termíny smluv. */
+export const CONTRACT_HORIZON_DAYS = 60;
+
+/**
+ * Výročí a lhůty smluv ke dni sestavení souhrnu (na CONTRACT_HORIZON_DAYS dní dopředu) a úhrady se splatností
+ * v souhrnném měsíci, které vyžadují kontrolu. Jen podklad pro upozornění: nic se neodesílá poskytovatelům.
+ */
+async function contractSection(scope: TenantScope, month: string, today: string, base: string) {
+  const key = 'lhuty',
+    title = 'Výročí a lhůty';
+  if (!scope.can('contracts', 'read'))
+    return unavailable(
+      key,
+      title,
+      'Smlouvy a pojistky nemáte zpřístupněné; žádná lhůta tím není potvrzená ani vyřízená.',
+    );
+  const links = [{ label: 'Smlouvy a pojistky', path: `${base}/smlouvy` }];
+  let data;
+  try {
+    data = await loadContractData(scope, { from: `${month}-01`, to: lastDay(month) });
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return unavailable(key, title, 'Částky smluv nejde bezpečně vyčíslit.', links);
+  }
+  if (!data.contracts.length)
+    return section(key, title, 'ok', ['Žádná smlouva ani pojistka není evidovaná.'], [], links);
+  const to = addDay(today, CONTRACT_HORIZON_DAYS);
+  const overview = deadlinesOverview(data, today, to);
+  const items = overview.events.map(
+    (e) =>
+      `${formatDate(e.date)} – ${safeText(e.contractName)}: ${EVENT_LABELS[e.kind]} (${BASIS_LABELS[e.basis]})`,
+  );
+  const payments = data.bank
+    ? reconcileAll(data, `${month}-01`, lastDay(month), today).flatMap((r) =>
+        r.periods
+          .filter((p) => ATTENTION.includes(p.state))
+          .map(
+            (p) =>
+              `Úhrada ${safeText(data.contracts.find((c) => c.id === r.contractId)!.name)} se splatností ${formatDate(p.dueOn)}: ${STATE_TEXT[p.state]}.`,
+          ),
+      )
+    : [];
+  const paragraphs = [
+    `Termíny od ${formatDate(today)} do ${formatDate(to)}. Potvrzené termíny mají přednost před dopočtenými a odhady; o platnosti výpovědi rozhoduje smlouva. Aplikace nic neodesílá.`,
+  ];
+  if (!overview.complete)
+    paragraphs.push(
+      `Neúplné podklady pro termíny: ${overview.incomplete.map((i) => safeText(i.name)).join(', ')}.`,
+    );
+  if (!data.bank) paragraphs.push('Stav úhrad vyžaduje přístup k pohybům.');
+  if (!items.length && !payments.length)
+    paragraphs.push('V období žádný termín ani úhrada ke kontrole.');
+  return section(
+    key,
+    title,
+    overview.complete ? 'ok' : 'incomplete',
+    paragraphs,
+    [...items, ...payments],
+    links,
+  );
+}
+
 const unavailable = (key: string, title: string, text: string, links: SummaryLink[] = []) =>
   section(key, title, 'unavailable', [text], [], links);
 
@@ -580,13 +650,14 @@ export async function buildMonthlySummary(
   const base = `/t/${encodeURIComponent(scope.tenantId)}`;
   const readiness =
     opts.readiness ?? (await statementReadiness(scope, month, opts.today, opts.waitDays));
-  const [balance, expenses, budget, recurring, review, envelopes] = await Promise.all([
+  const [balance, expenses, budget, recurring, review, envelopes, contracts] = await Promise.all([
     balanceSection(scope, month, base),
     expenseSection(scope, month, base),
     budgetSection(scope, month, base),
     recurringSection(scope, month, base),
     reviewSection(scope, month, opts.today, base),
     envelopeSection(scope, opts.today, base),
+    contractSection(scope, month, opts.today, base),
   ]);
   const sections = [
     readinessSection(readiness, base),
@@ -603,11 +674,7 @@ export async function buildMonthlySummary(
         : [],
     ),
     envelopes,
-    unavailable(
-      'lhuty',
-      'Výročí a lhůty',
-      'Modul výročí a lhůt zatím není k dispozici; žádná lhůta tím není potvrzená ani vyřízená.',
-    ),
+    contracts,
     review,
   ];
   const complete =

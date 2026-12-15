@@ -34,6 +34,7 @@ const MODULES: Record<string, string> = {
   mcp_investments_v1: 'Investiční evidence',
   mcp_subscriptions_v1: 'Předplatná',
   mcp_networth_v1: 'Čisté jmění, úvěry a pohledávky',
+  mcp_contracts_v1: 'Smlouvy a pojistky',
   [CATALOG_POLICY]: 'Katalog kategorií',
 };
 const LABELS: Record<string, string> = {

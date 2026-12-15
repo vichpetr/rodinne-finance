@@ -1,3 +1,4 @@
+import { contractMovesFingerprint } from '../contracts/fingerprint';
 import { ChangeError, type Operation, type Row } from '../changes';
 import type { TenantScope } from '../tenancy';
 import { isPayer, owedCurrencies, type Participant } from './settlement';
@@ -274,6 +275,7 @@ export type MatchContext =
   | { kind: 'account'; payingTenantId: string; accountId: string; fingerprint: string }
   | { kind: 'participants'; fingerprint: string }
   | { kind: 'incoming'; from: string; to: string; fingerprint: string }
+  | { kind: 'contract_moves'; from: string; to: string; fingerprint: string }
   | {
       kind: 'moves';
       payingTenantId: string;
@@ -384,6 +386,16 @@ export async function matchContextGuards(
             '?4',
             '?5',
           ).replace('?3', '?4')}) IS NOT ?3`,
+          crypto.randomUUID(),
+          c.fingerprint,
+          c.from,
+          c.to,
+        ),
+      );
+    else if (c.kind === 'contract_moves')
+      statements.push(
+        scope.prepare(
+          `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?2, NULL WHERE (${contractMovesFingerprint('?4', '?5')}) IS NOT ?3`,
           crypto.randomUUID(),
           c.fingerprint,
           c.from,

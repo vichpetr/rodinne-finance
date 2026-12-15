@@ -49,7 +49,7 @@ export type TransactionInput = PageInput & {
 export function readTool<T extends object>(
   name: string,
   description: string,
-  module: 'transactions' | 'investments' | 'documents' | 'subscriptions' | 'networth',
+  module: 'transactions' | 'investments' | 'documents' | 'subscriptions' | 'networth' | 'contracts',
   properties: NonNullable<JsonSchemaType['properties']>,
   run: (args: T, context: ToolContext) => Promise<unknown>,
   required: string[] = [],

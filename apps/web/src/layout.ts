@@ -126,6 +126,12 @@ const NAV: { label: string; items: NavItem[] }[] = [
         href: '/jmeni',
         show: (t) => t.can('networth', 'read'),
       },
+      {
+        label: 'Smlouvy a pojistky',
+        icon: 'contract',
+        href: '/smlouvy',
+        show: (t) => t.can('contracts', 'read'),
+      },
       { label: 'Měsíční souhrn', icon: 'send', href: '/souhrn', show: txRead },
     ],
   },
