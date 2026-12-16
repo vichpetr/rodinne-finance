@@ -310,6 +310,10 @@ export function approvalRoutes() {
           'info',
           '<p>Návrhy pravidel z oprav potvrzuje nebo odmítá vlastník domácnosti.</p>',
         );
+    const oneOff =
+      write && tab === 'ceka' && type !== 'claude' && counts.rules > 0
+        ? `<form method="post" action="/t/${encodeURIComponent(tenant.tenantId)}/pravidla/navrhy-jednorazove/odmitnout" class="inline">${returnFields(tab, type)}${button('Odmítnout návrhy z neopakovaných plateb', { variant: 'secondary', icon: 'close' })}</form>`
+        : '';
     const href = base(tenant.tenantId);
     const query: Record<string, string> = {};
     if (tab === 'historie') query.zalozka = 'historie';
@@ -318,7 +322,7 @@ export function approvalRoutes() {
       await tenantPage(
         c,
         'Ke schválení',
-        `<div class="approvals"><h1>Ke schválení ${infoTip('navrhy', 'Oprava zařazení vytvoří návrh pravidla. Dvě shodné opravy různých pohybů jej potvrdí automaticky. Protichůdné návrhy zůstávají k ručnímu potvrzení. Pravidlo se použije na budoucí nezařazené pohyby. Sady změn navržené přes MCP nemění data ani učení, dokud je výslovně nepotvrdíte.', 'Jak vznikají návrhy')}</h1>${intro}<div class="approvals-bar">${tabs}${filter}</div>${items ? `<ul class="approval-list">${items}</ul>` : empty}${pager(href, query, page, total)}</div>`,
+        `<div class="approvals"><h1>Ke schválení ${infoTip('navrhy', 'Oprava zařazení vytvoří návrh pravidla, jen když se platba opakuje (podmínky sedí aspoň na dva pohyby). Dvě shodné opravy různých pohybů jej potvrdí automaticky. Protichůdné návrhy zůstávají k ručnímu potvrzení. Pravidlo se použije na budoucí nezařazené pohyby. Sady změn navržené přes MCP nemění data ani učení, dokud je výslovně nepotvrdíte.', 'Jak vznikají návrhy')}</h1>${intro}<div class="approvals-bar">${tabs}${filter}</div>${oneOff ? `<div class="actions">${oneOff}</div>` : ''}${items ? `<ul class="approval-list">${items}</ul>` : empty}${pager(href, query, page, total)}</div>`,
         { toasts: toasts(c, type) },
       ),
     );

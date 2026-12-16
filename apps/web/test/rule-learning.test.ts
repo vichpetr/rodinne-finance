@@ -13,6 +13,7 @@ import { sha256Hex } from '../src/crypto';
 import {
   decideSuggestion,
   planLearning,
+  rejectOneOffSuggestions,
   snapshotGuard,
   suggestionForCorrection,
   type Suggestion,
@@ -271,6 +272,9 @@ describe('audited rule learning', () => {
     ).toBe(0);
   });
   it('keeps tenants, accounts and outcomes separate and denies members', async () => {
+    await env.DB.prepare(
+      "INSERT INTO transactions (id, tenant_id, account_id, dedup_key, booked_at, amount, counterparty_name) VALUES ('different2', 't1', 'a2', 'different2', '2026-02-01', -200, 'Obchod Test'), ('foreign2', 't2', 'b1', 'foreign2', '2026-02-01', -200, 'Obchod Test')",
+    ).run();
     await applyChanges(await scopeFor(), meta, [correction('x1')]);
     await applyChanges(await scopeFor(), meta, [correction('different')]);
     await applyChanges(await scopeFor('owner', 't2'), meta, [correction('foreign', 'bfood')]);
@@ -655,10 +659,10 @@ describe('review regressions', () => {
 
   it('escapes counterparty markup and does not treat prototype names as translation keys', async () => {
     await env.DB.prepare(
-      "UPDATE transactions SET counterparty_name = '<script>alert(1)</script>' WHERE id = 'x1'",
+      "UPDATE transactions SET counterparty_name = '<script>alert(1)</script>' WHERE id IN ('x1', 'x3')",
     ).run();
     await env.DB.prepare(
-      "UPDATE transactions SET counterparty_name = 'constructor' WHERE id = 'x2'",
+      "UPDATE transactions SET counterparty_name = 'constructor' WHERE id IN ('x2', 'x4')",
     ).run();
     await applyChanges(await scopeFor(), meta, [correction('x1'), correction('x2')]);
     const response = await app.request(
@@ -678,7 +682,8 @@ describe('review regressions', () => {
     await env.DB.prepare(
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 500)
       INSERT INTO transactions (id, tenant_id, account_id, dedup_key, booked_at, amount, counterparty_name)
-      SELECT 'bulk-' || i, 't1', 'a1', 'bulk-' || i, '2026-01-01', -100, 'Obchod ' || i FROM n`,
+      SELECT p || i, 't1', 'a1', p || i, '2026-01-01', -100, 'Obchod ' || i FROM n
+      CROSS JOIN (SELECT 'bulk-' AS p UNION ALL SELECT 'history-')`,
     ).run();
     const operations = Array.from({ length: 500 }, (_, i) => correction(`bulk-${i + 1}`));
     const id = await proposeChanges(scope, { ...meta, source: 'mcp' }, operations);
@@ -927,5 +932,52 @@ describe('learned variable-symbol specificity', () => {
       scope.batch(plan.snapshots.map((snapshot) => snapshotGuard(scope, snapshot))),
     ).rejects.toThrow(/NOT NULL/);
     expect(await count('rule_suggestions')).toBe(0);
+  });
+});
+
+describe('learning only from repeated payments', () => {
+  it('does not propose a rule for a counterparty or symbol seen only once on the account', async () => {
+    await env.DB.prepare(
+      "INSERT INTO transactions (id, tenant_id, account_id, dedup_key, booked_at, amount, counterparty_name, vs) VALUES ('card1', 't1', 'a1', 'card1', '2026-03-01', -300, 'Karta**1234*', NULL), ('vs1', 't1', 'a1', 'vs1', '2026-03-02', -300, 'Obchod Test', '777')",
+    ).run();
+    const scope = await scopeFor();
+    await applyChanges(scope, meta, [
+      correction('card1'),
+      correction('different'),
+      correction('vs1'),
+    ]);
+    expect(await count('rule_suggestions')).toBe(0);
+    await applyChanges(scope, meta, [correction('x1')]);
+    expect((await suggestions()).map((r) => r.status)).toEqual(['pending']);
+  });
+  it('rejects pending one-off suggestions in one undoable change set and keeps repeated ones', async () => {
+    const scope = await scopeFor();
+    await applyChanges(scope, meta, [correction('x1')]);
+    await env.DB.prepare(
+      'INSERT INTO rule_suggestions (tenant_id, id, conditions, actions, confirmations, evidence, origin_transaction_id) VALUES (\'t1\', \'learned-old\', \'{"accountId":"a2","counterpartyExact":"obchod test","direction":"out","vs":"0"}\', \'{"categoryId":"food"}\', 1, \'["different"]\', \'different\')',
+    ).run();
+    const result = await rejectOneOffSuggestions(scope, 'owner');
+    expect(result.rejected).toBe(1);
+    const rows = await suggestions();
+    expect(rows.find((r) => r.id === 'learned-old')!.status).toBe('rejected');
+    expect(rows.find((r) => r.id !== 'learned-old')!.status).toBe('pending');
+    await revertChangeSet(scope, result.changeSetIds[0]!, 'owner');
+    expect((await suggestions()).find((r) => r.id === 'learned-old')!.status).toBe('pending');
+    await expect(rejectOneOffSuggestions(await scopeFor('member'), 'member')).rejects.toThrow();
+  });
+  it('offers the bulk rejection to the owner on the approvals page', async () => {
+    await applyChanges(await scopeFor(), meta, [correction('x1')]);
+    const page = await app.request(
+      `${BASE}/t/t1/ke-schvaleni`,
+      { headers: { cookie: await cookie() } },
+      env,
+    );
+    expect(await page.text()).toContain('/t/t1/pravidla/navrhy-jednorazove/odmitnout');
+    const member = await app.request(
+      `${BASE}/t/t1/ke-schvaleni`,
+      { headers: { cookie: await cookie('member') } },
+      env,
+    );
+    expect(await member.text()).not.toContain('navrhy-jednorazove');
   });
 });
