@@ -554,6 +554,63 @@ describe('investiční náklady – D1 a MCP', () => {
     ).rejects.toThrow();
   });
 
+  it('užší souhrn nesmí nahradit celkový souhrn snímku; vazba jen pro total za období výpisu', async () => {
+    const narrow = {
+      feeType: 'management',
+      granularity: 'summary',
+      amountMinor: 300,
+      periodFrom: '2026-01-01',
+      periodTo: '2026-03-31',
+      sourceLocator: 'strana 4, správa',
+    };
+    await expect(propose([cost('m', { ...narrow, valuationId: 'val1' })])).rejects.toThrow(
+      'celkový souhrn',
+    );
+    await expect(
+      propose([
+        cost('t', {
+          ...narrow,
+          feeType: 'total',
+          amountMinor: 1200,
+          periodFrom: '2026-02-01',
+          valuationId: 'val1',
+        }),
+      ]),
+    ).rejects.toThrow('celkový souhrn');
+    await expect(
+      env.DB.prepare(
+        "INSERT INTO investment_costs(tenant_id,id,product_id,fee_type,granularity,certainty,amount,currency,period_from,period_to,found_on,source_kind,source_ref,source_date,verification,valuation_id,source_key) VALUES('t1','raw','A','management','summary','actual',300,'CZK','2026-01-01','2026-03-31','2026-04-05','statement','x','2026-04-01','unverified','val1','raw')",
+      ).run(),
+    ).rejects.toThrow('valuation mismatch');
+    await apply([cost('m', narrow)]);
+    const s = await productCosts(scope(), { productId: 'A', from: '2026-01-01', to: '2026-03-31' });
+    expect(s.actual[0]).toMatchObject({ totalExTaxMinor: 1200 });
+    expect(Object.fromEntries(s.records.map((r) => [r.id, [r.status, r.parentId]]))).toEqual({
+      m: ['within_summary', 'valuation:val1'],
+      'valuation:val1': ['counted', null],
+    });
+    // Čistá funkce: vazba s užším rozsahem souhrn snímku nepotlačí.
+    const derived = record({
+      id: 'valuation:v',
+      origin: 'valuation',
+      feeType: 'total',
+      granularity: 'summary',
+      amountMinor: 1200,
+      periodFrom: '2026-01-01',
+      periodTo: '2026-03-31',
+      valuationId: 'v',
+    });
+    const pure = summarizeCosts(
+      [
+        derived,
+        record({ ...derived, id: 'x', origin: 'record', feeType: 'management', amountMinor: 300 }),
+      ],
+      '2026-01-01',
+      '2026-03-31',
+    );
+    expect(pure.actual[0]!.totalExTaxMinor).toBe(1200);
+  });
+
   it('opakované zpracování téhož výpisu nic nezduplikuje a oprava vyžaduje correction', async () => {
     await apply([cost('1'), cost('2', { sourceLocator: 'strana 2, řádek 7' })]);
     expect(await count('investment_costs')).toBe(2);
@@ -600,6 +657,13 @@ describe('investiční náklady – D1 a MCP', () => {
       }),
     ]);
     await expect(propose([feeRate('k', { percent: '0.2' })])).rejects.toThrow('nový řádek');
+    for (const change of [
+      { frequency: 'monthly' },
+      { chargeMethod: 'paid_outside' },
+      { calculationBase: 'nav' },
+      { currency: 'EUR' },
+    ])
+      await expect(propose([feeRate('k', change)])).rejects.toThrow('nový řádek');
     await apply([
       feeRate('k', { validTo: '2026-06-30' }),
       feeRate('k2', {

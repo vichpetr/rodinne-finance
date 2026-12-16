@@ -370,9 +370,17 @@ function totals(records: ResolvedCost[], conflictCurrencies: Set<string>): Total
 export function summarizeCosts(input: CostRecord[], from: string, to: string) {
   period(from, to);
   const window = { periodFrom: from, periodTo: to };
-  const linked = new Set(
-    input.filter((r) => r.origin === 'record' && r.valuationId).map((r) => r.valuationId),
-  );
+  const replacing = (derived: CostRecord) =>
+    input.some(
+      (r) =>
+        r.origin === 'record' &&
+        r.valuationId === derived.valuationId &&
+        r.feeType === 'total' &&
+        r.granularity === 'summary' &&
+        r.currency === derived.currency &&
+        r.periodFrom === derived.periodFrom &&
+        r.periodTo === derived.periodTo,
+    );
   const records: ResolvedCost[] = input
     .filter((r) => r.periodFrom <= to && r.periodTo >= from)
     .map((r) => ({
@@ -383,7 +391,7 @@ export function summarizeCosts(input: CostRecord[], from: string, to: string) {
       detailExceedsSummary: false,
     }));
   for (const r of records) {
-    if (r.origin === 'valuation' && (r.replacedByCostId || linked.has(r.valuationId)))
+    if (r.origin === 'valuation' && (r.replacedByCostId || replacing(r)))
       r.status = 'replaced_by_record';
     else if (!contains(window, r)) r.status = 'partial_period';
     else if (r.reviewNote !== null) r.status = 'needs_review';

@@ -838,6 +838,8 @@ export async function proposeInvestment(
         'amount',
         'currency',
         'calculation_base',
+        'frequency',
+        'charge_method',
         'discount_percent',
         'valid_from',
       ]);
@@ -864,6 +866,23 @@ export async function proposeInvestment(
         );
       if (op.valuationId) {
         const v = (await read('valuations', op.valuationId))!;
+        const statement = v.statement_id
+          ? await scope
+              .prepare(
+                'SELECT period_from,period_to FROM statements WHERE tenant_id=?1 AND id=?2',
+                v.statement_id,
+              )
+              .first<{ period_from: string | null; period_to: string | null }>()
+          : null;
+        const statementPeriod = Boolean(statement?.period_from && statement.period_to);
+        if (
+          op.feeType !== 'total' ||
+          op.periodFrom !== (statementPeriod ? statement!.period_from : v.as_of) ||
+          op.periodTo !== (statementPeriod ? statement!.period_to : v.as_of)
+        )
+          throw new ToolError(
+            'Na souhrn nákladů účetního snímku smí navázat jen celkový souhrn (total) za celé období výpisu. Užší souhrn zapište bez valuationId; zůstane rozpisem souhrnu snímku.',
+          );
         if (
           op.granularity !== 'summary' ||
           op.certainty !== 'actual' ||

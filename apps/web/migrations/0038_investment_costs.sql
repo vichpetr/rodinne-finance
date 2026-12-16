@@ -93,17 +93,26 @@ CREATE UNIQUE INDEX investment_cost_valuation ON investment_costs (tenant_id, va
 CREATE UNIQUE INDEX investment_cost_flow ON investment_costs
   (tenant_id, flow_id, product_id, (CASE WHEN fee_type = 'tax' THEN 'tax' ELSE 'fee' END)) WHERE flow_id IS NOT NULL;
 
--- Souhrn účetního snímku patří jen k produktu na stejném účtu a ve stejné měně.
+-- Souhrn účetního snímku nahradí jen celkový souhrn (total) produktu na stejném účtu, ve stejné měně a za celé
+-- období výpisu (bez období výpisu k datu snímku); užší souhrn zůstává rozpisem.
 CREATE TRIGGER investment_cost_valuation_insert BEFORE INSERT ON investment_costs WHEN NEW.valuation_id IS NOT NULL AND NOT EXISTS (
   SELECT 1 FROM valuations v JOIN investment_products p ON p.tenant_id = v.tenant_id AND p.account_id = v.account_id
   WHERE v.tenant_id = NEW.tenant_id AND v.id = NEW.valuation_id AND v.product_id IS NULL AND v.costs IS NOT NULL
-    AND v.currency = NEW.currency AND p.id = NEW.product_id)
+    AND v.currency = NEW.currency AND p.id = NEW.product_id AND NEW.fee_type = 'total'
+    AND NEW.period_from = coalesce((SELECT CASE WHEN s.period_from IS NOT NULL AND s.period_to IS NOT NULL THEN s.period_from END FROM statements s
+      WHERE s.tenant_id = v.tenant_id AND s.id = v.statement_id), v.as_of)
+    AND NEW.period_to = coalesce((SELECT CASE WHEN s.period_from IS NOT NULL AND s.period_to IS NOT NULL THEN s.period_to END FROM statements s
+      WHERE s.tenant_id = v.tenant_id AND s.id = v.statement_id), v.as_of))
 BEGIN SELECT RAISE(ABORT, 'investment cost valuation mismatch'); END;
-CREATE TRIGGER investment_cost_valuation_update BEFORE UPDATE OF valuation_id, product_id, currency ON investment_costs
+CREATE TRIGGER investment_cost_valuation_update BEFORE UPDATE OF valuation_id, product_id, currency, fee_type, period_from, period_to ON investment_costs
 WHEN NEW.valuation_id IS NOT NULL AND NOT EXISTS (
   SELECT 1 FROM valuations v JOIN investment_products p ON p.tenant_id = v.tenant_id AND p.account_id = v.account_id
   WHERE v.tenant_id = NEW.tenant_id AND v.id = NEW.valuation_id AND v.product_id IS NULL AND v.costs IS NOT NULL
-    AND v.currency = NEW.currency AND p.id = NEW.product_id)
+    AND v.currency = NEW.currency AND p.id = NEW.product_id AND NEW.fee_type = 'total'
+    AND NEW.period_from = coalesce((SELECT CASE WHEN s.period_from IS NOT NULL AND s.period_to IS NOT NULL THEN s.period_from END FROM statements s
+      WHERE s.tenant_id = v.tenant_id AND s.id = v.statement_id), v.as_of)
+    AND NEW.period_to = coalesce((SELECT CASE WHEN s.period_from IS NOT NULL AND s.period_to IS NOT NULL THEN s.period_to END FROM statements s
+      WHERE s.tenant_id = v.tenant_id AND s.id = v.statement_id), v.as_of))
 BEGIN SELECT RAISE(ABORT, 'investment cost valuation mismatch'); END;
 -- Nákladová položka navázaná na tok musí přesně odpovídat jeho nákladové alokaci téhož produktu: druh, částka
 -- i měna (alokace bez vlastní měny přebírá měnu toku). Hlídá se i při pozdějším přepisu toku.
