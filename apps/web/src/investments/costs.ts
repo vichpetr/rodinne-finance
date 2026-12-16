@@ -505,34 +505,21 @@ function publicRow(row: Row): Row {
   delete r.source_key;
   return r;
 }
-/** Náklady a sazby jednoho produktu za období pro RFIN-31 a přehled; čte jen investiční evidenci. */
-export async function productCosts(
-  scope: TenantScope,
-  args: { productId: string; from: string; to: string },
-) {
-  scope.require('investments', 'read');
-  period(args.from, args.to);
-  if (dayNumber(args.to) - dayNumber(args.from) > 3700)
-    throw new ToolError('Období nákladů je nejvýš 3700 dní. Zužte období.');
-  const product = await scope
-    .prepare(
-      'SELECT id,name,currency,account_id,isin FROM investment_products WHERE tenant_id=?1 AND id=?2',
-      args.productId,
-    )
-    .first<{ id: string; name: string; currency: string; account_id: string | null }>();
-  if (!product) throw new ToolError('Produkt nebyl nalezen.');
-  const [rates, costs, valuations] = await scope.batch([
+export type CostProduct = { id: string; currency: string; account_id: string | null };
+/** Tři dotazy nákladové evidence produktu za období; RFIN-31 je dávkuje pro více produktů najednou. */
+export function costStatements(scope: TenantScope, product: CostProduct, from: string, to: string) {
+  return [
     scope.prepare(
       `SELECT * FROM investment_fee_rates WHERE tenant_id=?1 AND product_id=?2 AND valid_from<=?4 AND (valid_to IS NULL OR valid_to>=?3) ORDER BY valid_from,id LIMIT ${ROW_LIMIT + 1}`,
       product.id,
-      args.from,
-      args.to,
+      from,
+      to,
     ),
     scope.prepare(
       `SELECT * FROM investment_costs WHERE tenant_id=?1 AND product_id=?2 AND period_from<=?4 AND period_to>=?3 ORDER BY period_to,id LIMIT ${ROW_LIMIT + 1}`,
       product.id,
-      args.from,
-      args.to,
+      from,
+      to,
     ),
     scope.prepare(
       `SELECT v.id,v.as_of,v.currency,v.costs,s.period_from,s.period_to,
@@ -542,13 +529,16 @@ export async function productCosts(
          AND coalesce(s.period_from,v.as_of)<=?4 AND coalesce(s.period_to,v.as_of)>=?3
        ORDER BY v.as_of,v.id LIMIT ${ROW_LIMIT + 1}`,
       product.account_id,
-      args.from,
-      args.to,
+      from,
+      to,
     ),
-  ]);
+  ];
+}
+/** Sazby a nákladové záznamy (včetně odvozených souhrnů `valuations.costs`) z výsledků `costStatements`. */
+export function costInputs(results: D1Result[]): { feeRates: FeeRate[]; records: CostRecord[] } {
+  const [rates, costs, valuations] = results;
   if ([rates, costs, valuations].some((r) => r!.results.length > ROW_LIMIT))
     throw new ToolError('Příliš mnoho nákladových záznamů v období. Zužte období.');
-  const feeRates = (rates!.results as Row[]).map(rateFromRow);
   const derived: CostRecord[] = (valuations!.results as Row[]).map((v) => {
     const from = (v.period_from as string | null) ?? null,
       to = (v.period_to as string | null) ?? null;
@@ -577,7 +567,30 @@ export async function productCosts(
           : undefined,
     } satisfies CostRecord;
   });
-  const records = [...(costs!.results as Row[]).map(costFromRow), ...derived];
+  return {
+    feeRates: (rates!.results as Row[]).map(rateFromRow),
+    records: [...(costs!.results as Row[]).map(costFromRow), ...derived],
+  };
+}
+/** Náklady a sazby jednoho produktu za období pro RFIN-31 a přehled; čte jen investiční evidenci. */
+export async function productCosts(
+  scope: TenantScope,
+  args: { productId: string; from: string; to: string },
+) {
+  scope.require('investments', 'read');
+  period(args.from, args.to);
+  if (dayNumber(args.to) - dayNumber(args.from) > 3700)
+    throw new ToolError('Období nákladů je nejvýš 3700 dní. Zužte období.');
+  const product = await scope
+    .prepare(
+      'SELECT id,name,currency,account_id,isin FROM investment_products WHERE tenant_id=?1 AND id=?2',
+      args.productId,
+    )
+    .first<CostProduct & { name: string }>();
+  if (!product) throw new ToolError('Produkt nebyl nalezen.');
+  const { feeRates, records } = costInputs(
+    await scope.batch(costStatements(scope, product, args.from, args.to)),
+  );
   const summary = summarizeCosts(records, args.from, args.to);
   const describe = (s: RateSelection) =>
     s.state === 'none'

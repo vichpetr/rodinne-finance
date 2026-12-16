@@ -9,6 +9,7 @@ import { investmentMoney as formatMinorAmount } from './money';
 import { products, snapshots, flows, plans, planComparisons } from './read';
 import { productPerformance } from './bulk';
 import { productCosts } from './costs';
+import { investmentReturns, type TwrResult, type XirrResult } from './returns';
 const STATES: Record<string, string> = {
   valid: 'Platná hodnota',
   missing: 'Hodnota chybí',
@@ -83,6 +84,65 @@ const COVERAGE: Record<string, string> = {
   full: 'Skutečné náklady pokrývají celé období',
   conflict: 'Rozpor zdrojů – vyžaduje kontrolu',
 };
+const RETURN_REASONS: Record<string, string> = {
+  missing_start_valuation: 'chybí počáteční ocenění',
+  missing_end_valuation: 'chybí koncové ocenění',
+  zero_length_period: 'nulová délka období',
+  snapshot_conflict: 'rozpor zdrojů ocenění na hranici období',
+  unverified_or_incomplete_flows: 'neověřené nebo neúplné toky v období',
+  unresolved_allocation: 'nevyřešená částka toku',
+  flow_currency_mismatch: 'tok v jiné měně než produkt',
+  cost_currency_mismatch: 'náklad mimo portfolio v jiné měně',
+  cost_possibly_double_counted:
+    'poplatek v toku není navázaný na nákladový záznam (hrozí dvojí započtení)',
+  product_incomplete: 'některý produkt nemá úplná data',
+  missing_fx_rate: 'chybí kurz ČNB',
+  percent_only_cost: 'náklad jen v procentech',
+  linked_cost_charge_method_conflict:
+    'náklady navázané na poplatek v toku uvádějí různý způsob úhrady',
+  linked_cost_contradicts_bank: 'způsob úhrady navázaného nákladu odporuje bankovnímu pohybu',
+  cost_outside_amount_unknown: 'náklad placený mimo portfolio nemá známou částku',
+  cost_outside_not_countable:
+    'náklad placený mimo portfolio je v rozporu, ke kontrole nebo jen zčásti v období',
+  cost_charge_method_unknown: 'neuvedený způsob úhrady nákladu',
+  cost_conflict: 'rozpor nákladových záznamů',
+  cost_needs_review: 'nákladové záznamy ke kontrole',
+  cost_coverage_incomplete: 'skutečné náklady nepokrývají celé období',
+  internal_costs_not_documented: 'vnitřní náklady fondu podle sazby nejsou doložené',
+};
+const reasonText = (reasons: string[]) =>
+  reasons.map((r) => escape(RETURN_REASONS[r] ?? r)).join('; ');
+const percentFormat = new Intl.NumberFormat('cs-CZ', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+const pct = (rate: number) => `${percentFormat.format(rate * 100)} %`;
+const XIRR_STATES: Record<string, string> = {
+  insufficient_data: 'nedostatek dat',
+  zero_length: 'nulová délka období',
+  undefined: 'nedefinováno (toky jen jednoho znaménka)',
+  no_convergence: 'výpočet nekonvergoval',
+  ambiguous: 'nejednoznačné (více řešení)',
+  uniqueness_unproven: 'jednoznačnost řešení nelze prokázat',
+  incomplete_data: 'neúplná data',
+};
+const xirrText = (x: XirrResult) =>
+  x.status === 'ok'
+    ? `${pct(x.annualRate)} p.a.`
+    : `Nedostupné – ${escape(XIRR_STATES[x.status] ?? x.status)}`;
+const TWR_STATES: Record<string, string> = {
+  missing_valuations: 'chybí ocenění ke dni toků (nepravidelné snímky)',
+  zero_base_value: 'nulová výchozí hodnota',
+  negative_value: 'záporná hodnota',
+  zero_length: 'nulová délka období',
+  incomplete_data: 'neúplná data',
+  valuations_not_simultaneous: 'ocenění produktů nejsou ze stejných dnů',
+};
+const twrText = (t: TwrResult) =>
+  t.status === 'ok'
+    ? `${pct(t.cumulative)} za období${t.annualized !== null ? `<br>${pct(t.annualized)} p.a.` : ''}`
+    : `Nedostupné – ${escape(TWR_STATES[t.reason] ?? t.reason)}`;
+const DECIMAL_INPUT = /^\d{1,3}([.,]\d{1,6})?$/;
 const state = (value: unknown) => escape(STATES[String(value)] ?? String(value));
 export function investmentRoutes() {
   const app = new Hono<AppEnv>();
@@ -122,6 +182,23 @@ export function investmentRoutes() {
         ? `<p class="muted investment-scroll-hint">Na úzké obrazovce posuňte tabulku vodorovně; oblast lze zaměřit klávesnicí.</p><div class="table-wrap" tabindex="0" role="region" aria-label="${escape(headers[0] ?? 'Investiční evidence')} – vodorovně posuvná tabulka"><table><thead><tr>${headers.map((h) => `<th>${escape(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((row) => row.replaceAll('<td>', '<td><div class="investment-cell">').replaceAll('</td>', '</div></td>')).join('')}</tbody></table></div>`
         : '<p class="muted">Zatím není dostupná evidence pro tento výběr.</p>';
     const planResults = await planComparisons(tenant, pl.items, from, to);
+    const rawRent = c.req.query('renta')?.trim(),
+      rawWithholding = c.req.query('srazka')?.trim();
+    const rent = rawRent && DECIMAL_INPUT.test(rawRent) ? rawRent.replace(',', '.') : undefined;
+    const withholding =
+      rent && rawWithholding && DECIMAL_INPUT.test(rawWithholding)
+        ? rawWithholding.replace(',', '.')
+        : undefined;
+    const returns = await investmentReturns(tenant, {
+      productIds: query.productId ? [query.productId] : undefined,
+      from,
+      to,
+      annuityPercent: rent,
+      annuityWithholdingPercent: withholding,
+    }).catch((error: unknown) => {
+      if (error instanceof ToolError) return null;
+      throw error;
+    });
     const costs = query.productId
       ? await productCosts(tenant, { productId: query.productId, from, to }).catch(
           (error: unknown) => {
@@ -156,6 +233,42 @@ export function investmentRoutes() {
           ),
         )}`
       : '';
+    const returnsSection = `<h2>Výnos za období ${infoTip('investice-vynos', 'Přírůstek = koncová hodnota − počáteční hodnota − vlastní vklady − příspěvky třetích stran + výběry + výplaty − náklady placené mimo portfolio. XIRR je roční vnitřní výnos (ACT/365). TWR se počítá jen tam, kde je ocenění ke dni každého vkladu či výběru. Před poplatky se přičítají jen doložené skutečné poplatky; odhady se nepřimíchávají. Chybějící ocenění nebo neověřený tok znamená neúplná data, nikoli nulový výnos.', 'Jak se výnos počítá')}</h2><form class="inline filters" method="get">${query.productId ? `<input type="hidden" name="produkt" value="${escape(query.productId)}">` : ''}<label>Od <input type="date" name="od" value="${escape(from)}"></label><label>Do <input type="date" name="do" value="${escape(to)}"></label><label>Renta % ročně <input type="text" inputmode="decimal" name="renta" size="6" value="${escape(rawRent ?? '')}"></label><label>Srážka % <input type="text" inputmode="decimal" name="srazka" size="6" value="${escape(rawWithholding ?? '')}"></label>${button('Spočítat výnos', { variant: 'secondary', icon: 'filter' })}</form>${
+      !returns
+        ? '<p class="muted">Výnos teď nelze spočítat – výběr nebo období přesahuje limit. Vyberte produkt nebo zkraťte období.</p>'
+        : `<p>Požadované období ${escape(from)} až ${escape(to)}${query.productId ? ', vybraný produkt' : ', všechny produkty neuzavřené před začátkem období'}. Skutečná data ocenění jsou u každého produktu; úplnost historie plateb není ověřena.</p>${table(
+            [
+              'Produkt',
+              'Ocenění (skutečná data)',
+              'Toky v období',
+              'Po poplatcích',
+              'Před poplatky',
+            ],
+            returns.products.map(
+              (r) =>
+                `<tr><td>${escape(r.name)}<br>${escape(r.currency)}</td><td>${r.values.startMinor !== null ? `${escape(formatMinorAmount(r.values.startMinor, r.currency))} k ${escape(String(r.period.valuationFrom))}` : 'Počátek neznámý'}<br>${r.values.endMinor !== null ? `${escape(formatMinorAmount(r.values.endMinor, r.currency))} k ${escape(String(r.period.valuationTo))}` : 'Konec neznámý'}${r.values.valueChangeMinor !== null ? `<br>Změna hodnoty ${escape(formatMinorAmount(r.values.valueChangeMinor, r.currency))} (není výnos)` : ''}</td><td>Vklady ${escape(formatMinorAmount(r.flows.ownContributionsMinor, r.currency))}${r.flows.thirdPartyContributionsMinor ? `<br>Třetí strany ${escape(formatMinorAmount(r.flows.thirdPartyContributionsMinor, r.currency))}` : ''}<br>Výběry ${escape(formatMinorAmount(r.flows.withdrawalsMinor, r.currency))}${r.flows.internalInMinor || r.flows.internalOutMinor ? `<br>Přesuny dovnitř / ven ${escape(formatMinorAmount(r.flows.internalInMinor, r.currency))} / ${escape(formatMinorAmount(r.flows.internalOutMinor, r.currency))}` : ''}${r.flows.payoutsMinor ? `<br>Výplaty ${escape(formatMinorAmount(r.flows.payoutsMinor, r.currency))}` : ''}${r.flows.costsOutsideMinor ? `<br>Náklady mimo ${escape(formatMinorAmount(r.flows.costsOutsideMinor, r.currency))}` : ''}<br>${r.sources.recordedFlowCount} toků</td><td>${r.status === 'known' ? `<strong>${escape(formatMinorAmount(r.afterFees.gainMinor!, r.currency))}</strong><br>XIRR ${xirrText(r.afterFees.xirr)}<br>TWR ${twrText(r.afterFees.twr)}` : `Neúplná data – ${reasonText(r.reasons)}`}</td><td>${r.beforeFees.reconstruction === 'unavailable' ? 'Nedostupné' : `${escape(formatMinorAmount(r.beforeFees.gainMinor!, r.currency))}<br>XIRR ${xirrText(r.beforeFees.xirr)}${r.beforeFees.reconstruction === 'partial' ? `<br>Částečná rekonstrukce – ${reasonText(r.beforeFees.reasons)}` : ''}`}</td></tr>`,
+            ),
+          )}${[
+            ...returns.portfolio.byCurrency,
+            ...(returns.portfolio.combinedCzk
+              ? [{ ...returns.portfolio.combinedCzk, combined: true }]
+              : []),
+          ]
+            .map(
+              (g) =>
+                `<p><strong>Portfolio ${'combined' in g ? 'přepočtené na Kč kurzem ČNB' : escape(g.currency)}</strong> (${g.productIds.length} produktů): ${
+                  g.status === 'known'
+                    ? `přírůstek po poplatcích ${escape(formatMinorAmount(g.afterFees.gainMinor!, g.currency))}, XIRR ${xirrText(g.afterFees.xirr)}, TWR ${twrText(g.afterFees.twr)}${g.beforeFees.gainMinor !== null ? `; před poplatky ${escape(formatMinorAmount(g.beforeFees.gainMinor, g.currency))}${g.beforeFees.reconstruction === 'partial' ? ' (částečná rekonstrukce)' : ''}` : ''}${g.valuationsSimultaneous ? '' : '. Ocenění produktů nejsou ze stejných dnů.'}`
+                    : `neúplná data – ${reasonText(g.reasons)}`
+                }</p>`,
+            )
+            .join('')}${(returns.annuityScenario ?? [])
+            .map(
+              (a) =>
+                `<p><strong>Scénář renty (není výnos ani předpověď)</strong>: z hodnoty ${escape(formatMinorAmount(a.valueMinor, a.currency))} při ${escape(a.annualPercent)} % ročně a srážce ${escape(a.withholdingPercent)} % ${a.yearlyMinor === null ? 'nelze spočítat' : `ročně ${escape(formatMinorAmount(a.yearlyMinor, a.currency))}, měsíčně ${escape(formatMinorAmount(a.monthlyMinor!, a.currency))}`}.</p>`,
+            )
+            .join('')}`
+    }`;
     const named = new Map(p.items.map((row) => [row.id, row.name]));
     const wanted = new Set<string>();
     for (const flow of f.items)
@@ -190,7 +303,7 @@ export function investmentRoutes() {
         `<tr><td><a href="${base}?produkt=${encodeURIComponent(r.productId)}">${escape(r.name)}</a><br>${escape(r.personName)}</td><td>${r.valueMinor === null ? 'Bez platného snímku' : `${escape(formatMinorAmount(r.valueMinor, r.currency))}<br>k ${escape(String(r.valueAsOf))}`}</td><td>${escape(formatMinorAmount(r.contributionsMinor, r.currency))}<br>${escape(formatMinorAmount(r.withdrawalsMinor, r.currency))}${r.payoutsMinor ? `<br>Výplaty ${escape(formatMinorAmount(r.payoutsMinor, r.currency))}` : ''}</td><td>${r.netGainMinor === null ? (r.netGainState === 'no_valuation' ? 'Neznámý – chybí snímek' : r.netGainState === 'snapshot_conflict' ? 'Neznámý – rozpor zdrojů posledního snímku' : 'Neznámý – chybí zaznamenané platby') : `<strong>${escape(formatMinorAmount(r.netGainMinor, r.currency))}</strong>`}</td><td>${r.recordedFlowCount} plateb${r.firstRecordedFlowAt ? ` od ${escape(r.firstRecordedFlowAt)}` : ''}${r.unverifiedOrIncompleteFlows ? `<br>${r.unverifiedOrIncompleteFlows} neověřených / neúplných` : ''}${r.flowsAfterValuation ? `<br>${r.flowsAfterValuation} po datu snímku` : ''}</td></tr>`,
     ),
   )}
-  <h2>Produkty</h2>${table(
+  ${returnsSection}<h2>Produkty</h2>${table(
     ['Produkt / platforma', 'Osoba / typ', 'Měna / účet', 'Stav'],
     p.items.map(
       (r) =>
