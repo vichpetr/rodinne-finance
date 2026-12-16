@@ -108,6 +108,10 @@ const MESSAGES = {
     kind: 'success' as const,
     text: `Znovu přečteno e-mailů bez výpisu: ${p.n?.celkem ?? 0}, z toho rozpoznáno: ${p.n?.zpracovano ?? 0}.`,
   }),
+  emails_reprocess_interrupted: (p: FlashPayload) => ({
+    kind: 'warning' as const,
+    text: `Čtení e-mailů se přerušilo (databáze je teď nejspíš přetížená). Zpracováno: ${p.n?.zpracovano ?? 0}. Zkuste to za chvíli znovu, naváže se na zbytek.`,
+  }),
   connection_revoked: fixed('info', 'Přístup aplikace je zrušený.'),
   change_applied: fixed('success', 'Sada změn je potvrzená a provedená.'),
   change_rejected: fixed('info', 'Sada změn je odmítnutá.'),
