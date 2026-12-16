@@ -7,6 +7,13 @@ import { investmentProposalSchema } from './schema';
 import { proposeInvestmentMatches, productPerformance, type MatchInput } from './bulk';
 import { investmentReturns, type ReturnsInput } from './returns';
 import {
+  MAX_IMPORT_ROWS,
+  previewHistoryImport,
+  proposeHistoryImport,
+  type HistoryImportInput,
+} from './history-import';
+import { ASSET_TYPES } from './schema';
+import {
   products,
   snapshots,
   flows,
@@ -23,6 +30,69 @@ const properties = {
   to: dateSchema,
   currency: { type: 'string', pattern: '^[A-Z]{3}$' },
 };
+const text = (max: number) => ({ type: 'string', maxLength: max });
+const nullableText = (max: number) => ({ anyOf: [text(max), { type: 'null' }] });
+const importProperties = {
+  rows: {
+    type: 'array',
+    minItems: 1,
+    maxItems: MAX_IMPORT_ROWS,
+    items: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['source', 'value'],
+      properties: {
+        source: {
+          description: 'Původ buňky (soubor, list, buňka); z názvu souboru se datum neodvozuje.',
+          type: 'object',
+          additionalProperties: false,
+          required: ['file', 'cell'],
+          properties: {
+            file: { type: 'string', minLength: 1, maxLength: 200 },
+            sheet: nullableText(200),
+            cell: { type: 'string', minLength: 1, maxLength: 60 },
+          },
+        },
+        date: { ...nullableText(40), description: 'Přesné datum YYYY-MM-DD; jinak ke kontrole.' },
+        product: { ...nullableText(200), description: 'Alias produktu z tabulky.' },
+        productId: { anyOf: [idSchema, { type: 'null' }] },
+        personId: { anyOf: [idSchema, { type: 'null' }] },
+        assetType: { anyOf: [{ type: 'string', enum: ASSET_TYPES }, { type: 'null' }] },
+        currency: nullableText(10),
+        value: { ...text(100), description: 'Text buňky tak, jak je (např. „1 234,50 Kč“).' },
+        quantity: nullableText(100),
+        unit: nullableText(40),
+        price: nullableText(100),
+        priceCurrency: nullableText(10),
+      },
+    },
+  },
+  aliases: {
+    description:
+      'Mapa alias → productId, kterou vlastník potvrzuje schválením návrhu (alias je ve zdroji snímku).',
+    type: 'object',
+    maxProperties: 500,
+    additionalProperties: idSchema,
+  },
+  controlTotals: {
+    type: 'array',
+    maxItems: 2000,
+    items: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['date', 'currency', 'total'],
+      properties: {
+        date: text(40),
+        currency: text(10),
+        total: text(100),
+        source: nullableText(200),
+      },
+    },
+  },
+  maxListed: { type: 'integer', minimum: 0, maximum: 500 },
+};
+const importDescription =
+  'Řádky normalizované z ročních tabulek (zdroj buňky, přesné datum, alias nebo productId, měna, hodnota jako text buňky, volitelně množství/jednotka/cena kovu). Produkt jen podle productId, mapy aliases nebo datovaného aliasu produktu, nikdy podle pořadí; neznámý či nejednoznačný alias je ke kontrole. #REF!, #N/A, „-“ a prázdné = rejected (nikdy 0), „0 Kč“ je nula; české formáty přesně na minor units bez zaokrouhlení. Proti snímkům rodiny i čekajícím návrhům: stejná hodnota produkt+den+měna = duplicate, jiná = conflict s oběma zdroji, jinak accepted; překryv ročních tabulek stejně. Report pokrytí se součty po datu a měně proti controlTotals (rozdíl se vysvětlí, nedorovná).';
 const description =
   'Živá stránkovaná evidence. Po zápisu začněte offset=0; nejde o zmrazený snapshot. Zdrojové odkazy jsou text bez automatického načítání. Peníze jsou celé minor units jedné měny, ne výnos.';
 export const INVESTMENT_TOOLS: readonly AnyFamilyTool[] = [
@@ -45,6 +115,38 @@ export const INVESTMENT_TOOLS: readonly AnyFamilyTool[] = [
     async run(args, { tenant, userId }) {
       const id = await proposeInvestment(tenant, userId, args);
       return getApprovedPreview(tenant, id, { limit: 1 });
+    },
+  },
+  readTool<HistoryImportInput>(
+    'preview_investment_history_import',
+    `Náhled importu historie snímků z Google Sheets; nic nezapisuje. ${importDescription} Vlastník a člen s modulem investic.`,
+    'investments',
+    importProperties,
+    (args, { tenant }) => previewHistoryImport(tenant, args),
+    ['rows'],
+  ),
+  {
+    ...readTool<HistoryImportInput>(
+      'propose_investment_history_import',
+      `Stejné vyhodnocení jako preview_investment_history_import a z accepted řádků neměnné návrhy record_snapshot (origin sheets, verification unverified, zdroj buňky v sourceRef) po 20 v sadě, nejvýš maxSets sad (1–50, výchozí 10). Nic nezapíše bez výslovného schválení každé sady přes apply_changes nebo Ke schválení; řádky v čekajících návrzích jsou duplicate, takže opakované volání navrhne jen zbytek. Beze změny nevznikne žádná sada. ${importDescription} Investice, aktuální vlastník, mcp:write.`,
+      'investments',
+      {
+        ...importProperties,
+        reason: { type: 'string', minLength: 1, maxLength: 500 },
+        maxSets: { type: 'integer', minimum: 1, maximum: 50 },
+      },
+      async () => null,
+      ['rows'],
+    ),
+    access: 'write',
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+    async run(args, { tenant, userId }) {
+      return proposeHistoryImport(tenant, userId, args as HistoryImportInput);
     },
   },
   {

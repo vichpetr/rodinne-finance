@@ -175,7 +175,7 @@ nikdy nepřipojí. Obecné lookupy zůstávají v transactions modulu.
 
 ## Rozšíření a současné limity
 
-Produktový registr, schvalované snímky, doložené toky a plány jsou popsané v [investičním kontraktu](investments.md). Předplatná (RFIN-32) jsou v [kontraktu předplatných](subscriptions.md); další investiční výpočty přijdou v RFIN-31, vyúčtování předplatných v RFIN-33,
+Produktový registr, schvalované snímky, doložené toky a plány jsou popsané v [investičním kontraktu](investments.md), včetně importu historie z Google Sheets (`preview_investment_history_import`, `propose_investment_history_import`). Předplatná (RFIN-32) jsou v [kontraktu předplatných](subscriptions.md); další investiční výpočty přijdou v RFIN-31, vyúčtování předplatných v RFIN-33,
 obálky v RFIN-34 a smlouvy v RFIN-38. Tyto nástroje
 se nyní neinzerují a nevracejí smyšlená prázdná portfolia ani nuly. Hotová část RFIN-24
 pokrývá existující model; úplný projektový rozsah se doplní s těmito doménovými úkoly.
