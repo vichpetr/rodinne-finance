@@ -124,6 +124,15 @@ zdrojovým metadatům nevyřazují ani neupravují.
   `accountId`), doložené zůstatky (`verification`, `stale`, `laterTransactions`) a podklad rezervy (`reserveBasis`).
   Volitelně `includeArchived`. Jen čtení modulu transactions; zápis obálek přes MCP zatím není (docs/envelopes.md).
 
+### Rozdělené pohyby (RFIN-62)
+
+`list_transactions` vrací u každého pohybu `split` (`null` bez rozdělení, jinak `state` valid/invalid,
+`usedInTotals` a části `position`, `categoryId`, `amountMinor`, `note` přes sdílené maskování). Platně rozdělený
+pohyb `summarize_transactions` sčítá po částech v jejich kategoriích a `categoryId` filtr najde pohyb podle
+platné části; počty jsou pohyby, ne části. `list_split_templates` čte šablony rozdělení. Zápis je operace
+`split_transaction` v `propose_changes` (úplné `parts`, prázdné pole zruší rozdělení, nebo `templateId`); stejná
+pravidla a guardy jako v UI, viz docs/splits.md.
+
 ## Lookupy a pravidla — modul transactions
 
 - `list_accounts`: `active` vynecháno = všechny, true = neuzavřené, false = uzavřené;

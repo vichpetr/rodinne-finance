@@ -3,6 +3,16 @@ import type { TenantScope } from './tenancy';
 import { PERSON_DERIVED, typeForCategory } from './transactions';
 import { sha256Hex } from './crypto';
 import { categoryFitsAmount, DIRECTION_MISMATCH } from './category-direction';
+import { SPLIT_LOCKED } from './splits/domain';
+
+/** Rozdělený pohyb (RFIN-62) mění kategorii jen v editoru rozdělení. */
+const isSplit = async (scope: TenantScope, id: string) =>
+  !!(await scope
+    .prepare(
+      'SELECT 1 AS x FROM transaction_splits WHERE tenant_id = ?1 AND transaction_id = ?2 LIMIT 1',
+      id,
+    )
+    .first());
 
 /** `person_id` zůstává jen jako historický sloupec v CAS snapshotu; osobu určuje vlastník účtu. */
 export const SAVE_FIELDS = [
@@ -164,6 +174,7 @@ export async function saveTransaction(
     input.patch.category_id !== current.category_id
   ) {
     const categoryId = input.patch.category_id!;
+    if (await isSplit(scope, id)) throw new SaveError(SPLIT_LOCKED, 409, current);
     const category = categoryId
       ? await scope
           .prepare(
@@ -201,6 +212,8 @@ export async function saveTransaction(
   } catch (error) {
     if (error instanceof Error && /transaction has guardianship settlement/.test(error.message))
       throw new SaveError(GUARDIANSHIP_SETTLED, 409, current);
+    if (Object.keys(values).length && (await isSplit(scope, id)))
+      throw new SaveError(SPLIT_LOCKED, 409, current);
     const receipt = await replay();
     if (receipt) return receipt;
     const fresh = await readSaveSnapshot(scope, id);

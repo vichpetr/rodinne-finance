@@ -260,6 +260,7 @@ async function runRules(
     .prepare(
       `SELECT id, account_id, amount, counterparty_name, counterparty_account, vs, message, kind, bank_category, type, recurrence, recurrence_source, category_id, rule_id FROM transactions
        WHERE tenant_id = ?1 AND ${where}
+         AND NOT EXISTS (SELECT 1 FROM transaction_splits sp WHERE sp.tenant_id = ?1 AND sp.transaction_id = transactions.id)
        ORDER BY booked_at, id`,
     )
     .all<TxRow>();

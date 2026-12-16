@@ -1,5 +1,6 @@
 import { fromJsonSchema, type JsonSchemaType } from '@modelcontextprotocol/server';
 import { subtreeSql } from '../category-tree';
+import { categoryMatchSql } from '../splits/sql';
 import { Where } from '../listing';
 import { PERSON_SQL } from '../transactions';
 import { ToolError, type AnyFamilyTool, type ToolContext } from './tools';
@@ -144,26 +145,33 @@ export function minor(value: number | null): number | null {
     throw new ToolError('Částka není bezpečně reprezentovatelná v celých nejmenších jednotkách.');
   return value;
 }
-export function transactionWhere(args: TransactionInput): Where {
+/** Filtr pohybů; `partFilter` omezí části rozděleného pohybu na vybranou kategorii (RFIN-62). */
+export function transactionWhere(
+  args: TransactionInput,
+): Where & { partFilter?: (column: string) => string } {
   period(args.from, args.to);
   if ((args.categoryMissing && args.categoryId) || (args.typeMissing && args.type)) {
     throw new ToolError('Filtr chybějící hodnoty nelze kombinovat s konkrétní hodnotou.');
   }
-  const w = new Where();
+  const w: Where & { partFilter?: (column: string) => string } = new Where();
   if (args.from) w.add((p) => `t.booked_at >= ${p}`, args.from);
   if (args.to) w.add((p) => `t.booked_at <= ${p}`, args.to);
   if (args.accountId) w.add((p) => `t.account_id = ${p}`, args.accountId);
   if (args.personId) w.add((p) => `${PERSON_SQL} = ${p}`, args.personId);
   if (args.includeDescendants && !args.categoryId)
     throw new ToolError('includeDescendants vyžaduje categoryId.');
-  if (args.categoryId)
-    w.add(
-      (p) =>
-        args.includeDescendants ? `t.category_id IN ${subtreeSql(p)}` : `t.category_id = ${p}`,
-      args.categoryId,
-    );
-  if (args.categoryMissing !== undefined)
-    w.raw(`t.category_id IS ${args.categoryMissing ? '' : 'NOT '}NULL`);
+  if (args.categoryId) {
+    const p = w.param(args.categoryId);
+    w.partFilter = (col) =>
+      args.includeDescendants ? `${col} IN ${subtreeSql(p)}` : `${col} = ${p}`;
+    w.raw(categoryMatchSql('t', w.partFilter));
+  }
+  if (args.categoryMissing !== undefined) {
+    const previous = w.partFilter;
+    const missing = (col: string) => `${col} IS ${args.categoryMissing ? '' : 'NOT '}NULL`;
+    w.partFilter = previous ? (col) => `(${previous(col)} AND ${missing(col)})` : missing;
+    w.raw(categoryMatchSql('t', missing));
+  }
   if (args.typeMissing !== undefined) w.raw(`t.type IS ${args.typeMissing ? '' : 'NOT '}NULL`);
   if (args.type) w.add((p) => `t.type = ${p}`, args.type);
   if (args.recurrence) w.add((p) => `t.recurrence = ${p}`, args.recurrence);

@@ -155,6 +155,21 @@ Jak s tím pracovat:
   vylučuje); nový filtr nesmí řádky násobit JOINem. MCP tagy jen čte (`tags`, `tagIds`, `list_tags`), zápis přes
   MCP je odložený. Kontrakt v docs/tags.md.
 
+## Rozpad plateb (RFIN-62)
+
+- Bankovní pohyb jde rozdělit na 2–20 částí s vlastní kategorií (migrace 0039, `apps/web/src/splits/`): jen v rámci
+  stejného druhu (typ pohybu se nemění), znaménko a směr (RFIN-52) jako pohyb, součet přesně částka pohybu. Poměr
+  zadává vlastník ručně nebo šablonou (pevné částky, pak procenta ze zbytku dolů, jeden zbytek), nikdy odhad.
+  Žádné názvy kategorií ani šablon v kódu. Kontrakt v docs/splits.md.
+- Zápisy jen aktuální vlastník sadami `applyChanges` s auditem a undo (UI editor a šablony, MCP `split_transaction`
+  v `mcp_classification_v1`). Součet, druh a směr hlídá postcondition `splitGuards` v `plan()` ve stejné dávce,
+  znaménko trigger. Kategorii ani typ rozděleného pohybu nesmí změnit žádný zapisovatel (ani autosave či MCP).
+- Platný rozpad čte `LEDGER_SQL` po částech (Kč dělené beze ztráty `partCzkSql`), počty jsou `count(DISTINCT id)`;
+  filtry kategorie jdou přes `categoryMatchSql`/`splitJoinSql` (`splits/sql.ts`), aby pohyb byl ve výpisu jednou
+  a součty braly jen odpovídající části. Nový souhrn po kategoriích musí jít přes `LEDGER_SQL` nebo tyto helpery.
+  Změna částky pohybu rozpad nepřepočítá: je neplatný, počítá se celý a čeká Ke kontrole. Párování úhrad zůstává
+  na celý pohyb.
+
 ## Pravidelné platby (RFIN-21)
 
 - `transactions.recurrence_source` je původ pravidelnosti: `detected` smí měnit jen noční detekce (sady `system`

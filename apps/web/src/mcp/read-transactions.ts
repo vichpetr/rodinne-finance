@@ -19,6 +19,8 @@ import {
 } from './read-common';
 import { ToolError } from './tools';
 import { tagsOf } from '../tags/domain';
+import { partsOf } from '../splits/domain';
+import { partCzkSql, splitJoinSql, splitStateSql } from '../splits/sql';
 
 type TransactionRow = {
   id: string;
@@ -38,6 +40,7 @@ type TransactionRow = {
   recurrence: string | null;
   classified_by: string | null;
   reconciliation_state: 'confirmed' | 'waiting' | 'missing' | '';
+  split_state: 'valid' | 'invalid' | null;
 };
 
 async function transactions(args: TransactionInput, tenant: TenantScope, eitherMissing = false) {
@@ -64,7 +67,7 @@ async function transactions(args: TransactionInput, tenant: TenantScope, eitherM
         .map((col) => readText(col))
         .join(', ')},
        t.amount, t.amount_czk, ${readText(PERSON_SQL, 'person_id')},
-       (${RECONCILIATION_SQL}) AS reconciliation_state
+       (${RECONCILIATION_SQL}) AS reconciliation_state, ${splitStateSql('t')} AS split_state
      FROM transactions t WHERE t.tenant_id = ?1${w.sql()}
      ORDER BY t.booked_at DESC, t.id ASC LIMIT ?${w.params.length + 2} OFFSET ?${w.params.length + 3}`,
       ...w.params,
@@ -72,10 +75,17 @@ async function transactions(args: TransactionInput, tenant: TenantScope, eitherM
       offset,
     )
     .all<TransactionRow>();
-  const tags = await tagsOf(
-    tenant,
-    rows.results.map((r) => r.id),
-  );
+  const page = rows.results.slice(0, limit + 1);
+  const [tags, parts] = await Promise.all([
+    tagsOf(
+      tenant,
+      page.map((r) => r.id),
+    ),
+    partsOf(
+      tenant,
+      page.filter((r) => r.split_state).map((r) => r.id),
+    ),
+  ]);
   return {
     ...paged(
       rows.results.map((r) => ({
@@ -103,6 +113,18 @@ async function transactions(args: TransactionInput, tenant: TenantScope, eitherM
         categoryMissing: r.category_id === null && !omittedFields(r).includes('category_id'),
         typeMissing: r.type === null && !omittedFields(r).includes('type'),
         tags: (tags.get(r.id) ?? []).map((g) => ({ id: g.id, name: g.name, archived: g.archived })),
+        split: r.split_state
+          ? {
+              state: r.split_state,
+              usedInTotals: r.split_state === 'valid',
+              parts: (parts.get(r.id) ?? []).map((p) => ({
+                position: p.position,
+                categoryId: p.category_id,
+                amountMinor: minor(p.amount),
+                note: p.note,
+              })),
+            }
+          : null,
         omittedFields: omittedFields(r),
       })),
       args,
@@ -142,9 +164,74 @@ export const listTags = readTool<PageInput & { archived?: boolean }>(
   },
 );
 
+export const listSplitTemplates = readTool<PageInput & { archived?: boolean }>(
+  'list_split_templates',
+  'Šablony rozdělení pohybu (RFIN-62) pro split_transaction s templateId. Řádky se počítají v pořadí: nejdřív pevné částky (amountMinor, kladné nejmenší jednotky měny šablony), pak procenta ze zbytku po pevných částkách (percentBp = setiny procenta, zaokrouhleno dolů), nakonec jediný řádek remainder se zbytkem. Šablona platí jen pro pohyby ve své měně a v období validFrom–validTo (včetně). Zápis šablon přes MCP zatím není podporovaný; spravuje je vlastník v aplikaci.',
+  'transactions',
+  { ...pageProperties, archived: { type: 'boolean' } },
+  async (args, { tenant }) => {
+    const { limit, offset } = pagination(args);
+    const rows = await tenant
+      .prepare(
+        `SELECT id, name, currency, valid_from, valid_to, archived FROM split_templates
+         WHERE tenant_id = ?1 AND archived = ?2 ORDER BY name, id LIMIT ?3 OFFSET ?4`,
+        Number(args.archived ?? false),
+        limit + 1,
+        offset,
+      )
+      .all<{
+        id: string;
+        name: string;
+        currency: string;
+        valid_from: string | null;
+        valid_to: string | null;
+        archived: number;
+      }>();
+    const lines = rows.results.length
+      ? await tenant
+          .prepare(
+            `SELECT l.template_id, l.position, l.category_id, l.mode, l.amount, l.percent_bp, l.note
+             FROM json_each(?2) j CROSS JOIN split_template_lines l
+             WHERE l.tenant_id = ?1 AND l.template_id = j.value ORDER BY l.template_id, l.position`,
+            JSON.stringify(rows.results.map((r) => r.id)),
+          )
+          .all<{
+            template_id: string;
+            position: number;
+            category_id: string;
+            mode: string;
+            amount: number | null;
+            percent_bp: number | null;
+            note: string | null;
+          }>()
+      : { results: [] };
+    return paged(
+      rows.results.map((r) => ({
+        id: r.id,
+        name: r.name,
+        currency: r.currency,
+        validFrom: r.valid_from,
+        validTo: r.valid_to,
+        archived: r.archived === 1,
+        lines: lines.results
+          .filter((l) => l.template_id === r.id)
+          .map((l) => ({
+            position: l.position,
+            categoryId: l.category_id,
+            mode: l.mode,
+            amountMinor: l.amount,
+            percentBp: l.percent_bp,
+            note: l.note,
+          })),
+      })),
+      args,
+    );
+  },
+);
+
 export const listTransactions = readTool<TransactionInput>(
   'list_transactions',
-  'Pohyby rodiny. Částky jsou podepsané celé nejmenší jednotky měny; osoba (personId) je vždy aktuální vlastník účtu, null = vlastník neznámý. Datum včetně, limit 50 (max. 100), offset max. 10000. Živý výpis: po importu nebo opravě měnící filtr začněte znovu offset=0; nejde o snapshot. tags jsou volitelné doplňkové štítky vedle jedné kategorie (archived=true se už nově nepřiřazuje); tagIds filtruje pohyby se všemi uvedenými tagy. reconciliationState rozlišuje vazbu na výpis, čekající/nespárovaný alert a legacy_unlinked; confirmed není záruka úplných zůstatků.',
+  'Pohyby rodiny. Částky jsou podepsané celé nejmenší jednotky měny; osoba (personId) je vždy aktuální vlastník účtu, null = vlastník neznámý. Datum včetně, limit 50 (max. 100), offset max. 10000. Živý výpis: po importu nebo opravě měnící filtr začněte znovu offset=0; nejde o snapshot. tags jsou volitelné doplňkové štítky vedle jedné kategorie (archived=true se už nově nepřiřazuje); tagIds filtruje pohyby se všemi uvedenými tagy. reconciliationState rozlišuje vazbu na výpis, čekající/nespárovaný alert a legacy_unlinked; confirmed není záruka úplných zůstatků. split (RFIN-62) je rozdělení pohybu na části s vlastní kategorií a podepsanou částkou: state=valid znamená, že součty počítají části místo categoryId pohybu; invalid (součet nesedí, např. po opravě částky) se počítá celý v categoryId a čeká Ke kontrole. Filtr categoryId najde pohyb, má-li platnou část v kategorii.',
   'transactions',
   { ...transactionProperties, ...pageProperties },
   (args, { tenant }) => transactions(args, tenant),
@@ -245,7 +332,7 @@ function summaryRow(row: Aggregate) {
 
 export const summarizeTransactions = readTool<SummaryInput>(
   'summarize_transactions',
-  'Souhrn v CZK podle typu jako Přehledy. Příjmy/výdaje oddělené od investic a mimořádných pohybů; převody a neurčený typ mimo bilanci. Chybějící FX dává totalMinor=null a známý mezisoučet. Nejvýš 3660 dnů; výchozí období 12 měsíců do dneška. groupBy month/category/categoryRoot/person/account; skupiny stránkované. Kategorie tvoří strom: categoryRoot seskupí každý pohyb pod kořenovou kategorii jeho větve (skupiny se nepřekrývají); groupBy=category s includeDescendants=true dá každé kategorii součet celé její větve včetně podkategorií a parentId (skupiny se překrývají, jejich součet není totals). Bez includeDescendants se seskupuje přesně podle kategorie pohybu. sourceQuality počítá zdrojové stavy včetně předběžných alertů odděleně od FX complete; confirmed znamená jen vazbu na výpis, ne ověřenou úplnost zůstatků.',
+  'Souhrn v CZK podle typu jako Přehledy. Příjmy/výdaje oddělené od investic a mimořádných pohybů; převody a neurčený typ mimo bilanci. Chybějící FX dává totalMinor=null a známý mezisoučet. Nejvýš 3660 dnů; výchozí období 12 měsíců do dneška. groupBy month/category/categoryRoot/person/account; skupiny stránkované. Kategorie tvoří strom: categoryRoot seskupí každý pohyb pod kořenovou kategorii jeho větve (skupiny se nepřekrývají); groupBy=category s includeDescendants=true dá každé kategorii součet celé její větve včetně podkategorií a parentId (skupiny se překrývají, jejich součet není totals). Bez includeDescendants se seskupuje přesně podle kategorie pohybu. sourceQuality počítá zdrojové stavy včetně předběžných alertů odděleně od FX complete; confirmed znamená jen vazbu na výpis, ne ověřenou úplnost zůstatků. Platně rozdělený pohyb (RFIN-62) se sčítá po částech v jejich kategoriích (Kč stejným kurzem bez zaokrouhlovací ztráty); count počítá pohyby, ne části.',
   'transactions',
   {
     ...transactionProperties,
@@ -294,9 +381,11 @@ export const summarizeTransactions = readTool<SummaryInput>(
         : '';
     // Materializace brání opakovanému ověřování pokrytí alertu pro každý čítač.
     const filtered = `WITH ${treeJoin ? `RECURSIVE ${CATEGORY_CLOSURE_CTE}, ` : ''}filtered AS MATERIALIZED (
-      SELECT t.booked_at, t.amount, t.amount_czk, t.currency, t.type, t.category_id,
+      SELECT t.id, t.booked_at, CASE WHEN s.id IS NULL THEN t.amount ELSE s.amount END AS amount,
+        CASE WHEN s.id IS NULL THEN t.amount_czk ELSE ${partCzkSql('t')} END AS amount_czk, t.currency, t.type,
+        CASE WHEN s.id IS NULL THEN t.category_id ELSE s.category_id END AS category_id,
         t.account_id, (${RECONCILIATION_SQL}) AS reconciliation_state
-      FROM transactions t WHERE t.tenant_id = ?1${w.sql()})`;
+      FROM transactions t ${splitJoinSql('t', w.partFilter)} WHERE t.tenant_id = ?1${w.sql()})`;
     const parent = subtreeGroups
       ? `, ${readText(`(SELECT p.parent_id FROM categories p WHERE p.tenant_id = ?1 AND p.id = ${groupSql})`, 'parent_id')}`
       : '';

@@ -71,7 +71,7 @@ export function bucketStatement(scope: TenantScope, filter: BudgetFilter): D1Pre
   return scope.prepare(
     `WITH ledger AS (${LEDGER_SQL}), filtered AS MATERIALIZED (
       SELECT * FROM ledger t WHERE t.type IN ('expense', 'extraordinary')${w.sql()}
-    ) SELECT ${BUCKET} AS bucket, ${BASIS} AS basis, c.category_id, c.currency, count(*) AS n,
+    ) SELECT ${BUCKET} AS bucket, ${BASIS} AS basis, c.category_id, c.currency, count(DISTINCT c.id) AS n,
       sum(c.amount) AS amount, coalesce(sum(CASE WHEN c.amount < 0 THEN c.amount END), 0) AS outflow,
       coalesce(sum(CASE WHEN c.amount > 0 THEN c.amount END), 0) AS inflow,
       coalesce(sum(c.czk_value), 0) AS czk, sum(CASE WHEN c.czk_value IS NULL THEN 1 ELSE 0 END) AS czk_missing,

@@ -33,6 +33,13 @@ nelze zaměnit s uložením kategorie). Kategorie, typ, provenance ani učení s
 chování klienta (fronta na řádek, Zkusit znovu, Obnovit a porovnat, varování při odchodu) jsou stejné jako u
 kategorie; klientský model porovnává množiny hodnotou. Undo vazeb nabízí stránka Tagy. Detail v docs/tags.md.
 
+## Rozdělené pohyby (RFIN-62)
+
+Kategorii pohybu, který má uložené rozdělení na části, autosave neuloží: server vrátí 409 se současnou klasifikací
+a vysvětlením, že se kategorie mění v editoru rozdělení (nebo se rozdělení nejdřív zruší). Totéž platí pro
+formulář kategorie i MCP `classify_transaction`; `plan()` změnu kategorie či typu rozděleného pohybu odmítne pro
+každého zapisovatele. Řádek rozděleného pohybu v Pohybech výběr kategorie nenabízí. Detail v docs/splits.md.
+
 ## Migrace a provoz
 
 `0017_transaction_autosave.sql` pouze přidává receipt tabulku, index stáří a limitující trigger. Existující pohyby, audit, pravidla ani jejich hodnoty nepřepisuje, není potřeba backfill. Tenant/user delete odstraní provozní receipty kaskádou. Před nasazením ověřit, že namespace nekoliduje s vlastními objekty; migrace se nasadí před novým Workerem. Záloha zahrnuje receipty stejným mechanismem jako ostatní tenantové tabulky. Při návratu ke staršímu Workeru tato aditivní tabulka nevadí, ale otevřená nová stránka přestane ukládat a bude potřebovat obnovení. Obnova databáze má stejné existující omezení pro OAuth jako ostatní restore a neprovádí se automaticky kvůli autosave.

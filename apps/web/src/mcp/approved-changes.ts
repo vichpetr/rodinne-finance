@@ -25,6 +25,15 @@ import { TenantAccessError } from '../tenancy';
 import { LearningError } from '../rule-learning';
 import { typeForCategory } from '../transactions';
 import {
+  cleanNote,
+  loadSplitTx,
+  partsOf,
+  planSplit,
+  SPLIT_LOCKED,
+  SplitError,
+  templateParts,
+} from '../splits/domain';
+import {
   categoryFitsAmount,
   DIRECTION_MISMATCH,
   RULE_DIRECTION_MISMATCH,
@@ -80,7 +89,7 @@ function projection(columns: string[]) {
 async function readTargets(scope: TenantScope, input: ProposalInput) {
   const requests = new Map<string, { entity: string; id: string; columns: string[] }>();
   for (const op of input.operations) {
-    if (op.kind === 'classify_transaction')
+    if (op.kind === 'classify_transaction' || op.kind === 'split_transaction')
       requests.set(`transactions:${op.transactionId}`, {
         entity: 'transactions',
         id: op.transactionId,
@@ -151,7 +160,21 @@ export async function proposeApproved(
     }
   }
   const referenceCategories = new Map([...original].map(([key, row]) => [key, row.category_id]));
+  const splitTargets = parsed.operations.flatMap((op) =>
+    op.kind === 'split_transaction' ? [op.transactionId] : [],
+  );
+  const classified = parsed.operations.flatMap((op) =>
+    op.kind === 'classify_transaction' ? [op.transactionId] : [],
+  );
+  if (
+    new Set(splitTargets).size !== splitTargets.length ||
+    splitTargets.some((id) => classified.includes(id))
+  )
+    throw new ToolError(
+      'Rozdělovaný pohyb smí být v jednom návrhu jen jednou a bez další klasifikace.',
+    );
   for (const op of parsed.operations) {
+    if (op.kind === 'split_transaction') continue;
     if (op.kind === 'classify_transaction') {
       reference('categories', op.changes.categoryId);
       const key = `transactions:${op.transactionId}`;
@@ -219,8 +242,18 @@ export async function proposeApproved(
   }
   const ops: Operation[] = [];
   const txState = new Map([...original].map(([key, row]) => [key, { ...row }]));
+  const split = await partsOf(
+    scope,
+    parsed.operations.flatMap((op) =>
+      op.kind === 'classify_transaction' ? [op.transactionId] : [],
+    ),
+  );
   for (const op of parsed.operations) {
-    if (op.kind === 'classify_transaction') {
+    if (op.kind === 'split_transaction') {
+      const { ops: splitOps, expected: splitExpected } = await proposedSplit(scope, op);
+      ops.push(...splitOps);
+      expected.push(...splitExpected);
+    } else if (op.kind === 'classify_transaction') {
       const current = txState.get(`transactions:${op.transactionId}`)!;
       minor(current.amount as number);
       const values: Row = {};
@@ -260,6 +293,11 @@ export async function proposeApproved(
       const changed = Object.fromEntries(
         Object.entries(values).filter(([key, v]) => (current[key] ?? null) !== v),
       );
+      if (
+        split.has(op.transactionId) &&
+        (Object.hasOwn(changed, 'category_id') || Object.hasOwn(changed, 'type'))
+      )
+        throw new ToolError(`${SPLIT_LOCKED} Pohyb ${op.transactionId}.`);
       if (Object.keys(changed).length) {
         changed.rule_id = null;
         changed.classified_by = changed.category_id === null ? null : 'mcp';
@@ -349,6 +387,50 @@ export async function proposeApproved(
       throw new ToolError(
         'Návrh nelze bezpečně uložit: kontext se změnil nebo je náhled příliš velký. Zmenšete sadu a vytvořte nový návrh. Obchodní data se nezměnila.',
       );
+    throw error;
+  }
+}
+
+/** Konkrétní části rozdělení z MCP návrhu; ověření stejné jako v UI (docs/splits.md). */
+async function proposedSplit(
+  scope: TenantScope,
+  op: Extract<ProposalInput['operations'][number], { kind: 'split_transaction' }>,
+) {
+  try {
+    const tx = await loadSplitTx(scope, op.transactionId);
+    if (!tx) throw bad();
+    const current = (await partsOf(scope, [tx.id])).get(tx.id) ?? [];
+    const input = op.templateId
+      ? await templateParts(scope, tx, op.templateId)
+      : (op.parts ?? []).map((p) => ({
+          categoryId: p.categoryId,
+          amount: minor(p.amountMinor)!,
+          note: cleanNote(p.note),
+        }));
+    const planned = await planSplit(scope, tx, current, input);
+    if (!planned)
+      throw new ToolError(`Rozdělení pohybu ${op.transactionId} je beze změny; návrh nic nemění.`);
+    // Náhled musí platbu identifikovat (datum, účet, protistrana); snapshot to zároveň hlídá při schválení.
+    const parent = planned.expected.find((s) => s.entity === 'transactions' && s.id === tx.id)!;
+    parent.values = {
+      ...parent.values,
+      account_id: tx.account_id,
+      booked_at: tx.booked_at,
+      counterparty_name: tx.counterparty_name,
+    };
+    const account = await scope
+      .prepare('SELECT name FROM accounts WHERE tenant_id = ?1 AND id = ?2', tx.account_id)
+      .first<{ name: string }>();
+    if (account)
+      planned.expected.push({
+        entity: 'accounts',
+        id: tx.account_id,
+        values: { name: account.name },
+      });
+    return planned;
+  } catch (error) {
+    if (error instanceof SplitError)
+      throw new ToolError(`${error.message} Pohyb ${op.transactionId}.`);
     throw error;
   }
 }
@@ -532,6 +614,34 @@ export async function getApprovedPreview(
             };
           })
       : [];
+  const splitIds = new Set(
+    items.flatMap((op) =>
+      op.entity === 'transaction_splits'
+        ? [String(op.after?.transaction_id ?? op.before?.transaction_id)]
+        : [],
+    ),
+  );
+  const splitPayments = review.snapshots
+    .filter(
+      (s, i, all) =>
+        s.entity === 'transactions' &&
+        s.values !== null &&
+        splitIds.has(s.id) &&
+        all.findIndex((o) => o.entity === s.entity && o.id === s.id) === i,
+    )
+    .map((s) => {
+      const row = s.values!;
+      return {
+        transactionId: s.id,
+        accountName:
+          review.snapshots.find((a) => a.entity === 'accounts' && a.id === row.account_id)?.values
+            ?.name ?? row.account_id,
+        bookedAt: row.booked_at,
+        amountMinor: row.amount,
+        currency: row.currency,
+        counterpartyName: row.counterparty_name,
+      };
+    });
   const resolvedIds = new Set(
     review.policy === 'mcp_investments_v1'
       ? review.operations.flatMap((op) =>
@@ -602,6 +712,7 @@ export async function getApprovedPreview(
         : [],
     references,
     bankReferences,
+    splitPayments,
     valuationCandidates,
     referencesTruncated: false,
     displayOnly: true,

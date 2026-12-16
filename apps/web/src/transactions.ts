@@ -33,6 +33,15 @@ import {
   MISMATCH_LABEL,
 } from './category-direction';
 import { subtreeSql } from './category-tree';
+import {
+  categoryMatchSql,
+  partCzkSql,
+  splitInvalidSql,
+  splitJoinSql,
+  splitPresentSql,
+  splitStateSql,
+} from './splits/sql';
+import { partsOf, SPLIT_LOCKED, type Part } from './splits/domain';
 import type { AppEnv } from './types';
 import { filterPanel, filterSummary, periodField } from './filter-panel';
 import { periodLabel, periodPresets } from './period';
@@ -61,7 +70,10 @@ export async function personOptions(tenant: TenantScope) {
 const NONE = 'bez';
 /** Hodnota filtru kategorie: přiřazená kategorie nesedí ke znaménku částky. */
 const MISMATCH = 'nesedi';
-export const MISMATCH_SQL = `(t.category_id IS NOT NULL AND EXISTS (SELECT 1 FROM categories c WHERE c.tenant_id = ?1 AND c.id = t.category_id AND NOT ${fitsSql('c', 't.amount')}))`;
+const mismatchOf = (column: string) =>
+  `(${column} IS NOT NULL AND EXISTS (SELECT 1 FROM categories c WHERE c.tenant_id = ?1 AND c.id = ${column} AND NOT ${fitsSql('c', 't.amount')}))`;
+/** Kategorie nesedí ke znaménku; u platně rozděleného pohybu rozhodují jeho části (RFIN-62). */
+export const MISMATCH_SQL = categoryMatchSql('t', mismatchOf);
 
 interface TxRow {
   id: string;
@@ -89,6 +101,7 @@ interface TxRow {
   covering_statement_id: string | null;
   reconciliation_state: string;
   source: 'bank' | 'cash';
+  split_state: 'valid' | 'invalid' | null;
   recipient_person_id: string | null;
   recipient_name: string | null;
 }
@@ -204,6 +217,7 @@ export function transactionRoutes() {
       osoba: q('osoba'),
       smer: q('smer'),
       typ: q('typ'),
+      rozdeleni: ['ano', 'nesedi'].includes(q('rozdeleni')) ? q('rozdeleni') : '',
       od: DATE.test(q('od')) ? q('od') : '',
       do: DATE.test(q('do')) ? q('do') : '',
       hledat: search.value,
@@ -236,24 +250,25 @@ export function transactionRoutes() {
       where.add((p) => `t.account_id = ${p}`, filter.ucet);
       cash.push('0');
     }
+    // Rozdělený pohyb (RFIN-62) vyhovuje filtru kategorie, má-li vyhovující část; v součtech se pak
+    // započtou jen vyhovující části (`partFilter`), v seznamu je pohyb jednou.
+    let partFilter: ((column: string) => string) | undefined;
     if (filter.kategorie === NONE) {
-      where.raw('t.category_id IS NULL');
+      partFilter = (col) => `${col} IS NULL`;
+      where.raw(categoryMatchSql('t', partFilter));
       cash.push('ce.category_id IS NULL');
     } else if (filter.kategorie === MISMATCH) {
+      partFilter = mismatchOf;
       where.raw(MISMATCH_SQL);
       cash.push(CASH_MISMATCH_SQL);
-    } else if (filter.kategorie && filter.podkategorie)
-      both(
-        filter.kategorie,
-        (p) => `t.category_id IN ${subtreeSql(p)}`,
-        (p) => `ce.category_id IN ${subtreeSql(p)}`,
-      );
-    else if (filter.kategorie)
-      both(
-        filter.kategorie,
-        (p) => `t.category_id = ${p}`,
-        (p) => `ce.category_id = ${p}`,
-      );
+    } else if (filter.kategorie) {
+      const p = where.param(filter.kategorie);
+      const cond = (col: string) =>
+        filter.podkategorie ? `${col} IN ${subtreeSql(p)}` : `${col} = ${p}`;
+      partFilter = cond;
+      where.raw(categoryMatchSql('t', cond));
+      cash.push(cond('ce.category_id'));
+    }
     if (filter.osoba === NONE) {
       where.raw(`${PERSON_SQL} IS NULL`);
       cash.push('ce.person_id IS NULL');
@@ -281,6 +296,11 @@ export function transactionRoutes() {
         (p) => `t.type = ${p}`,
         (p) => `${CASH_TYPE_SQL} = ${p}`,
       );
+    // Rozdělení (RFIN-62) má jen bankovní pohyb; hotovost se s filtrem nezobrazuje.
+    if (filter.rozdeleni) {
+      where.raw(filter.rozdeleni === 'ano' ? splitPresentSql('t') : splitInvalidSql('t'));
+      cash.push('0');
+    }
     if (filter.smer === 'prijem') {
       where.raw('t.amount > 0');
       cash.push('ce.amount > 0');
@@ -323,6 +343,9 @@ export function transactionRoutes() {
         );
     if (tagFilter.length) cash.push('0');
     const cashWhere = cash.map((clause) => ` AND (${clause})`).join('');
+    const bankCzk = partFilter
+      ? `(CASE WHEN s.id IS NULL THEN ${BANK_CZK} ELSE coalesce(${partCzkSql('t')}, CASE WHEN t.currency = 'CZK' THEN s.amount END) END)`
+      : BANK_CZK;
     const [rows, totals, accounts, categories, persons, tags] = await Promise.all([
       tenant
         .prepare(
@@ -331,7 +354,7 @@ export function transactionRoutes() {
              (SELECT name FROM categories WHERE tenant_id=?1 AND id=t.category_id) AS current_category_name,
              a.owner_person_id, (SELECT name FROM persons WHERE tenant_id=?1 AND id=a.owner_person_id) AS owner_name, a.name AS account_name, t.account_id, t.statement_id,
              ${COVERING_STATEMENT_SQL} AS covering_statement_id, (${RECONCILIATION_SQL}) AS reconciliation_state,
-             'bank' AS source, NULL AS recipient_person_id, NULL AS recipient_name
+             'bank' AS source, ${splitStateSql('t')} AS split_state, NULL AS recipient_person_id, NULL AS recipient_name
            FROM transactions t JOIN accounts a ON a.tenant_id = t.tenant_id AND a.id = t.account_id
            WHERE t.tenant_id = ?1${where.sql()}
            UNION ALL
@@ -339,7 +362,7 @@ export function transactionRoutes() {
              NULL, ce.person_id, ${CASH_TYPE_SQL}, NULL, NULL,
              (SELECT name FROM categories WHERE tenant_id=?1 AND id=ce.category_id),
              ce.person_id, (SELECT name FROM persons WHERE tenant_id=?1 AND id=ce.person_id), 'Hotovost', NULL, NULL,
-             NULL, '', 'cash', ce.recipient_person_id,
+             NULL, '', 'cash', NULL, ce.recipient_person_id,
              (SELECT name FROM persons WHERE tenant_id=?1 AND id=ce.recipient_person_id)
            FROM cash_entries ce WHERE ce.tenant_id = ?1${cashWhere}
            ORDER BY booked_at DESC, source, id
@@ -350,10 +373,11 @@ export function transactionRoutes() {
       tenant
         .prepare(
           `SELECT sum(n) AS n, sum(income) AS income, sum(expense) AS expense FROM (
-           SELECT count(*) AS n,
-             coalesce(sum(CASE WHEN t.amount > 0 THEN ${BANK_CZK} END), 0) AS income,
-             coalesce(sum(CASE WHEN t.amount < 0 THEN ${BANK_CZK} END), 0) AS expense
-           FROM transactions t ${LINKED_CASH_JOIN} WHERE t.tenant_id = ?1${where.sql()}
+           SELECT count(DISTINCT t.id) AS n,
+             coalesce(sum(CASE WHEN t.amount > 0 THEN ${bankCzk} END), 0) AS income,
+             coalesce(sum(CASE WHEN t.amount < 0 THEN ${bankCzk} END), 0) AS expense
+           FROM transactions t ${LINKED_CASH_JOIN} ${partFilter ? splitJoinSql('t', partFilter) : ''}
+           WHERE t.tenant_id = ?1${where.sql()}
            UNION ALL
            SELECT count(*),
              coalesce(sum(CASE WHEN ce.amount > 0 THEN ${cashCzkSql('ce', 'cw')} END), 0),
@@ -370,10 +394,16 @@ export function transactionRoutes() {
       personOptions(tenant),
       listTags(tenant),
     ]);
-    const rowTags = await tagsOf(
-      tenant,
-      rows.results.filter((t) => t.source === 'bank').map((t) => t.id),
-    );
+    const [rowTags, rowParts] = await Promise.all([
+      tagsOf(
+        tenant,
+        rows.results.filter((t) => t.source === 'bank').map((t) => t.id),
+      ),
+      partsOf(
+        tenant,
+        rows.results.filter((t) => t.split_state).map((t) => t.id),
+      ),
+    ]);
     const canEdit = tenant.can('transactions', 'write');
     const label = new Map(categories.map((k) => [k.id, k.label]));
     const back = new URLSearchParams([
@@ -395,8 +425,23 @@ export function transactionRoutes() {
       return `${escape(t.category_id ? (label.get(t.category_id) ?? '?') : '–')}${mismatch}${edit}`;
     };
 
+    const splitCell = (t: TxRow, parts: Part[]) => {
+      const invalid =
+        t.split_state === 'invalid'
+          ? `<div class="error-text" data-split-invalid>Rozdělení nesedí na částku pohybu, v součtech se pohyb počítá celý v kategorii ${escape(t.category_id ? (label.get(t.category_id) ?? '?') : '–')}.</div>`
+          : '';
+      const list = parts
+        .map(
+          (p) =>
+            `<li>${escape(label.get(p.category_id) ?? '?')} <span class="num">${escape(formatAmount(p.amount, t.currency))}</span>${p.note ? ` <span class="muted">${escape(p.note)}</span>` : ''}</li>`,
+        )
+        .join('');
+      return `<details class="tx-split" data-split="${escape(t.split_state ?? '')}"><summary><span class="chip chip-app">Rozděleno</span> ${parts.length} ${parts.length >= 2 && parts.length <= 4 ? 'části' : 'částí'}</summary><ul>${list}</ul><div class="muted">Kategorie pohybu: ${escape(t.category_id ? (label.get(t.category_id) ?? '?') : '–')}${t.split_state === 'valid' ? ' (v součtech se nepoužívá)' : ''}</div></details>${invalid}${canEdit ? `<div><a href="${escape(`${base}/${encodeURIComponent(t.id)}/rozdeleni`)}">Upravit rozdělení</a></div>` : ''}`;
+    };
+
     const categoryCell = (t: TxRow) => {
       if (t.source === 'cash') return cashCategoryCell(t);
+      if (t.split_state) return splitCell(t, rowParts.get(t.id) ?? []);
       const by = t.classified_by ? CLASSIFIED[t.classified_by] : null;
       const byNote = by ? `<div class="muted">${escape(by)}</div>` : '';
       const current = t.category_id ? categories.find((k) => k.id === t.category_id) : undefined;
@@ -433,7 +478,7 @@ export function transactionRoutes() {
           <span data-save-status class="save-state" data-state="idle" hidden></span>
           <button hidden data-save-retry class="secondary" type="button">${withIcon('Zkusit znovu', 'refresh')}</button>
           <a hidden data-save-refresh href="${escape(`${base}?${back}#${encodeURIComponent(t.id)}`)}">Obnovit a porovnat</a>
-          <noscript>Pro automatické ukládání zapněte JavaScript.</noscript></form>${mismatch}<div class="muted" data-classified-note>${escape(by ?? '')}</div>`;
+          <noscript>Pro automatické ukládání zapněte JavaScript.</noscript></form>${mismatch}<div class="muted" data-classified-note>${escape(by ?? '')}</div>${t.type ? `<div><a class="muted" href="${escape(`${base}/${encodeURIComponent(t.id)}/rozdeleni`)}">Rozdělit</a></div>` : ''}`;
     };
 
     const chip = (tag: Tag, remove: boolean) =>
@@ -503,6 +548,10 @@ export function transactionRoutes() {
       ['internal_transfer', 'Vlastní převod'],
       ['tenant_transfer', 'Převod mezi rodinami'],
     ];
+    const ROZDELENI: [string, string][] = [
+      ['ano', 'Rozdělené pohyby'],
+      ['nesedi', 'Rozdělení nesedí'],
+    ];
     const presets = periodPresets(pragueDate(), 'day', { allTime: true });
     const pick = (options: [string, string][], value: string) =>
       options.find(([v]) => v === value)?.[1] ?? 'neznámá hodnota';
@@ -525,6 +574,7 @@ export function transactionRoutes() {
         `Osoba: ${filter.osoba === NONE ? UNKNOWN_OWNER : (persons.find((x) => x.id === filter.osoba)?.name ?? 'neznámá osoba')}`,
       filter.smer && `Směr: ${pick(SMER, filter.smer)}`,
       filter.typ && `Typ: ${pick(TYP, filter.typ)}`,
+      filter.rozdeleni && `Rozdělení: ${pick(ROZDELENI, filter.rozdeleni)}`,
       filter.hledat && `Hledat: „${filter.hledat}“`,
       tagFilter.length > 0 &&
         `Tagy: ${tagFilter.map((id) => tags.find((g) => g.id === id)?.name ?? 'neznámý tag').join(', ')}`,
@@ -559,6 +609,7 @@ export function transactionRoutes() {
         ),
         selectField('smer', 'Směr', SMER, filter.smer),
         selectField('typ', 'Typ', TYP, filter.typ),
+        selectField('rozdeleni', 'Rozdělení', ROZDELENI, filter.rozdeleni),
         selectField(
           'kontrola',
           'Kontrola výpisu',
@@ -679,6 +730,16 @@ export function transactionRoutes() {
       : null;
     if (categoryId && !category && categoryId !== tx.category_id)
       return c.text('Neznámá nebo archivovaná kategorie', 400);
+    if (
+      categoryId !== tx.category_id &&
+      (await tenant
+        .prepare(
+          'SELECT 1 AS x FROM transaction_splits WHERE tenant_id = ?1 AND transaction_id = ?2 LIMIT 1',
+          tx.id,
+        )
+        .first())
+    )
+      return c.text(SPLIT_LOCKED, 409);
     if (
       category &&
       categoryId !== tx.category_id &&

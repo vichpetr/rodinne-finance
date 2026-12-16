@@ -26,7 +26,13 @@ export type WriteInput =
       conditions: Conditions;
       actions: Actions;
     }
-  | { kind: 'edit_rule'; ruleId: string; changes: RulePatch };
+  | { kind: 'edit_rule'; ruleId: string; changes: RulePatch }
+  | {
+      kind: 'split_transaction';
+      transactionId: string;
+      parts?: { categoryId: string; amountMinor: number; note?: string }[];
+      templateId?: string;
+    };
 export type ProposalInput = { reason: string; operations: WriteInput[] };
 
 const str = { type: 'string', minLength: 1, maxLength: 1000 };
@@ -131,6 +137,36 @@ export const proposalSchema = fromJsonSchema<ProposalInput>(
               'ruleId',
               'changes',
             ]),
+            object(
+              {
+                kind: { const: 'split_transaction' },
+                transactionId: idSchema,
+                parts: {
+                  type: 'array',
+                  maxItems: 20,
+                  description:
+                    'Úplný nový rozpad (nahradí stávající): 2–20 částí, podepsané nejmenší jednotky měny pohybu se stejným znaménkem jako pohyb a součtem přesně rovným částce. Prázdné pole rozdělení zruší.',
+                  items: object(
+                    {
+                      categoryId: idSchema,
+                      amountMinor: {
+                        type: 'integer',
+                        minimum: Number.MIN_SAFE_INTEGER,
+                        maximum: Number.MAX_SAFE_INTEGER,
+                      },
+                      note: { type: 'string', minLength: 1, maxLength: 200 },
+                    },
+                    ['categoryId', 'amountMinor'],
+                  ),
+                },
+                templateId: {
+                  ...idSchema,
+                  description:
+                    'Místo parts: šablona rozdělení vlastníka (list_split_templates); server spočte konkrétní části.',
+                },
+              },
+              ['kind', 'transactionId'],
+            ),
           ],
         },
       },
@@ -181,6 +217,12 @@ export async function validateProposal(input: unknown): Promise<ProposalInput> {
     if (op.kind === 'classify_transaction') {
       opaqueId(op.transactionId);
       if (op.changes.categoryId) opaqueId(op.changes.categoryId);
+    } else if (op.kind === 'split_transaction') {
+      opaqueId(op.transactionId);
+      if ((op.parts === undefined) === (op.templateId === undefined))
+        throw new ToolError('Rozdělení potřebuje buď parts, nebo templateId (ne obojí).');
+      if (op.templateId) opaqueId(op.templateId);
+      for (const part of op.parts ?? []) opaqueId(part.categoryId);
     } else if (op.kind === 'create_rule') {
       if (!op.name.trim()) throw new ToolError('Název pravidla je povinný.');
       checkedRule(op.conditions, op.actions);

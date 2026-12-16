@@ -281,7 +281,7 @@ async function expenseSection(scope: TenantScope, month: string, base: string) {
       to,
     ),
     scope.prepare(
-      `WITH ledger AS (${LEDGER_SQL}) SELECT count(*) AS n FROM ledger t
+      `WITH ledger AS (${LEDGER_SQL}) SELECT count(DISTINCT t.id) AS n FROM ledger t
        WHERE t.type = 'expense' AND t.booked_at >= ?2 AND substr(t.booked_at, 1, 10) <= ?3 AND ${CZK} IS NULL`,
       from,
       to,

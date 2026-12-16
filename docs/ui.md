@@ -258,6 +258,16 @@ zaškrtávátek „Tagy (pohyb má všechny vybrané)“ (AND); hotovost tagy ne
 tagů je na stránce `/t/:tenantId/tagy` (odkaz z Kategorií a z patičky Pohybů, bez položky menu): založení,
 přejmenování, archivace/obnovení s hláškou Vrátit a seznamem posledních změn včetně vazeb. Detail v docs/tags.md.
 
+## Rozdělení pohybu (RFIN-62)
+
+Rozdělený bankovní pohyb je v Pohybech jednou, místo výběru kategorie má štítek „Rozděleno“ s rozbalitelným
+seznamem částí (`<details>`), kategorii pohybu s poznámkou, že se v součtech nepoužívá, a odkaz „Upravit
+rozdělení“; neplatný rozpad je označen chybou. Vlastník u otypovaného pohybu vidí odkaz „Rozdělit“. Editor
+`/t/:tenantId/pohyby/:id/rozdeleni` je prostý formulář bez JavaScriptu (řádky kategorie/částka/poznámka, Přidat
+řádky, Odebrat, Použít šablonu, Uložit, Zrušit rozdělení); částky se píší kladně, směr dodá pohyb, a nabízejí se
+jen kategorie stejného druhu a směru. Šablony jsou na `/t/:tenantId/pohyby/sablony-rozdeleni` (odkaz z editoru).
+Filtr Pohybů „Rozdělení“ (rozdělené / nesedící) hotovost vylučuje. Detail v docs/splits.md.
+
 ## Hotovost (RFIN-22, RFIN-65)
 
 Hotovost nemá vlastní stránku ani položku menu; `/t/:tenantId/hotovost` přesměruje na Pohyby. Vlastník přidá
