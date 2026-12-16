@@ -173,6 +173,63 @@ export const csasFeeOverview = [
   L(2, 43, [42, 'Česká spořitelna, a.s., Praha 4, Olbrachtova 1929/62']),
 ];
 
+const csasExportFooter = (page: number, pages: number) => [
+  L(
+    page,
+    40,
+    [57, 'Česká spořitelna, a.s., Praha 4, Olbrachtova 1929/62'],
+    [496, `Strana ${page}/${pages}`],
+  ),
+  L(page, 31, [57, 'zapsaná v obchodním rejstříku'], [481, 'GEVO001_20260724']),
+];
+
+/** Export transakční historie z Georgu (nejnovější nahoře, po měsících). */
+export const csasExport = [
+  L(1, 728, [57, 'Export transakční historie']),
+  L(1, 683, [57, 'Typ produktu: Plus účet'], [300, 'Od:'], [489, '01.11.2026']),
+  L(1, 672, [57, 'Majitel: Test Testový'], [300, 'Do:'], [489, '16.12.2026']),
+  L(1, 649, [57, 'Číslo účtu: 000000-4444444444/9904']),
+  L(1, 628, [300, 'Počáteční zůstatek:'], [465, '1 000,00 Kč']),
+  L(1, 584, [300, 'Konečný zůstatek:'], [465, '1 500,00 Kč']),
+  L(1, 562, [57, 'Prosinec 2026']),
+  L(
+    1,
+    543,
+    [62, '11.12.2026'],
+    [116, 'Domov Test'],
+    [300, 'Variabilní symbol: 77'],
+    [476, '-1 200,00 Kč'],
+  ),
+  L(1, 532, [116, '000035-5555555555/9905'], [300, 'Konstantní symbol: 0308']),
+  L(1, 522, [116, 'Trvalý příkaz'], [300, 'Specifický symbol: 9']),
+  L(1, 511, [116, 'Nájem prosinec']),
+  L(1, 501, [116, 'ID transakce: TEST0001']),
+  L(
+    1,
+    476,
+    [62, '07.12.2026'],
+    [116, 'Obchod Test'],
+    [300, 'Variabilní symbol: 5122026'],
+    [488, '-300,00 Kč'],
+  ),
+  L(1, 466, [62, 'provedeno'], [116, 'Platba kartou'], [300, 'Konstantní symbol: 1178']),
+  L(1, 456, [62, '05.12.2026'], [116, '451161XXXXXX0000']),
+  L(1, 445, [116, 'ID transakce: TEST0002']),
+  ...csasExportFooter(1, 2),
+  L(2, 794, [57, 'Listopad 2026']),
+  L(2, 774, [62, '20.11.2026'], [116, 'Eva Testová'], [479, '2 000,00 Kč']),
+  L(2, 764, [116, '000000-6666666666/9906']),
+  L(2, 754, [116, 'Příchozí úhrada']),
+  L(2, 744, [116, 'ID transakce: TEST0003']),
+  L(2, 717, [62, '01.11.2026'], [116, 'XNA'], [501, '0,00 Kč']),
+  L(2, 707, [116, 'Založení účtu']),
+  L(2, 681, [
+    57,
+    'Export transakční historie ke dni 16.12.2026, 17:16 obsahuje pouze zaúčtované transakce.',
+  ]),
+  ...csasExportFooter(2, 2),
+];
+
 export const fio = [
   L(1, 803, [40, 'Nejedná se o oficiální výpis z účtu.']),
   L(1, 773, [40, 'Období:'], [80, '01.01.2024'], [136, '-'], [142, '31.12.2024']),

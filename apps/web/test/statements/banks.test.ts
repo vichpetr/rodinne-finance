@@ -10,6 +10,7 @@ import {
   creditasOld,
   creditasWithMovements,
   csas,
+  csasExport,
   csasFeeOverview,
   csasMu,
   csasServiceFees,
@@ -50,6 +51,7 @@ describe('detectBank', () => {
     ['revolut', revolutPnl],
     ['csas', csasMu],
     ['csas', csasFeeOverview],
+    ['csas', csasExport],
     ['kb', kb],
     ['mintos', mintos],
     ['moneta', moneta],
@@ -206,6 +208,52 @@ describe('Česká spořitelna – ceny za služby a výpis poplatků', () => {
       summary:
         'Výpis poplatků 01.01.2025 – 31.12.2025: zaplacené poplatky 1 200,00 Kč, zaplacené úroky 0,00 Kč, připsané úroky 0,00 Kč',
     });
+  });
+});
+
+describe('Česká spořitelna – export transakční historie', () => {
+  it('reads movements across pages, symbols and card details, skipping zero items', () => {
+    const st = parseStatement(csasExport);
+    expect(st).toMatchObject({
+      bank: 'csas',
+      official: false,
+      accountNumber: '4444444444/9904',
+      periodFrom: '2026-11-01',
+      periodTo: '2026-12-16',
+      openingBalance: 100000,
+      closingBalance: 150000,
+    });
+    expect(st.transactions).toEqual([
+      expect.objectContaining({
+        bookedAt: '2026-12-11',
+        amount: -120000,
+        counterpartyName: 'Domov Test',
+        counterpartyAccount: '35-5555555555/9905',
+        kind: 'Trvalý příkaz',
+        message: 'Nájem prosinec',
+        vs: '77',
+        ks: '308',
+        ss: '9',
+        bankTxId: 'TEST0001',
+      }),
+      expect.objectContaining({
+        bookedAt: '2026-12-07',
+        amount: -30000,
+        counterpartyName: 'Obchod Test',
+        counterpartyAccount: null,
+        kind: 'Platba kartou',
+        message: null,
+        ks: '1178',
+      }),
+      expect.objectContaining({
+        bookedAt: '2026-11-20',
+        amount: 200000,
+        counterpartyName: 'Eva Testová',
+        kind: 'Příchozí úhrada',
+        bankTxId: 'TEST0003',
+      }),
+    ]);
+    expect(checkBalance(st).status).toBe('ok');
   });
 });
 
