@@ -122,9 +122,9 @@ describe('CSV podkladu', () => {
     expect(csv.slice(1).split('\r\n')).toEqual([
       'oddil;polozka;mesic;mena;castka;castka_kc;zdroje;poznamka',
       'upozorneni;"Podklad – návrh k přepsání. Není ověřeným soudním formulářem ani podaným vyúčtováním; nic se neodesílá.";;;;;;',
-      'stav;neúplný nebo neověřený;;;;;;"k 2024-03-31; blokujících mezer 1"',
-      'hlavicka;Opatrovanec X;;;;;;"spisová značka Sp 0/2024; období 2024-01-01 až 2024-12-31; sestaveno 2024-04-02"',
-      'mezera;period_open;;;;;;Rok není uzavřený: podklad je jen k 2024-03-31, další měsíce chybí.',
+      'stav;neúplný nebo neověřený;;;;;;"k 31. 03. 2024; blokujících mezer 1"',
+      'hlavicka;Opatrovanec X;;;;;;"spisová značka Sp 0/2024; období 01. 01. 2024 až 31. 12. 2024; sestaveno 02. 04. 2024"',
+      'mezera;period_open;;;;;;Rok není uzavřený: podklad je jen k 31. 03. 2024, další měsíce chybí.',
       'informace;external_payments;;;;;;1 plateb předplatného z účtu či karty jiné rodiny je uvedeno zvlášť a nezapočítává se samo jako náklad ani proplacení.',
       'pocatecni_zustatek;Účet A;2023-12-31;CZK;10,00;;s1;ověřený výpisem',
       'konecny_zustatek;Účet A;2024-03-31;CZK;4,50;;s1;ověřený výpisem',

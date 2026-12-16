@@ -1,4 +1,5 @@
 import { addDays } from '../contracts/compute';
+import { formatDate } from '../layout';
 import { lastDay } from '../reports';
 import { gaps as uncovered } from '../review/coverage';
 
@@ -303,7 +304,10 @@ export function computeReport(input: ReportInput): GuardianshipReport {
     gaps.push({ code, blocking, message, refs });
   const months = monthsOf(year, asOf);
   if (asOf < yearEnd)
-    gap('period_open', `Rok není uzavřený: podklad je jen k ${asOf}, další měsíce chybí.`);
+    gap(
+      'period_open',
+      `Rok není uzavřený: podklad je jen k ${formatDate(asOf)}, další měsíce chybí.`,
+    );
 
   const accounts: AccountReport[] = [];
   const checked = new Set<string>();
@@ -352,7 +356,7 @@ export function computeReport(input: ReportInput): GuardianshipReport {
     const imported = ownStatements.filter((st) => st.imported);
     const pending = ownStatements.filter((st) => !st.imported);
     const span = (h: { from: string; to: string }) =>
-      h.from === h.to ? h.from : `${h.from} až ${h.to}`;
+      h.from === h.to ? formatDate(h.from) : `${formatDate(h.from)} až ${formatDate(h.to)}`;
     const missing: { from: string; to: string }[] = [];
     const waiting: { from: string; to: string }[] = [];
     for (const hole of uncovered(range, imported.map(interval))) {
@@ -397,7 +401,7 @@ export function computeReport(input: ReportInput): GuardianshipReport {
       if (b.state !== 'verified')
         gap(
           `balance_${b.state}`,
-          `Účet ${account.name}: ${label} zůstatek k ${b.date} je ${BALANCE_TEXT[b.state]}.`,
+          `Účet ${account.name}: ${label} zůstatek k ${formatDate(b.date)} je ${BALANCE_TEXT[b.state]}.`,
           b.statementIds,
         );
     if (yearCheck.state === 'mismatch')
@@ -416,7 +420,7 @@ export function computeReport(input: ReportInput): GuardianshipReport {
       if (b.state === 'conflict')
         gap(
           'balance_conflict',
-          `Účet ${account.name}: zůstatek k ${d} se mezi výpisy liší; navazující výpisy si odporují.`,
+          `Účet ${account.name}: zůstatek k ${formatDate(d)} se mezi výpisy liší; navazující výpisy si odporují.`,
           b.statementIds,
         );
     }

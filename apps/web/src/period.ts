@@ -104,7 +104,7 @@ export function periodPresets(
 /** `2024-01-05` → „5. 1. 2024“, `2024-01` → „leden 2024“. */
 export function formatPeriodDate(value: string): string {
   const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (d) return `${Number(d[3])}. ${Number(d[2])}. ${Number(d[1])}`;
+  if (d) return `${d[3]}. ${d[2]}. ${d[1]}`;
   const mo = /^(\d{4})-(\d{2})$/.exec(value);
   if (mo) return `${MONTHS[Number(mo[2]) - 1] ?? mo[2]} ${Number(mo[1])}`;
   return value;

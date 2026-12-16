@@ -67,9 +67,9 @@ describe('název období a souhrn filtru', () => {
   it('pojmenuje předvolbu, vlastní rozsah i prázdné období', () => {
     expect(periodLabel('', '', presets)).toBe('Celá doba');
     expect(periodLabel('2026-11-01', '2026-11-30', presets)).toBe('Minulý měsíc');
-    expect(periodLabel('2024-01-01', '2024-12-31', presets)).toBe('1. 1. 2024 – 31. 12. 2024');
-    expect(periodLabel('2024-01-05', '', presets)).toBe('od 5. 1. 2024');
-    expect(periodLabel('', '2024-01-05', presets)).toBe('do 5. 1. 2024');
+    expect(periodLabel('2024-01-01', '2024-12-31', presets)).toBe('01. 01. 2024 – 31. 12. 2024');
+    expect(periodLabel('2024-01-05', '', presets)).toBe('od 05. 01. 2024');
+    expect(periodLabel('', '2024-01-05', presets)).toBe('do 05. 01. 2024');
     expect(periodLabel('2024-01', '2024-03', [])).toBe('leden 2024 – březen 2024');
     expect(formatPeriodDate('2024-12')).toBe('prosinec 2024');
   });
@@ -78,7 +78,7 @@ describe('název období a souhrn filtru', () => {
     expect(filterSummary([])).toBe('Bez filtru');
     expect(filterSummary(['', false, null])).toBe('Bez filtru');
     expect(filterSummary([periodLabel('2024-01-01', '2024-12-31', presets)])).toBe(
-      '1. 1. 2024 – 31. 12. 2024',
+      '01. 01. 2024 – 31. 12. 2024',
     );
     expect(
       filterSummary([

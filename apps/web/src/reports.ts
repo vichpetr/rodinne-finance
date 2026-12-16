@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { cashCzkSql, LINKED_CASH_JOIN } from './cash/ledger';
 import { CATEGORY_CLOSURE_CTE } from './category-tree';
 import { callout } from './ui';
-import { escape, page, tenantPage } from './layout';
+import { escape, formatMonth, page, tenantPage } from './layout';
 import { filterPanel, filterSummary, periodField } from './filter-panel';
 import { selectField, Where } from './listing';
 import { periodLabel, periodPresets } from './period';
@@ -735,8 +735,11 @@ export function reportRoutes() {
     });
     const comparison = moneyTable(
       [
-        { ...total, name: `${from} až ${to} (vybrané měsíce)` },
-        { ...previous, name: `${previousFrom} až ${previousTo} (stejné měsíce předchozího roku)` },
+        { ...total, name: `${formatMonth(from)} až ${formatMonth(to)} (vybrané měsíce)` },
+        {
+          ...previous,
+          name: `${formatMonth(previousFrom)} až ${formatMonth(previousTo)} (stejné měsíce předchozího roku)`,
+        },
       ],
       'Období',
       () => '',
@@ -769,7 +772,7 @@ export function reportRoutes() {
         monthly,
         'Měsíc',
         () => '',
-        (r) => r.group_id!,
+        (r) => formatMonth(r.group_id!),
       )}
       <h2>Stejné měsíce předchozího roku</h2>${comparison}<p>${escape(differences)}</p><p class="muted">Obě období používají stejný účet a osobu. Rozdíly dostupných částek nejsou potvrzením úplné historie obou období.</p>
       <h2>Výdaje podle kategorií</h2>${categoryTree(rows(3) as TreeRow[], lists.categories, 'expense', months.length, total, (id, subtree) => drill({ kategorie: id ?? 'bez', typ: 'expense', ...(subtree ? { podkategorie: '1' } : {}) }))}

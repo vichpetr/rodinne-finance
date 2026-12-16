@@ -1,4 +1,5 @@
 import type { ChangeMeta } from '../changes';
+import { formatDate } from '../layout';
 import { pairInternalTransfers } from '../pairing';
 import { classifyUnclassified } from '../rules';
 import type { TenantScope } from '../tenancy';
@@ -174,7 +175,7 @@ export async function importStatement(
   const meta: ChangeMeta = {
     source: 'import',
     userId: input.userId,
-    description: `Import výpisu ${parsed.bank} ${parsed.accountNumber} ${parsed.periodFrom ?? ''}–${parsed.periodTo ?? ''}${accepted ? ` (${accepted.toLowerCase()})` : ''}`,
+    description: `Import výpisu ${parsed.bank} ${parsed.accountNumber} ${formatDate(parsed.periodFrom)}–${formatDate(parsed.periodTo)}${accepted ? ` (${accepted.toLowerCase()})` : ''}`,
   };
   const writes: D1PreparedStatement[] = [
     scope.prepare(
@@ -349,7 +350,7 @@ export async function importStatement(
     imported: fresh.length,
     skipped: parsed.transactions.length - fresh.length,
     message: valuationNotes.length
-      ? `Hodnota portfolia k ${parsed.valuations![0]!.asOf}: ${valuationNotes.join(', ')}`
+      ? `Hodnota portfolia k ${formatDate(parsed.valuations![0]!.asOf)}: ${valuationNotes.join(', ')}`
       : (parsed.summary ?? null),
   };
 }
@@ -615,7 +616,7 @@ export async function importAlert(
        WHERE NOT EXISTS (SELECT 1 FROM transactions WHERE tenant_id = ?1 AND account_id = ?5 AND dedup_key = ?6)`,
       changeSetId,
       userId,
-      `Upozornění ${alert.bank} ${alert.accountNumber} ${tx.bookedAt}`,
+      `Upozornění ${alert.bank} ${alert.accountNumber} ${formatDate(tx.bookedAt)}`,
       account.id,
       key,
     ),

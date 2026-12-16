@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../src/app';
+import { formatDate } from '../src/layout';
 import { applyChanges, revertChangeSet } from '../src/changes';
 import { sha256Hex } from '../src/crypto';
 import { monthlyTerms, reserveWindow } from '../src/envelopes/compute';
@@ -496,7 +497,7 @@ describe('obálky: rezerva z výdajů', () => {
     const setId = await confirmComputed(scope(), 'owner', e, '3000003', TODAY);
     const saved = (await loadEnvelope(scope(), id))!;
     expect(saved).toMatchObject({ target_amount: 3_000_003, target_basis: 'computed' });
-    expect(saved.target_basis_note).toContain('2025-12 až 2026-11');
+    expect(saved.target_basis_note).toContain('12/2025 až 11/2026');
     await expense('extra', '2026-05-20', -5_000_000);
     o = await loadOverview(scope(), TODAY);
     expect(o.envelopes[0]!.computed).not.toBe(3_000_003n);
@@ -545,7 +546,7 @@ describe('obálky: rezerva z výdajů', () => {
       crypto.randomUUID(),
     );
     const list = await html(await get('/t/t1/obalky'));
-    expect(list).toContain(`Období: ${w.from} až ${w.to}`);
+    expect(list).toContain(`Období: ${formatDate(w.from)} až ${formatDate(w.to)}`);
     expect(list).toContain('pohyby typu výdaj včetně hotovosti');
     expect(list).toContain('Z neúplných dat se rezerva nevyčísluje');
     expect(list).not.toContain('Potvrdit vypočtenou částku');

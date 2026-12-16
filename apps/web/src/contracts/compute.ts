@@ -1,3 +1,4 @@
+import { formatDate } from '../layout';
 import { counterpartyKey } from '../recurrence/detect';
 import { symbol } from '../statements/common';
 
@@ -309,7 +310,7 @@ export function contractEvents(
       basis: 'estimate',
       termEnd,
       sourceRef,
-      explanation: `Odhad: konec období ${termEnd} minus výpovědní lhůta ${noticeText(notice.v, notice.u)}. Rozhoduje znění smlouvy.`,
+      explanation: `Odhad: konec období ${formatDate(termEnd)} minus výpovědní lhůta ${noticeText(notice.v, notice.u)}. Rozhoduje znění smlouvy.`,
     });
   };
   for (const b of periodBoundaries(c, from, reach)) {
@@ -321,7 +322,7 @@ export function contractEvents(
       basis: 'computed',
       termEnd: renewing ? b : null,
       sourceRef: c.source_ref,
-      explanation: `Dopočteno z výročního dne ${c.anniversary_on ?? c.valid_from} po ${m} kalendářních měsících${renewing ? '; smlouva se k tomuto dni obnovuje, pokud není vypovězena' : ''}.`,
+      explanation: `Dopočteno z výročního dne ${formatDate(c.anniversary_on ?? c.valid_from)} po ${m} kalendářních měsících${renewing ? '; smlouva se k tomuto dni obnovuje, pokud není vypovězena' : ''}.`,
     });
     noticeEstimate(b, c.source_ref);
   }

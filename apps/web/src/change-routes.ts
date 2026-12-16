@@ -10,7 +10,7 @@ import {
   loadApprovedSet,
   requireOwner,
 } from './mcp/approved-changes';
-import { escape, tenantPage } from './layout';
+import { escape, formatDate, formatDateTime, tenantPage } from './layout';
 import { ToolError } from './mcp/tools';
 import type { AppEnv } from './types';
 import type { Row } from './changes';
@@ -448,6 +448,9 @@ function changeToasts(c: Context<AppEnv>): Toast[] {
 
 const changePage = (c: Context<AppEnv>, title: string, body: string) =>
   tenantPage(c, title, `<div class="change-preview">${body}</div>`, { toasts: changeToasts(c) });
+/** Jen pole s datem; stejně vypadající text jinde (klíčové slovo pravidla, ID) zůstává doslovně. */
+const DATE_KEY = /(_at|At|_on|On|[Dd]ate|_from|_to|From|To|as_?[Oo]f)$/;
+
 function renderValue(
   key: string,
   value: unknown,
@@ -511,6 +514,10 @@ function renderValue(
           `<dt>${escape(label(field))}</dt><dd>${renderValue(field, v, refs, field === 'counterAmountMinor' && typeof (value as Record<string, unknown>).counterCurrency === 'string' ? String((value as Record<string, unknown>).counterCurrency) : typeof (value as Record<string, unknown>).currency === 'string' ? String((value as Record<string, unknown>).currency) : currency, bankCurrency)}</dd>`,
       )
       .join('')}</dl>`;
+  if (typeof value === 'string' && DATE_KEY.test(key)) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return escape(formatDate(value));
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) return escape(formatDateTime(value));
+  }
   return escape(
     typeof value === 'string' &&
       [
@@ -607,9 +614,9 @@ function operationCard(
     ? result.references.find((r) => r.entity === 'accounts' && r.id === bank.account_id)
     : undefined;
   const heading = isDocument
-    ? `<p>${escape(String(context.name ?? op.after?.name ?? 'Doklad nebo explicitní očekávání'))}</p>${bank ? `<p>Pohyb ${escape(String(bank.booked_at))}, ${escape(formatMinorAmount(bank.amount as number, String(bank.currency)))}; účet ${escape(String(bankAccount?.name ?? ''))}; protistrana ${escape(String(bank.counterparty_name ?? 'neuvedena'))}, ${escape(String(bank.counterparty_account ?? ''))}; variabilní symbol ${escape(String(bank.vs ?? 'neuveden'))}.</p>` : ''}`
+    ? `<p>${escape(String(context.name ?? op.after?.name ?? 'Doklad nebo explicitní očekávání'))}</p>${bank ? `<p>Pohyb ${escape(formatDate(String(bank.booked_at)))}, ${escape(formatMinorAmount(bank.amount as number, String(bank.currency)))}; účet ${escape(String(bankAccount?.name ?? ''))}; protistrana ${escape(String(bank.counterparty_name ?? 'neuvedena'))}, ${escape(String(bank.counterparty_account ?? ''))}; variabilní symbol ${escape(String(bank.vs ?? 'neuveden'))}.</p>` : ''}`
     : op.entity === 'transactions'
-      ? `<p>Datum zaúčtování: ${escape(String(context.booked_at))}; účet: ${escape(String(account?.name ?? context.account_id))}.</p><p>Částka: <strong>${escape(formatMinorAmount(context.amount as number, String(context.currency)))}</strong>; protistrana: ${escape(String(context.counterparty_name ?? 'neuvedena'))}.</p>`
+      ? `<p>Datum zaúčtování: ${escape(formatDate(String(context.booked_at)))}; účet: ${escape(String(account?.name ?? context.account_id))}.</p><p>Částka: <strong>${escape(formatMinorAmount(context.amount as number, String(context.currency)))}</strong>; protistrana: ${escape(String(context.counterparty_name ?? 'neuvedena'))}.</p>`
       : subscription
         ? `<p>${escape(String(result.references.find((r) => r.entity === 'subscriptions' && r.id === (context.subscription_id ?? op.id))?.name ?? context.name ?? op.after?.name ?? (op.entity === 'subscriptions' ? title : `Předplatné ${String(context.subscription_id)}`)))}</p>`
         : `<p>${escape(String(context.name ?? op.after?.name ?? title))}</p>`;
@@ -696,10 +703,10 @@ export function changeRoutes() {
       throw error;
     }
     const bankContext = result.bankReferences.length
-      ? `<section class="card investment-change"><h2>Zmrazené bankovní podklady k této sadě</h2><p>Účet, datum, částka a protistrana byly zachycené při návrhu; při změně podkladu se schválení odmítne.</p>${result.bankReferences.map((bank) => `<div class="card"><p><strong>${escape(String(bank.accountName))}</strong> · ${escape(String(bank.bookedAt))} · <strong>${escape(investmentMoney(bank.amountMinor as number, String(bank.currency)))}</strong></p><p>Protistrana: ${escape(String(bank.counterpartyName ?? 'Název neuveden'))}; protiúčet: ${escape(String(bank.counterpartyAccount ?? 'Neuveden'))}; variabilní symbol: ${escape(String(bank.vs ?? 'Neuveden'))}.</p><details><summary>Identifikace bankovního pohybu</summary><p>${escape(bank.transactionId)}${bank.bankReference ? ` · bankovní reference ${escape(String(bank.bankReference))}` : ''}</p></details></div>`).join('')}</section>`
+      ? `<section class="card investment-change"><h2>Zmrazené bankovní podklady k této sadě</h2><p>Účet, datum, částka a protistrana byly zachycené při návrhu; při změně podkladu se schválení odmítne.</p>${result.bankReferences.map((bank) => `<div class="card"><p><strong>${escape(String(bank.accountName))}</strong> · ${escape(formatDate(String(bank.bookedAt)))} · <strong>${escape(investmentMoney(bank.amountMinor as number, String(bank.currency)))}</strong></p><p>Protistrana: ${escape(String(bank.counterpartyName ?? 'Název neuveden'))}; protiúčet: ${escape(String(bank.counterpartyAccount ?? 'Neuveden'))}; variabilní symbol: ${escape(String(bank.vs ?? 'Neuveden'))}.</p><details><summary>Identifikace bankovního pohybu</summary><p>${escape(bank.transactionId)}${bank.bankReference ? ` · bankovní reference ${escape(String(bank.bankReference))}` : ''}</p></details></div>`).join('')}</section>`
       : '';
     const candidates = result.valuationCandidates.length
-      ? `<section class="card investment-change"><h2>Všechny zdroje rozřešené výběrem snímku</h2><p>Potvrzením se označí jako zkontrolované všechny zdroje níže.</p><table><thead><tr><th>Snímek</th><th>Den a stav</th><th>Hodnota</th><th>Zdroj</th></tr></thead><tbody>${result.valuationCandidates.map((v) => `<tr><td>${escape(v.valuationId)}</td><td>${escape(String(v.asOf))} · ${escape(String(v.state))}</td><td>${v.valueMinor === null || v.valueMinor === undefined ? 'Bez hodnoty' : escape(investmentMoney(v.valueMinor as number, String(v.currency)))}</td><td>${escape(String(v.sourceRef))} (${escape(String(v.sourceDate))}, ${escape(String(v.origin))}, ${escape(String(v.verification))})</td></tr>`).join('')}</tbody></table></section>`
+      ? `<section class="card investment-change"><h2>Všechny zdroje rozřešené výběrem snímku</h2><p>Potvrzením se označí jako zkontrolované všechny zdroje níže.</p><table><thead><tr><th>Snímek</th><th>Den a stav</th><th>Hodnota</th><th>Zdroj</th></tr></thead><tbody>${result.valuationCandidates.map((v) => `<tr><td>${escape(v.valuationId)}</td><td>${escape(formatDate(String(v.asOf)))} · ${escape(String(v.state))}</td><td>${v.valueMinor === null || v.valueMinor === undefined ? 'Bez hodnoty' : escape(investmentMoney(v.valueMinor as number, String(v.currency)))}</td><td>${escape(String(v.sourceRef))} (${escape(formatDate(String(v.sourceDate)))}, ${escape(String(v.origin))}, ${escape(String(v.verification))})</td></tr>`).join('')}</tbody></table></section>`
       : '';
     const base = `/t/${encodeURIComponent(tenant.tenantId)}/zmeny/${encodeURIComponent(id)}`;
     const form = (action: string, text: string, variant: ButtonVariant, name: IconName) =>
@@ -716,7 +723,7 @@ export function changeRoutes() {
       await changePage(
         c,
         'Náhled změn',
-        `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/ke-schvaleni">← Ke schválení</a></p><h1>Náhled konkrétní sady</h1><p>${escape(result.id)} – ${escape(STATES[result.status] ?? result.status)}</p><p>Důvod: ${escape(result.reason ?? '')}</p><p>Autor: ${escape(result.authorUserId ?? 'neznámý')}; vytvořeno ${escape(result.createdAt)}; operací ${result.operationCount}.</p><p>Změny níže jsou neměnné. Při změně kontextu se schválení odmítne. Politika sady: ${result.policy === 'mcp_guardianship_v1' ? 'opatrovnictví; podklad jen z doložených údajů, odhad ani schválený nárok není platba a jeden pohyb se započte jen jednou' : result.module === 'contracts' ? 'smlouvy a pojistky; údaje jen se zdrojem, neznámé hodnoty nejsou nula, potvrzené termíny mají přednost před odhadem a jeden pohyb se započte jen jednou' : result.module === 'networth' ? 'čisté jmění; ocenění, jistina a sazby jen doložené, celá splátka není snížení jistiny a jeden pohyb se započte jen jednou' : result.module === 'subscriptions' ? 'předplatná; očekávaná platba není zaplacený pohyb a jedna úhrada se započte jen jednou' : result.module === 'investments' ? 'investiční evidence; změna hodnoty není výnos' : result.module === 'documents' ? 'doklady; odebrání vazby zachová originál a vrácení vazby neoživí staré přístupové odkazy' : 'klasifikace; potvrzené opravy se učí ve stejné auditované sadě'}.</p>${bankContext}${candidates}${result.operations.items.map((op, index) => operationCard(op, start + index + 1, result)).join('')}${result.referencesTruncated ? '<p>Část názvů odkazovaných záznamů není na této stránce zobrazena.</p>' : ''}${result.operations.nextOffset !== null ? `<a href="${base}?offset=${result.operations.nextOffset}">Další operace</a>` : ''}<p>Auditních záznamů: ${result.auditCount}. <a href="${base}/audit">Zobrazit audit</a></p>${actions}`,
+        `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/ke-schvaleni">← Ke schválení</a></p><h1>Náhled konkrétní sady</h1><p>${escape(result.id)} – ${escape(STATES[result.status] ?? result.status)}</p><p>Důvod: ${escape(result.reason ?? '')}</p><p>Autor: ${escape(result.authorUserId ?? 'neznámý')}; vytvořeno ${escape(formatDateTime(result.createdAt))}; operací ${result.operationCount}.</p><p>Změny níže jsou neměnné. Při změně kontextu se schválení odmítne. Politika sady: ${result.policy === 'mcp_guardianship_v1' ? 'opatrovnictví; podklad jen z doložených údajů, odhad ani schválený nárok není platba a jeden pohyb se započte jen jednou' : result.module === 'contracts' ? 'smlouvy a pojistky; údaje jen se zdrojem, neznámé hodnoty nejsou nula, potvrzené termíny mají přednost před odhadem a jeden pohyb se započte jen jednou' : result.module === 'networth' ? 'čisté jmění; ocenění, jistina a sazby jen doložené, celá splátka není snížení jistiny a jeden pohyb se započte jen jednou' : result.module === 'subscriptions' ? 'předplatná; očekávaná platba není zaplacený pohyb a jedna úhrada se započte jen jednou' : result.module === 'investments' ? 'investiční evidence; změna hodnoty není výnos' : result.module === 'documents' ? 'doklady; odebrání vazby zachová originál a vrácení vazby neoživí staré přístupové odkazy' : 'klasifikace; potvrzené opravy se učí ve stejné auditované sadě'}.</p>${bankContext}${candidates}${result.operations.items.map((op, index) => operationCard(op, start + index + 1, result)).join('')}${result.referencesTruncated ? '<p>Část názvů odkazovaných záznamů není na této stránce zobrazena.</p>' : ''}${result.operations.nextOffset !== null ? `<a href="${base}?offset=${result.operations.nextOffset}">Další operace</a>` : ''}<p>Auditních záznamů: ${result.auditCount}. <a href="${base}/audit">Zobrazit audit</a></p>${actions}`,
       ),
     );
   });
@@ -759,7 +766,7 @@ export function changeRoutes() {
           .slice(0, 25)
           .map(
             (r) =>
-              `<tr><td>${escape(names[r.entity] ?? r.entity)} (${escape(r.entity_id)})</td><td>${escape(({ insert: 'Vytvoření', update: 'Úprava', delete: 'Odstranění' } as Record<string, string>)[r.action] ?? r.action)}</td><td>${escape(r.user_id ?? 'neznámý')} (${escape(r.source)})</td><td>${escape(r.reason ?? '')}</td><td>${escape(r.created_at)}</td></tr>`,
+              `<tr><td>${escape(names[r.entity] ?? r.entity)} (${escape(r.entity_id)})</td><td>${escape(({ insert: 'Vytvoření', update: 'Úprava', delete: 'Odstranění' } as Record<string, string>)[r.action] ?? r.action)}</td><td>${escape(r.user_id ?? 'neznámý')} (${escape(r.source)})</td><td>${escape(r.reason ?? '')}</td><td>${escape(formatDateTime(r.created_at))}</td></tr>`,
           )
           .join(
             '',

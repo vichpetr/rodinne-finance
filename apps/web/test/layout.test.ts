@@ -6,6 +6,8 @@ describe('date formatting', () => {
     expect(formatDate('2026-03-05')).toBe('05. 03. 2026');
     expect(formatDate('2026-03-05T10:00:00Z')).toBe('05. 03. 2026');
     expect(formatDate(null)).toBe('');
+    expect(formatDate('2026-03')).toBe('03/2026');
+    expect(formatDate('jindy')).toBe('jindy');
   });
 
   it('formats moments in Prague time, winter and summer', () => {

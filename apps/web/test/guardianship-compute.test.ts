@@ -137,7 +137,7 @@ describe('doložené zůstatky a návaznost', () => {
         code: 'statement_coverage',
         blocking: true,
         message:
-          'Účet Účet A: výpisy nepokrývají 2024-02-01 až 2024-11-30; pohyby ani zůstatky za toto období nejsou doložené.',
+          'Účet Účet A: výpisy nepokrývají 01. 02. 2024 až 30. 11. 2024; pohyby ani zůstatky za toto období nejsou doložené.',
         refs: [],
       },
     ]);
@@ -161,7 +161,7 @@ describe('doložené zůstatky a návaznost', () => {
         code: 'statement_pending',
         blocking: true,
         message:
-          'Účet Účet A: výpis čeká na kontrolu za 2024-02-01 až 2024-11-30; jeho pohyby nejsou naimportované, období není doložené.',
+          'Účet Účet A: výpis čeká na kontrolu za 01. 02. 2024 až 30. 11. 2024; jeho pohyby nejsou naimportované, období není doložené.',
         refs: ['pend'],
       },
     ]);
@@ -179,11 +179,11 @@ describe('doložené zůstatky a návaznost', () => {
     expect(partly.gaps.map((g) => [g.code, g.message.split(':')[1]])).toEqual([
       [
         'statement_pending',
-        ' výpis čeká na kontrolu za 2024-03-01 až 2024-11-30; jeho pohyby nejsou naimportované, období není doložené.',
+        ' výpis čeká na kontrolu za 01. 03. 2024 až 30. 11. 2024; jeho pohyby nejsou naimportované, období není doložené.',
       ],
       [
         'statement_coverage',
-        ' výpisy nepokrývají 2024-02-01 až 2024-02-29; pohyby ani zůstatky za toto období nejsou doložené.',
+        ' výpisy nepokrývají 01. 02. 2024 až 29. 02. 2024; pohyby ani zůstatky za toto období nejsou doložené.',
       ],
     ]);
   });
@@ -230,7 +230,7 @@ describe('doložené zůstatky a návaznost', () => {
       }),
     );
     expect(partial.gaps.find((g) => g.code === 'statement_coverage')!.message).toContain(
-      '2024-05-01 až 2024-05-15',
+      '01. 05. 2024 až 15. 05. 2024',
     );
   });
 
@@ -548,7 +548,7 @@ describe('úplnost: rozporné hranice výpisů a účty bez kontroly', () => {
       ['balance_missing', true],
       ['cash_manual', false],
     ]);
-    expect(r.gaps[0]!.message).toContain('2024-02-29 až 2024-08-15');
+    expect(r.gaps[0]!.message).toContain('29. 02. 2024 až 15. 08. 2024');
     expect(r.totals.expense).toEqual([{ currency: 'CZK', amountMinor: 3_200, czkMinor: 3_200 }]);
   });
 });

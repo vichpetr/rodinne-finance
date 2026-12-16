@@ -27,12 +27,22 @@ const safeOffset = (v: string | undefined) => {
   const n = Number(v ?? 0);
   return Number.isInteger(n) && n >= 0 && n <= 10000 ? n : 0;
 };
+const EXPIRY = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/Prague',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+});
+
 export function formatDocumentExpiry(value: string): string {
-  return new Intl.DateTimeFormat('cs-CZ', {
-    dateStyle: 'medium',
-    timeStyle: 'long',
-    timeZone: 'Europe/Prague',
-  }).format(new Date(value));
+  const t = Date.parse(value);
+  if (Number.isNaN(t)) return value;
+  const p = Object.fromEntries(EXPIRY.formatToParts(t).map((x) => [x.type, x.value]));
+  return `${p.day}. ${p.month}. ${p.year} ${p.hour}:${p.minute}:${p.second}`;
 }
 const scrollText = (value: string, label: string) =>
   `<div class="document-cell-content" role="region" aria-label="${escape(label)}" tabindex="0">${escape(value)}</div>`;
@@ -148,7 +158,7 @@ export function documentRoutes() {
       await tenantPage(
         c,
         'Chybějící doklady',
-        `<div class="documents"><h1>Očekávané doklady ${infoTip('ocekavane', 'Výslovná očekávání, nikoli odhad z názvu nebo každá platba bez souboru. Vazba nepotvrzuje účetní správnost dokladu.', 'Nápověda k očekávaným dokladům')}</h1><p><a href="${base}">← Doklady</a></p><form class="filters"><label>Od <input type="date" name="from" value="${escape(args.from ?? '')}"></label><label>Do <input type="date" name="to" value="${escape(args.to ?? '')}"></label><label class="check"><input type="checkbox" name="vse" value="1" ${args.missingOnly ? '' : 'checked'}><span>I doložené</span></label>${button('Filtrovat', { variant: 'secondary', icon: 'filter' })}</form><p class="muted">Tabulku lze posouvat vodorovně, také klávesnicí po zaměření.</p><div class="table-wrap" role="region" aria-label="Očekávané doklady" tabindex="0"><table class="document-missing"><thead><tr><th>Pohyb</th><th>Částka</th><th>Očekávání</th><th>Stav</th></tr></thead><tbody>${r.items.map((t) => `<tr><td class="document-text">${scrollText([String(t.bookedAt), String(t.accountName ?? ''), String(t.counterpartyName ?? '')].join('\n'), 'Podklady pohybu')}</td><td class="num">${escape(formatMinorAmount(t.amountMinor as number, String(t.currency)))}</td><td class="document-text">${scrollText(String(t.note), 'Poznámka k očekávání')}</td><td>${t.documentCount ? 'Doloženo' : 'Doklad chybí'}</td></tr>`).join('') || '<tr><td colspan="4">Žádné odpovídající očekávání.</td></tr>'}</tbody></table></div>${r.nextOffset !== null ? `<a href="?${new URLSearchParams({ ...Object.fromEntries(Object.entries(c.req.query()).filter(([k]) => k !== 'offset')), offset: String(r.nextOffset) })}">Další</a>` : ''}${r.offsetLimitReached ? '<p>Zúžte období nebo účet a začněte znovu.</p>' : ''}</div>`,
+        `<div class="documents"><h1>Očekávané doklady ${infoTip('ocekavane', 'Výslovná očekávání, nikoli odhad z názvu nebo každá platba bez souboru. Vazba nepotvrzuje účetní správnost dokladu.', 'Nápověda k očekávaným dokladům')}</h1><p><a href="${base}">← Doklady</a></p><form class="filters"><label>Od <input type="date" name="from" value="${escape(args.from ?? '')}"></label><label>Do <input type="date" name="to" value="${escape(args.to ?? '')}"></label><label class="check"><input type="checkbox" name="vse" value="1" ${args.missingOnly ? '' : 'checked'}><span>I doložené</span></label>${button('Filtrovat', { variant: 'secondary', icon: 'filter' })}</form><p class="muted">Tabulku lze posouvat vodorovně, také klávesnicí po zaměření.</p><div class="table-wrap" role="region" aria-label="Očekávané doklady" tabindex="0"><table class="document-missing"><thead><tr><th>Pohyb</th><th>Částka</th><th>Očekávání</th><th>Stav</th></tr></thead><tbody>${r.items.map((t) => `<tr><td class="document-text">${scrollText([formatDate(String(t.bookedAt)), String(t.accountName ?? ''), String(t.counterpartyName ?? '')].join('\n'), 'Podklady pohybu')}</td><td class="num">${escape(formatMinorAmount(t.amountMinor as number, String(t.currency)))}</td><td class="document-text">${scrollText(String(t.note), 'Poznámka k očekávání')}</td><td>${t.documentCount ? 'Doloženo' : 'Doklad chybí'}</td></tr>`).join('') || '<tr><td colspan="4">Žádné odpovídající očekávání.</td></tr>'}</tbody></table></div>${r.nextOffset !== null ? `<a href="?${new URLSearchParams({ ...Object.fromEntries(Object.entries(c.req.query()).filter(([k]) => k !== 'offset')), offset: String(r.nextOffset) })}">Další</a>` : ''}${r.offsetLimitReached ? '<p>Zúžte období nebo účet a začněte znovu.</p>' : ''}</div>`,
       ),
     );
   });

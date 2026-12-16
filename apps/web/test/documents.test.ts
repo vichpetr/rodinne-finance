@@ -661,9 +661,7 @@ describe('current authorization, explicit missing evidence and HTTP', () => {
     expect(missing).toContain(`aria-label="Poznámka k očekávání" tabindex="0">${note}</div>`);
     expect(formatDocumentExpiry('2026-01-15T12:00:00.000Z')).toContain('13:00:00');
     expect(formatDocumentExpiry('2026-07-15T12:00:00.000Z')).toContain('14:00:00');
-    expect(formatDocumentExpiry('2026-01-15T12:00:00.000Z').replace(/\s/g, '')).toContain(
-      '15.1.2026',
-    );
+    expect(formatDocumentExpiry('2026-01-15T12:00:00.000Z')).toBe('15. 01. 2026 13:00:00');
   });
   it('protects SSR upload with CSRF and body limit and renders escaped owner review and safe guest entry', async () => {
     const owner = await cookie(),
