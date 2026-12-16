@@ -393,7 +393,7 @@ async function recurringSection(scope: TenantScope, month: string, base: string)
     scope.prepare(
       `SELECT s.id, s.counterparty_name, s.recurrence, s.direction, s.currency
        FROM recurring_series s WHERE s.tenant_id = ?1 AND EXISTS (
-         SELECT 1 FROM json_each(s.transaction_ids) j JOIN transactions t ON t.tenant_id = ?1 AND t.id = j.value
+         SELECT 1 FROM json_each(s.transaction_ids) j CROSS JOIN transactions t ON t.tenant_id = ?1 AND t.id = j.value
          WHERE substr(t.booked_at, 1, 10) BETWEEN ?2 AND ?3)
        ORDER BY s.counterparty_key, s.id LIMIT ?4`,
       from,
@@ -402,11 +402,11 @@ async function recurringSection(scope: TenantScope, month: string, base: string)
     ),
     scope.prepare(
       `WITH picked AS (SELECT s.id, s.transaction_ids FROM recurring_series s WHERE s.tenant_id = ?1 AND EXISTS (
-         SELECT 1 FROM json_each(s.transaction_ids) j JOIN transactions t ON t.tenant_id = ?1 AND t.id = j.value
+         SELECT 1 FROM json_each(s.transaction_ids) j CROSS JOIN transactions t ON t.tenant_id = ?1 AND t.id = j.value
          WHERE substr(t.booked_at, 1, 10) BETWEEN ?2 AND ?3)
        ORDER BY s.counterparty_key, s.id LIMIT ?4)
        SELECT p.id AS series_id, substr(t.booked_at, 1, 10) AS booked_at, t.amount
-       FROM picked p, json_each(p.transaction_ids) j JOIN transactions t ON t.tenant_id = ?1 AND t.id = j.value
+       FROM picked p CROSS JOIN json_each(p.transaction_ids) j CROSS JOIN transactions t ON t.tenant_id = ?1 AND t.id = j.value
        WHERE substr(t.booked_at, 1, 10) <= ?3 ORDER BY p.id, t.booked_at, t.id`,
       from,
       to,

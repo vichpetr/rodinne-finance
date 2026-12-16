@@ -626,7 +626,7 @@ export async function intakeDetail(scope: TenantScope, id: string) {
         CASE WHEN length(t.counterparty_name)<=1000 THEN t.counterparty_name END AS counterpartyName,
         CASE WHEN length(a.name)<=1000 THEN a.name END AS accountName,
         EXISTS(SELECT 1 FROM document_links l WHERE l.tenant_id=t.tenant_id AND l.transaction_id=t.id AND l.active=1) AS hasDocument
-       FROM json_each(?2) c JOIN transactions t ON t.tenant_id=?1 AND t.id=c.value
+       FROM json_each(?2) c CROSS JOIN transactions t ON t.tenant_id=?1 AND t.id=c.value
        JOIN accounts a ON a.tenant_id=t.tenant_id AND a.id=t.account_id ORDER BY t.booked_at,t.id`,
       intake.candidates,
     ),
