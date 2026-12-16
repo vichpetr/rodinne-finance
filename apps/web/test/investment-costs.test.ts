@@ -896,6 +896,8 @@ describe('investiční náklady – D1 a MCP', () => {
         valueState: 'known',
         amountMinor: 5000,
         currency: 'CZK',
+        frequency: 'monthly',
+        calculationBase: 'per_item',
         discountPercent: '10',
         validFrom: '2026-01-01',
         foundOn: '2026-01-10',
@@ -934,6 +936,8 @@ describe('investiční náklady – D1 a MCP', () => {
     expect(again).toContain('45,00 CZK');
     expect(again).toContain('po slevě 10 % z 50,00 CZK');
     expect(again).toContain('sleva 10 % z 3,33 CZK nevychází na celé haléře');
+    expect(again).toContain('měsíčně, za položku');
+    expect(again).toContain('frekvence neuvedena, základ neuveden');
     expect(html).toContain('Skutečné náklady pokrývají celé období');
   });
 });

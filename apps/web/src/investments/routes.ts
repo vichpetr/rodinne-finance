@@ -57,6 +57,26 @@ const STATES: Record<string, string> = {
   paid_outside: 'Placeno mimo produkt',
   included_in_price: 'Zahrnuto v ceně (NAV)',
 };
+const RATE_FREQUENCY: Record<string, string> = {
+  one_off: 'jednorázově',
+  per_transaction: 'za každý obchod',
+  monthly: 'měsíčně',
+  quarterly: 'čtvrtletně',
+  yearly: 'ročně',
+  continuous: 'průběžně',
+};
+const RATE_BASE: Record<string, string> = {
+  invested_amount: 'z investované částky',
+  transaction_amount: 'z objemu obchodu',
+  redemption_amount: 'z odkupované částky',
+  average_assets: 'z průměrného majetku',
+  nav: 'z hodnoty (NAV)',
+  outperformance: 'z nadvýnosu',
+  per_item: 'za položku',
+  other: 'jiný základ',
+};
+const rateTerms = (frequency: unknown, base: unknown) =>
+  `<br>${escape(frequency ? (RATE_FREQUENCY[String(frequency)] ?? String(frequency)) : 'frekvence neuvedena')}, ${escape(base ? (RATE_BASE[String(base)] ?? String(base)) : 'základ neuveden')}`;
 const COVERAGE: Record<string, string> = {
   none: 'Žádný doložený skutečný náklad',
   partial: 'Skutečné náklady pokrývají období jen zčásti',
@@ -131,7 +151,7 @@ export function investmentRoutes() {
           costs.rates.flatMap((r) =>
             r.segments.map(
               (seg) =>
-                `<tr><td>${state(r.feeType)}</td><td>${escape(seg.from)} – ${escape(seg.to)}</td><td>${seg.state === 'known' ? (seg.effectivePercent !== null && seg.effectivePercent !== undefined ? `${escape(seg.effectivePercent)} %${seg.discountPercent ? `<br>po slevě ${escape(seg.discountPercent)} % z ${escape(String(seg.percent))} %` : ''}` : seg.amountMinor !== null && seg.amountMinor !== undefined ? fixedRate(seg.amountMinor, seg.effectiveAmountMinor ?? null, seg.discountPercent ?? null, String(seg.currency)) : '') : seg.state === 'unknown' ? 'Neznámá (není nula)' : seg.state === 'conflict' ? 'Rozpor zdrojů' : 'Nedoloženo'}${seg.chargeMethod ? `<br>${state(seg.chargeMethod)}` : ''}</td><td>${seg.sourceKind ? state(seg.sourceKind) : ''}${seg.validFrom ? `<br>od ${escape(String(seg.validFrom))}` : ''}</td></tr>`,
+                `<tr><td>${state(r.feeType)}</td><td>${escape(seg.from)} – ${escape(seg.to)}</td><td>${seg.state === 'known' ? (seg.effectivePercent !== null && seg.effectivePercent !== undefined ? `${escape(seg.effectivePercent)} %${seg.discountPercent ? `<br>po slevě ${escape(seg.discountPercent)} % z ${escape(String(seg.percent))} %` : ''}` : seg.amountMinor !== null && seg.amountMinor !== undefined ? fixedRate(seg.amountMinor, seg.effectiveAmountMinor ?? null, seg.discountPercent ?? null, String(seg.currency)) : '') : seg.state === 'unknown' ? 'Neznámá (není nula)' : seg.state === 'conflict' ? 'Rozpor zdrojů' : 'Nedoloženo'}${seg.state === 'known' ? rateTerms(seg.frequency, seg.calculationBase) : ''}${seg.chargeMethod ? `<br>${state(seg.chargeMethod)}` : ''}</td><td>${seg.sourceKind ? state(seg.sourceKind) : ''}${seg.validFrom ? `<br>od ${escape(String(seg.validFrom))}` : ''}</td></tr>`,
             ),
           ),
         )}`
