@@ -212,6 +212,118 @@ const plan = obj(
     'enabled',
   ],
 );
+export const FEE_TYPES = [
+  'entry',
+  'exit',
+  'transaction',
+  'management',
+  'ongoing',
+  'performance',
+  'tax',
+] as const;
+export const COST_SOURCE_KINDS = ['statement', 'contract', 'kid', 'price_list', 'other'] as const;
+export const CHARGE_METHODS = [
+  'deducted_in_portfolio',
+  'paid_outside',
+  'included_in_price',
+] as const;
+const CALCULATION_BASES = [
+  'invested_amount',
+  'transaction_amount',
+  'redemption_amount',
+  'average_assets',
+  'nav',
+  'outperformance',
+  'per_item',
+  'other',
+];
+const decimalText = { type: 'string', minLength: 1, maxLength: 40, pattern: '^\\d+(\\.\\d+)?$' };
+const costSource = {
+  foundOn: dateSchema,
+  sourceKind: { type: 'string', enum: COST_SOURCE_KINDS },
+  sourceRef: str,
+  sourceLocator: nullable({ type: 'string', minLength: 1, maxLength: 200 }),
+  sourceDate: dateSchema,
+  verification: status,
+  verifiedOn: nullable(dateSchema),
+  reviewNote: nullable(str),
+  correction: { type: 'boolean' },
+};
+const feeRate = obj(
+  {
+    kind: { const: 'set_fee_rate' },
+    rateId: idSchema,
+    productId: idSchema,
+    feeType: { type: 'string', enum: FEE_TYPES },
+    valueState: { type: 'string', enum: ['known', 'unknown'] },
+    percent: nullable(decimalText),
+    amountMinor: nullable(money),
+    currency: nullable(currency),
+    calculationBase: nullable({ type: 'string', enum: CALCULATION_BASES }),
+    frequency: nullable({
+      type: 'string',
+      enum: ['one_off', 'per_transaction', 'monthly', 'quarterly', 'yearly', 'continuous'],
+    }),
+    chargeMethod: nullable({ type: 'string', enum: CHARGE_METHODS }),
+    discountPercent: nullable(decimalText),
+    discountNote: nullable({ type: 'string', minLength: 1, maxLength: 500 }),
+    validFrom: dateSchema,
+    validTo: nullable(dateSchema),
+    isin: nullable({ type: 'string', minLength: 1, maxLength: 40 }),
+    shareClass: nullable({ type: 'string', minLength: 1, maxLength: 100 }),
+    ...costSource,
+  },
+  [
+    'kind',
+    'rateId',
+    'productId',
+    'feeType',
+    'valueState',
+    'validFrom',
+    'foundOn',
+    'sourceKind',
+    'sourceRef',
+    'sourceDate',
+    'verification',
+  ],
+);
+const cost = obj(
+  {
+    kind: { const: 'record_cost' },
+    costId: idSchema,
+    productId: idSchema,
+    feeType: { type: 'string', enum: [...FEE_TYPES, 'total'] },
+    granularity: { type: 'string', enum: ['item', 'summary'] },
+    certainty: { type: 'string', enum: ['actual', 'estimate', 'unknown'] },
+    amountMinor: nullable(money),
+    percent: nullable(decimalText),
+    currency,
+    calculationBase: nullable({ type: 'string', enum: CALCULATION_BASES }),
+    chargeMethod: nullable({ type: 'string', enum: CHARGE_METHODS }),
+    discountAmountMinor: nullable(money),
+    periodFrom: dateSchema,
+    periodTo: dateSchema,
+    valuationId: nullable(idSchema),
+    flowId: nullable(idSchema),
+    ...costSource,
+  },
+  [
+    'kind',
+    'costId',
+    'productId',
+    'feeType',
+    'granularity',
+    'certainty',
+    'currency',
+    'periodFrom',
+    'periodTo',
+    'foundOn',
+    'sourceKind',
+    'sourceRef',
+    'sourceDate',
+    'verification',
+  ],
+);
 export const investmentProposalSchema = fromJsonSchema<InvestmentInput>(
   obj(
     {
@@ -228,6 +340,10 @@ export const investmentProposalSchema = fromJsonSchema<InvestmentInput>(
             flow,
             mapping,
             plan,
+            feeRate,
+            cost,
+            obj({ kind: { const: 'remove_cost' }, costId: idSchema }, ['kind', 'costId']),
+            obj({ kind: { const: 'remove_fee_rate' }, rateId: idSchema }, ['kind', 'rateId']),
             obj({ kind: { const: 'select_snapshot' }, valuationId: idSchema }, [
               'kind',
               'valuationId',

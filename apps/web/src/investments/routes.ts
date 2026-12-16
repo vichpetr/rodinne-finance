@@ -8,6 +8,7 @@ import { escape, tenantPage } from '../layout';
 import { investmentMoney as formatMinorAmount } from './money';
 import { products, snapshots, flows, plans, planComparisons } from './read';
 import { productPerformance } from './bulk';
+import { productCosts } from './costs';
 const STATES: Record<string, string> = {
   valid: 'Platná hodnota',
   missing: 'Hodnota chybí',
@@ -41,6 +42,26 @@ const STATES: Record<string, string> = {
   monthly: 'Měsíčně',
   quarterly: 'Čtvrtletně',
   yearly: 'Ročně',
+  entry: 'Vstupní',
+  exit: 'Výstupní',
+  transaction: 'Obchodní',
+  management: 'Správní / úschova',
+  ongoing: 'Průběžné náklady fondu (TER/OCF)',
+  performance: 'Výkonnostní',
+  total: 'Celkem bez daní',
+  statement: 'Výpis',
+  contract: 'Smlouva',
+  kid: 'KID',
+  price_list: 'Sazebník',
+  deducted_in_portfolio: 'Strženo v portfoliu',
+  paid_outside: 'Placeno mimo produkt',
+  included_in_price: 'Zahrnuto v ceně (NAV)',
+};
+const COVERAGE: Record<string, string> = {
+  none: 'Žádný doložený skutečný náklad',
+  partial: 'Skutečné náklady pokrývají období jen zčásti',
+  full: 'Skutečné náklady pokrývají celé období',
+  conflict: 'Rozpor zdrojů – vyžaduje kontrolu',
 };
 const state = (value: unknown) => escape(STATES[String(value)] ?? String(value));
 export function investmentRoutes() {
@@ -81,6 +102,29 @@ export function investmentRoutes() {
         ? `<p class="muted investment-scroll-hint">Na úzké obrazovce posuňte tabulku vodorovně; oblast lze zaměřit klávesnicí.</p><div class="table-wrap" tabindex="0" role="region" aria-label="${escape(headers[0] ?? 'Investiční evidence')} – vodorovně posuvná tabulka"><table><thead><tr>${headers.map((h) => `<th>${escape(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((row) => row.replaceAll('<td>', '<td><div class="investment-cell">').replaceAll('</td>', '</div></td>')).join('')}</tbody></table></div>`
         : '<p class="muted">Zatím není dostupná evidence pro tento výběr.</p>';
     const planResults = await planComparisons(tenant, pl.items, from, to);
+    const costs = query.productId
+      ? await productCosts(tenant, { productId: query.productId, from, to }).catch(
+          (error: unknown) => {
+            if (error instanceof ToolError) return null;
+            throw error;
+          },
+        )
+      : null;
+    const costTotals = (rows: NonNullable<typeof costs>['actual'], empty: string) =>
+      rows.length
+        ? `<ul>${rows.map((t) => `<li>${escape(formatMinorAmount(t.totalExTaxMinor, t.currency))} bez daní${t.taxMinor ? `, daně ${escape(formatMinorAmount(t.taxMinor, t.currency))}` : ''}; už v hodnotě ${escape(formatMinorAmount(t.alreadyInValueMinor, t.currency))}, placeno mimo produkt ${escape(formatMinorAmount(t.paidOutsideMinor, t.currency))}${t.chargeMethodUnknownMinor ? `, způsob úhrady neuveden ${escape(formatMinorAmount(t.chargeMethodUnknownMinor, t.currency))}` : ''}${t.amountsComplete ? '' : ' (součet neúplný)'}</li>`).join('')}</ul>`
+        : `<p class="muted">${empty}</p>`;
+    const costSection = costs
+      ? `<h2>Náklady produktu ${escape(costs.productName)} ${infoTip('investice-naklady', 'Souhrn za období je rozhodující, položky uvnitř jsou jen jeho rozpis a nepřičítají se. Odhad nahradí doložený skutečný náklad. Neznámý náklad není nula. Náklady stržené v portfoliu nebo zahrnuté v ceně fondu už jsou v hodnotě.', 'Jak se náklady počítají')}</h2><p>Období ${escape(from)} až ${escape(to)}. ${escape(COVERAGE[costs.coverage.state] ?? costs.coverage.state)}${costs.coverage.hasUnknown ? '; některé náklady jsou neznámé' : ''}${costs.coverage.needsReview ? '; některé záznamy čekají na kontrolu' : ''}.</p><h3>Skutečné náklady</h3>${costTotals(costs.actual, 'Bez doložených skutečných nákladů.')}<h3>Odhady</h3>${costTotals(costs.estimates, 'Bez platných odhadů.')}${table(
+          ['Druh nákladu', 'Období', 'Sazba', 'Zdroj / platnost'],
+          costs.rates.flatMap((r) =>
+            r.segments.map(
+              (seg) =>
+                `<tr><td>${state(r.feeType)}</td><td>${escape(seg.from)} – ${escape(seg.to)}</td><td>${seg.state === 'known' ? (seg.effectivePercent !== null && seg.effectivePercent !== undefined ? `${escape(seg.effectivePercent)} %` : seg.amountMinor !== null && seg.amountMinor !== undefined ? escape(formatMinorAmount(seg.amountMinor, String(seg.currency))) : '') : seg.state === 'unknown' ? 'Neznámá (není nula)' : seg.state === 'conflict' ? 'Rozpor zdrojů' : 'Nedoloženo'}${seg.chargeMethod ? `<br>${state(seg.chargeMethod)}` : ''}</td><td>${seg.sourceKind ? state(seg.sourceKind) : ''}${seg.validFrom ? `<br>od ${escape(String(seg.validFrom))}` : ''}</td></tr>`,
+            ),
+          ),
+        )}`
+      : '';
     const named = new Map(p.items.map((row) => [row.id, row.name]));
     const wanted = new Set<string>();
     for (const flow of f.items)
@@ -142,7 +186,7 @@ export function investmentRoutes() {
         `<tr><td>${escape(String(r.occurred_at))}<br>${escape(String(r.source_ref))}</td><td>${escape(formatMinorAmount(r.amountMinor!, String(r.currency)))}</td><td>${state(r.verification)}${r.verified_on ? ` (${escape(r.verified_on)})` : ''}<br>${r.bankEvidenceNeedsReview ? 'Nový bankovní rozpor – vyžaduje kontrolu' : r.evidence_state === 'complete' ? 'Úplný rozpis' : 'Neúplný rozpis'}<br>${r.bankLinked ? 'Spárováno s bankou' : 'Historický důkaz bez bankovní vazby'}</td><td><ul>${r.allocations.map((a: { productId: string; kind: string; amountMinor: number | null; currency?: string; bankAmountMinor?: number; counterProductId?: string; counterAmountMinor?: number; counterCurrency?: string }) => `<li>${escape(named.get(a.productId) ?? 'Produkt bez dostupného názvu')}: ${state(a.kind)} ${a.amountMinor === null ? 'Nezjištěno' : escape(formatMinorAmount(a.amountMinor, a.currency ?? String(r.currency)))}${a.counterProductId ? ` → ${escape(named.get(a.counterProductId) ?? 'Cílový produkt')}: ${(a.counterAmountMinor ?? a.amountMinor) === null ? 'Nezjištěno' : escape(formatMinorAmount((a.counterAmountMinor ?? a.amountMinor)!, a.counterCurrency ?? a.currency ?? String(r.currency)))}` : ''}${a.bankAmountMinor ? ` (bankovní rozpočet ${escape(formatMinorAmount(a.bankAmountMinor, String(r.currency)))})` : ''}</li>`).join('')}</ul></td></tr>`,
     ),
   )}
-      <h2>Očekáváno versus doložené platby plánů</h2><form class="inline filters" method="get"><label>Od <input type="date" name="od" value="${escape(from)}"></label><label>Do <input type="date" name="do" value="${escape(to)}"></label>${button('Porovnat plány', { variant: 'secondary', icon: 'filter' })}</form><p>Období ${escape(from)} až ${escape(to)}. Platba se do plánu počítá pouze při výslovném přiřazení; jednorázový vklad ani třetí strana se nepřiřazuje odhadem.</p>${table(
+      ${costSection}<h2>Očekáváno versus doložené platby plánů</h2><form class="inline filters" method="get"><label>Od <input type="date" name="od" value="${escape(from)}"></label><label>Do <input type="date" name="do" value="${escape(to)}"></label>${button('Porovnat plány', { variant: 'secondary', icon: 'filter' })}</form><p>Období ${escape(from)} až ${escape(to)}. Platba se do plánu počítá pouze při výslovném přiřazení; jednorázový vklad ani třetí strana se nepřiřazuje odhadem.</p>${table(
         ['Produkt / pravidelnost', 'Očekáváno', 'Doložené platby', 'Chybí / odlišná částka'],
         planResults.map(
           (result, i) =>
