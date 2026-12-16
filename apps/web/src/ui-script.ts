@@ -110,6 +110,13 @@ export const UI_JS = `(() => {
       return;
     }
     const opener = e.target.closest && e.target.closest('[data-dialog-open]');
+    const only = opener && opener.getAttribute('data-select-only');
+    if (only) {
+      const target = document.getElementById(opener.getAttribute('data-dialog-open'));
+      for (const box of document.querySelectorAll('input[type="checkbox"][form]:not([data-select-all])'))
+        if (target && box.form && target.contains(box.form)) box.checked = box.value === only;
+      syncSelection();
+    }
     if (opener) {
       const dialog = document.getElementById(opener.getAttribute('data-dialog-open'));
       if (dialog && !dialog.open) { e.preventDefault(); dialog.showModal(); }
@@ -121,6 +128,25 @@ export const UI_JS = `(() => {
     const period = e.target.closest && e.target.closest('details[data-period]');
     document.querySelectorAll('details[data-period][open]').forEach(d => { if (d !== period) d.open = false; });
   });
+  function syncSelection() {
+    const counts = {};
+    for (const box of document.querySelectorAll('input[type="checkbox"][form]:not([data-select-all])'))
+      counts[box.getAttribute('form')] = (counts[box.getAttribute('form')] || 0) + (box.checked ? 1 : 0);
+    for (const el of document.querySelectorAll('[data-selection-count]')) el.textContent = String(counts[el.getAttribute('data-selection-count')] || 0);
+    for (const el of document.querySelectorAll('[data-requires-selection]')) el.disabled = !counts[el.getAttribute('data-requires-selection')];
+    for (const all of document.querySelectorAll('[data-select-all]')) {
+      const boxes = document.querySelectorAll('input[type="checkbox"][form="' + all.getAttribute('data-select-all') + '"]');
+      const n = counts[all.getAttribute('data-select-all')] || 0;
+      all.checked = boxes.length > 0 && n === boxes.length;
+      all.indeterminate = n > 0 && n < boxes.length;
+    }
+  }
+  document.addEventListener('change', e => {
+    const all = e.target.closest && e.target.closest('[data-select-all]');
+    if (all) for (const box of document.querySelectorAll('input[type="checkbox"][form="' + all.getAttribute('data-select-all') + '"]')) box.checked = all.checked;
+    if (all || (e.target.matches && e.target.matches('input[type="checkbox"][form]'))) syncSelection();
+  });
+  syncSelection();
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
     const tip = document.querySelector('.tip.open');

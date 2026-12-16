@@ -414,6 +414,9 @@ details.confirm { display: inline-block; position: relative; }
 details.confirm > summary { list-style: none; }
 details.confirm > summary::-webkit-details-marker { display: none; }
 dialog.modal { max-width: 520px; width: calc(100% - 32px); border: 1px solid var(--error-border); border-radius: 12px; padding: 20px 22px; background: var(--surface); color: inherit; box-shadow: 0 12px 40px #0004; }
+th.select, td.select { width: 1%; }
+.bulk-bar { align-items: center; margin: 8px 0; }
+body.app main > dialog.modal { max-width: 520px; }
 dialog.modal::backdrop { background: #0006; }
 dialog.modal h2 { margin-top: 0; }
 .confirm-panel { margin-top: 8px; max-width: 360px; background: var(--surface); border: 1px solid var(--error-border); border-radius: 10px; box-shadow: 0 6px 18px #0002; padding: 12px 14px; }
