@@ -23,6 +23,8 @@ const HEADER_ROWS = /^(Zaúčtováno|Provedeno|Částka obratu cizí měny|Popis
 
 export function parseCsas(lines: Line[]): ParsedStatement {
   if (lines.some((l) => l.text.includes('Číslo majetkového účtu:'))) return parseCsasMu(lines);
+  if (lines.some((l) => l.text.startsWith('Identifikační údaje účtu')))
+    return parseFeeOverview(lines);
   const accountNumber = parseAccount(
     firstMatch(lines, /Číslo účtu\/kód banky:\s*([\d\s/-]+)/)?.[1],
   );
@@ -48,7 +50,11 @@ export function parseCsas(lines: Line[]): ParsedStatement {
   ]);
 
   const transactions: ParsedTransaction[] = [];
-  for (const record of recordsByStart(table.lines, (l) => isDate(byColumn(l, columns).date))) {
+  for (const record of recordsByStart(table.lines, (l) => {
+    // Druhý řádek záznamu může mít ve stejném sloupci datum provedení, ale nikdy položku.
+    const c = byColumn(l, columns);
+    return isDate(c.date) && c.item !== undefined;
+  })) {
     const first = byColumn(record[0]!, columns);
     const rest = record.slice(1).map((l) => byColumn(l, columns));
     const names = rest.map((r) => r.party).filter((p): p is string => p !== undefined);
@@ -57,9 +63,16 @@ export function parseCsas(lines: Line[]): ParsedStatement {
       .map((r) => r.item ?? r.date)
       .filter((p): p is string => p !== undefined);
 
+    // „Ceny za služby“ nemá částku na prvním řádku, jednotlivé ceny jsou na dalších řádcích.
+    const itemized = first.amount === undefined && rest.some((r) => r.amount !== undefined);
+    const amount = itemized
+      ? rest.reduce((sum, r) => sum + (r.amount === undefined ? 0 : money(r.amount, 'částka')), 0)
+      : money(first.amount, 'částka');
+    if (itemized && amount === 0) continue;
+
     const tx = emptyTx();
     tx.bookedAt = parseDate(first.date!);
-    tx.amount = money(first.amount, 'částka');
+    tx.amount = amount;
     tx.currency = currency;
     tx.kind = clean(first.item);
     tx.counterpartyAccount = parseAccount(first.party);
@@ -82,5 +95,46 @@ export function parseCsas(lines: Line[]): ParsedStatement {
     openingBalance: moneyAfter(lines, /Počáteční zůstatek:/),
     closingBalance: moneyAfter(lines, /Konečný zůstatek:/),
     transactions,
+  };
+}
+
+/**
+ * Roční výpis poplatků (směrnice o platebních účtech): jen souhrn bez pohybů. Období se neukládá,
+ * aby se dokument nepočítal jako pokrytí účtu výpisy.
+ */
+function parseFeeOverview(lines: Line[]): ParsedStatement {
+  const accountNumber = parseAccount(
+    firstMatch(lines, /^Identifikační údaje účtu\s+(\d[\d\s/-]*)/)?.[1],
+  );
+  if (!accountNumber) throw new StatementFormatError('Chybí číslo účtu');
+  const period = firstMatch(lines, /^Období\s+Od (\d{2}\.\d{2}\.\d{4}) do (\d{2}\.\d{2}\.\d{4})/);
+  const amountAfter = (label: RegExp) => {
+    const i = lines.findIndex((l) => label.test(l.text));
+    if (i < 0) return null;
+    // Částka bývá o půl řádku níž než popisek, který se zalamuje.
+    for (const l of lines.slice(i, i + 3)) {
+      const m = /(-?[\d\s]+,\d{2} Kč)$/.exec(l.text);
+      if (m) return clean(m[1]);
+    }
+    return null;
+  };
+  const parts = [
+    ['zaplacené poplatky', amountAfter(/^Zaplacené poplatky celkem/)],
+    ['zaplacené úroky', amountAfter(/^Zaplacené úroky celkem/)],
+    ['připsané úroky', amountAfter(/^Připsané úroky celkem/)],
+  ].filter((p): p is [string, string] => p[1] !== null);
+  const range = period ? ` ${period[1]} – ${period[2]}` : '';
+  return {
+    bank: 'csas',
+    official: true,
+    accountNumber,
+    currency: 'CZK',
+    statementNo: null,
+    periodFrom: null,
+    periodTo: null,
+    openingBalance: null,
+    closingBalance: null,
+    transactions: [],
+    summary: `Výpis poplatků${range}${parts.length ? `: ${parts.map((p) => p.join(' ')).join(', ')}` : ''}`,
   };
 }
