@@ -110,6 +110,8 @@ export type Timeline = {
   flowsKnown: boolean;
   costsKnown: boolean;
   costsPartial: boolean;
+  /** Proč křivka nákladů chybí (u portfolia nejzávažnější důvod přes produkty). */
+  costsUnavailable: CostsUnavailable | null;
   /** Produkty skupiny bez jediného platného snímku v období (v hodnotě chybí). */
   withoutValuation: string[];
   /** Portfolio: produkty, které v měsíci skončily a z hodnoty vypadly, s dnem posledního platného snímku. */
@@ -132,18 +134,32 @@ const costsOutside = (flows: SeriesFlow[]) => sumFlows(flows, (f) => f.kind === 
 const gainOf = (valueChange: number, flows: SeriesFlow[]) =>
   exactSum([valueChange, ...flows.map((f) => f.amountMinor)]);
 
+export type CostsUnavailable = 'no_costs' | 'amounts_incomplete' | 'other_currency';
 /**
- * Křivka nákladů je známá jen s doloženými částkami: pokrytí bez částek (např. náklad jen v procentech,
- * `amountsComplete: false`) by kreslilo nulu, proto je pak nedostupná.
+ * Křivka nákladů je známá jen s doloženými částkami v měně produktu: pokrytí bez částek (např. náklad jen
+ * v procentech, `amountsComplete: false`) ani náklad v jiné měně (kurz se neodhaduje) se nepočítá jako nula,
+ * křivka je pak nedostupná s důvodem.
  */
-const costsKnownOf = (p: ProductResult) => {
+const costsKnownOf = (
+  p: ProductResult,
+): { known: boolean; partial: boolean; reason: CostsUnavailable | null } => {
   const c = p.series?.costs.coverage;
-  const amounts = (p.series?.costs.actual ?? []).every((t) => t.amountsComplete);
-  return {
-    known: !!c && c.actualCoverage !== 'none' && amounts,
-    partial: !!c && c.actualCoverage !== 'full',
-  };
+  const costs = p.series?.costs;
+  const partial = !!c && c.actualCoverage !== 'full';
+  const reason: CostsUnavailable | null =
+    !c || c.actualCoverage === 'none'
+      ? 'no_costs'
+      : (costs?.actual ?? []).some((t) => t.currency !== p.currency) ||
+          (costs?.countedActual ?? []).some((r) => r.currency !== p.currency)
+        ? 'other_currency'
+        : (costs?.actual ?? []).some((t) => !t.amountsComplete)
+          ? 'amounts_incomplete'
+          : null;
+  return { known: reason === null, partial, reason };
 };
+const REASON_ORDER: CostsUnavailable[] = ['other_currency', 'amounts_incomplete', 'no_costs'];
+const costsReasonOf = (states: { reason: CostsUnavailable | null }[]) =>
+  REASON_ORDER.find((r) => states.some((s) => s.reason === r)) ?? null;
 const countedCosts = (p: ProductResult, until: string) =>
   exactSum(
     (p.series?.costs.countedActual ?? [])
@@ -194,6 +210,7 @@ export function productTimeline(p: ProductResult, hasRecordedFlows: boolean): Ti
     flowsKnown,
     costsKnown: cost.known,
     costsPartial: cost.partial,
+    costsUnavailable: cost.reason,
     withoutValuation: first ? [] : [p.productId],
     exits: [],
   };
@@ -292,6 +309,7 @@ export function portfolioTimeline(
   const exited = new Set<string>();
   // Začátek úseku: hodnota a den snímku každého produktu, který v něm byl od začátku.
   let segment = new Map<string, { date: string; value: number }>();
+  let pendingSegment = false;
   const startOf = (productId: string) => {
     const s = segment.get(productId);
     return s ?? { date: firstValid(productId).date, value: firstValid(productId).valueMinor! };
@@ -325,7 +343,8 @@ export function portfolioTimeline(
         continue;
       }
       if (needed.gap) {
-        gap ??= 'snapshot_conflict';
+        // Sporný, chybějící či neplatný snímek; starší platný ho nenahradí.
+        gap ??= needed.reason;
         continue;
       }
       const closedBefore = p.closedAt !== null && p.closedAt <= newest && needed.date <= p.closedAt;
@@ -353,9 +372,15 @@ export function portfolioTimeline(
     const total = exactSum([...values.values()]);
     // Změna složení: produkt z minulého bodu skončil. Nový úsek začíná tímto bodem.
     const segmentStart = !!prev && [...prev.picks.keys()].some((id) => !picks.has(id));
-    if (segmentStart)
+    if (segmentStart) pendingSegment = true;
+    // Výchozí stav nového úseku se nastaví až v bodě, jehož snímky neleží na opačných stranách interního
+    // převodu mezi produkty bodu (jinak by výchozí součet převod započetl dvakrát nebo vůbec).
+    if (pendingSegment && !splitsInternalTransfer(entries, picks, () => ({ date: '' }))) {
       segment = new Map([...picks].map(([id, d]) => [id, { date: d, value: values.get(id)! }]));
-    const flowsOk = flowsKnown && !splitsInternalTransfer(entries, picks, (id) => startOf(id));
+      pendingSegment = false;
+    }
+    const flowsOk =
+      flowsKnown && !pendingSegment && !splitsInternalTransfer(entries, picks, (id) => startOf(id));
     const flowsUntil = (map: Map<string, string>, after?: Map<string, string>) =>
       (boundaryFlows ?? []).filter((f) => {
         const until = map.get(f.productId);
@@ -415,6 +440,7 @@ export function portfolioTimeline(
     flowsKnown,
     costsKnown,
     costsPartial: costStates.some((c) => c.partial),
+    costsUnavailable: group.length ? costsReasonOf(costStates) : 'no_costs',
     withoutValuation: group
       .filter((p) => !entries.some((x) => x.p.productId === p.productId && x.points.length))
       .map((p) => p.productId),

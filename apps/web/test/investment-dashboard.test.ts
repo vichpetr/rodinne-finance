@@ -465,6 +465,143 @@ describe('přehled investic – časová řada', () => {
     expect(portfolio.rows.map((r) => r.cumulativeCostsMinor)).toEqual([null, null]);
   });
 
+  it('nový úsek: výchozí stav až v bodě bez interního převodu mezi snímky', () => {
+    // A končí v březnu; B je k 31. 3., C k 10. 3. a C 15. 3. převede 100 na B.
+    const a = monthly(
+      'A',
+      [
+        ['2025-01-31', 50],
+        ['2025-02-28', 50],
+      ],
+      { closedAt: '2025-03-01' },
+    );
+    const b = monthly(
+      'B',
+      [
+        ['2025-01-31', 100],
+        ['2025-02-28', 100],
+        ['2025-03-31', 200],
+        ['2025-04-30', 200],
+      ],
+      {
+        flows: [
+          { date: '2025-03-15', amountMinor: -100, kind: 'internal_in', counterProductId: 'C' },
+        ],
+      },
+    );
+    const c = monthly(
+      'C',
+      [
+        ['2025-01-31', 100],
+        ['2025-02-28', 100],
+        ['2025-03-10', 100],
+        ['2025-04-30', 0],
+      ],
+      {
+        flows: [
+          { date: '2025-03-15', amountMinor: 100, kind: 'internal_out', counterProductId: 'B' },
+        ],
+      },
+    );
+    const t = portfolioTimeline([a, b, c], knownAggregate(), { state: 'known' });
+    expect(t.rows.map((r) => [r.segmentStart, r.valueMinor])).toEqual([
+      [false, 250],
+      [false, 250],
+      [true, 300],
+      [false, 200],
+    ]);
+    // Březen: složení se změnilo, ale snímky leží na opačných stranách převodu – výchozí stav zatím není.
+    expect(t.rows[2]).toMatchObject({
+      investedMinor: null,
+      cumulativeGainMinor: null,
+      flowsUnavailable: 'internal_transfer_split',
+    });
+    // Duben: výchozí stav 200, žádná fiktivní ztráta 100.
+    expect(t.rows[3]).toMatchObject({
+      investedMinor: 200,
+      cumulativeGainMinor: 0,
+      flowsUnavailable: null,
+    });
+    expect(t.rows[3]!.interval!.gainMinor).toBeNull();
+  });
+
+  it('náklad v jiné měně než produkt: křivka nákladů nedostupná, ne nula', () => {
+    const p = monthly(
+      'A',
+      [
+        ['2025-01-31', 100],
+        ['2025-02-28', 100],
+      ],
+      { costs: [{ date: '2025-02-28', amountMinor: 50 }] },
+    );
+    const costs = (p as unknown as { series: { costs: Record<string, unknown> } }).series.costs;
+    costs.coverage = {
+      state: 'full',
+      actualCoverage: 'full',
+      hasUnknown: false,
+      needsReview: false,
+    };
+    costs.actual = [
+      {
+        currency: 'EUR',
+        totalExTaxMinor: 50,
+        taxMinor: 0,
+        alreadyInValueMinor: 50,
+        paidOutsideMinor: 0,
+        amountsComplete: true,
+      },
+    ];
+    costs.countedActual = [
+      { date: '2025-02-28', amountMinor: 50, currency: 'EUR', feeType: 'management' },
+    ];
+    const product = productTimeline(p, false);
+    expect(product).toMatchObject({ costsKnown: false, costsUnavailable: 'other_currency' });
+    expect(product.rows.map((r) => r.cumulativeCostsMinor)).toEqual([null, null]);
+    const portfolio = portfolioTimeline([p], undefined, { state: 'no_flows', productIds: [] });
+    expect(portfolio).toMatchObject({ costsKnown: false, costsUnavailable: 'other_currency' });
+    expect(portfolio.rows.map((r) => r.cumulativeCostsMinor)).toEqual([null, null]);
+    const html = timelineSection({
+      id: 'k',
+      timeline: portfolio,
+      heading: 'Portfolio',
+      unknownFlows: 'neznámé',
+      names: new Map(),
+    });
+    expect(html).toContain('v jiné měně než graf');
+    expect(html).not.toContain('iv-key iv-cost');
+  });
+
+  it('chybějící či neplatný snímek je mezera; starší platný ho v portfoliu nenahradí', () => {
+    const a = fake('A', [
+      { date: '2025-01-31', valueMinor: 100 },
+      { date: '2025-02-28', valueMinor: 110 },
+      { date: '2025-03-31', valueMinor: 120 },
+    ]);
+    const points = (a as unknown as { series: { points: unknown[] } }).series.points;
+    points[1] = { date: '2025-02-28', valueMinor: null, gap: true, reason: 'snapshot_missing' };
+    const product = productTimeline(a, false);
+    expect(product.rows.map((r) => [r.gap, r.valueMinor])).toEqual([
+      [null, 100],
+      ['snapshot_missing', null],
+      [null, 120],
+    ]);
+    const b = monthly('B', [
+      ['2025-01-31', 5],
+      ['2025-02-28', 5],
+      ['2025-03-31', 5],
+    ]);
+    const t = portfolioTimeline([a, b], undefined, { state: 'no_flows', productIds: [] });
+    expect(t.rows.map((r) => [r.gap, r.valueMinor])).toEqual([
+      [null, 105],
+      ['snapshot_missing', null],
+      [null, 125],
+    ]);
+    points[1] = { date: '2025-02-28', valueMinor: null, gap: true, reason: 'snapshot_invalid' };
+    expect(
+      portfolioTimeline([a, b], undefined, { state: 'no_flows', productIds: [] }).rows[1]!.gap,
+    ).toBe('snapshot_invalid');
+  });
+
   it('sporný potřebný snímek dělá mezeru a starší hodnota ho nenahradí', () => {
     const a = monthly('A', [
       ['2025-01-31', 100],
@@ -928,6 +1065,26 @@ describe('přehled investic – D1 a stránka', () => {
     expect(html).toContain('Skutečné náklady pokrývají období jen zčásti');
     expect(html).toContain('3,00 Kč');
     expect(html).toContain('Žádný doložený skutečný náklad');
+  });
+
+  it('chybějící snímek z evidence je v grafu mezera, ne čára přes něj', async () => {
+    await apply([
+      product('A'),
+      snap('A', '2025-01-31', 100000),
+      snap('A', '2025-02-28', 100000),
+      { ...snap('A', '2025-03-31', 0), state: 'missing', valueMinor: null },
+      snap('A', '2025-04-30', 100000),
+    ]);
+    const { html } = await page(`/t/t1/investice/prehled?${PERIOD}`, owner);
+    expect(html).toContain('Mezera – snímek chybí (zdroj hodnotu neuvádí)');
+    const detail = await page(`/t/t1/investice/prehled?${PERIOD}&produkt=A`, owner);
+    expect(detail.html).toContain('31. 03. 2025 · snímek chybí (zdroj hodnotu neuvádí)');
+    // Výpočet výnosu RFIN-31 se nemění: chybějící snímek do něj nevstupuje.
+    const r = await investmentReturns(scope(), {
+      from: '2025-01-01',
+      to: '2025-12-31',
+    });
+    expect(r.products[0]).toMatchObject({ period: { valuationTo: '2025-04-30' } });
   });
 
   it('cizí rodina, host bez modulu a host s modulem bez bankovních detailů', async () => {

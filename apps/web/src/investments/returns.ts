@@ -462,7 +462,12 @@ export type SeriesFlow = {
 };
 export type SeriesPoint =
   | { date: string; valueMinor: number; gap: false }
-  | { date: string; valueMinor: null; gap: true; reason: 'snapshot_conflict' };
+  | {
+      date: string;
+      valueMinor: null;
+      gap: true;
+      reason: 'snapshot_conflict' | 'snapshot_missing' | 'snapshot_invalid';
+    };
 export type SeriesCost = {
   date: string;
   amountMinor: number;
@@ -544,6 +549,20 @@ export async function investmentReturns(scope: TenantScope, input: ReturnsInput)
       ])
     : [undefined, undefined, undefined];
   const valuationRows = (valuationResult?.results ?? []) as ValuationRow[];
+  // Graf RFIN-43: vybrané snímky bez hodnoty (chybějící/neplatné) jsou mezery; vstupy výpočtu nemění.
+  const unusableRows =
+    input.includeSeries && ids.length
+      ? (
+          await scope
+            .prepare(
+              `SELECT v.product_id,v.as_of,v.state FROM valuations v JOIN investment_products p ON p.tenant_id=v.tenant_id AND p.id=v.product_id WHERE v.tenant_id=?1 AND v.product_id IN (SELECT value FROM json_each(?2)) AND v.currency=p.currency AND v.selected=1 AND v.state IN ('missing','invalid') AND v.as_of>=?3 AND v.as_of<=?4 ORDER BY v.product_id,v.as_of LIMIT ${MAX_ROWS + 1}`,
+              JSON.stringify(ids),
+              lookback,
+              to,
+            )
+            .all<{ product_id: string; as_of: string; state: string }>()
+        ).results
+      : [];
   const flowRows = (flowResult?.results ?? []) as Row[];
   const linkedCostRows = (linkedCostResult?.results ?? []) as Row[];
   // Doložený způsob úhrady nákladů navázaných na alokaci fee/tax toku (RFIN-41 `flowId`).
@@ -557,7 +576,8 @@ export async function investmentReturns(scope: TenantScope, input: ReturnsInput)
   if (
     valuationRows.length > MAX_ROWS ||
     flowRows.length > MAX_ROWS ||
-    linkedCostRows.length > MAX_ROWS
+    linkedCostRows.length > MAX_ROWS ||
+    unusableRows.length > MAX_ROWS
   )
     throw new ToolError('Příliš mnoho ocenění nebo toků v období. Zužte období nebo výběr.');
 
@@ -901,13 +921,23 @@ export async function investmentReturns(scope: TenantScope, input: ReturnsInput)
   const productSeries = (s: State, flowsComplete: boolean) => {
     const summary = s.costSummary;
     return {
-      points: valuationRows
-        .filter((v) => v.product_id === s.product.id && v.as_of >= (s.start?.as_of ?? from))
-        .map((v): SeriesPoint =>
-          isOpenConflict(v.conflicting_sources, v.unreviewed_sources)
-            ? { date: v.as_of, valueMinor: null, gap: true, reason: 'snapshot_conflict' }
-            : { date: v.as_of, valueMinor: minor(v.value)!, gap: false },
-        ),
+      points: [
+        ...valuationRows
+          .filter((v) => v.product_id === s.product.id && v.as_of >= (s.start?.as_of ?? from))
+          .map((v): SeriesPoint =>
+            isOpenConflict(v.conflicting_sources, v.unreviewed_sources)
+              ? { date: v.as_of, valueMinor: null, gap: true, reason: 'snapshot_conflict' }
+              : { date: v.as_of, valueMinor: minor(v.value)!, gap: false },
+          ),
+        ...unusableRows
+          .filter((v) => v.product_id === s.product.id && v.as_of >= (s.start?.as_of ?? from))
+          .map((v): SeriesPoint => ({
+            date: v.as_of,
+            valueMinor: null,
+            gap: true,
+            reason: v.state === 'missing' ? 'snapshot_missing' : 'snapshot_invalid',
+          })),
+      ].sort((a, b) => a.date.localeCompare(b.date)),
       flowsComplete,
       flows: flowsComplete ? seriesFlows(s.flows) : [],
       costs: {

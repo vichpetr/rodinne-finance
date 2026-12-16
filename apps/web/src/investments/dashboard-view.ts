@@ -28,6 +28,8 @@ export const UNKNOWN = {
 
 const GAP_LABELS: Record<string, string> = {
   snapshot_conflict: 'rozpor zdrojů snímku',
+  snapshot_missing: 'snímek chybí (zdroj hodnotu neuvádí)',
+  snapshot_invalid: 'neplatný snímek',
   missing_product_snapshot: 'některý produkt nemá v měsíci dost čerstvý snímek',
   closed_without_zero_snapshot: 'uzavřený produkt bez doloženého nulového snímku',
   internal_transfer_split:
@@ -321,7 +323,13 @@ export function timelineSection(opts: {
       ? `Vložené prostředky a přírůstek: ${escape(opts.unknownFlows)}. Graf ukazuje jen hodnotu; změna hodnoty není výnos.`
       : '',
     !t.costsKnown
-      ? `Náklady: ${UNKNOWN.noCosts.toLowerCase()} u některého produktu – křivka nákladů se nekreslí.`
+      ? `Náklady: ${
+          t.costsUnavailable === 'other_currency'
+            ? 'některý skutečný náklad je v jiné měně než graf (kurz se neodhaduje)'
+            : t.costsUnavailable === 'amounts_incomplete'
+              ? 'některý skutečný náklad nemá doloženou částku (např. jen procento)'
+              : `${UNKNOWN.noCosts.toLowerCase()} u některého produktu`
+        } – křivka nákladů se nekreslí, není to nula.`
       : '',
     nonSimultaneous.length
       ? `Prázdné body skládají poslední známé hodnoty produktů z různých dnů v měsíci (nejstarší z ${escape(formatDate([...nonSimultaneous].map((r) => r.oldestDate!).sort()[0]!))}); nejde o ocenění k jednomu dni.`
