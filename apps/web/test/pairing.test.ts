@@ -96,6 +96,40 @@ describe('pairing', () => {
     expect(byId.insurer).toMatchObject({ type: 'expense', category_id: 'loan' });
   });
 
+  it('páruje převod mezi měnami podle přepočtu kurzem ČNB jen při vzájemné shodě', async () => {
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO accounts (id, tenant_id, name, number, bank_code, tracked, currency) VALUES ('eur', 't1', 'EUR', '000000-4444444444', '0000', 1, 'EUR')",
+      ),
+      env.DB.prepare(
+        `INSERT INTO transactions (id, tenant_id, account_id, dedup_key, booked_at, amount, currency, amount_czk, counterparty_account) VALUES
+          ('fx-out-1', 't1', 'a1', 'f1', '2025-02-11', -177096, 'CZK', NULL, '000000-4444444444/0000'),
+          ('fx-in-1', 't1', 'eur', 'f2', '2025-02-11', 7290, 'EUR', 172800, '000000-1111111111/0000'),
+          ('fx-out-2', 't1', 'a1', 'f3', '2025-02-12', -182000, 'CZK', NULL, '000000-4444444444/0000'),
+          ('fx-in-2', 't1', 'eur', 'f4', '2025-02-12', 7492, 'EUR', 177500, '000000-1111111111/0000'),
+          ('fx-far', 't1', 'a1', 'f5', '2025-03-01', -50000, 'CZK', NULL, '000000-4444444444/0000'),
+          ('fx-far-in', 't1', 'eur', 'f6', '2025-03-01', 1000, 'EUR', 25000, '000000-1111111111/0000'),
+          ('zero', 't1', 'a1', 'f7', '2025-03-05', 0, 'CZK', NULL, '000000-2222222222/0000'),
+          ('zero-in', 't1', 'a2', 'f8', '2025-03-05', 0, 'CZK', NULL, '000000-1111111111/0000')`,
+      ),
+    ]);
+    const scope = new TenantScope(env.DB, (await listMemberships(env.DB, 'owner'))[0]!);
+    await pairInternalTransfers(scope, 'owner');
+    const rows = await env.DB.prepare(
+      "SELECT id, pair_id FROM transactions WHERE id LIKE 'fx%' OR id LIKE 'zero%'",
+    ).all<{ id: string; pair_id: string | null }>();
+    const byId = Object.fromEntries(rows.results.map((r) => [r.id, r.pair_id]));
+    expect(byId['fx-out-1']).toBeTruthy();
+    expect(byId['fx-out-1']).toBe(byId['fx-in-1']);
+    expect(byId['fx-out-2']).toBeTruthy();
+    expect(byId['fx-out-2']).toBe(byId['fx-in-2']);
+    // 500 Kč proti 250 Kč je mimo toleranci kurzu.
+    expect(byId['fx-far']).toBeNull();
+    expect(byId['fx-far-in']).toBeNull();
+    expect(byId.zero).toBeNull();
+    expect(byId['zero-in']).toBeNull();
+  });
+
   it('is idempotent', async () => {
     const scope = new TenantScope(env.DB, (await listMemberships(env.DB, 'owner'))[0]!);
     await pairInternalTransfers(scope, 'owner');

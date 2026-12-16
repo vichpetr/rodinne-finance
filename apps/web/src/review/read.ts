@@ -397,7 +397,7 @@ async function transferItems(scope: TenantScope, f: ReviewFilter, ctx: Context) 
         `SELECT t.id, t.account_id, t.booked_at, t.amount, t.currency, t.counterparty_name, t.counterparty_account,
            a.name AS account_name, t.type, t.category_id, t.statement_id
          FROM transactions t JOIN accounts a ON a.tenant_id = t.tenant_id AND a.id = t.account_id
-         WHERE t.tenant_id = ?1 AND t.type = 'internal_transfer' AND t.pair_id IS NULL
+         WHERE t.tenant_id = ?1 AND t.type = 'internal_transfer' AND t.pair_id IS NULL AND t.amount <> 0
            AND t.counterparty_account IS NOT NULL${w.sql()}
          ORDER BY t.booked_at DESC, t.id LIMIT ${SOURCE_LIMIT + 1}`,
         ...w.params,

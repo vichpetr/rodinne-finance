@@ -5,6 +5,8 @@ import { categoryFitsAmount } from './category-direction';
 
 /** Největší rozdíl data dvou stran vlastního převodu ve dnech. */
 export const PAIR_MAX_DAYS = 3;
+/** Největší relativní rozdíl kurzu banky od ČNB u převodu mezi účty v různých měnách. */
+export const PAIR_FX_TOLERANCE = 0.05;
 export class PairingError extends Error {}
 
 type Tx = {
@@ -12,6 +14,8 @@ type Tx = {
   account_id: string;
   booked_at: string;
   amount: number;
+  currency: string;
+  amount_czk: number | null;
   counterparty_account: string | null;
   type: string | null;
   category_id: string | null;
@@ -27,6 +31,22 @@ export type PairingResult = { pairs: number; untrackedTransfers: number; changeS
 
 function days(a: string, b: string): number {
   return Math.abs(Date.parse(a.slice(0, 10)) - Date.parse(b.slice(0, 10))) / 86_400_000;
+}
+
+function czk(tx: Tx): number | null {
+  return tx.currency === 'CZK' ? tx.amount : tx.amount_czk;
+}
+
+/**
+ * Relativní rozdíl protistran převodu mezi měnami přepočtených kurzem ČNB (amount_czk);
+ * null, když nejde o opačné pohyby v různých měnách se známým přepočtem.
+ */
+function fxGap(a: Tx, b: Tx): number | null {
+  if (a.currency === b.currency || Math.sign(a.amount) !== -Math.sign(b.amount)) return null;
+  const x = czk(a);
+  const y = czk(b);
+  if (x === null || y === null || x === 0 || y === 0) return null;
+  return Math.abs(Math.abs(x) - Math.abs(y)) / Math.max(Math.abs(x), Math.abs(y));
 }
 
 /** Kategorie pro vlastní převody: „interní“ pro sledované účty, „nesledovaný“ pro ostatní. */
@@ -63,7 +83,9 @@ export function inferTransferRoles(rows: { id: string; name: string }[]): {
 
 /**
  * Označí převody mezi vlastními účty rodiny (účty všech osob v domácnosti) jako interní.
- * Pár = protiúčet je vlastní sledovaný účet, opačná částka, rozdíl data nejvýš 3 dny.
+ * Pár = protiúčet je vlastní sledovaný účet, opačná částka, rozdíl data nejvýš 3 dny. Mezi účty v různých
+ * měnách stačí opačné znaménko a přepočet kurzem ČNB do PAIR_FX_TOLERANCE, když je nejbližší shoda vzájemná.
+ * Nulové pohyby se nepárují.
  * Převod na vlastní účet bez protějšku (nesledovaný účet, chybějící výpis) je interní bez páru.
  * Interní převod s jinou než převodovou kategorií dostane převodovou kategorii.
  */
@@ -86,10 +108,10 @@ export async function pairInternalTransfers(
 
   const txs = await scope
     .prepare(
-      `SELECT t.id, t.account_id, t.booked_at, t.amount, t.counterparty_account, t.type,
+      `SELECT t.id, t.account_id, t.booked_at, t.amount, t.currency, t.amount_czk, t.counterparty_account, t.type,
          t.category_id, c.kind AS category_kind
        FROM transactions t LEFT JOIN categories c ON c.tenant_id = t.tenant_id AND c.id = t.category_id
-       WHERE t.tenant_id = ?1 AND t.counterparty_account IS NOT NULL
+       WHERE t.tenant_id = ?1 AND t.counterparty_account IS NOT NULL AND t.amount <> 0
          AND (t.classified_by IS NULL OR t.classified_by <> 'user')
          AND NOT EXISTS (SELECT 1 FROM guardianship_settlements g
            WHERE g.tenant_id = t.tenant_id AND g.transaction_id = t.id)
@@ -160,6 +182,36 @@ export async function pairInternalTransfers(
     }
   };
 
+  const counterparts = (tx: Tx, targetId: string) =>
+    (open.get(targetId) ?? []).filter(
+      (o) =>
+        !used.has(o.tx.id) &&
+        o.tx.id !== tx.id &&
+        own.get(normAccount(o.tx.counterparty_account))?.id === tx.account_id &&
+        days(o.tx.booked_at, tx.booked_at) <= PAIR_MAX_DAYS,
+    );
+  const findMatch = (tx: Tx, targetId: string) =>
+    counterparts(tx, targetId)
+      .filter((o) => o.tx.currency === tx.currency && o.tx.amount === -tx.amount)
+      .sort((a, b) => days(a.tx.booked_at, tx.booked_at) - days(b.tx.booked_at, tx.booked_at))[0];
+  /** Převod mezi měnami: nejbližší den, pak nejbližší přepočet; jen když je volba vzájemná. */
+  const bestFx = (tx: Tx, targetId: string) =>
+    counterparts(tx, targetId)
+      .map((o) => ({ o, gap: fxGap(tx, o.tx) }))
+      .filter(
+        (c): c is { o: (typeof candidates)[number]; gap: number } =>
+          c.gap !== null && c.gap <= PAIR_FX_TOLERANCE,
+      )
+      .sort(
+        (a, b) =>
+          days(a.o.tx.booked_at, tx.booked_at) - days(b.o.tx.booked_at, tx.booked_at) ||
+          a.gap - b.gap,
+      )[0]?.o;
+  const findFxMatch = (tx: Tx, targetId: string) => {
+    const match = bestFx(tx, targetId);
+    return match && bestFx(match.tx, tx.account_id)?.tx.id === tx.id ? match : undefined;
+  };
+
   for (const { tx, target } of candidates) {
     if (paired.has(tx.id)) {
       markOnly(tx, true);
@@ -174,16 +226,7 @@ export async function pairInternalTransfers(
       markOnly(tx, false);
       continue;
     }
-    const match = (open.get(target.id) ?? [])
-      .filter(
-        (o) =>
-          !used.has(o.tx.id) &&
-          o.tx.id !== tx.id &&
-          own.get(normAccount(o.tx.counterparty_account))?.id === tx.account_id &&
-          o.tx.amount === -tx.amount &&
-          days(o.tx.booked_at, tx.booked_at) <= PAIR_MAX_DAYS,
-      )
-      .sort((a, b) => days(a.tx.booked_at, tx.booked_at) - days(b.tx.booked_at, tx.booked_at))[0];
+    const match = findMatch(tx, target.id) ?? findFxMatch(tx, target.id);
     if (!match) {
       markOnly(tx, true);
       continue;
