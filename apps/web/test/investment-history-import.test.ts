@@ -13,6 +13,7 @@ import {
   type KnownProduct,
 } from '../src/investments/history-import';
 import { FAMILY_TOOLS } from '../src/mcp/server';
+import { maskAccounts } from '../src/mcp/mask';
 
 const scope = (role: 'owner' | 'guest' | 'member' = 'owner', tenant = 't1') =>
   new TenantScope(env.DB, {
@@ -245,20 +246,24 @@ describe('import historie – čisté funkce', () => {
         controlTotals: [
           { date: '2024-12-31', currency: 'CZK', total: '1 500 Kč', source: 'f / D2' },
           { date: '2024-12', currency: 'CZK', total: '1' },
+          { date: '2024-12-31', currency: 'CZK', total: '1 000 Kč' },
         ],
       },
       products,
       [],
     );
     expect(r.report.summary).toMatchObject({ accepted: 1, duplicate: 1, rejected: 1 });
-    expect(r.report.controlTotals[0]).toMatchObject({
+    expect(r.report.controlTotals).toMatchObject({ match: 1, mismatch: 1, invalid: 1, count: 2 });
+    expect(r.report.controlTotals.items[0]).toMatchObject({
       status: 'mismatch',
       controlMinor: 150000,
       computedMinor: 100000,
       differenceMinor: 50000,
+      unexplainedRowCount: 1,
       unexplainedRows: [expect.objectContaining({ reason: 'formula_error', status: 'rejected' })],
     });
-    expect(r.report.controlTotals[1]).toMatchObject({ status: 'invalid_control' });
+    expect(r.report.controlTotals.items[1]).toMatchObject({ status: 'invalid_control' });
+    expect(r.report.computedTotals).toMatchObject({ count: 1, truncated: false });
   });
 
   it('limity vstupu', () => {
@@ -465,5 +470,52 @@ describe('import historie – D1 a MCP', () => {
       aliases: { x: 'A' },
     });
     expect(validated.issues).toBeUndefined();
+  });
+  it('velký import: report se vejde do limitu odpovědi a návrh neprojde naprázdno', async () => {
+    const tool = (name: string) => FAMILY_TOOLS.find((t) => t.name === name)!;
+    const output = (name: string, result: unknown) =>
+      tool(name).formatOutput!(maskAccounts(result)) as object;
+    const file = `Investice ${'x'.repeat(180)}`;
+    const day = (i: number) => new Date(Date.UTC(2015, 0, 1 + i)).toISOString().slice(0, 10);
+    const big = (maxListed?: number) => ({
+      rows: Array.from({ length: 2000 }, (_, i) => ({
+        ...row(file, `B${i + 2}`, day(i), '', `${i + 1}00,00 Kč`),
+        productId: 'A',
+      })),
+      controlTotals: Array.from({ length: 2000 }, (_, i) => ({
+        date: day(i),
+        currency: 'CZK',
+        total: `${i + 1}00,01`,
+        source: `${file} / C${i + 2}`,
+      })),
+      ...(maxListed === undefined ? {} : { maxListed }),
+    });
+    const sets = () => env.DB.prepare('SELECT count(*) AS n FROM change_sets').first<number>('n');
+    for (const maxListed of [undefined, 0]) {
+      const preview = await previewHistoryImport(scope(), big(maxListed));
+      expect(preview.summary.accepted).toBe(2000);
+      expect(preview.controlTotals).toMatchObject({ mismatch: 2000, count: 2000, truncated: true });
+      expect(
+        JSON.stringify(output('preview_investment_history_import', preview)).length,
+      ).toBeLessThan(256 * 1024);
+    }
+    // Při maxListed 500 by odpověď limit překročila: nic se nenavrhne.
+    await expect(
+      previewHistoryImport(scope(), big(500)).then((r) =>
+        output('preview_investment_history_import', r),
+      ),
+    ).rejects.toThrow('256 KiB');
+    const before = (await sets())!;
+    await expect(proposeHistoryImport(scope(), 'owner', big(500))).rejects.toThrow('žádná sada');
+    expect(await sets()).toBe(before);
+
+    const proposed = await proposeHistoryImport(scope(), 'owner', { ...big(), maxSets: 3 });
+    expect(proposed.proposal.createdSets).toHaveLength(3);
+    expect(proposed.proposal.remainingAccepted).toBe(1940);
+    const sent = output('propose_investment_history_import', proposed) as typeof proposed;
+    expect(sent.proposal.createdSets.map((c) => c.changeSetId)).toEqual(
+      proposed.proposal.createdSets.map((c) => c.changeSetId),
+    );
+    expect(await sets()).toBe(before + 3);
   });
 });

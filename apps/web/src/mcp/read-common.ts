@@ -85,12 +85,17 @@ export function readTool<T extends object>(
     run: (args, context) => run(args as T, context),
     formatOutput(masked) {
       const output = clipOutput(masked);
-      if (new TextEncoder().encode(JSON.stringify(output)).length > 256 * 1024) {
+      if (!outputFits(output)) {
         throw new ToolError('Výsledek překračuje 256 KiB. Zmenšete limit nebo zpřesněte filtry.');
       }
       return output;
     },
   };
+}
+
+/** Mez odpovědi čtecích nástrojů; hodnota už musí být zamaskovaná a oříznutá (`clipOutput`). */
+export function outputFits(clipped: unknown): boolean {
+  return new TextEncoder().encode(JSON.stringify(clipped)).length <= 256 * 1024;
 }
 
 export function calendarDate(value: string): boolean {

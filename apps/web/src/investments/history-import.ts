@@ -1,5 +1,6 @@
 import type { Row } from '../changes';
-import { calendarDate } from '../mcp/read-common';
+import { calendarDate, clipOutput, outputFits } from '../mcp/read-common';
+import { maskAccounts } from '../mcp/mask';
 import { ToolError } from '../mcp/tools';
 import { ownData } from '../mcp/write-validation';
 import { TenantAccessError, type TenantScope } from '../tenancy';
@@ -138,7 +139,9 @@ type RowReport = {
   priceCurrency?: string | null;
   duplicateOf?: number;
   existing?: ReturnType<typeof existingView>[];
+  existingCount?: number;
   otherRows?: { index: number; source: string; valueMinor: number; quantity: string | null }[];
+  otherRowCount?: number;
 };
 
 const fail = (reason: RejectReason) => ({ ok: false as const, reason });
@@ -496,20 +499,22 @@ export function classifyRows(
     });
   for (const [key, rows] of groups) {
     const known = existing.get(key) ?? [];
-    const knownView = known.slice(0, 10).map(existingView);
+    const knownView = known.slice(0, 3).map(existingView);
+    const knownExtra = { existing: knownView, existingCount: known.length };
     if (new Set(rows.map(signature)).size > 1) {
       for (const r of rows)
         view(r, 'conflict', 'input_conflict', {
           otherRows: rows
             .filter((o) => o !== r)
-            .slice(0, 10)
+            .slice(0, 3)
             .map((o) => ({
               index: o.index,
               source: o.source,
               valueMinor: o.valueMinor,
               quantity: o.quantity,
             })),
-          ...(known.length ? { existing: knownView } : {}),
+          otherRowCount: rows.length - 1,
+          ...(known.length ? knownExtra : {}),
         });
       continue;
     }
@@ -522,9 +527,12 @@ export function classifyRows(
     const match = known.find((e) => sameEvidence(representative, e));
     if (match) {
       for (const r of rows)
-        view(r, 'duplicate', match.changeSetId ? 'pending_same_value' : 'existing_same_value', {
-          existing: knownView,
-        });
+        view(
+          r,
+          'duplicate',
+          match.changeSetId ? 'pending_same_value' : 'existing_same_value',
+          knownExtra,
+        );
     } else if (known.length) {
       counted.pop();
       const pendingOnly = known.every((e) => e.changeSetId);
@@ -537,7 +545,7 @@ export function classifyRows(
             : known.some((e) => e.state === 'valid' && e.valueMinor === r.valueMinor)
               ? 'existing_detail_differs'
               : 'existing_different_value',
-          { existing: knownView },
+          knownExtra,
         );
     } else {
       accepted.push(representative);
@@ -561,15 +569,7 @@ export function classifyRows(
           r.date === date &&
           (r.currency === currency || r.currency === undefined),
       )
-      .slice(0, 50)
-      .map((r) => ({
-        index: r.index,
-        source: r.source,
-        status: r.status,
-        reason: r.reason,
-        productId: r.productId ?? null,
-        valueMinor: r.valueMinor ?? null,
-      }));
+      .map((r) => ({ index: r.index, status: r.status, reason: r.reason }));
   const controls = controlTotals.map((c) => {
     const date = importDate(c.date);
     const currency = currencyCode(c.currency);
@@ -599,9 +599,25 @@ export function classifyRows(
       computedMinor: Number(computed),
       differenceMinor: Number(difference),
       // Rozdíl se jen vysvětluje řádky ke kontrole, nikdy se nedorovnává.
-      unexplainedRows: difference === 0n ? [] : explain(date.date, currency),
+      ...(difference === 0n
+        ? {}
+        : (() => {
+            const rows = explain(date.date, currency);
+            return { unexplainedRowCount: rows.length, unexplainedRows: rows.slice(0, 10) };
+          })()),
     };
   });
+  const limited = <T>(items: T[]) => ({
+    count: items.length,
+    items: items.slice(0, prepared.maxListed),
+    truncated: items.length > prepared.maxListed,
+  });
+  const computed = [...totals.entries()]
+    .map(([key, sum]) => {
+      const [date, currency] = JSON.parse(key) as [string, string];
+      return { date, currency, totalMinor: Number(sum) };
+    })
+    .sort((a, b) => (a.date + a.currency < b.date + b.currency ? -1 : 1));
   const byStatus = (status: Status) => reports.filter((r) => r.status === status);
   const list = (status: Status) => byStatus(status).slice(0, prepared.maxListed);
   const undated = reports.filter((r) => r.status === 'rejected' && !r.date);
@@ -624,14 +640,14 @@ export function classifyRows(
       listsTruncated: (['accepted', 'duplicate', 'conflict', 'rejected'] as const).some(
         (s) => byStatus(s).length > prepared.maxListed,
       ),
-      computedTotals: [...totals.entries()]
-        .map(([key, sum]) => {
-          const [date, currency] = JSON.parse(key) as [string, string];
-          return { date, currency, totalMinor: Number(sum) };
-        })
-        .sort((a, b) => (a.date + a.currency < b.date + b.currency ? -1 : 1))
-        .slice(0, 1000),
-      controlTotals: controls,
+      computedTotals: limited(computed),
+      // Shodné kontrolní součty jen počtem; vypisují se rozdíly a neplatné kontroly.
+      controlTotals: {
+        match: controls.filter((c) => c.status === 'match').length,
+        mismatch: controls.filter((c) => c.status === 'mismatch').length,
+        invalid: controls.filter((c) => c.status === 'invalid_control').length,
+        ...limited(controls.filter((c) => c.status !== 'match')),
+      },
       rowsWithoutExactDate: undated.length,
       totalsBasis:
         'Součet po datu a měně z přijatých a duplicitních hodnot, každý produkt/den/měna jednou. Konflikty a odmítnuté řádky se nezapočítají a rozdíl proti kontrolnímu součtu se nedorovnává.',
@@ -716,6 +732,28 @@ export async function previewHistoryImport(scope: TenantScope, input: HistoryImp
   return (await load(scope, input)).report;
 }
 
+function proposalView(
+  tenantId: string,
+  created: { changeSetId: string; snapshotCount: number }[],
+  proposed: number,
+  failed: number[],
+  remaining: number,
+) {
+  return {
+    createdSets: created.map((c) => ({
+      ...c,
+      previewUrl: `/t/${encodeURIComponent(tenantId)}/zmeny/${encodeURIComponent(c.changeSetId)}`,
+    })),
+    proposedSnapshots: proposed,
+    rejectedByValidation: failed.length,
+    rejectedRowIndexes: failed.slice(0, 100),
+    remainingAccepted: remaining,
+    note: created.length
+      ? 'Návrhy nic nezapsaly. Každou sadu musí vlastník výslovně schválit (apply_changes nebo Ke schválení); zbývající řádky navrhne další volání.'
+      : 'Nevznikla žádná sada: nic nového k zápisu.',
+  };
+}
+
 /**
  * Přijaté řádky navrhne jako běžné neměnné sady `record_snapshot` (origin sheets, neověřeno)
  * po 20; zapíše je až výslovné schválení každé sady vlastníkem.
@@ -732,6 +770,22 @@ export async function proposeHistoryImport(
   const reason = input.reason?.trim() || 'Import historie investic z Google Sheets';
   if (reason.length > 500) throw new ToolError('Důvod má nejvýš 500 znaků.');
   const { accepted, report } = await load(scope, input);
+  // Po vytvoření sad už odpověď nesmí selhat na limitu, jinak by klient neznal jejich ID.
+  // Proto se před návrhem ověří nejhorší možná odpověď (maxSets sad s nejdelším ID).
+  const worstCase = proposalView(
+    scope.tenantId,
+    Array.from({ length: maxSets }, () => ({
+      changeSetId: 'x'.repeat(160),
+      snapshotCount: SNAPSHOTS_PER_SET,
+    })),
+    Number.MAX_SAFE_INTEGER,
+    Array.from({ length: 100 }, () => Number.MAX_SAFE_INTEGER),
+    Number.MAX_SAFE_INTEGER,
+  );
+  if (!outputFits(clipOutput(maskAccounts({ ...report, proposal: worstCase }))))
+    throw new ToolError(
+      'Odpověď by překročila 256 KiB, proto žádná sada nevznikla. Snižte maxListed nebo rozdělte import.',
+    );
   const operation = (r: Normalized) => ({
     kind: 'record_snapshot',
     productId: r.productId,
@@ -783,18 +837,12 @@ export async function proposeHistoryImport(
     await propose(accepted.slice(i, i + SNAPSHOTS_PER_SET));
   return {
     ...report,
-    proposal: {
-      createdSets: created.map((c) => ({
-        ...c,
-        previewUrl: `/t/${encodeURIComponent(scope.tenantId)}/zmeny/${encodeURIComponent(c.changeSetId)}`,
-      })),
-      proposedSnapshots: proposed,
-      rejectedByValidation: failed.length,
-      rejectedRowIndexes: failed.slice(0, 100),
-      remainingAccepted: Math.max(0, accepted.length - proposed - failed.length),
-      note: created.length
-        ? 'Návrhy nic nezapsaly. Každou sadu musí vlastník výslovně schválit (apply_changes nebo Ke schválení); zbývající řádky navrhne další volání.'
-        : 'Nevznikla žádná sada: nic nového k zápisu.',
-    },
+    proposal: proposalView(
+      scope.tenantId,
+      created,
+      proposed,
+      failed,
+      Math.max(0, accepted.length - proposed - failed.length),
+    ),
   };
 }
