@@ -380,6 +380,39 @@ describe('investiční náklady – čisté funkce', () => {
     expect(same.actual[0]).toMatchObject({ totalExTaxMinor: 1000 });
   });
 
+  it('vnořený souhrn v jiné měně není uvnitř souhrnu, každá měna má vlastní součet', () => {
+    const s = summarizeCosts(
+      [
+        record({
+          id: 'rok',
+          granularity: 'summary',
+          currency: 'CZK',
+          amountMinor: 100000,
+          periodFrom: '2026-01-01',
+          periodTo: '2026-12-31',
+        }),
+        record({
+          id: 'q1',
+          granularity: 'summary',
+          currency: 'EUR',
+          amountMinor: 10000,
+          periodFrom: '2026-01-01',
+          periodTo: '2026-03-31',
+        }),
+      ],
+      '2026-01-01',
+      '2026-12-31',
+    );
+    expect(s.records.find((r) => r.id === 'q1')).toMatchObject({
+      status: 'counted',
+      parentId: null,
+    });
+    expect(s.actual.map((a) => [a.currency, a.totalExTaxMinor]).sort()).toEqual([
+      ['CZK', 100000],
+      ['EUR', 10000],
+    ]);
+  });
+
   it('odhad nahradí doložený skutečný náklad, odhad zůstane v historii', () => {
     const estimate = record({
       id: 'est',

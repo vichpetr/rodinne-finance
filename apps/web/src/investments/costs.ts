@@ -261,6 +261,7 @@ function resolve(records: ResolvedCost[]): void {
   const related = (a: CostRecord, b: CostRecord) =>
     a.currency === b.currency && typesOverlap(a, b) && overlaps(a, b);
   const nests = (outer: CostRecord, inner: CostRecord) =>
+    outer.currency === inner.currency &&
     covers(outer, inner) &&
     contains(outer, inner) &&
     !(
@@ -277,7 +278,7 @@ function resolve(records: ResolvedCost[]): void {
         b.conflictWith.push(a.id);
       }
   });
-  // Obsahující souhrny bez rozporu tvoří řetěz (jinak by byly v rozporu), v pořadí od nejširšího.
+  // Obsahující souhrny téže měny bez rozporu tvoří řetěz (jinak by byly v rozporu), v pořadí od nejširšího.
   const valid = summaries.filter((s) => s.status !== 'conflict');
   valid.forEach((s, i) => {
     const parent = valid
