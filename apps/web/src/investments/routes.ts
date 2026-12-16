@@ -114,13 +114,24 @@ export function investmentRoutes() {
       rows.length
         ? `<ul>${rows.map((t) => `<li>${escape(formatMinorAmount(t.totalExTaxMinor, t.currency))} bez daní${t.taxMinor ? `, daně ${escape(formatMinorAmount(t.taxMinor, t.currency))}` : ''}; už v hodnotě ${escape(formatMinorAmount(t.alreadyInValueMinor, t.currency))}, placeno mimo produkt ${escape(formatMinorAmount(t.paidOutsideMinor, t.currency))}${t.chargeMethodUnknownMinor ? `, způsob úhrady neuveden ${escape(formatMinorAmount(t.chargeMethodUnknownMinor, t.currency))}` : ''}${t.amountsComplete ? '' : ' (součet neúplný)'}</li>`).join('')}</ul>`
         : `<p class="muted">${empty}</p>`;
+    const fixedRate = (
+      amount: number,
+      effective: number | null,
+      discount: string | null,
+      currency: string,
+    ) =>
+      discount === null
+        ? escape(formatMinorAmount(amount, currency))
+        : effective === null
+          ? `Nelze přesně vyčíslit: sleva ${escape(discount)} % z ${escape(formatMinorAmount(amount, currency))} nevychází na celé haléře`
+          : `${escape(formatMinorAmount(effective, currency))}<br>po slevě ${escape(discount)} % z ${escape(formatMinorAmount(amount, currency))}`;
     const costSection = costs
       ? `<h2>Náklady produktu ${escape(costs.productName)} ${infoTip('investice-naklady', 'Souhrn za období je rozhodující, položky uvnitř jsou jen jeho rozpis a nepřičítají se. Odhad nahradí doložený skutečný náklad. Neznámý náklad není nula. Náklady stržené v portfoliu nebo zahrnuté v ceně fondu už jsou v hodnotě.', 'Jak se náklady počítají')}</h2><p>Období ${escape(from)} až ${escape(to)}. ${escape(COVERAGE[costs.coverage.state] ?? costs.coverage.state)}${costs.coverage.hasUnknown ? '; některé náklady jsou neznámé' : ''}${costs.coverage.needsReview ? '; některé záznamy čekají na kontrolu' : ''}.</p><h3>Skutečné náklady</h3>${costTotals(costs.actual, 'Bez doložených skutečných nákladů.')}<h3>Odhady</h3>${costTotals(costs.estimates, 'Bez platných odhadů.')}${table(
           ['Druh nákladu', 'Období', 'Sazba', 'Zdroj / platnost'],
           costs.rates.flatMap((r) =>
             r.segments.map(
               (seg) =>
-                `<tr><td>${state(r.feeType)}</td><td>${escape(seg.from)} – ${escape(seg.to)}</td><td>${seg.state === 'known' ? (seg.effectivePercent !== null && seg.effectivePercent !== undefined ? `${escape(seg.effectivePercent)} %` : seg.amountMinor !== null && seg.amountMinor !== undefined ? escape(formatMinorAmount(seg.amountMinor, String(seg.currency))) : '') : seg.state === 'unknown' ? 'Neznámá (není nula)' : seg.state === 'conflict' ? 'Rozpor zdrojů' : 'Nedoloženo'}${seg.chargeMethod ? `<br>${state(seg.chargeMethod)}` : ''}</td><td>${seg.sourceKind ? state(seg.sourceKind) : ''}${seg.validFrom ? `<br>od ${escape(String(seg.validFrom))}` : ''}</td></tr>`,
+                `<tr><td>${state(r.feeType)}</td><td>${escape(seg.from)} – ${escape(seg.to)}</td><td>${seg.state === 'known' ? (seg.effectivePercent !== null && seg.effectivePercent !== undefined ? `${escape(seg.effectivePercent)} %${seg.discountPercent ? `<br>po slevě ${escape(seg.discountPercent)} % z ${escape(String(seg.percent))} %` : ''}` : seg.amountMinor !== null && seg.amountMinor !== undefined ? fixedRate(seg.amountMinor, seg.effectiveAmountMinor ?? null, seg.discountPercent ?? null, String(seg.currency)) : '') : seg.state === 'unknown' ? 'Neznámá (není nula)' : seg.state === 'conflict' ? 'Rozpor zdrojů' : 'Nedoloženo'}${seg.chargeMethod ? `<br>${state(seg.chargeMethod)}` : ''}</td><td>${seg.sourceKind ? state(seg.sourceKind) : ''}${seg.validFrom ? `<br>od ${escape(String(seg.validFrom))}` : ''}</td></tr>`,
             ),
           ),
         )}`

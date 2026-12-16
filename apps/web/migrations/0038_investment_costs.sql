@@ -89,7 +89,9 @@ CREATE UNIQUE INDEX investment_cost_source ON investment_costs (tenant_id, sourc
 CREATE INDEX investment_cost_product ON investment_costs (tenant_id, product_id, period_to);
 -- Souhrn nákladů účetního snímku smí nahradit jen jeden výslovný záznam, jinak by se započetl dvakrát.
 CREATE UNIQUE INDEX investment_cost_valuation ON investment_costs (tenant_id, valuation_id) WHERE valuation_id IS NOT NULL;
-CREATE UNIQUE INDEX investment_cost_flow ON investment_costs (tenant_id, flow_id, product_id, fee_type) WHERE flow_id IS NOT NULL;
+-- Alokace toku nese nejvýš jeden náklad: poplatkové druhy sdílí alokaci 'fee', daň alokaci 'tax'.
+CREATE UNIQUE INDEX investment_cost_flow ON investment_costs
+  (tenant_id, flow_id, product_id, (CASE WHEN fee_type = 'tax' THEN 'tax' ELSE 'fee' END)) WHERE flow_id IS NOT NULL;
 
 -- Souhrn účetního snímku patří jen k produktu na stejném účtu a ve stejné měně.
 CREATE TRIGGER investment_cost_valuation_insert BEFORE INSERT ON investment_costs WHEN NEW.valuation_id IS NOT NULL AND NOT EXISTS (

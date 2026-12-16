@@ -177,6 +177,24 @@ describe('investiční náklady – čisté funkce', () => {
     );
   });
 
+  it('stejná sazba s jiným základem, frekvencí či způsobem úhrady je rozpor', () => {
+    for (const other of [
+      { frequency: 'monthly' },
+      { calculationBase: 'nav' },
+      { chargeMethod: 'paid_outside' as const },
+    ])
+      expect(
+        selectRate([rate({ id: 'a' }), rate({ id: 'b', ...other })], 'management', '2026-03-01'),
+      ).toEqual({ state: 'conflict', candidates: ['a', 'b'] });
+    expect(
+      selectRate(
+        [rate({ id: 'a' }), rate({ id: 'b', percent: '1.50' })],
+        'management',
+        '2026-03-01',
+      ),
+    ).toMatchObject({ state: 'known', rate: { id: 'a' } });
+  });
+
   it('položky uvnitř souhrnu se nepřičítají a překryv bez vnoření je rozpor', () => {
     const summary = record({
       id: 'q1',
@@ -707,6 +725,18 @@ describe('investiční náklady – D1 a MCP', () => {
     await expect(
       env.DB.prepare("UPDATE investment_costs SET amount=299 WHERE id='f'").run(),
     ).rejects.toThrow('flow mismatch');
+    // Jedna alokace poplatku nesmí nést dva náklady různého druhu (součet by byl dvojnásobný).
+    await expect(
+      propose([
+        cost('f2', {
+          flowId: 'F',
+          feeType: 'management',
+          chargeMethod: 'paid_outside',
+          sourceLocator: 'r 2',
+        }),
+      ]).then((p) => decideApproved(scope(), p, 'owner', 'apply')),
+    ).rejects.toThrow();
+    expect(await count('investment_costs')).toBe(1);
     await decideApproved(scope(), id, 'owner', 'revert');
     expect(await count('investment_costs')).toBe(0);
     await apply([cost('f', { flowId: 'F', chargeMethod: 'paid_outside' })]);
@@ -729,6 +759,53 @@ describe('investiční náklady – D1 a MCP', () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain('Náklady produktu');
+    await apply([
+      {
+        kind: 'set_fee_rate',
+        rateId: 'fixed',
+        productId: 'A',
+        feeType: 'management',
+        valueState: 'known',
+        amountMinor: 5000,
+        currency: 'CZK',
+        discountPercent: '10',
+        validFrom: '2026-01-01',
+        foundOn: '2026-01-10',
+        sourceKind: 'contract',
+        sourceRef: 'Syntetická smlouva',
+        sourceDate: '2026-01-01',
+        verification: 'unverified',
+      },
+      {
+        kind: 'set_fee_rate',
+        rateId: 'odd',
+        productId: 'A',
+        feeType: 'transaction',
+        valueState: 'known',
+        amountMinor: 333,
+        currency: 'CZK',
+        discountPercent: '10',
+        validFrom: '2026-01-01',
+        foundOn: '2026-01-10',
+        sourceKind: 'contract',
+        sourceRef: 'Syntetická smlouva',
+        sourceLocator: 'článek 2',
+        sourceDate: '2026-01-01',
+        verification: 'unverified',
+      },
+    ]);
+    const again = (
+      await (
+        await app.request(
+          'https://app.test/t/t1/investice?produkt=A&od=2026-01-01&do=2026-03-31',
+          { headers: { cookie: `__Host-session=${token}` } },
+          env,
+        )
+      ).text()
+    ).replace(/\u00a0/g, ' ');
+    expect(again).toContain('45,00 CZK');
+    expect(again).toContain('po slevě 10 % z 50,00 CZK');
+    expect(again).toContain('sleva 10 % z 3,33 CZK nevychází na celé haléře');
     expect(html).toContain('Skutečné náklady pokrývají celé období');
   });
 });

@@ -104,6 +104,9 @@ const valueSignature = (r: FeeRate) =>
     r.amountMinor,
     r.currency,
     r.discountPercent === null ? null : canonicalDecimal(r.discountPercent),
+    r.calculationBase,
+    r.frequency,
+    r.chargeMethod,
   ]);
 /**
  * Sazba platná ke dni: nejvyšší přednost zdroje, v ní nejpozdější valid_from (změna sazby je nový řádek),
