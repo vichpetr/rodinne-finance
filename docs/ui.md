@@ -21,6 +21,9 @@ domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají je
   uživatele, ne data rodiny, proto se neaudituje (stejně jako jméno a poslední přihlášení).
 - Barva avataru domácnosti je odvozená z jejího id (8 tříd `av-N`), protože CSP nepovoluje inline styly.
 - Světlý i tmavý režim přes `prefers-color-scheme` a CSS proměnné v `styles.ts`.
+- **Data** se zobrazují jako `DD. MM. YYYY` (`formatDate` v `layout.ts`), samotný měsíc jako `MM/YYYY`, okamžik jako
+  `HH:MM DD. MM. YYYY` v pražském čase (`formatDateTime`). Uložená data, API, MCP, hodnoty formulářových polí a
+  datové sloupce CSV zůstávají v ISO. Nový text s datem musí jít přes tyto funkce.
 
 ## Hlášky (toasty, RFIN-56)
 
@@ -58,7 +61,7 @@ domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají je
 
 - Pohyby, Přehledy a Rozpočet (i detail nemovitosti) mají filtry ve sbalitelném panelu `filterPanel`
   (`apps/web/src/filter-panel.ts`): `<details>` s nadpisem „Filtr“, ikonou a jednořádkovým souhrnem aktivních filtrů
-  (např. „1. 1. 2024 – 31. 12. 2024 · Kategorie: Bydlení (včetně podkategorií) · Hledat: „xyz““, bez filtrů „Bez filtru“).
+  (např. „01. 01. 2024 – 31. 12. 2024 · Kategorie: Bydlení (včetně podkategorií) · Hledat: „xyz““, bez filtrů „Bez filtru“).
   Panel je ve výchozím stavu sbalený, souhrn je vidět vždy. Rozbalený ukáže mřížku polí s popisky nad nimi
   (4 sloupce, pod 1100 px 2, na mobilu 1), tlačítko „Použít“ a při aktivním filtru „Zrušit filtry“. Funguje bez JS.
 - Pole „Období“ (`periodField`) je tlačítko s názvem období (předvolba, „d. m. rrrr – d. m. rrrr“, u měsíců

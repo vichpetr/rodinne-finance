@@ -61,11 +61,13 @@ export function coverageText(c: AccountCoverage, currency: string): string {
 
 export function basisText(b: ReserveBasis): string[] {
   const out = [
-    `Období: ${b.from} až ${b.to} (${b.months} ukončených měsíců). Skutečné výdaje stejně jako v Přehledech: pohyby typu výdaj včetně hotovosti, po vratkách, bez převodů, investic a mimořádných pohybů, v Kč z uloženého přepočtu.`,
+    `Období: ${formatDate(b.from)} až ${formatDate(b.to)} (${b.months} ukončených měsíců). Skutečné výdaje stejně jako v Přehledech: pohyby typu výdaj včetně hotovosti, po vratkách, bez převodů, investic a mimořádných pohybů, v Kč z uloženého přepočtu.`,
     `Známé výdaje za období: ${amount(b.expenses, 'CZK')}${b.complete ? '' : ' (jen známý mezisoučet)'}.`,
   ];
   if (b.emptyMonths.length)
-    out.push(`Měsíce bez jakýchkoli pohybů: ${b.emptyMonths.join(', ')} – data nejsou úplná.`);
+    out.push(
+      `Měsíce bez jakýchkoli pohybů: ${b.emptyMonths.map(formatDate).join(', ')} – data nejsou úplná.`,
+    );
   if (b.untyped) out.push(`Pohyby bez určeného typu: ${b.untyped}.`);
   if (b.missingFx) out.push(`Výdaje bez přepočtu do Kč: ${b.missingFx}.`);
   if (!b.complete)

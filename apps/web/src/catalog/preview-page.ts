@@ -1,5 +1,5 @@
 import type { IconName } from '../icons';
-import { escape } from '../layout';
+import { escape, formatDate, formatDateTime } from '../layout';
 import { button, callout, type ButtonVariant } from '../ui';
 import type { Row } from '../changes';
 import type { TenantScope } from '../tenancy';
@@ -31,7 +31,7 @@ const str = (v: unknown) => (typeof v === 'string' ? v : null);
 const isArchived = (row: Row | undefined) => Number(row?.archived ?? 0) === 1;
 const u = (n: number, one: string, many: string) =>
   `${n.toLocaleString('cs-CZ')} ${n === 1 ? one : many}`;
-const when = (value: string | null) => (value ? escape(value.slice(0, 16).replace('T', ' ')) : '');
+const when = (value: string | null) => (value ? escape(formatDateTime(value)) : '');
 
 /** Rozdíl katalogu před a po změně, odvozený jen z neměnného review. */
 export function catalogDiff(p: Preview) {
@@ -420,7 +420,7 @@ export function catalogPreviewBody(opts: {
     refs.items
       .map(
         (r) =>
-          `<tr><td>${r.entity === 'cash_entries' ? 'Hotovost' : 'Bankovní pohyb'} · ${escape(String(r.context.booked_at ?? r.context.occurred_at))}<br>${escape(money(String(r.context.amount), String(r.context.currency)))}</td><td>${scroll(oldName(r.beforeId), 'Původní kategorie pohybu')}</td><td>${scroll(newName(r.afterId), 'Nová kategorie pohybu')}</td></tr>`,
+          `<tr><td>${r.entity === 'cash_entries' ? 'Hotovost' : 'Bankovní pohyb'} · ${escape(formatDate(String(r.context.booked_at ?? r.context.occurred_at)))}<br>${escape(money(String(r.context.amount), String(r.context.currency)))}</td><td>${scroll(oldName(r.beforeId), 'Původní kategorie pohybu')}</td><td>${scroll(newName(r.afterId), 'Nová kategorie pohybu')}</td></tr>`,
       )
       .join(''),
   );

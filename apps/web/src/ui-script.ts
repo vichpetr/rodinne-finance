@@ -128,7 +128,7 @@ export const UI_JS = `(() => {
   const MONTHS = ${JSON.stringify(MONTHS)};
   const fmtPeriod = v => {
     let m = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(v);
-    if (m) return Number(m[3]) + '. ' + Number(m[2]) + '. ' + Number(m[1]);
+    if (m) return m[3] + '. ' + m[2] + '. ' + m[1];
     m = /^(\\d{4})-(\\d{2})$/.exec(v);
     return m ? MONTHS[Number(m[2]) - 1] + ' ' + Number(m[1]) : v;
   };

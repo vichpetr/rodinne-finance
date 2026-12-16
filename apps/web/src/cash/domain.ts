@@ -6,6 +6,7 @@ import {
   type Operation,
 } from '../changes';
 import { categoryFitsAmount } from '../category-direction';
+import { formatDate } from '../layout';
 import type { TenantScope } from '../tenancy';
 import { currencyOf, signedAmount, type NewCash } from './parse';
 
@@ -273,7 +274,7 @@ async function checkLinkWindow(
   const booked = w.booked_at.slice(0, 10);
   if (date < addDays(booked, -LINK_DAYS_BEFORE) || date > addDays(booked, LINK_DAYS_AFTER))
     throw new CashError(
-      `Útrata propojená s výběrem z bankomatu zaúčtovaným ${booked.split('-').reverse().join('. ')} může mít datum nejdřív ${LINK_DAYS_BEFORE} dny před ním a nejpozději ${LINK_DAYS_AFTER} dní po něm. Pro jiné datum záznam smažte a zapište znovu.`,
+      `Útrata propojená s výběrem z bankomatu zaúčtovaným ${formatDate(booked)} může mít datum nejdřív ${LINK_DAYS_BEFORE} dny před ním a nejpozději ${LINK_DAYS_AFTER} dní po něm. Pro jiné datum záznam smažte a zapište znovu.`,
     );
 }
 

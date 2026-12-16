@@ -282,7 +282,7 @@ describe('správnost finančního přehledu', () => {
     await insert('other-account', '2025-10-01', 900000, 'income', { account: 'a2' });
     const html = await report('?od=2026-10&do=2026-11&ucet=a1&osoba=p1');
     expect(tile(html, 'Bilance')).toBe('800,01 Kč');
-    expect(html).toContain('2025-10 až 2025-11 (stejné měsíce předchozího roku)');
+    expect(html).toContain('10/2025 až 11/2025 (stejné měsíce předchozího roku)');
     expect(html).toMatch(
       /stejné měsíce předchozího roku\)<\/td><td class="num">800 Kč<\/td><td class="num">300 Kč<\/td><td class="num">500 Kč/,
     );

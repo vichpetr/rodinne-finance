@@ -280,7 +280,7 @@ export async function confirmComputed(
     );
   if (String(view.computed) !== shownValue) throw new EnvelopeError(STALE);
   const b = overview.basis;
-  const note = `Průměr skutečných výdajů ${b.from} až ${b.to} (${b.months} měsíců) × ${shown.reserve_months}, potvrzeno ${formatDate(today)}`;
+  const note = `Průměr skutečných výdajů ${formatDate(b.from)} až ${formatDate(b.to)} (${b.months} měsíců) × ${shown.reserve_months}, potvrzeno ${formatDate(today)}`;
   return apply(
     scope,
     userId,

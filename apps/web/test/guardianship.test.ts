@@ -588,7 +588,7 @@ describe('roční podklad', () => {
       'balance_missing',
     ]);
     expect(r.gaps[0]!.message).toBe(
-      'Účet Spořicí: výpisy nepokrývají 2025-01-01 až 2025-12-31; pohyby ani zůstatky za toto období nejsou doložené.',
+      'Účet Spořicí: výpisy nepokrývají 01. 01. 2025 až 31. 12. 2025; pohyby ani zůstatky za toto období nejsou doložené.',
     );
     expect(JSON.stringify(r)).not.toContain('t2-x');
   });
@@ -607,14 +607,14 @@ describe('roční podklad', () => {
         code: 'statement_pending',
         blocking: true,
         message:
-          'Účet Účet opatrovance: výpis čeká na kontrolu za 2025-02-01 až 2025-11-30; jeho pohyby nejsou naimportované, období není doložené.',
+          'Účet Účet opatrovance: výpis čeká na kontrolu za 01. 02. 2025 až 30. 11. 2025; jeho pohyby nejsou naimportované, období není doložené.',
         refs: ['pend'],
       },
     ]);
     await env.DB.prepare("UPDATE statements SET status = 'failed' WHERE id = 'pend'").run();
     const failed = (await loadReport(scope(), 2025, '2025-12-31', '2026-12-15')).report;
     expect(main(failed).map((g) => g.code)).toEqual(['statement_coverage']);
-    expect(main(failed)[0]!.message).toContain('2025-02-01 až 2025-11-30');
+    expect(main(failed)[0]!.message).toContain('01. 02. 2025 až 30. 11. 2025');
   });
 
   it('cizí měna bez kurzu: součet v původní měně platí, přepočet na Kč je neznámý, ne nula', async () => {

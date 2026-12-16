@@ -208,7 +208,7 @@ describe('importStatement', () => {
     expect(result).toMatchObject({
       status: 'imported',
       imported: 0,
-      message: 'Hodnota portfolia k 2026-09-30: 15100.50 CZK',
+      message: 'Hodnota portfolia k 30. 09. 2026: 15100.50 CZK',
     });
     const v = await env.DB.prepare('SELECT * FROM valuations').first<Record<string, unknown>>();
     expect(v).toMatchObject({
@@ -261,7 +261,7 @@ describe('importStatement', () => {
       { data: PDF, filename: 'amundi.pdf', source: 'upload', userId: 'owner' },
       fixture(amundi),
     );
-    expect(result.message).toBe('Hodnota portfolia k 2026-12-11: 13000.00 CZK, 100.00 USD');
+    expect(result.message).toBe('Hodnota portfolia k 11. 12. 2026: 13000.00 CZK, 100.00 USD');
     const rows = await env.DB.prepare(
       'SELECT account_id, currency, value, (SELECT COUNT(*) FROM valuation_holdings h WHERE h.valuation_id = v.id) AS funds FROM valuations v ORDER BY currency',
     ).all();

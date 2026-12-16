@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { investmentMoney } from '../investments/money';
-import { escape, formatDate, tenantPage } from '../layout';
+import { escape, formatDate, formatMonth, tenantPage } from '../layout';
 import { calendarDate } from '../mcp/read-common';
 import { ToolError } from '../mcp/tools';
 import { FormError, parseMinor } from '../networth/routes';
@@ -149,7 +149,7 @@ function accountsSection(report: GuardianshipReport): string {
         <details><summary>Po měsících</summary><div class="table-wrap"><table><thead><tr><th>Měsíc</th><th>Počáteční</th><th class="num">Pohyby</th><th>Konečný</th><th>Návaznost</th></tr></thead><tbody>${a.months
           .map(
             (m) =>
-              `<tr><td>${escape(m.month)}</td><td>${escape(balanceText(m.opening, a.currency))}</td><td class="num">${escape(money(m.continuity.movementsMinor, a.currency))}</td><td>${escape(balanceText(m.closing, a.currency))}</td><td>${escape(CONTINUITY_LABELS[m.continuity.state])}</td></tr>`,
+              `<tr><td>${escape(formatMonth(m.month))}</td><td>${escape(balanceText(m.opening, a.currency))}</td><td class="num">${escape(money(m.continuity.movementsMinor, a.currency))}</td><td>${escape(balanceText(m.closing, a.currency))}</td><td>${escape(CONTINUITY_LABELS[m.continuity.state])}</td></tr>`,
           )
           .join('')}</tbody></table></div></details>`,
     )
@@ -288,7 +288,7 @@ function reportPage(
       : `<p class="muted">Nabízeno ${matching.length} z ${all.length} volných pohybů roku${filtered ? ' (filtr)' : ''}.</p>`;
   const monthOptions: [string, string][] = Array.from({ length: 12 }, (_, i) => {
     const m = `${year}-${String(i + 1).padStart(2, '0')}`;
-    return [m, m] as [string, string];
+    return [m, formatMonth(m)] as [string, string];
   });
   const filterForm = `<form method="get" action="${b}/${year}#dorovnani" class="inline">${data.report.asOf !== `${year}-12-31` ? `<input type="hidden" name="k" value="${escape(data.report.asOf)}">` : ''}<label>Měsíc <select name="pm">${options(monthOptions, pick.month || null, 'všechny')}</select></label><label>Text nebo částka <input name="ph" maxlength="100" value="${escape(pick.text)}"></label>${button('Filtrovat', { variant: 'secondary' })}</form>`;
   const linkForm = `<details class="card no-print" id="dorovnani"${filtered || pick.page > 1 ? ' open' : ''}><summary>Navázat dorovnání na skutečný pohyb</summary>${filterForm}${notice}<form method="post" action="${b}/dorovnani" class="stack"><input type="hidden" name="rok" value="${year}"><label>Pohyb rodiny <select name="pohyb" required>${options(candidates, null, 'vyberte')}</select></label><label>Náklad (nepovinné, přiřadí se rovnou) <select name="naklad">${options(unsettledCosts, null, 'později')}</select></label><label>Přiřazená částka (nepovinné) <input name="castka" inputmode="decimal"></label><label>Poznámka <input name="poznamka" maxlength="1000"></label>${reasonField('Dorovnání nákladů opatrovníka')}${submit()}</form><p class="muted">Dorovnání je jen skutečný pohyb; příspěvek, předplatné ani schválený nárok se za proplacení nepovažují. Jeden pohyb lze použít jen jednou.</p></details>`;
@@ -315,7 +315,7 @@ function reportPage(
   const months = `<div class="table-wrap"><table><thead><tr><th>Měsíc</th><th class="num">Příjmy</th><th class="num">Výdaje</th></tr></thead><tbody>${r.months
     .map(
       (m) =>
-        `<tr><td>${escape(m.month)}${m.closed ? '' : ' (neuzavřený)'}</td><td class="num">${escape(amountsText(m.income))}</td><td class="num">${escape(amountsText(m.expense))}</td></tr>`,
+        `<tr><td>${escape(formatMonth(m.month))}${m.closed ? '' : ' (neuzavřený)'}</td><td class="num">${escape(amountsText(m.income))}</td><td class="num">${escape(amountsText(m.expense))}</td></tr>`,
     )
     .join('')}</tbody></table></div>`;
   return `<div class="guardianship-report"><p class="no-print"><a href="${b}">← ${TITLE}</a></p>
@@ -418,7 +418,7 @@ export function reportCsv(data: ReportData): string {
       null,
       null,
       null,
-      `k ${r.asOf}; blokujících mezer ${r.gaps.filter((g) => g.blocking).length}`,
+      `k ${formatDate(r.asOf)}; blokujících mezer ${r.gaps.filter((g) => g.blocking).length}`,
     ],
     [
       'hlavicka',
@@ -428,7 +428,7 @@ export function reportCsv(data: ReportData): string {
       null,
       null,
       null,
-      `spisová značka ${data.settings?.case_ref ?? '–'}; období ${r.period.from} až ${r.period.to}; sestaveno ${data.today}`,
+      `spisová značka ${data.settings?.case_ref ?? '–'}; období ${formatDate(r.period.from)} až ${formatDate(r.period.to)}; sestaveno ${formatDate(data.today)}`,
     ],
   ];
   const kc = (a: Amount) => decimal(a.currency === 'CZK' ? a.amountMinor : a.czkMinor, 'CZK');

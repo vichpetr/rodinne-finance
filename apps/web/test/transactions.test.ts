@@ -120,7 +120,7 @@ describe('pohyby', () => {
     );
     expect(ids).toEqual([]);
     expect(html).toContain(
-      'data-filter-summary>2. 11. 2026 – 30. 11. 2026 · Účet: Běžný · Kategorie: Jídlo (včetně podkategorií) · Směr: výdaje · Hledat: „&#60;b&#62;“</span>',
+      'data-filter-summary>02. 11. 2026 – 30. 11. 2026 · Účet: Běžný · Kategorie: Jídlo (včetně podkategorií) · Směr: výdaje · Hledat: „&#60;b&#62;“</span>',
     );
     expect(html).not.toContain('„<b>');
     expect(html).toContain('name="od" value="2026-11-02"');

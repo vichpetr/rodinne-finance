@@ -14,10 +14,16 @@ export function escape(value: string): string {
   return value.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 }
 
-/** Datum z ISO (YYYY-MM-DD…) jako DD. MM. YYYY. */
+/** Datum z ISO (YYYY-MM-DD…) jako DD. MM. YYYY, samotný měsíc (YYYY-MM) jako MM/YYYY. */
 export function formatDate(iso: string | null | undefined): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso ?? '');
-  return m ? `${m[3]}. ${m[2]}. ${m[1]}` : (iso ?? '');
+  return m ? `${m[3]}. ${m[2]}. ${m[1]}` : formatMonth(iso);
+}
+
+/** Měsíc YYYY-MM jako MM/YYYY; jiný text vrátí beze změny. */
+export function formatMonth(iso: string | null | undefined): string {
+  const m = /^(\d{4})-(\d{2})$/.exec(iso ?? '');
+  return m ? `${m[2]}/${m[1]}` : (iso ?? '');
 }
 
 const PRAGUE = new Intl.DateTimeFormat('en-GB', {
