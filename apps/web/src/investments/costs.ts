@@ -206,8 +206,6 @@ export type CostRecord = {
   flowId: string | null;
   /** Odvozený souhrn účtu, který nejde přiřadit produktu (víc produktů na účtu) nebo nemá období výpisu. */
   excludedReason?: 'account_level' | 'period_unknown' | undefined;
-  /** Odvozený souhrn snímku, který nahradil výslovný záznam (i mimo zvolené období). */
-  replacedByCostId?: string | undefined;
 };
 export type CostStatus =
   | 'counted'
@@ -365,22 +363,11 @@ function totals(records: ResolvedCost[], conflictCurrencies: Set<string>): Total
  * Souhrn nákladů produktu za období [from, to]. Skutečné náklady, odhady a pokrytí jsou oddělené; neznámé
  * položky se nikdy nepočítají jako nula. Záznam, jehož období leží jen zčásti v okně, se nepoměruje a do
  * součtu nevstupuje (`partial_period`). Odhad, jehož období se překrývá se skutečným nákladem stejného typu
- * (nebo souhrnem `total`, který jeho typ pokrývá) ve stejné měně, je nahrazený (`superseded_by_actual`), ale zůstává v historii.
+ * (nebo souhrnem `total`, který jeho typ pokrývá) ve stejné měně a který sám vstupuje do výpočtu, je nahrazený (`superseded_by_actual`), ale zůstává v historii.
  */
 export function summarizeCosts(input: CostRecord[], from: string, to: string) {
   period(from, to);
   const window = { periodFrom: from, periodTo: to };
-  const replacing = (derived: CostRecord) =>
-    input.some(
-      (r) =>
-        r.origin === 'record' &&
-        r.valuationId === derived.valuationId &&
-        r.feeType === 'total' &&
-        r.granularity === 'summary' &&
-        r.currency === derived.currency &&
-        r.periodFrom === derived.periodFrom &&
-        r.periodTo === derived.periodTo,
-    );
   const records: ResolvedCost[] = input
     .filter((r) => r.periodFrom <= to && r.periodTo >= from)
     .map((r) => ({
@@ -391,18 +378,35 @@ export function summarizeCosts(input: CostRecord[], from: string, to: string) {
       detailExceedsSummary: false,
     }));
   for (const r of records) {
-    if (r.origin === 'valuation' && (r.replacedByCostId || replacing(r)))
-      r.status = 'replaced_by_record';
-    else if (!contains(window, r)) r.status = 'partial_period';
+    if (!contains(window, r)) r.status = 'partial_period';
     else if (r.reviewNote !== null) r.status = 'needs_review';
     else if (r.excludedReason) r.status = 'excluded';
     else if (r.certainty === 'unknown') r.status = 'unknown';
+  }
+  // Souhrn snímku nahradí jen výslovný celkový souhrn téhož období, který sám vstupuje do výpočtu.
+  for (const derived of records.filter((r) => r.origin === 'valuation' && r.status === 'counted')) {
+    const replacement = records.find(
+      (r) =>
+        r.origin === 'record' &&
+        r.status === 'counted' &&
+        r.certainty === 'actual' &&
+        r.valuationId === derived.valuationId &&
+        r.feeType === 'total' &&
+        r.granularity === 'summary' &&
+        r.currency === derived.currency &&
+        r.periodFrom === derived.periodFrom &&
+        r.periodTo === derived.periodTo,
+    );
+    if (replacement) {
+      derived.status = 'replaced_by_record';
+      derived.parentId = replacement.id;
+    }
   }
   const open = (certainty: CostRecord['certainty']) =>
     records.filter((r) => r.status === 'counted' && r.certainty === certainty);
   resolve(open('actual'));
   const actualEvidence = records.filter(
-    (r) => r.certainty === 'actual' && ['counted', 'within_summary', 'conflict'].includes(r.status),
+    (r) => r.certainty === 'actual' && ['counted', 'within_summary'].includes(r.status),
   );
   for (const e of open('estimate')) {
     const actual = actualEvidence.find(
@@ -530,8 +534,7 @@ export async function productCosts(
     ),
     scope.prepare(
       `SELECT v.id,v.as_of,v.currency,v.costs,s.period_from,s.period_to,
-        (SELECT count(*) FROM investment_products p WHERE p.tenant_id=v.tenant_id AND p.account_id=v.account_id) AS products_on_account,
-        (SELECT c.id FROM investment_costs c WHERE c.tenant_id=v.tenant_id AND c.valuation_id=v.id) AS linked_cost_id
+        (SELECT count(*) FROM investment_products p WHERE p.tenant_id=v.tenant_id AND p.account_id=v.account_id) AS products_on_account
        FROM valuations v LEFT JOIN statements s ON s.tenant_id=v.tenant_id AND s.id=v.statement_id
        WHERE v.tenant_id=?1 AND v.account_id=?2 AND v.product_id IS NULL AND v.costs IS NOT NULL
          AND coalesce(s.period_from,v.as_of)<=?4 AND coalesce(s.period_to,v.as_of)>=?3
@@ -565,7 +568,6 @@ export async function productCosts(
       reviewNote: null,
       valuationId: String(v.id),
       flowId: null,
-      replacedByCostId: (v.linked_cost_id as string | null) ?? undefined,
       excludedReason: !known
         ? 'period_unknown'
         : Number(v.products_on_account) > 1

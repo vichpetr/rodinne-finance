@@ -382,6 +382,49 @@ describe('investiční náklady – čisté funkce', () => {
     expect(otherType.estimates[0]!.totalExTaxMinor).toBe(600);
   });
 
+  it('vyřazený záznam nepotlačí započtený: náhrada souhrnu snímku ani odhad', () => {
+    const derived = record({
+      id: 'valuation:v',
+      origin: 'valuation',
+      feeType: 'total',
+      granularity: 'summary',
+      amountMinor: 1200,
+      periodFrom: '2026-01-01',
+      periodTo: '2026-03-31',
+      valuationId: 'v',
+    });
+    const linked = record({ ...derived, id: 'x', origin: 'record', reviewNote: 'Ověřit součet' });
+    const s = summarizeCosts([derived, linked], '2026-01-01', '2026-03-31');
+    expect(s.actual[0]!.totalExTaxMinor).toBe(1200);
+    expect(s.coverage.actualCoverage).toBe('full');
+    expect(s.records.find((r) => r.id === 'valuation:v')!.status).toBe('counted');
+    expect(
+      summarizeCosts(
+        [derived, { ...linked, reviewNote: null }],
+        '2026-01-01',
+        '2026-03-31',
+      ).records.find((r) => r.id === 'valuation:v')!.status,
+    ).toBe('replaced_by_record');
+    // Skutečné souhrny v rozporu nevstupují do součtů, proto nenahradí ani odhad.
+    const part = (id: string, from: string, to: string) =>
+      record({ id, feeType: 'ongoing', granularity: 'summary', periodFrom: from, periodTo: to });
+    const e = summarizeCosts(
+      [
+        part('a', '2026-01-01', '2026-01-20'),
+        part('b', '2026-01-10', '2026-01-31'),
+        record({
+          ...part('est', '2026-01-01', '2026-01-31'),
+          certainty: 'estimate',
+          amountMinor: 70,
+        }),
+      ],
+      '2026-01-01',
+      '2026-01-31',
+    );
+    expect(e.records.find((r) => r.id === 'est')!.status).toBe('counted');
+    expect(e.estimates[0]!.totalExTaxMinor).toBe(70);
+  });
+
   it('záznam jen zčásti v období se nepoměruje a záznam ke kontrole se nepočítá', () => {
     const s = summarizeCosts(
       [
@@ -589,6 +632,27 @@ describe('investiční náklady – D1 a MCP', () => {
       m: ['within_summary', 'valuation:val1'],
       'valuation:val1': ['counted', null],
     });
+    // Souhrn snímku ke kontrole souhrn z výpisu nenahradí.
+    await apply([
+      cost('review', {
+        feeType: 'total',
+        granularity: 'summary',
+        amountMinor: 1200,
+        periodFrom: '2026-01-01',
+        periodTo: '2026-03-31',
+        sourceLocator: 'strana 4, souhrn',
+        valuationId: 'val1',
+        reviewNote: 'Nejasné, zda souhrn obsahuje daně',
+      }),
+    ]);
+    const reviewed = await productCosts(scope(), {
+      productId: 'A',
+      from: '2026-01-01',
+      to: '2026-03-31',
+    });
+    expect(reviewed.actual[0]).toMatchObject({ totalExTaxMinor: 1200 });
+    expect(reviewed.coverage.actualCoverage).toBe('full');
+    expect(reviewed.records.find((r) => r.id === 'valuation:val1')!.status).toBe('counted');
     // Čistá funkce: vazba s užším rozsahem souhrn snímku nepotlačí.
     const derived = record({
       id: 'valuation:v',
