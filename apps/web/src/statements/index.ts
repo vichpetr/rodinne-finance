@@ -44,7 +44,7 @@ const PARSERS: Record<BankId, (lines: Line[]) => ParsedStatement> = {
 };
 
 const SIGNATURES: [BankId, RegExp][] = [
-  ['airbank', /Air Bank a\.s\./],
+  ['airbank', /Air Bank a\. ?s\./],
   ['amundi', /Amundi Czech Republic Asset Management, a\.s\./],
   ['conseq', /Conseq Investment Management, a\. ?s\./],
   ['creditas', /Banka CREDITAS a\.s\./],
