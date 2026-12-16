@@ -802,47 +802,54 @@ export async function proposeHistoryImport(
     priceCurrency: r.priceCurrency,
     unit: r.unit,
   });
-  const limit = maxSets * SNAPSHOTS_PER_SET;
-  const created: { changeSetId: string; snapshotCount: number }[] = [];
-  const failed: number[] = [];
-  let proposed = 0;
-  let attempts = 0;
-  const maxAttempts = maxSets + 40;
-  const propose = async (batch: Normalized[]): Promise<void> => {
-    const items = batch.slice(0, limit - proposed);
-    if (!items.length || attempts >= maxAttempts) return;
-    attempts++;
-    try {
-      const id = await proposeInvestment(scope, userId, {
-        reason,
-        operations: items.map(operation),
-      });
-      created.push({ changeSetId: id, snapshotCount: items.length });
-      proposed += items.length;
-    } catch {
-      if (items.length === 1) {
-        failed.push(items[0]!.index);
-        return;
-      }
-      const half = Math.ceil(items.length / 2);
-      await propose(items.slice(0, half));
-      await propose(items.slice(half));
-    }
-  };
-  for (
-    let i = 0;
-    i < accepted.length && proposed < limit && attempts < maxAttempts;
-    i += SNAPSHOTS_PER_SET
-  )
-    await propose(accepted.slice(i, i + SNAPSHOTS_PER_SET));
+  const { created, proposed, failed } = await proposeInBatches(accepted, maxSets, (items) =>
+    proposeInvestment(scope, userId, { reason, operations: items.map(operation) }),
+  );
   return {
     ...report,
     proposal: proposalView(
       scope.tenantId,
       created,
       proposed,
-      failed,
+      failed.map((r) => r.index),
       Math.max(0, accepted.length - proposed - failed.length),
     ),
   };
+}
+
+// Neúspěšnou dávku dělí napůl (jako bulk.ts), ale nikdy nevytvoří víc než maxSets sad:
+// na tom stojí i předběžná kontrola velikosti odpovědi.
+export async function proposeInBatches<T>(
+  items: T[],
+  maxSets: number,
+  propose: (batch: T[]) => Promise<string>,
+) {
+  const limit = maxSets * SNAPSHOTS_PER_SET;
+  const created: { changeSetId: string; snapshotCount: number }[] = [];
+  const failed: T[] = [];
+  let proposed = 0;
+  let attempts = 0;
+  const maxAttempts = maxSets + 40;
+  const canPropose = () => proposed < limit && attempts < maxAttempts && created.length < maxSets;
+  const run = async (batch: T[]): Promise<void> => {
+    const part = batch.slice(0, limit - proposed);
+    if (!part.length || !canPropose()) return;
+    attempts++;
+    try {
+      const id = await propose(part);
+      created.push({ changeSetId: id, snapshotCount: part.length });
+      proposed += part.length;
+    } catch {
+      if (part.length === 1) {
+        failed.push(part[0]!);
+        return;
+      }
+      const half = Math.ceil(part.length / 2);
+      await run(part.slice(0, half));
+      await run(part.slice(half));
+    }
+  };
+  for (let i = 0; i < items.length && canPropose(); i += SNAPSHOTS_PER_SET)
+    await run(items.slice(i, i + SNAPSHOTS_PER_SET));
+  return { created, proposed, failed };
 }

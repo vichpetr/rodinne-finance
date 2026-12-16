@@ -9,6 +9,7 @@ import {
   previewHistoryImport,
   proposeHistoryImport,
   toMinorUnits,
+  proposeInBatches,
   type ImportRow,
   type KnownProduct,
 } from '../src/investments/history-import';
@@ -162,6 +163,20 @@ describe('import historie – čisté funkce', () => {
       ['A6', 'product_missing', false],
       ['A7', 'product_id_unknown', true],
     ]);
+  });
+
+  it('dělení neúplné dávky nikdy nevytvoří víc sad než maxSets', async () => {
+    const items = Array.from({ length: 20 }, (_, i) => i);
+    let calls = 0;
+    const result = await proposeInBatches(items, 1, async (batch) => {
+      calls++;
+      if (calls === 1) throw new Error('přechodná chyba');
+      return `sada-${calls}-${batch.length}`;
+    });
+    expect(result.created).toHaveLength(1);
+    expect(result.proposed).toBe(10);
+    expect(result.failed).toEqual([]);
+    expect(calls).toBe(2);
   });
 
   it('neúplné datum ani souhrnný sloupec nejsou snímek; datum se z názvu souboru neodvozuje', () => {
