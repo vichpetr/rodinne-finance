@@ -14,6 +14,7 @@ import {
 } from './domain';
 import type { Allocation } from './schema';
 import { SNAPSHOT_CONFLICT_COLUMNS, isOpenConflict } from './read';
+import { ToolError } from '../mcp/tools';
 
 const FLOWS_PER_SET = 20;
 const MAX_SCAN = 5000;
@@ -218,9 +219,10 @@ export async function proposeInvestmentMatches(
   let attempts = 0;
   // Rozpůlení jedné odmítnuté dvacítky na jednotlivé pohyby stojí nejvýš ~10 návrhů.
   const maxAttempts = maxSets + 40;
+  let stoppedEarly: string | null = null;
   const propose = async (input: Candidate[]): Promise<void> => {
     const batch = input.slice(0, maxSets * FLOWS_PER_SET - flowsCreated());
-    if (!batch.length || attempts >= maxAttempts) return;
+    if (!batch.length || attempts >= maxAttempts || stoppedEarly) return;
     attempts++;
     try {
       const id = await proposeInvestment(scope, userId, {
@@ -228,7 +230,13 @@ export async function proposeInvestmentMatches(
         operations: batch.map((c) => c.op),
       });
       created.push({ changeSetId: id, flowCount: batch.length });
-    } catch {
+    } catch (error) {
+      // Jen validační odmítnutí se půlí; chyba prostředí (limit dotazů, D1) volání ukončí
+      // a pohyby zůstanou kandidáty pro další volání.
+      if (!(error instanceof ToolError)) {
+        stoppedEarly ??= error instanceof Error ? error.message.slice(0, 200) : 'unknown';
+        return;
+      }
       if (batch.length === 1) {
         failed.push(batch[0]!.transactionId);
         return;
@@ -239,7 +247,7 @@ export async function proposeInvestmentMatches(
     }
   };
   for (const chunk of chunks) {
-    if (flowsCreated() >= maxSets * FLOWS_PER_SET || attempts >= maxAttempts) break;
+    if (flowsCreated() >= maxSets * FLOWS_PER_SET || attempts >= maxAttempts || stoppedEarly) break;
     await propose(chunk);
   }
   const proposedFlows = exactSum(created.map((c) => c.flowCount));
@@ -254,6 +262,7 @@ export async function proposeInvestmentMatches(
     remainingCandidates:
       Math.max(0, candidates.length - proposedFlows - failed.length) + raw.length - head.length,
     rejectedByValidation: failed.length,
+    stoppedEarly,
     rejectedTransactionIds: failed.slice(0, 50),
     skipped,
     unmappedTransactions: unmapped,
