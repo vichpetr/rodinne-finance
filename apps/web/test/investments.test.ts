@@ -23,6 +23,7 @@ import {
 import { app } from '../src/app';
 import { sha256Hex } from '../src/crypto';
 import { proposeInvestmentMatches, productPerformance } from '../src/investments/bulk';
+import { FlowSourceConflictError } from '../src/investments/flow-source';
 
 const scope = (role: 'owner' | 'guest' | 'member' = 'owner', tenant = 't1') =>
   new TenantScope(env.DB, {
@@ -1074,6 +1075,91 @@ describe('investiční evidence', () => {
     expect(html).not.toContain('<script>test');
     expect(html).not.toContain('href="javascript:');
     expect(html).toContain('javascript:alert(1)');
+  });
+});
+describe('kolize klíče zdroje toku (RFIN-73)', () => {
+  const same = { sourceRef: 'Syntetický kupón 2026', sourceDate: '2026-01-15' };
+  it('dva toky se stejným zdrojem a dnem v jedné sadě odmítne už návrh', async () => {
+    await apply([product()]);
+    const error = await proposal([flow('G', same), flow('H', same)]).catch((e: Error) => e);
+    expect(error).toBeInstanceOf(FlowSourceConflictError);
+    expect((error as Error).message).toContain('operace 2 (record_flow H');
+    expect((error as Error).message).toContain('operace 1 (record_flow G');
+    expect((error as Error).message).toContain('rozlište sourceRef');
+    expect(await count('change_sets')).toBe(1);
+  });
+
+  it('kolizi s uloženým tokem odmítne při návrhu, rozlišený sourceRef projde', async () => {
+    await apply([product()]);
+    await apply([flow('G', same)]);
+    await expect(proposal([flow('H', same)])).rejects.toThrow(
+      /operace 1 \(record_flow H, 2026-01-15, amountMinor 100000 CZK, sourceRef „Syntetický kupón 2026“.*uložený tok G/,
+    );
+    await expect(proposal([flow('G', { ...same, amountMinor: 100000 })])).resolves.toBeTypeOf(
+      'string',
+    );
+    await apply([flow('H', { ...same, sourceRef: 'Syntetický kupón 2026, pohyb tx-2' })]);
+    expect(await count('investment_flows')).toBe(2);
+    await apply([{ kind: 'remove_flow', flowId: 'G' }, flow('I', same)]);
+    expect(
+      await env.DB.prepare(
+        'SELECT group_concat(id) AS ids FROM investment_flows ORDER BY id',
+      ).first('ids'),
+    ).toBe('H,I');
+  });
+
+  it('kolizi s čekající sadou jen varuje a schválení druhé sady vrátí konkrétní hlášku', async () => {
+    await apply([product()]);
+    const first = await proposal([flow('G', same)]);
+    const warnings: string[] = [];
+    const second = await proposeInvestment(
+      scope(),
+      'owner',
+      { reason: 'Druhý návrh', operations: [flow('H', same)] },
+      warnings,
+    );
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(`tok G v čekající sadě ${first}`);
+    await decideApproved(scope(), first, 'owner', 'apply');
+    const error = await decideApproved(scope(), second, 'owner', 'apply').catch((e: Error) => e);
+    expect(error).toBeInstanceOf(FlowSourceConflictError);
+    expect((error as Error).message).toContain(
+      'investiční tok se stejným zdrojem a dnem už existuje (tok G, sourceRef „Syntetický kupón 2026“, sourceDate 2026-01-15',
+    );
+    expect((error as Error).message).not.toContain('očekávaném stavu');
+    expect(
+      await env.DB.prepare('SELECT status FROM change_sets WHERE id=?1')
+        .bind(second)
+        .first('status'),
+    ).toBe('proposed');
+
+    const token = crypto.randomUUID();
+    await env.DB.prepare(
+      "INSERT INTO sessions(id,user_id,expires_at) VALUES(?1,'owner','2999-01-01')",
+    )
+      .bind(await sha256Hex(token))
+      .run();
+    const body = new URLSearchParams({ zpet: 'ceka', typ: '', potvrzeno: '1', akce: 'schvalit' });
+    body.append('id', second);
+    const session = `__Host-session=${token}`;
+    const res = await app.request(
+      'https://app.test/t/t1/ke-schvaleni/sady',
+      { method: 'POST', headers: { cookie: session, origin: 'https://app.test' }, body },
+      env,
+    );
+    expect(res.status).toBe(303);
+    const flash = res.headers
+      .getSetCookie()
+      .find((c) => c.startsWith('__Host-rf_flash='))!
+      .split(';')[0];
+    const html = await (
+      await app.request(
+        `https://app.test${res.headers.get('location')}`,
+        { headers: { cookie: `${session}; ${flash}` } },
+        env,
+      )
+    ).text();
+    expect(html).toContain('investiční tok se stejným zdrojem a dnem už existuje');
   });
 });
 describe('hromadné párování a čistý přírůstek', () => {

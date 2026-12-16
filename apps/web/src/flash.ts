@@ -57,6 +57,8 @@ export const BULK_REASONS = {
   catalog: 'změnu katalogu jde rozhodnout jen v jejím úplném náhledu',
   missing: 'sada nebyla nalezena',
   context: 'změnil se kontext nebo stav, otevřete náhled sady (případně vytvořte sadu znovu)',
+  flowSource:
+    'investiční tok se stejným zdrojem a dnem už existuje; sadu odmítněte a vytvořte znovu s rozlišeným sourceRef',
   access: 'k modulu sady nemáte oprávnění zápisu',
   error: 'neočekávaná chyba, zkuste to znovu',
 } as const;

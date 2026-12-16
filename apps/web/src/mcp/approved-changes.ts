@@ -5,6 +5,7 @@ import { NETWORTH_POLICY } from '../networth/policy';
 import { CONTRACTS_POLICY } from '../contracts/policy';
 import { GUARDIANSHIP_POLICY } from '../guardianship/policy';
 import { CHANGE_POLICIES } from '../investment-policy';
+import { flowSourceConflict, isFlowSourceViolation } from '../investments/flow-source';
 import { SUBSCRIPTION_POLICY } from '../subscriptions/policy';
 import { touchesOtherTenant } from '../subscriptions/external';
 import {
@@ -847,6 +848,8 @@ export async function decideApproved(
       throw new ToolError(
         'Sadu nelze provést: pohyb je mezitím započtený jinde (úhrada, splátka nebo investiční tok); jeden pohyb se celý nezapočte dvakrát. Nic se nezměnilo.',
       );
+    if (action !== 'reject' && isFlowSourceViolation(error))
+      throw await flowSourceConflict(scope, id, action);
     if (
       error instanceof ChangeError ||
       error instanceof LearningError ||

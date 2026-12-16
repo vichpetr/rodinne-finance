@@ -113,8 +113,10 @@ export const INVESTMENT_TOOLS: readonly AnyFamilyTool[] = [
       openWorldHint: false,
     },
     async run(args, { tenant, userId }) {
-      const id = await proposeInvestment(tenant, userId, args);
-      return getApprovedPreview(tenant, id, { limit: 1 });
+      const warnings: string[] = [];
+      const id = await proposeInvestment(tenant, userId, args, warnings);
+      const preview = await getApprovedPreview(tenant, id, { limit: 1 });
+      return warnings.length ? { ...preview, warnings } : preview;
     },
   },
   readTool<HistoryImportInput>(
