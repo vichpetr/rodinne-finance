@@ -276,6 +276,8 @@ body.app { min-height: 100vh; display: flex; flex-direction: column; }
 .approval-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .approval-item { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .approval-body { flex: 1 1 380px; min-width: 0; }
+.approval-select { flex: none; width: 18px; height: 18px; margin: 0; }
+.bulk-all { display: inline-flex; align-items: center; gap: 6px; }
 .approval-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 4px; font-size: 0.8rem; color: var(--muted); }
 .approval-title { font-weight: 600; overflow-wrap: anywhere; }
 .approval-detail { font-size: 0.85rem; color: var(--muted); }
@@ -419,6 +421,7 @@ th.select, td.select { width: 1%; }
 body.app main > dialog.modal { max-width: 520px; }
 dialog.modal::backdrop { background: #0006; }
 dialog.modal h2 { margin-top: 0; }
+dialog.modal.modal-confirm { border-color: var(--border); }
 .confirm-panel { margin-top: 8px; max-width: 360px; background: var(--surface); border: 1px solid var(--error-border); border-radius: 10px; box-shadow: 0 6px 18px #0002; padding: 12px 14px; }
 details.confirm[open] { display: block; }
 .confirm-panel p { margin: 0 0 10px; font-weight: 400; }

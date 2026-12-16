@@ -147,6 +147,23 @@ export const UI_JS = `(() => {
     if (all || (e.target.matches && e.target.matches('input[type="checkbox"][form]'))) syncSelection();
   });
   syncSelection();
+  // Odeslaný POST formulář zablokuje svá tlačítka, aby dvojklik neposlal akci dvakrát. Po návratu zpět (bfcache)
+  // nebo když stránka neodejde (např. stažení souboru), se tlačítka znovu uvolní.
+  const unlock = form => { delete form.dataset.submitting; for (const el of form.elements) if (el.dataset.submitLock) { el.disabled = false; delete el.dataset.submitLock; } };
+  document.addEventListener('submit', e => {
+    const form = e.target;
+    if (!(form instanceof HTMLFormElement) || form.hasAttribute('data-autosave-form') || (form.target && form.target !== '_self')) return;
+    const method = ((e.submitter && e.submitter.getAttribute('formmethod')) || form.getAttribute('method') || 'get').toLowerCase();
+    if (method !== 'post') return;
+    if (form.dataset.submitting) { e.preventDefault(); return; }
+    setTimeout(() => {
+      if (e.defaultPrevented) return;
+      form.dataset.submitting = '1';
+      for (const el of form.elements) if (el.type === 'submit' && !el.disabled) { el.disabled = true; el.dataset.submitLock = '1'; }
+      setTimeout(() => unlock(form), 10000);
+    }, 0);
+  });
+  window.addEventListener('pageshow', e => { if (e.persisted) for (const form of document.forms) unlock(form); });
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
     const tip = document.querySelector('.tip.open');

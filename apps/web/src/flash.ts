@@ -24,6 +24,8 @@ export interface FlashPayload {
   s?: string;
   id?: string;
   names?: string[];
+  /** Neprovedené sady hromadného rozhodnutí: zkrácený popis sady a důvod z katalogu `BULK_REASONS`. */
+  r?: [string, BulkReason][];
 }
 
 const COOKIE = 'rf_flash';
@@ -46,6 +48,41 @@ function uploadSummary(p: FlashPayload): Omit<Toast, 'action'> {
     parts.push(`Odmítnuté (nepodporovaný formát nebo velikost): ${p.names.join(', ')}.`);
   const problem = n('kontrola') || n('chyba') || p.names?.length;
   return { kind: problem ? 'warning' : 'success', text: parts.join(' ') };
+}
+
+export const BULK_REASONS = {
+  applied: 'sada už je provedená',
+  rejected: 'sada už je odmítnutá',
+  reverted: 'sada už je vrácená',
+  catalog: 'změnu katalogu jde rozhodnout jen v jejím úplném náhledu',
+  missing: 'sada nebyla nalezena',
+  context: 'změnil se kontext nebo stav, otevřete náhled sady (případně vytvořte sadu znovu)',
+  access: 'k modulu sady nemáte oprávnění zápisu',
+  error: 'neočekávaná chyba, zkuste to znovu',
+} as const;
+export type BulkReason = keyof typeof BULK_REASONS;
+/** Kolik neprovedených sad se vypíše jménem (limit velikosti flash cookie). */
+export const BULK_LISTED = 6;
+export const BULK_NAME_LENGTH = 48;
+
+function bulkDecision(p: FlashPayload, done: string): Omit<Toast, 'action'> {
+  const n = (k: string) => p.n?.[k] ?? 0;
+  const parts = [`${done}: ${n('provedeno')}.`];
+  if (n('chyb')) {
+    const listed = (p.r ?? []).map(([name, reason]) => `„${name}“ – ${BULK_REASONS[reason]}`);
+    const more = n('chyb') - listed.length;
+    parts.push(
+      `Neprovedeno ${n('chyb')}: ${listed.join('; ')}${more > 0 ? `; a další (${more})` : ''}.`,
+    );
+  }
+  if (n('nestihlo'))
+    parts.push(
+      `Nestihlo se zpracovat ${n('nestihlo')}, databáze je teď přetížená. Zůstaly ke schválení, zkuste je za chvíli znovu.`,
+    );
+  return {
+    kind: n('chyb') || n('nestihlo') ? 'error' : 'success',
+    text: parts.join(' '),
+  };
 }
 
 const fixed = (kind: ToastKind, text: string) => (): Omit<Toast, 'action'> => ({ kind, text });
@@ -152,6 +189,16 @@ const MESSAGES = {
   change_applied: fixed('success', 'Sada změn je potvrzená a provedená.'),
   change_rejected: fixed('info', 'Sada změn je odmítnutá.'),
   change_reverted: fixed('success', 'Sada změn je vrácená.'),
+  change_already_applied: fixed('info', 'Sada už je provedená, znovu se neprovádí.'),
+  change_already_rejected: fixed('info', 'Sada už je odmítnutá.'),
+  change_already_reverted: fixed('info', 'Sada už je vrácená.'),
+  changes_bulk_applied: (p: FlashPayload) => bulkDecision(p, 'Potvrzeno a provedeno sad'),
+  changes_bulk_rejected: (p: FlashPayload) => bulkDecision(p, 'Odmítnuto sad'),
+  changes_bulk_empty: fixed('error', 'Nevybrali jste žádnou sadu změn. Nic se nezměnilo.'),
+  changes_bulk_too_many: (p: FlashPayload) => ({
+    kind: 'error' as const,
+    text: `Najednou jde rozhodnout nejvýš ${p.n?.limit ?? 0} sad, vybráno ${p.n?.vybrano ?? 0}. Nic se nezměnilo.`,
+  }),
   catalog_done: fixed('success', 'Hotovo.'),
   rule_created: fixed('success', 'Pravidlo je uložené.'),
   rule_updated: fixed('success', 'Změny pravidla jsou uložené.'),
@@ -329,6 +376,23 @@ export function parseFlash(raw: string | undefined): FlashPayload | null {
     )
       return null;
     out.names = o.names as string[];
+  }
+  if (o.r !== undefined) {
+    if (
+      !Array.isArray(o.r) ||
+      o.r.length > BULK_LISTED ||
+      !o.r.every(
+        (x) =>
+          Array.isArray(x) &&
+          x.length === 2 &&
+          typeof x[0] === 'string' &&
+          x[0].length <= BULK_NAME_LENGTH + 1 &&
+          typeof x[1] === 'string' &&
+          Object.hasOwn(BULK_REASONS, x[1]),
+      )
+    )
+      return null;
+    out.r = o.r as [string, BulkReason][];
   }
   return out;
 }

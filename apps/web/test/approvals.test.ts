@@ -373,3 +373,163 @@ describe('rozhodnutí ze stránky Ke schválení', () => {
     ).toBe('applied');
   });
 });
+
+describe('hromadné rozhodnutí sad', () => {
+  const statusOf = (id: string) =>
+    env.DB.prepare('SELECT status FROM change_sets WHERE id = ?1').bind(id).first('status');
+  const bulk = (form: Record<string, string>, ids: string[], session: string) => {
+    const body = new URLSearchParams({ zpet: 'ceka', typ: '', potvrzeno: '1', ...form });
+    for (const id of ids) body.append('id', id);
+    return app.request(
+      `${BASE}/t/t1/ke-schvaleni/sady`,
+      { method: 'POST', headers: { cookie: session, origin: BASE }, body },
+      env,
+    );
+  };
+  const shown = async (res: Response, session: string) =>
+    (
+      await app.request(
+        `${BASE}${res.headers.get('location')}`,
+        { headers: { cookie: `${session}; ${flashOf(res)}` } },
+        env,
+      )
+    ).text();
+
+  it('vlastník vidí výběr a hromadné akce s potvrzením v modalu, člen ne', async () => {
+    const html = await (await get('/t/t1/ke-schvaleni', 'owner')).text();
+    expect(html).toContain(`name="id" value="${pending}" form="sady-vybrane"`);
+    expect(html).toContain('data-select-all="sady-vybrane"');
+    expect(html).toContain(
+      '<form id="sady-vybrane" method="post" action="/t/t1/ke-schvaleni/sady">',
+    );
+    expect(html).toMatch(
+      /data-dialog-open="schvalit-vybrane" data-requires-selection="sady-vybrane"/,
+    );
+    expect(html).toContain('<dialog id="odmitnout-vybrane"');
+    expect(html).toContain('form="sady-vybrane" name="akce" value="schvalit"');
+    const history = await (await get('/t/t1/ke-schvaleni?zalozka=historie', 'owner')).text();
+    expect(history).not.toContain('sady-vybrane');
+    const member = await (await get('/t/t1/ke-schvaleni', 'member')).text();
+    expect(member).not.toContain('sady-vybrane');
+  });
+
+  it('schválí více sad, každou samostatně, a ohlásí počet', async () => {
+    const second = await propose('t1', 'Druhý návrh Alfa', 'x3', 'food');
+    const session = await cookie('owner');
+    const res = await bulk({ akce: 'schvalit' }, [pending, second, pending], session);
+    expect(res.status).toBe(303);
+    expect(res.headers.get('location')).toBe('/t/t1/ke-schvaleni');
+    expect(await statusOf(pending)).toBe('applied');
+    expect(await statusOf(second)).toBe('applied');
+    const audits = await env.DB.prepare(
+      'SELECT count(DISTINCT change_set_id) AS n FROM audit_log WHERE change_set_id IN (?1, ?2)',
+    )
+      .bind(pending, second)
+      .first<number>('n');
+    expect(audits).toBe(2);
+    const html = await shown(res, session);
+    expect(html).toContain('Potvrzeno a provedeno sad: 2.');
+    expect(html).toContain('toast-success');
+  });
+
+  it('sada se změněným kontextem selže a ostatní projdou', async () => {
+    const conflicting = await propose('t1', 'Konfliktní návrh Alfa', 'x1', 'fun');
+    const third = await propose('t1', 'Třetí návrh Alfa', 'x3', 'fun');
+    const session = await cookie('owner');
+    const res = await bulk(
+      { akce: 'schvalit' },
+      [pending, conflicting, applied, third, 'neexistuje'],
+      session,
+    );
+    expect(await statusOf(pending)).toBe('applied');
+    expect(await statusOf(conflicting)).toBe('proposed');
+    expect(await statusOf(third)).toBe('applied');
+    const html = await shown(res, session);
+    expect(html).toContain('Potvrzeno a provedeno sad: 2.');
+    expect(html).toContain('Neprovedeno 3:');
+    expect(html).toContain('„Konfliktní návrh Alfa“ – změnil se kontext nebo stav');
+    expect(html).toContain('„Provedený návrh Alfa“ – sada už je provedená');
+    expect(html).toContain('„neexistuje“ – sada nebyla nalezena');
+    expect(html).toContain('toast-error');
+  });
+
+  it('hromadně odmítne vybrané sady', async () => {
+    const second = await propose('t1', 'Druhý návrh Alfa', 'x3', 'food');
+    const session = await cookie('owner');
+    const res = await bulk({ akce: 'odmitnout', typ: 'claude' }, [pending, second], session);
+    expect(res.headers.get('location')).toBe('/t/t1/ke-schvaleni?typ=claude');
+    expect(await statusOf(pending)).toBe('rejected');
+    expect(await statusOf(second)).toBe('rejected');
+    expect(
+      await env.DB.prepare("SELECT category_id FROM transactions WHERE id = 'x1'").first(
+        'category_id',
+      ),
+    ).toBeNull();
+    expect(await shown(res, session)).toContain('Odmítnuto sad: 2.');
+  });
+
+  it('víc než 50 sad, prázdný výběr i chybějící potvrzení odmítne bez změny', async () => {
+    const session = await cookie('owner');
+    const many = [pending, ...Array.from({ length: 50 }, (_, i) => `fake-${i}`)];
+    const res = await bulk({ akce: 'schvalit' }, many, session);
+    expect(res.status).toBe(303);
+    expect(await shown(res, session)).toContain(
+      'Najednou jde rozhodnout nejvýš 50 sad, vybráno 51. Nic se nezměnilo.',
+    );
+    const empty = await bulk({ akce: 'schvalit' }, [], session);
+    expect(await shown(empty, session)).toContain('Nevybrali jste žádnou sadu změn.');
+    const unconfirmed = await bulk({ akce: 'schvalit', potvrzeno: '' }, [pending], session);
+    expect(await shown(unconfirmed, session)).toContain('Akci je potřeba výslovně potvrdit.');
+    expect((await bulk({ akce: 'smazat' }, [pending], session)).status).toBe(400);
+    expect(await statusOf(pending)).toBe('proposed');
+  });
+
+  it('člen, host ani vlastník cizí rodiny nic nerozhodnou', async () => {
+    for (const user of ['member', 'txguest', 'docguest'])
+      expect((await bulk({ akce: 'schvalit' }, [pending], await cookie(user))).status, user).toBe(
+        403,
+      );
+    const session = await cookie('owner');
+    const res = await app.request(
+      `${BASE}/t/t2/ke-schvaleni/sady`,
+      {
+        method: 'POST',
+        headers: { cookie: session, origin: BASE },
+        body: new URLSearchParams({ akce: 'schvalit', potvrzeno: '1', id: pending }),
+      },
+      env,
+    );
+    expect(res.status).toBe(303);
+    expect(await statusOf(pending)).toBe('proposed');
+    expect(await statusOf(foreign)).toBe('proposed');
+  });
+});
+
+describe('opakované odeslání jedné sady', () => {
+  it('druhé potvrzení provedené sady ohlásí „už provedená“ místo konfliktu', async () => {
+    const session = await cookie('owner');
+    const first = await post(`/t/t1/zmeny/${pending}/potvrdit`, { zpet: 'ceka' }, session);
+    expect(first.status).toBe(303);
+    const again = await post(`/t/t1/zmeny/${pending}/potvrdit`, { zpet: 'ceka' }, session);
+    expect(again.status).toBe(303);
+    expect(again.headers.get('location')).toBe(`/t/t1/zmeny/${pending}`);
+    const html = await (
+      await app.request(
+        `${BASE}/t/t1/zmeny/${pending}`,
+        { headers: { cookie: `${session}; ${flashOf(again)}` } },
+        env,
+      )
+    ).text();
+    expect(html).toContain('Sada už je provedená');
+    expect(html).toContain('toast-info');
+  });
+
+  it('druhé odmítnutí odmítnuté sady ohlásí „už odmítnutá“, jiný stav zůstane konfliktem', async () => {
+    const session = await cookie('owner');
+    await post(`/t/t1/zmeny/${pending}/odmitnout`, {}, session);
+    const again = await post(`/t/t1/zmeny/${pending}/odmitnout`, {}, session);
+    expect(again.status).toBe(303);
+    expect(flashOf(again)).toContain('change_already_rejected');
+    expect((await post(`/t/t1/zmeny/${pending}/potvrdit`, {}, session)).status).toBe(409);
+  });
+});
