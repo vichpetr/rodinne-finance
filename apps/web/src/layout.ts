@@ -115,7 +115,8 @@ const NAV: { label: string; items: NavItem[] }[] = [
       {
         label: 'Investice',
         icon: 'invest',
-        href: '/investice',
+        href: '/investice/prehled',
+        match: '/investice',
         show: (t) => t.can('investments', 'read'),
       },
       {

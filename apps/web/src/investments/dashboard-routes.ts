@@ -357,7 +357,7 @@ export function investmentDashboardRoutes() {
         .join('');
       const table = (caption: string, headers: string[], body: string, empty: string) =>
         body
-          ? `<div class="table-wrap" tabindex="0" role="region" aria-label="${escape(caption)}"><table><caption class="sr-only">${escape(caption)}</caption><thead><tr>${headers.map((h) => `<th scope="col">${escape(h)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`
+          ? `<details class="iv-data"><summary>Zobrazit tabulku</summary><div class="table-wrap" tabindex="0" role="region" aria-label="${escape(caption)}"><table><caption class="sr-only">${escape(caption)}</caption><thead><tr>${headers.map((h) => `<th scope="col">${escape(h)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div></details>`
           : `<p class="muted">${escape(empty)}</p>`;
       detail = `<h2>Detail produktu</h2><p>${escape(selectedProduct.platform)} · ${escape(selectedProduct.personName)} · ${escape(STATES[selectedProduct.assetType] ?? selectedProduct.assetType)} · ${escape(selectedProduct.currency)}${selectedProduct.closedAt ? ` · uzavřeno ${escape(formatDate(selectedProduct.closedAt))}` : ''}. Snímky jsou v tabulce dat grafu výše.</p><h3>Toky v období</h3>${table(
         'Toky produktu v období',
@@ -374,7 +374,7 @@ export function investmentDashboardRoutes() {
 
     const comparison = selectedProduct
       ? ''
-      : `<h2>Porovnání produktů</h2>${comparisonTable(results, counts, productLink)}`;
+      : `<details class="iv-table"><summary><h2>Porovnání produktů v tabulce</h2></summary>${comparisonTable(results, counts, productLink)}</details>`;
     const compositionHtml = selectedProduct
       ? ''
       : `<h2>Složení</h2>${compositionSection(

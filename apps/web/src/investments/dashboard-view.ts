@@ -526,7 +526,7 @@ export function compositionSection(
             `<tr><th scope="row">${escape(dimension === 'assetType' ? (STATES[g.label] ?? g.label) : g.label)}</th><td>${escape(money(g.valueMinor, g.currency))}</td><td>${g.share === null ? '–' : `${escape(pct(g.share))} z ${escape(g.currency)}`}<span class="iv-share" aria-hidden="true"><span class="iv-share-bar iv-w${Math.round((g.share ?? 0) * 20) * 5}"></span></span></td></tr>`,
         )
         .join('');
-      return `<details class="iv-comp"${dimension === 'product' ? '' : ' open'}><summary>Podle: ${escape(COMPOSITION_LABELS[dimension].toLowerCase())}</summary><table><thead><tr><th scope="col">${escape(COMPOSITION_LABELS[dimension])}</th><th scope="col">Poslední známá hodnota</th><th scope="col">Podíl v měně</th></tr></thead><tbody>${rows}</tbody></table></details>`;
+      return `<details class="iv-comp"><summary>Podle: ${escape(COMPOSITION_LABELS[dimension].toLowerCase())}</summary><table><thead><tr><th scope="col">${escape(COMPOSITION_LABELS[dimension])}</th><th scope="col">Poslední známá hodnota</th><th scope="col">Podíl v měně</th></tr></thead><tbody>${rows}</tbody></table></details>`;
     });
   return parts.length
     ? `<div class="iv-comps">${parts.join('')}</div><p class="muted">Složení z posledních produktových snímků v období (mohou být z různých dnů). Účetní snímek celého účtu ani jeho pozice se nepřičítají, měny se nesčítají.</p>`
