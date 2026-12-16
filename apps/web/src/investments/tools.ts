@@ -5,6 +5,7 @@ import { proposeInvestment } from './domain';
 import { listCosts, listFeeRates, productCosts } from './costs';
 import { investmentProposalSchema } from './schema';
 import { proposeInvestmentMatches, productPerformance, type MatchInput } from './bulk';
+import { investmentReturns, type ReturnsInput } from './returns';
 import {
   products,
   snapshots,
@@ -84,6 +85,21 @@ export const INVESTMENT_TOOLS: readonly AnyFamilyTool[] = [
     'investments',
     {},
     (_args, { tenant }) => productPerformance(tenant),
+  ),
+  readTool<ReturnsInput>(
+    'investment_returns',
+    'Výnos za období [from, to] po produktech a za portfolio vybraných produktů (productIds = hranice portfolia; bez nich všechny neuzavřené, nejvýš 100). Počáteční ocenění = poslední vybraný platný snímek nejvýš 31 dní před from, jinak první v období; koncové = poslední do to; skutečná data ocenění jsou ve výstupu. Toky jen ověřené úplné po počátečním ocenění až do koncového včetně. Přírůstek = konec − začátek − vlastní vklady − příspěvky třetích stran + výběry + výplaty − náklady placené mimo portfolio (náklad navázaný na tok se neodečte podruhé). Přesun mezi dvěma vybranými produkty je v agregátu vyloučen, na produktu je tokem. XIRR (ACT/365, p.a.) se stavy insufficient_data, zero_length, undefined, no_convergence, ambiguous; TWR jen s oceněním ke dni každého toku jistiny, jinak unavailable. Před poplatky = přičtení doložených skutečných poplatků (RFIN-41), reconstruction full/partial/unavailable; odhady jsou jen zvlášť. Chybějící ocenění nebo neověřený tok = status incomplete s důvodem, rozdíl hodnot je jen změna hodnoty. Měny zvlášť, Kč jen kurzem ČNB ke každému datu (bez kurzu nedostupné). annuityPercent/annuityWithholdingPercent přidají scénář renty z koncové hodnoty (scénář, ne výnos). Úplnost historie se neověřuje. Nejvýš 3700 dní.',
+    'investments',
+    {
+      productIds: { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: idSchema },
+      from: dateSchema,
+      to: dateSchema,
+      currency: { type: 'string', pattern: '^[A-Z]{3}$' },
+      annuityPercent: { type: 'string', pattern: '^\\d{1,3}(\\.\\d{1,6})?$' },
+      annuityWithholdingPercent: { type: 'string', pattern: '^\\d{1,3}(\\.\\d{1,6})?$' },
+    },
+    (args, { tenant }) => investmentReturns(tenant, args),
+    ['from', 'to'],
   ),
   ...[
     [
