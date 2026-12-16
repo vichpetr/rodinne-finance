@@ -102,6 +102,45 @@ describe('Air Bank', () => {
   });
 });
 
+describe('Air Bank starší výpisy', () => {
+  it('pozná banku i podle patičky „Air Bank a. s.“', () => {
+    const older = airbank.map((l) =>
+      l.text.startsWith('Air Bank a.s.')
+        ? L(1, 24, [255, 'Air Bank a. s. / Evropská 2690/17 / 160 00 Praha 6'])
+        : l,
+    );
+    expect(detectBank(older)).toBe('airbank');
+  });
+  it('přečte výpis bez pohybů jako prázdný', () => {
+    const empty = [
+      ...airbank.slice(0, 5).map((l) => l),
+      L(
+        1,
+        449,
+        [60, 'Počáteční zůstatek:'],
+        [206, '0,00'],
+        [258, 'Připsáno na účet:'],
+        [347, '0,00'],
+      ),
+      L(1, 431, [60, 'Konečný zůstatek:'], [206, '0,00'], [258, 'Odepsáno z účtu:'], [347, '0,00']),
+      L(1, 24, [255, 'Air Bank a.s. / Evropská 2690/17 / 160 00 Praha 6']),
+    ];
+    const st = parseStatement(empty);
+    expect(st).toMatchObject({
+      bank: 'airbank',
+      openingBalance: 0,
+      closingBalance: 0,
+      transactions: [],
+    });
+    expect(checkBalance(st).status).toBe('ok');
+  });
+  it('bez tabulky a s obraty dál hlásí chybu', () => {
+    expect(() => parseStatement(airbank.filter((l) => !l.text.includes('Provedení')))).toThrow(
+      /tabulka pohybů/,
+    );
+  });
+});
+
 describe('Česká spořitelna', () => {
   const st = parseStatement(csas);
   it('reads header and transactions, ignoring footer control lines', () => {

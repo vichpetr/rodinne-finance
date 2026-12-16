@@ -22,13 +22,23 @@ import type { ParsedStatement, ParsedTransaction } from './types';
 export function parseAirBank(lines: Line[]): ParsedStatement {
   const accountNumber = parseAccount(textAfter(lines, /Číslo účtu:/)?.split(/\s{2,}|Název/)[0]);
   if (!accountNumber) throw new StatementFormatError('Chybí číslo účtu');
+  const account = accountNumber;
   const period = /(\d{1,2}\. ?\d{1,2}\. ?\d{4}) - (\d{1,2}\. ?\d{1,2}\. ?\d{4})/.exec(
     textAfter(lines, /Období výpisu:/) ?? '',
   );
   const currency = /Měna: ([A-Z]{3})/.exec(lines.map((l) => l.text).join('\n'))?.[1] ?? 'CZK';
 
+  const isHeader = (l: Line) => l.text.includes('Provedení') && l.text.includes('Kód transakce');
+  // Výpis bez pohybů (např. první měsíc účtu) tabulku vůbec nemá.
+  if (
+    !lines.some(isHeader) &&
+    moneyAfter(lines, /Připsáno na účet:/) === 0 &&
+    moneyAfter(lines, /Odepsáno z účtu:/) === 0
+  )
+    return statement([]);
+
   const table = tableLines(lines, {
-    header: (l) => l.text.includes('Provedení') && l.text.includes('Kód transakce'),
+    header: isHeader,
     skip: (l) => l.text.startsWith('Zaúčtování'),
     stop: (l) => /^(Pokračování na straně|Vklad na tomto účtu)/.test(l.text),
     footerY: 50,
@@ -88,16 +98,20 @@ export function parseAirBank(lines: Line[]): ParsedStatement {
     }
   }
 
-  return {
-    bank: 'airbank',
-    official: true,
-    accountNumber,
-    currency,
-    statementNo: clean(textAfter(lines, /Číslo výpisu:/)),
-    periodFrom: period ? parseDate(period[1]!) : null,
-    periodTo: period ? parseDate(period[2]!) : null,
-    openingBalance: moneyAfter(lines, /Počáteční zůstatek:/),
-    closingBalance: moneyAfter(lines, /Konečný zůstatek:/),
-    transactions,
-  };
+  return statement(transactions);
+
+  function statement(transactions: ParsedTransaction[]): ParsedStatement {
+    return {
+      bank: 'airbank',
+      official: true,
+      accountNumber: account,
+      currency,
+      statementNo: clean(textAfter(lines, /Číslo výpisu:/)),
+      periodFrom: period ? parseDate(period[1]!) : null,
+      periodTo: period ? parseDate(period[2]!) : null,
+      openingBalance: moneyAfter(lines, /Počáteční zůstatek:/),
+      closingBalance: moneyAfter(lines, /Konečný zůstatek:/),
+      transactions,
+    };
+  }
 }
