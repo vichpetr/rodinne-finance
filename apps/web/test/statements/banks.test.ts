@@ -10,7 +10,9 @@ import {
   creditasOld,
   creditasWithMovements,
   csas,
+  csasFeeOverview,
   csasMu,
+  csasServiceFees,
   csob,
   fio,
   jt,
@@ -47,6 +49,7 @@ describe('detectBank', () => {
     ['revolut', revolutTrading],
     ['revolut', revolutPnl],
     ['csas', csasMu],
+    ['csas', csasFeeOverview],
     ['kb', kb],
     ['mintos', mintos],
     ['moneta', moneta],
@@ -168,6 +171,41 @@ describe('Česká spořitelna', () => {
       }),
     ]);
     expect(checkBalance(st).status).toBe('ok');
+  });
+});
+
+describe('Česká spořitelna – ceny za služby a výpis poplatků', () => {
+  it('sums itemized service prices, skips zero ones and ignores the execution date line', () => {
+    const st = parseStatement(csasServiceFees);
+    expect(st.transactions).toEqual([
+      expect.objectContaining({
+        bookedAt: '2025-01-12',
+        amount: 6000,
+        counterpartyAccount: '6666666666/9906',
+        counterpartyName: 'Eva Testová',
+      }),
+      expect.objectContaining({
+        bookedAt: '2025-03-31',
+        amount: -1000,
+        kind: 'Ceny za služby',
+        message: 'Cena za vedení účtu Výběr z bankomatu',
+      }),
+    ]);
+    expect(checkBalance(st).status).toBe('ok');
+  });
+
+  it('reads the yearly fee overview as a summary without period or movements', () => {
+    expect(parseStatement(csasFeeOverview)).toMatchObject({
+      bank: 'csas',
+      accountNumber: '4444444444/9904',
+      periodFrom: null,
+      periodTo: null,
+      openingBalance: null,
+      closingBalance: null,
+      transactions: [],
+      summary:
+        'Výpis poplatků 01.01.2025 – 31.12.2025: zaplacené poplatky 1 200,00 Kč, zaplacené úroky 0,00 Kč, připsané úroky 0,00 Kč',
+    });
   });
 });
 

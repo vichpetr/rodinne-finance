@@ -129,6 +129,50 @@ export const csas = [
   L(1, 39, [43, 'Česká spořitelna, a.s., Praha 4'], [504, 'strana'], [540, '1/2']),
 ];
 
+/** Řádek „Ceny za služby“ s cenami na dalších řádcích a datum provedení na druhém řádku záznamu. */
+export const csasServiceFees = [
+  L(1, 798, [173, 'Účet Test'], [415, 'Období: 01.01.2025 - 31.03.2025']),
+  L(1, 786, [173, 'Číslo účtu/kód banky: 000000-4444444444/9904'], [485, 'Číslo výpisu: 001']),
+  L(1, 740, [43, 'Měna účtu: CZK']),
+  L(1, 569, [43, 'Počáteční zůstatek:'], [214, '100.00']),
+  L(1, 540, [43, 'Konečný zůstatek:'], [231, '150.00']),
+  ...csas.slice(5, 9),
+  L(
+    1,
+    459,
+    [48, '12.01.2025'],
+    [99, 'Příchozí úhrada'],
+    [244, '000000-6666666666/9906'],
+    [521, '+60.00'],
+  ),
+  L(1, 450, [48, '11.01.2025'], [244, 'Eva Testová']),
+  L(1, 437, [99, '11.01.2025']),
+  L(1, 425, [48, '31.01.2025'], [99, 'Ceny za služby']),
+  L(1, 414, [99, 'Cena za vedení účtu'], [530, '0.00']),
+  L(1, 402, [99, 'Děkujeme za aktivní využívání služeb.']),
+  L(1, 390, [48, '31.03.2025'], [99, 'Ceny za služby']),
+  L(1, 378, [99, 'Cena za vedení účtu'], [519, '-8.00']),
+  L(1, 366, [99, 'Výběr z bankomatu'], [519, '-2.00']),
+  L(1, 354, [244, 'Konečný zůstatek:'], [509, '150.00']),
+  L(1, 39, [43, 'Česká spořitelna, a.s., Praha 4'], [504, 'strana'], [540, '1/1']),
+];
+
+export const csasFeeOverview = [
+  L(1, 659, [43, 'Výpis poplatků']),
+  L(1, 633, [43, 'za rok 2025']),
+  L(1, 43, [42, 'Česká spořitelna, a.s., Praha 4, Olbrachtova 1929/62']),
+  L(2, 774, [241, 'Výpis poplatků']),
+  L(2, 649, [45, 'Název účtu'], [173, 'Plus účet']),
+  L(2, 633, [45, 'Identifikační údaje účtu'], [173, '000000-4444444444/9904']),
+  L(2, 603, [45, 'Období'], [173, 'Od 01.01.2025 do 31.12.2025']),
+  L(2, 468, [45, 'Zaplacené poplatky celkem (zaplacené poplatky za balíček']),
+  L(2, 461, [499, '1 200,00 Kč']),
+  L(2, 454, [45, 'služeb a další poplatky celkem)']),
+  L(2, 429, [45, 'Zaplacené úroky celkem'], [511, '0,00 Kč']),
+  L(2, 402, [45, 'Připsané úroky celkem'], [511, '0,00 Kč']),
+  L(2, 43, [42, 'Česká spořitelna, a.s., Praha 4, Olbrachtova 1929/62']),
+];
+
 export const fio = [
   L(1, 803, [40, 'Nejedná se o oficiální výpis z účtu.']),
   L(1, 773, [40, 'Období:'], [80, '01.01.2024'], [136, '-'], [142, '31.12.2024']),
