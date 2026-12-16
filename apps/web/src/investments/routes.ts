@@ -10,7 +10,7 @@ import { products, snapshots, flows, plans, planComparisons } from './read';
 import { productPerformance } from './bulk';
 import { productCosts } from './costs';
 import { investmentReturns, type TwrResult, type XirrResult } from './returns';
-const STATES: Record<string, string> = {
+export const STATES: Record<string, string> = {
   valid: 'Platná hodnota',
   missing: 'Hodnota chybí',
   invalid: 'Poškozený údaj',
@@ -78,13 +78,13 @@ const RATE_BASE: Record<string, string> = {
 };
 const rateTerms = (frequency: unknown, base: unknown) =>
   `<br>${escape(frequency ? (RATE_FREQUENCY[String(frequency)] ?? String(frequency)) : 'frekvence neuvedena')}, ${escape(base ? (RATE_BASE[String(base)] ?? String(base)) : 'základ neuveden')}`;
-const COVERAGE: Record<string, string> = {
+export const COVERAGE: Record<string, string> = {
   none: 'Žádný doložený skutečný náklad',
   partial: 'Skutečné náklady pokrývají období jen zčásti',
   full: 'Skutečné náklady pokrývají celé období',
   conflict: 'Rozpor zdrojů – vyžaduje kontrolu',
 };
-const RETURN_REASONS: Record<string, string> = {
+export const RETURN_REASONS: Record<string, string> = {
   missing_start_valuation: 'chybí počáteční ocenění',
   missing_end_valuation: 'chybí koncové ocenění',
   zero_length_period: 'nulová délka období',
@@ -116,8 +116,8 @@ const percentFormat = new Intl.NumberFormat('cs-CZ', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
-const pct = (rate: number) => `${percentFormat.format(rate * 100)} %`;
-const XIRR_STATES: Record<string, string> = {
+export const pct = (rate: number) => `${percentFormat.format(rate * 100)} %`;
+export const XIRR_STATES: Record<string, string> = {
   insufficient_data: 'nedostatek dat',
   zero_length: 'nulová délka období',
   undefined: 'nedefinováno (toky jen jednoho znaménka)',
@@ -130,7 +130,7 @@ const xirrText = (x: XirrResult) =>
   x.status === 'ok'
     ? `${pct(x.annualRate)} p.a.`
     : `Nedostupné – ${escape(XIRR_STATES[x.status] ?? x.status)}`;
-const TWR_STATES: Record<string, string> = {
+export const TWR_STATES: Record<string, string> = {
   missing_valuations: 'chybí ocenění ke dni toků (nepravidelné snímky)',
   zero_base_value: 'nulová výchozí hodnota',
   negative_value: 'záporná hodnota',
@@ -295,7 +295,7 @@ export function investmentRoutes() {
       await tenantPage(
         c,
         'Investice',
-        `<div class="investment-evidence"><h1>Investice – evidence ${infoTip('investice', 'Produkty, doložené toky a přesné snímky. Hodnota účtu a jeho pozice se nesčítají. Různé měny ani nesoučasná ocenění netvoří jednu aktuální hodnotu portfolia.', 'Co evidence obsahuje')}</h1><p>Změna hodnoty není výnos. Úplnost historie není potvrzena; neověřené a neúplné záznamy jsou oddělené od doložených částek. Zápisy se navrhují přes MCP ${tenant.membership.role === 'owner' ? `a potvrzují na stránce <a href="/t/${encodeURIComponent(tenant.tenantId)}/ke-schvaleni">Ke schválení</a>` : 'a potvrzuje je pouze vlastník'}.</p>
+        `<div class="investment-evidence"><p><a class="button" href="${base}/prehled">Přehled s grafy</a></p><h1>Investice – evidence ${infoTip('investice', 'Produkty, doložené toky a přesné snímky. Hodnota účtu a jeho pozice se nesčítají. Různé měny ani nesoučasná ocenění netvoří jednu aktuální hodnotu portfolia.', 'Co evidence obsahuje')}</h1><p>Změna hodnoty není výnos. Úplnost historie není potvrzena; neověřené a neúplné záznamy jsou oddělené od doložených částek. Zápisy se navrhují přes MCP ${tenant.membership.role === 'owner' ? `a potvrzují na stránce <a href="/t/${encodeURIComponent(tenant.tenantId)}/ke-schvaleni">Ke schválení</a>` : 'a potvrzuje je pouze vlastník'}.</p>
   <h2>Čistý přírůstek podle zaznamenaných plateb ${infoTip('investice-prirustek', 'Poslední vybraný snímek hodnoty plus výběry jistiny a výplaty, minus vlastní vklady, příspěvky třetích stran a náklady placené mimo produkt. Počítá jen ověřené úplné platby do data snímku. Chybějící starší vklady přírůstek nadhodnotí. Nejde o XIRR ani TWR.', 'Jak se přírůstek počítá')}</h2>${!perf ? '<p class="muted">Souhrn přírůstku teď není k dispozici, evidence má víc záznamů, než souhrn zpracuje.</p>' : ''}${perf?.byCurrency.length ? `<p>${perf.byCurrency.map((t) => `Produkty se známým přírůstkem (${t.productsWithKnownGain}): hodnota ${escape(formatMinorAmount(t.valueMinor, t.currency))}, čistě vloženo ${escape(formatMinorAmount(t.netContributedMinor, t.currency))}, čistý přírůstek <strong>${escape(formatMinorAmount(t.netGainMinor, t.currency))}</strong>`).join('<br>')}. Snímky produktů nejsou ze stejného dne.</p>` : perf ? '<p class="muted">Zatím žádný produkt nemá zaznamenané ověřené platby, přírůstek je neznámý.</p>' : ''}${table(
     ['Produkt / osoba', 'Poslední hodnota', 'Vloženo / vybráno', 'Čistý přírůstek', 'Podklady'],
     (perf?.items ?? []).map(

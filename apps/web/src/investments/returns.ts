@@ -448,7 +448,43 @@ export type ReturnsInput = {
   currency?: string | undefined;
   annuityPercent?: string | undefined;
   annuityWithholdingPercent?: string | undefined;
+  /** Přehled RFIN-43: přidá k produktům a agregátům podklady grafu (snímky, započtené toky, náklady). */
+  includeSeries?: boolean | undefined;
 };
+
+export type SeriesFlow = {
+  date: string;
+  /** Znaménko investora: vklad záporně, výběr a výplata kladně, náklad mimo portfolio záporně. */
+  amountMinor: number;
+  kind: Exclude<CfKind, 'fee_added_back'>;
+  productId: string;
+  counterProductId: string | null;
+};
+export type SeriesPoint =
+  | { date: string; valueMinor: number; gap: false }
+  | {
+      date: string;
+      valueMinor: null;
+      gap: true;
+      reason: 'snapshot_conflict' | 'snapshot_missing' | 'snapshot_invalid';
+    };
+export type SeriesCost = {
+  date: string;
+  amountMinor: number;
+  currency: string;
+  feeType: string;
+};
+const seriesFlows = (flows: Cf[]): SeriesFlow[] =>
+  flows
+    .filter((f): f is Cf & { kind: SeriesFlow['kind'] } => !f.beforeFeesOnly)
+    .map((f) => ({
+      date: f.date,
+      amountMinor: f.amount,
+      kind: f.kind,
+      productId: f.productId,
+      counterProductId: f.counterProductId ?? null,
+    }))
+    .sort((a, b) => a.date.localeCompare(b.date));
 
 /** Výnos produktů a portfolia za období po a před poplatky. Hranici portfolia tvoří vybrané produkty. */
 export async function investmentReturns(scope: TenantScope, input: ReturnsInput) {
@@ -513,6 +549,20 @@ export async function investmentReturns(scope: TenantScope, input: ReturnsInput)
       ])
     : [undefined, undefined, undefined];
   const valuationRows = (valuationResult?.results ?? []) as ValuationRow[];
+  // Graf RFIN-43: vybrané snímky bez hodnoty (chybějící/neplatné) jsou mezery; vstupy výpočtu nemění.
+  const unusableRows =
+    input.includeSeries && ids.length
+      ? (
+          await scope
+            .prepare(
+              `SELECT v.product_id,v.as_of,v.state FROM valuations v JOIN investment_products p ON p.tenant_id=v.tenant_id AND p.id=v.product_id WHERE v.tenant_id=?1 AND v.product_id IN (SELECT value FROM json_each(?2)) AND v.currency=p.currency AND v.selected=1 AND v.state IN ('missing','invalid') AND v.as_of>=?3 AND v.as_of<=?4 ORDER BY v.product_id,v.as_of LIMIT ${MAX_ROWS + 1}`,
+              JSON.stringify(ids),
+              lookback,
+              to,
+            )
+            .all<{ product_id: string; as_of: string; state: string }>()
+        ).results
+      : [];
   const flowRows = (flowResult?.results ?? []) as Row[];
   const linkedCostRows = (linkedCostResult?.results ?? []) as Row[];
   // Doložený způsob úhrady nákladů navázaných na alokaci fee/tax toku (RFIN-41 `flowId`).
@@ -526,7 +576,8 @@ export async function investmentReturns(scope: TenantScope, input: ReturnsInput)
   if (
     valuationRows.length > MAX_ROWS ||
     flowRows.length > MAX_ROWS ||
-    linkedCostRows.length > MAX_ROWS
+    linkedCostRows.length > MAX_ROWS ||
+    unusableRows.length > MAX_ROWS
   )
     throw new ToolError('Příliš mnoho ocenění nebo toků v období. Zužte období nebo výběr.');
 
@@ -548,6 +599,7 @@ export async function investmentReturns(scope: TenantScope, input: ReturnsInput)
     costRecordCount: number;
     estimates: unknown[];
     costCoverage: string | null;
+    costSummary: ReturnType<typeof summarizeCosts> | null;
   };
   const states = new Map<string, State>();
   for (const product of products) {
@@ -592,6 +644,7 @@ export async function investmentReturns(scope: TenantScope, input: ReturnsInput)
       costRecordCount: 0,
       estimates: [],
       costCoverage: null,
+      costSummary: null,
     });
   }
   const inWindow = (s: State, date: string) =>
@@ -742,6 +795,7 @@ export async function investmentReturns(scope: TenantScope, input: ReturnsInput)
     const { feeRates, records } = costInputs(costResults.slice(i * 3, i * 3 + 3));
     const summary = summarizeCosts(records, wFrom, wTo);
     s.costCoverage = summary.coverage.state;
+    s.costSummary = summary;
     s.estimates = summary.estimates.map((e) => ({
       currency: e.currency,
       totalExTaxMinor: e.totalExTaxMinor,
@@ -863,6 +917,48 @@ export async function investmentReturns(scope: TenantScope, input: ReturnsInput)
     return v ? minor(v.value) : null;
   };
 
+  // Podklady grafu RFIN-43: jen skutečné snímky (rozpor = mezera), toky a náklady už započtené výše.
+  const productSeries = (s: State, flowsComplete: boolean) => {
+    const summary = s.costSummary;
+    return {
+      points: [
+        ...valuationRows
+          .filter((v) => v.product_id === s.product.id && v.as_of >= (s.start?.as_of ?? from))
+          .map((v): SeriesPoint =>
+            isOpenConflict(v.conflicting_sources, v.unreviewed_sources)
+              ? { date: v.as_of, valueMinor: null, gap: true, reason: 'snapshot_conflict' }
+              : { date: v.as_of, valueMinor: minor(v.value)!, gap: false },
+          ),
+        ...unusableRows
+          .filter((v) => v.product_id === s.product.id && v.as_of >= (s.start?.as_of ?? from))
+          .map((v): SeriesPoint => ({
+            date: v.as_of,
+            valueMinor: null,
+            gap: true,
+            reason: v.state === 'missing' ? 'snapshot_missing' : 'snapshot_invalid',
+          })),
+      ].sort((a, b) => a.date.localeCompare(b.date)),
+      flowsComplete,
+      flows: flowsComplete ? seriesFlows(s.flows) : [],
+      costs: {
+        window: summary ? { from: summary.from, to: summary.to } : null,
+        actual: summary?.actual ?? [],
+        estimates: summary?.estimates ?? [],
+        coverage: summary?.coverage ?? null,
+        countedActual: (summary?.records ?? [])
+          .filter(
+            (r) => r.certainty === 'actual' && r.status === 'counted' && r.amountMinor !== null,
+          )
+          .map((r): SeriesCost => ({
+            date: r.periodTo,
+            amountMinor: r.amountMinor!,
+            currency: r.currency,
+            feeType: r.feeType,
+          })),
+      },
+    };
+  };
+
   const productResults = [...states.values()].map((s) => {
     const ok = known(s);
     const reconstruction = reconstructionOf(s);
@@ -923,6 +1019,7 @@ export async function investmentReturns(scope: TenantScope, input: ReturnsInput)
         twr: before?.twr ?? UNAVAILABLE_TWR,
       },
       estimatedCostsNotIncluded: s.estimates,
+      ...(input.includeSeries ? { series: productSeries(s, ok) } : {}),
     };
   });
 
@@ -1024,6 +1121,7 @@ export async function investmentReturns(scope: TenantScope, input: ReturnsInput)
         valueChangeIsReturn: false,
       },
       flows: components(flows),
+      ...(input.includeSeries && !convert ? { seriesFlows: seriesFlows(rawFlows) } : {}),
       afterFees: after,
       beforeFees: {
         reconstruction,
