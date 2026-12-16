@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { peekFlash, setFlash, wantsJson } from '../flash';
-import { button, callout, confirmAction, confirmed, infoTip } from '../ui';
+import { button, callout, confirmed, infoTip } from '../ui';
 import { escape, formatDate, formatDateTime, tenantPage } from '../layout';
 import {
   containsSql,
@@ -34,6 +34,8 @@ const STATUS: Record<string, string> = {
   failed: 'chyba',
   quarantined: 'v karanténě',
 };
+
+const BULK_FORM = 'smazat-vybrane';
 
 /** Hodnota filtru stavu: všechno, co ještě není nahrané. */
 const UNFINISHED = 'nezpracovane';
@@ -231,22 +233,47 @@ export function statementRoutes() {
                ${button('Nahrát i přes rozdíl', { variant: 'secondary' })}
                ${infoTip(`rozdil-${r.id}`, 'Pohyby se nahrají a rozdíl zůstane u výpisu. Zůstatek z tohoto výpisu se pak nebere jako ověřený (obálky, čisté jmění, kontrola úplnosti).', 'Nahrát i přes rozdíl')}</form>`
           : '';
+    const deletable = (r: StatementRow) => canWrite && r.status !== 'imported';
+    const selectable = rows.results.some(deletable);
     const remove = (r: StatementRow) =>
-      canWrite && r.status !== 'imported'
-        ? `<div class="actions">${confirmAction({
-            action: `/t/${encodeURIComponent(tenant.tenantId)}/vypisy/${encodeURIComponent(r.id)}/smazat`,
-            text: 'Smazat výpis',
-            trigger: 'reject',
-            question:
-              'Smazat tento nezpracovaný výpis i jeho uložený soubor? Nic se z něj nezapsalo, pohyby ani zůstatky se nemění. Výpis jde později nahrát znovu.',
-            confirm: 'Smazat výpis',
+      deletable(r)
+        ? `<div class="actions">${button('Smazat výpis', {
+            variant: 'reject',
+            icon: 'trash',
+            type: 'button',
+            attrs: `data-dialog-open="smazat-vypisy" data-select-only="${escape(r.id)}" aria-haspopup="dialog"`,
           })}</div>`
         : '';
+    const check = (r: StatementRow) =>
+      selectable
+        ? `<td class="select">${
+            deletable(r)
+              ? `<input type="checkbox" name="id" value="${escape(r.id)}" form="${BULK_FORM}" aria-label="Vybrat výpis ${escape(r.filename ?? r.id)}">`
+              : ''
+          }</td>`
+        : '';
+    const bulk = selectable
+      ? `<div class="actions bulk-bar">${button('Smazat vybrané', {
+          variant: 'reject',
+          icon: 'trash',
+          type: 'button',
+          attrs: `data-dialog-open="smazat-vypisy" data-requires-selection="${BULK_FORM}" aria-haspopup="dialog" disabled`,
+        })}<span class="muted">Vybrané: <span data-selection-count="${BULK_FORM}">0</span>. Smazat jde jen výpis, který není nahraný.</span></div>
+        <dialog id="smazat-vypisy" class="modal" aria-labelledby="smazat-vypisy-title">
+          <h2 id="smazat-vypisy-title">Smazat výpisy</h2>
+          <p>Smazat vybrané nezpracované výpisy (<span data-selection-count="${BULK_FORM}">0</span>) i jejich uložené soubory? Nic se z nich nezapsalo, pohyby ani zůstatky se nemění. Výpisy jde později nahrát znovu.</p>
+          <form id="${BULK_FORM}" method="post" action="/t/${encodeURIComponent(tenant.tenantId)}/vypisy/smazat">
+            <input type="hidden" name="potvrzeno" value="1">
+            <div class="actions">${button('Smazat výpisy', { variant: 'danger', icon: 'trash' })}
+              ${button('Zrušit', { variant: 'secondary', attrs: 'formmethod="dialog" formnovalidate' })}</div>
+          </form>
+        </dialog>`
+      : '';
     const table = rows.results.length
-      ? `<div class="table-wrap"><table><thead><tr><th>Nahráno</th><th>Soubor</th><th>Banka</th><th>Účet</th><th>Období</th><th>Stav</th><th class="num">Nové / ve výpisu</th></tr></thead><tbody>${rows.results
+      ? `<div class="table-wrap"><table><thead><tr>${selectable ? `<th class="select"><input type="checkbox" data-select-all="${BULK_FORM}" aria-label="Vybrat všechny výpisy, které jde smazat"></th>` : ''}<th>Nahráno</th><th>Soubor</th><th>Banka</th><th>Účet</th><th>Období</th><th>Stav</th><th class="num">Nové / ve výpisu</th></tr></thead><tbody>${rows.results
           .map(
             (r) =>
-              `<tr id="${escape(r.id)}"><td class="nowrap">${escape(formatDateTime(r.received_at))}</td><td class="wrap">${escape(r.filename ?? '')}</td>` +
+              `<tr id="${escape(r.id)}">${check(r)}<td class="nowrap">${escape(formatDateTime(r.received_at))}</td><td class="wrap">${escape(r.filename ?? '')}</td>` +
               `<td>${escape(BANKS[r.bank ?? ''] ?? r.bank ?? '')}</td><td>${escape(r.account_name ?? '')}</td>` +
               `<td class="nowrap">${escape(
                 [r.period_from, r.period_to]
@@ -265,7 +292,7 @@ export function statementRoutes() {
       await tenantPage(
         c,
         'Výpisy',
-        `<h1>Výpisy</h1>${form}${retry}${filters}${search.error ? callout('error', `<p>${escape(search.error)}</p>`, true) : ''}${table}${pages}`,
+        `<h1>Výpisy</h1>${form}${retry}${filters}${search.error ? callout('error', `<p>${escape(search.error)}</p>`, true) : ''}${bulk}${table}${pages}`,
         `<script src="${UPLOAD_JS_URL}" defer></script>`,
       ),
       search.error ? 400 : 200,
@@ -351,6 +378,29 @@ export function statementRoutes() {
     }
     flashResults(c, [result]);
     return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy`, 303);
+  });
+
+  app.post('/smazat', async (c) => {
+    const tenant = c.get('tenant');
+    tenant.require('transactions', 'write');
+    const base = `/t/${encodeURIComponent(tenant.tenantId)}/vypisy`;
+    const body = await c.req.parseBody({ all: true });
+    if (!confirmed(body)) {
+      setFlash(c, 'confirm_required');
+      return c.redirect(base, 303);
+    }
+    const ids = [...new Set([body.id].flat().filter((v): v is string => typeof v === 'string'))];
+    if (!ids.length || ids.length > PAGE_SIZE)
+      return c.text('Vyberte 1 až ' + PAGE_SIZE + ' výpisů', 400);
+    const n = { smazano: 0, zpracovane: 0, nenalezene: 0 };
+    for (const id of ids) {
+      const result = await deleteUnprocessedStatement(tenant, c.env.FILES, c.get('user').id, id);
+      if (result === 'deleted') n.smazano++;
+      else if (result === 'processed') n.zpracovane++;
+      else n.nenalezene++;
+    }
+    setFlash(c, 'statements_deleted', { n });
+    return c.redirect(base, 303);
   });
 
   app.post('/:id/smazat', async (c) => {

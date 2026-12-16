@@ -683,7 +683,10 @@ describe('smazání nezpracovaného výpisu', () => {
     const page = await (
       await app.request(`${BASE}/t/t1/vypisy`, { headers: { cookie: await cookie('owner') } }, env)
     ).text();
-    expect(page).toContain(`action="/t/t1/vypisy/${failed.statementId}/smazat"`);
+    expect(page).toContain(`data-select-only="${failed.statementId}"`);
+    expect(page).toContain(`name="id" value="${failed.statementId}" form="smazat-vybrane"`);
+    expect(page).toContain('<dialog id="smazat-vypisy"');
+    expect(page).toContain('action="/t/t1/vypisy/smazat"');
 
     expect((await post(failed.statementId, 'member')).status).toBe(403);
     const unconfirmed = await post(failed.statementId, 'owner', false);
@@ -748,7 +751,8 @@ describe('smazání nezpracovaného výpisu', () => {
     const page = await (
       await app.request(`${BASE}/t/t1/vypisy`, { headers: { cookie: await cookie('owner') } }, env)
     ).text();
-    expect(page).not.toContain(`/vypisy/${imported.statementId}/smazat`);
+    expect(page).not.toContain(`data-select-only="${imported.statementId}"`);
+    expect(page).not.toContain(`value="${imported.statementId}" form="smazat-vybrane"`);
     expect(flashOf(await post(imported.statementId, 'owner'))).toMatchObject({
       k: 'statement_processed',
     });
@@ -767,6 +771,57 @@ describe('smazání nezpracovaného výpisu', () => {
     ).not.toBeNull();
     const r2 = await env.DB.prepare('SELECT r2_key FROM statements').first<{ r2_key: string }>();
     expect(await env.FILES.head(r2!.r2_key)).not.toBeNull();
+  });
+});
+
+describe('hromadné smazání výpisů', () => {
+  it('smaže vybrané nezpracované výpisy a nahraný ponechá', async () => {
+    const scope = await scopeFor('owner');
+    const a = await importStatement(scope, env.FILES, {
+      data: minimalPdf([{ x: 1, y: 1, text: 'jeden' }]),
+      filename: 'a.pdf',
+      source: 'upload',
+      userId: 'owner',
+    });
+    const b = await importStatement(scope, env.FILES, {
+      data: minimalPdf([{ x: 1, y: 1, text: 'druhy' }]),
+      filename: 'b.pdf',
+      source: 'upload',
+      userId: 'owner',
+    });
+    const imported = await importStatement(
+      scope,
+      env.FILES,
+      { data: PDF, filename: 'c.pdf', source: 'upload', userId: 'owner' },
+      fixture(airbank),
+    );
+    expect([a.status, b.status, imported.status]).toEqual(['failed', 'failed', 'imported']);
+    const form = new URLSearchParams();
+    form.append('potvrzeno', '1');
+    for (const id of [a.statementId, b.statementId, imported.statementId]) form.append('id', id);
+    const send = async (user: string, body: URLSearchParams) =>
+      app.request(
+        `${BASE}/t/t1/vypisy/smazat`,
+        {
+          method: 'POST',
+          body,
+          headers: { cookie: await cookie(user), origin: BASE },
+          redirect: 'manual',
+        },
+        env,
+      );
+    expect((await send('member', form)).status).toBe(403);
+    const unconfirmed = new URLSearchParams(form);
+    unconfirmed.delete('potvrzeno');
+    expect(flashOf(await send('owner', unconfirmed))).toMatchObject({ k: 'confirm_required' });
+    const res = await send('owner', form);
+    expect(res.status).toBe(303);
+    expect(flashOf(res)).toMatchObject({
+      k: 'statements_deleted',
+      n: { smazano: 2, zpracovane: 1, nenalezene: 0 },
+    });
+    const left = await env.DB.prepare('SELECT id FROM statements').all<{ id: string }>();
+    expect(left.results.map((r) => r.id)).toEqual([imported.statementId]);
   });
 });
 

@@ -114,6 +114,17 @@ const MESSAGES = {
   drive_disconnected: fixed('info', 'Google Disk je odpojený. Soubory na Disku zůstaly.'),
   upload_summary: uploadSummary,
   statement_deleted: fixed('success', 'Výpis je smazaný.'),
+  statements_deleted: (p: FlashPayload) => {
+    const n = (k: string) => p.n?.[k] ?? 0;
+    const parts = [`Smazáno výpisů: ${n('smazano')}.`];
+    if (n('zpracovane'))
+      parts.push(`Už zpracované nebo se zapsanými údaji, ponechané: ${n('zpracovane')}.`);
+    if (n('nenalezene')) parts.push(`Už neexistovaly: ${n('nenalezene')}.`);
+    return {
+      kind: n('zpracovane') ? ('warning' as const) : ('success' as const),
+      text: parts.join(' '),
+    };
+  },
   statement_processed: fixed(
     'error',
     'Výpis už je zpracovaný nebo jsou z něj zapsané údaje, proto ho smazat nejde.',
