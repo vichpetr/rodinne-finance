@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { accountKeys, czechAccountFromIban, ibanIsValid, normalizeIban } from './account-identity';
 import { applyChanges, type Operation } from './changes';
 import { escape, formatDate, tenantPage } from './layout';
 import { pairInternalTransfers } from './pairing';
@@ -58,7 +59,7 @@ function readForm(
     name: text('name'),
     number: orNull(text('number').replace(/\s/g, '')),
     bank_code: orNull(text('bank_code').replace(/\s/g, '').toUpperCase()),
-    iban: orNull(text('iban').replace(/\s/g, '').toUpperCase()),
+    iban: orNull(normalizeIban(text('iban'))),
     kind: text('kind'),
     currency: text('currency').toUpperCase() || 'CZK',
     owner_person_id: orNull(text('owner_person_id')),
@@ -76,8 +77,22 @@ function readForm(
     errors.push('Kód banky smí obsahovat jen číslice, písmena a pomlčku.');
   }
   if (values.number && !values.bank_code) errors.push('K číslu účtu chybí kód banky.');
-  if (values.iban && !/^[A-Z]{2}\d{2}[0-9A-Z]{8,30}$/.test(values.iban)) {
-    errors.push('IBAN nemá správný tvar.');
+  if (values.iban && !ibanIsValid(values.iban)) {
+    errors.push('IBAN nemá správný tvar nebo kontrolní číslice.');
+  } else if (values.iban) {
+    // Český IBAN je jen jiný zápis čísla účtu: doplní ho, nebo musí sedět.
+    const czech = czechAccountFromIban(values.iban);
+    if (czech && !values.number && !values.bank_code) {
+      values.number = czech.number;
+      values.bank_code = czech.bankCode;
+    } else if (
+      czech &&
+      (values.bank_code !== czech.bankCode ||
+        accountKeys({ number: values.number, bank_code: values.bank_code, iban: null })[0] !==
+          accountKeys({ number: czech.number, bank_code: czech.bankCode, iban: null })[0])
+    ) {
+      errors.push('IBAN neodpovídá číslu účtu a kódu banky.');
+    }
   }
   if (!(values.kind in ACCOUNT_KINDS)) errors.push('Neznámý druh účtu.');
   if (!/^[A-Z]{3}$/.test(values.currency)) errors.push('Měna má tři písmena, např. CZK.');
@@ -196,18 +211,161 @@ async function personsOf(tenant: TenantScope) {
   ).results;
 }
 
-/** Účet se stejným číslem a kódem banky (jiný než `exceptId`). */
+type IdentityRow = Pick<AccountRow, 'id' | 'name' | 'number' | 'bank_code' | 'iban' | 'currency'>;
+
+/**
+ * Jiný účet se stejnou identitou: stejné číslo/kód banky (i zapsané jako český IBAN),
+ * nebo stejný zahraniční IBAN ve stejné měně (měnové účty Revolutu sdílejí jeden IBAN).
+ */
+function sameAccount(a: Omit<IdentityRow, 'id' | 'name'>, b: Omit<IdentityRow, 'id' | 'name'>) {
+  const keys = new Set(accountKeys(a));
+  return accountKeys(b).some(
+    (key) => keys.has(key) && (key.includes('/') || a.currency === b.currency),
+  );
+}
+
+async function identities(tenant: TenantScope) {
+  return (
+    await tenant
+      .prepare(
+        'SELECT id, name, number, bank_code, iban, currency FROM accounts WHERE tenant_id = ?1 ORDER BY name',
+      )
+      .all<IdentityRow>()
+  ).results;
+}
+
+/** Účet se stejnou identitou (jiný než `exceptId`). */
 async function duplicateOf(tenant: TenantScope, v: Values, exceptId: string | null) {
-  if (!v.number || !v.bank_code) return null;
-  return tenant
-    .prepare(
-      `SELECT name FROM accounts WHERE tenant_id = ?1 AND number = ?2 AND bank_code = ?3
-         AND id IS NOT ?4`,
-      v.number,
-      v.bank_code,
-      exceptId,
+  if (!(v.number && v.bank_code) && !v.iban) return null;
+  return (await identities(tenant)).find((a) => a.id !== exceptId && sameAccount(a, v)) ?? null;
+}
+
+/**
+ * Data navázaná na účet. Sloučit jde jen prázdný duplicitní účet; jeho pohyby, výpisy a vazby
+ * by se musely přepojit a to sloučení zatím neumí. Odvozené řady pravidelných plateb se smažou s ním.
+ */
+const ACCOUNT_REFERENCES: readonly { label: string; sql: string }[] = [
+  { label: 'pohyby', sql: 'SELECT 1 FROM transactions WHERE tenant_id = ?1 AND account_id = ?2' },
+  { label: 'výpisy', sql: 'SELECT 1 FROM statements WHERE tenant_id = ?1 AND account_id = ?2' },
+  {
+    label: 'očekávané výpisy',
+    sql: 'SELECT 1 FROM statement_expectations WHERE tenant_id = ?1 AND account_id = ?2',
+  },
+  {
+    label: 'snímky hodnoty',
+    sql: 'SELECT 1 FROM valuations WHERE tenant_id = ?1 AND account_id = ?2',
+  },
+  {
+    label: 'investiční produkty',
+    sql: 'SELECT 1 FROM investment_products WHERE tenant_id = ?1 AND account_id = ?2',
+  },
+  {
+    label: 'mapování investic',
+    sql: 'SELECT 1 FROM investment_mapping_rules WHERE tenant_id = ?1 AND account_id = ?2',
+  },
+  {
+    label: 'předplatná',
+    // Platba z účtu této rodiny může být evidovaná u předplatného jiné spravované rodiny (RFIN-32).
+    sql: `SELECT 1 FROM subscriptions WHERE (tenant_id = ?1 AND account_id = ?2)
+      OR (source_tenant_id = ?1 AND source_account_id = ?2)`,
+  },
+  {
+    label: 'úhrady předplatných',
+    sql: 'SELECT 1 FROM subscription_payments WHERE tenant_id = ?1 AND account_id = ?2',
+  },
+  {
+    label: 'platby účastníků',
+    sql: 'SELECT 1 FROM subscription_participant_payments WHERE tenant_id = ?1 AND account_id = ?2',
+  },
+  {
+    label: 'mapování nemovitosti',
+    sql: 'SELECT 1 FROM rental_property_mappings WHERE tenant_id = ?1 AND account_id = ?2',
+  },
+  {
+    label: 'obálky',
+    sql: 'SELECT 1 FROM envelope_allocations WHERE tenant_id = ?1 AND account_id = ?2',
+  },
+  { label: 'úvěry', sql: 'SELECT 1 FROM loans WHERE tenant_id = ?1 AND account_id = ?2' },
+  { label: 'splátky', sql: 'SELECT 1 FROM loan_payments WHERE tenant_id = ?1 AND account_id = ?2' },
+  {
+    label: 'úhrady smluv',
+    sql: 'SELECT 1 FROM contract_payments WHERE tenant_id = ?1 AND account_id = ?2',
+  },
+  {
+    label: 'dorovnání opatrovnictví',
+    sql: 'SELECT 1 FROM guardianship_settlements WHERE tenant_id = ?1 AND account_id = ?2',
+  },
+  {
+    label: 'pravidla',
+    sql: "SELECT 1 FROM rules WHERE tenant_id = ?1 AND json_extract(conditions, '$.accountId') = ?2",
+  },
+];
+
+async function accountReferences(tenant: TenantScope, accountId: string): Promise<string[]> {
+  const results = await tenant.batch(
+    ACCOUNT_REFERENCES.map((r) => tenant.prepare(`${r.sql} LIMIT 1`, accountId)),
+  );
+  return ACCOUNT_REFERENCES.filter((_, i) => results[i]!.results.length > 0).map((r) => r.label);
+}
+
+/** Zastaví dávku sloučení, když na zdrojový účet mezitím přibyla data. */
+function emptyAccountGuard(tenant: TenantScope, accountId: string): D1PreparedStatement {
+  return tenant.prepare(
+    `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?3, NULL WHERE ${ACCOUNT_REFERENCES.map(
+      (r) => `EXISTS (${r.sql})`,
+    ).join(' OR ')}`,
+    accountId,
+    crypto.randomUUID(),
+  );
+}
+
+/** Identifikátory zdroje, které cíl nemá; číslo a kód banky jen spolu. */
+function mergedIdentity(source: AccountRow, target: AccountRow): Partial<AccountRow> {
+  const values: Partial<AccountRow> = {};
+  if (!target.number && !target.bank_code && source.number && source.bank_code) {
+    values.number = source.number;
+    values.bank_code = source.bank_code;
+  }
+  const czech = source.iban ? czechAccountFromIban(source.iban) : null;
+  const number = values.number ?? target.number;
+  const bank = values.bank_code ?? target.bank_code;
+  // Český IBAN jiného čísla účtu by cíl rozporoval; takový se nepřenese.
+  const fits =
+    !czech ||
+    !number ||
+    (bank === czech.bankCode &&
+      accountKeys({ number, bank_code: bank, iban: null })[0] ===
+        accountKeys({ number: czech.number, bank_code: czech.bankCode, iban: null })[0]);
+  if (!target.iban && source.iban && fits) values.iban = source.iban;
+  return values;
+}
+
+function mergeForm(
+  action: string,
+  account: AccountRow,
+  candidates: (IdentityRow & { same: boolean })[],
+  references: string[],
+): string {
+  if (!candidates.length) return '';
+  if (references.length) {
+    return `<section class="card stack"><h2>Sloučit s jiným účtem</h2>
+      <p class="muted">Sloučit jde jen účet bez navázaných dat. Na tomto účtu jsou: ${escape(references.join(', '))}.</p></section>`;
+  }
+  const options = candidates
+    .map(
+      (a) =>
+        `<option value="${escape(a.id)}">${escape(a.name)}${
+          a.number ? ` · ${escape(a.number)}${a.bank_code ? `/${escape(a.bank_code)}` : ''}` : ''
+        }${a.same ? ' (stejný účet)' : ''}</option>`,
     )
-    .first<{ name: string }>();
+    .join('');
+  return `<form class="card stack" method="post" action="${escape(action)}">
+      <h2>Sloučit s jiným účtem</h2>
+      <p>Je „${escape(account.name)}“ jen jiný zápis existujícího účtu (např. IBAN místo čísla účtu)? Sloučením se tento účet
+        smaže a jeho číslo či IBAN se přenese k vybranému účtu, pokud ho tam chybí. Změna jde vrátit v historii změn.</p>
+      <label>Sloučit do<select name="target" required>${options}</select></label>
+      <div class="actions">${button('Sloučit účty', { icon: 'save' })}</div>
+    </form>`;
 }
 
 export function accountRoutes() {
@@ -367,9 +525,58 @@ export function accountRoutes() {
             'Uložit',
             null,
             true,
-          ),
+          ) +
+          (tenant.membership.role === 'owner'
+            ? mergeForm(
+                `${base}/${encodeURIComponent(account.id)}/sloucit`,
+                account,
+                await mergeCandidates(tenant, account),
+                await accountReferences(tenant, account.id),
+              )
+            : ''),
       ),
     );
+  });
+
+  app.post('/:id/sloucit', async (c) => {
+    const tenant = c.get('tenant');
+    tenant.require('transactions', 'write');
+    if (tenant.membership.role !== 'owner') return c.notFound();
+    const base = `/t/${encodeURIComponent(tenant.tenantId)}/ucty`;
+    const body = await c.req.parseBody();
+    const targetId = typeof body.target === 'string' ? body.target : '';
+    const [source, target] = await Promise.all(
+      [c.req.param('id'), targetId].map((id) =>
+        tenant
+          .prepare('SELECT * FROM accounts WHERE tenant_id = ?1 AND id = ?2', id)
+          .first<AccountRow>(),
+      ),
+    );
+    if (!source) return c.notFound();
+    const fail = (message: string) => c.text(message, 409);
+    if (!target || target.id === source.id) return fail('Vyberte jiný účet rodiny.');
+    const references = await accountReferences(tenant, source.id);
+    if (references.length)
+      return fail(`Účet nejde sloučit, jsou na něm navázaná data: ${references.join(', ')}.`);
+    const values = mergedIdentity(source, target);
+    const ops: Operation[] = [{ action: 'delete', entity: 'accounts', id: source.id }];
+    if (Object.keys(values).length)
+      ops.push({ action: 'update', entity: 'accounts', id: target.id, values });
+    await applyChanges(
+      tenant,
+      {
+        source: 'ui',
+        userId: c.get('user').id,
+        description: `Sloučení účtu ${source.name} do ${target.name}`,
+      },
+      ops,
+      [],
+      [emptyAccountGuard(tenant, source.id)],
+    );
+    // Nový IBAN nebo číslo cíle může z dřívějších plateb udělat vlastní převody.
+    if (Object.keys(values).length) await pairInternalTransfers(tenant, c.get('user').id);
+    setFlash(c, 'accounts_merged');
+    return c.redirect(`${base}/${encodeURIComponent(target.id)}`, 303);
   });
 
   app.post('/:id', async (c) => {
@@ -457,4 +664,12 @@ async function hasEnvelopes(tenant: TenantScope, accountId: string): Promise<boo
       )
       .first(),
   );
+}
+
+/** Účty, do kterých jde účet sloučit; stejný účet v jiném zápisu první. */
+async function mergeCandidates(tenant: TenantScope, account: AccountRow) {
+  return (await identities(tenant))
+    .filter((a) => a.id !== account.id)
+    .map((a) => ({ ...a, same: sameAccount(a, account) }))
+    .sort((a, b) => Number(b.same) - Number(a.same));
 }

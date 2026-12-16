@@ -2,6 +2,9 @@ import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../src/app';
 import { sha256Hex } from '../src/crypto';
+import { czechIban } from '../src/account-identity';
+import { revertChangeSet } from '../src/changes';
+import { listMemberships, TenantScope } from '../src/tenancy';
 
 const BASE = 'https://finance.example';
 
@@ -9,6 +12,7 @@ beforeEach(async () => {
   for (const t of [
     'audit_log',
     'change_sets',
+    'transactions',
     'accounts',
     'persons',
     'memberships',
@@ -171,5 +175,96 @@ describe('správa účtů', () => {
       env,
     );
     expect(res.status).toBe(404);
+  });
+});
+
+describe('IBAN a sloučení účtů', () => {
+  it('doplní číslo účtu z českého IBAN a pozná duplicitu zapsanou IBANem', async () => {
+    const iban = czechIban('000000-2222222222', '9902')!;
+    const res = await post('/t/t1/ucty/novy', { ...valid, number: '', bank_code: '', iban });
+    expect(res.status).toBe(303);
+    expect(
+      await env.DB.prepare(
+        "SELECT number, bank_code, iban FROM accounts WHERE name = 'Spořicí'",
+      ).first(),
+    ).toEqual({ number: '2222222222', bank_code: '9902', iban });
+    const dup = await post('/t/t1/ucty/novy', {
+      ...valid,
+      name: 'Znovu',
+      number: '',
+      bank_code: '',
+      iban: czechIban('000000-1111111111', '9901')!,
+    });
+    expect(dup.status).toBe(400);
+    expect(await dup.text()).toContain('už je evidovaný („Běžný“)');
+    const mismatch = await post('/t/t1/ucty/novy', {
+      ...valid,
+      name: 'Jiný',
+      number: '000000-5555555555',
+      iban: czechIban('000000-3333333333', '9902')!,
+    });
+    expect(await mismatch.text()).toContain('IBAN neodpovídá číslu účtu');
+    const checksum = await post('/t/t1/ucty/novy', {
+      ...valid,
+      name: 'Překlep',
+      number: '',
+      bank_code: '',
+      iban: iban.slice(0, 2) + (iban[2] === '9' ? '1' : '9') + iban.slice(3),
+    });
+    expect(await checksum.text()).toContain('kontrolní číslice');
+  });
+
+  it('sloučí prázdný účet zapsaný IBANem do účtu s číslem a jde to vrátit', async () => {
+    const iban = czechIban('000000-1111111111', '9901')!;
+    await env.DB.prepare(
+      "INSERT INTO accounts (id, tenant_id, name, iban, tracked) VALUES ('dup', 't1', 'vlastní účet', ?1, 0)",
+    )
+      .bind(iban)
+      .run();
+    const page = await app.request(
+      `${BASE}/t/t1/ucty/dup`,
+      { headers: { cookie: await cookie('owner') } },
+      env,
+    );
+    expect(await page.text()).toContain('Běžný · 000000-1111111111/9901 (stejný účet)');
+    const res = await post('/t/t1/ucty/dup/sloucit', { target: 'a1' });
+    expect(res.status).toBe(303);
+    expect(res.headers.get('location')).toBe('/t/t1/ucty/a1');
+    const rows = await env.DB.prepare('SELECT id, iban FROM accounts ORDER BY id').all();
+    expect(rows.results).toEqual([{ id: 'a1', iban }]);
+    const set = await env.DB.prepare(
+      "SELECT id, description FROM change_sets WHERE description LIKE 'Sloučení%'",
+    ).first<{ id: string; description: string }>();
+    expect(set!.description).toBe('Sloučení účtu vlastní účet do Běžný');
+
+    const scope = new TenantScope(env.DB, (await listMemberships(env.DB, 'owner'))[0]!);
+    await revertChangeSet(scope, set!.id, 'owner');
+    const back = await env.DB.prepare('SELECT id, iban FROM accounts ORDER BY id').all();
+    expect(back.results).toEqual([
+      { id: 'a1', iban: null },
+      { id: 'dup', iban },
+    ]);
+  });
+
+  it('nesloučí účet s pohyby ani pro člena', async () => {
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO accounts (id, tenant_id, name) VALUES ('dup', 't1', 'Duplicitní')",
+      ),
+      env.DB.prepare(
+        "INSERT INTO transactions (id, tenant_id, account_id, dedup_key, booked_at, amount) VALUES ('t', 't1', 'dup', 'k', '2026-11-01', -100)",
+      ),
+    ]);
+    expect((await post('/t/t1/ucty/dup/sloucit', { target: 'a1' }, 'member')).status).toBe(403);
+    const res = await post('/t/t1/ucty/dup/sloucit', { target: 'a1' });
+    expect(res.status).toBe(409);
+    expect(await res.text()).toContain('navázaná data: pohyby');
+    const page = await app.request(
+      `${BASE}/t/t1/ucty/dup`,
+      { headers: { cookie: await cookie('owner') } },
+      env,
+    );
+    expect(await page.text()).toContain('Na tomto účtu jsou: pohyby');
+    expect(await env.DB.prepare('SELECT count(*) AS n FROM accounts').first()).toEqual({ n: 2 });
   });
 });

@@ -66,6 +66,15 @@ Jak s tím pracovat:
 - Maskování je podle vzorů (IBAN, účet/kód banky, předčíslí-číslo, karta) ve všech textech včetně identifikátorů
   a podle názvu pole. Holé číslo účtu ve volném textu od VS nebo částky odlišit nejde a projde.
 
+## Účty a IBAN
+
+- Český IBAN je jen jiný zápis čísla účtu (`apps/web/src/account-identity.ts`): formulář účtu z něj doplní číslo a kód
+  banky, nesedící IBAN odmítne a duplicitu hledá i přes IBAN (měnové účty Revolutu sdílejí IBAN, liší se měnou).
+  Párování vlastních převodů a Ke kontrole hledají vlastní účet přes `ownAccountIndex`, ne přes holé `normAccount`.
+- Sloučení účtů (`/t/:tenantId/ucty/:id/sloucit`, jen vlastník) smaže jen účet bez navázaných dat
+  (`ACCOUNT_REFERENCES` + guard ve stejné D1 dávce) a přenese chybějící číslo/IBAN k cíli; sada `ui` s undo.
+  Nová tabulka s vazbou na účet musí přibýt do `ACCOUNT_REFERENCES`.
+
 ## Konvence
 
 - TypeScript strict, pnpm workspace (`apps/*`, `packages/*`), Node 22.
