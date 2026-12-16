@@ -127,18 +127,13 @@ describe('smazání účtu', () => {
     }
   });
 
-  it('nabídne samostatný krok jen vlastníkovi a bez správného názvu nic nesmaže', async () => {
-    const detail = await (
+  it('nabídne smazání v modalu jen vlastníkovi a bez správného názvu nic nesmaže', async () => {
+    const html = await (
       await app.request(`${BASE}/t/t1/ucty/a1`, { headers: { cookie: await cookie('owner') } }, env)
     ).text();
-    expect(detail).toContain('href="/t/t1/ucty/a1/smazat"');
-    const page = await app.request(
-      `${BASE}/t/t1/ucty/a1/smazat`,
-      { headers: { cookie: await cookie('owner') } },
-      env,
-    );
-    expect(page.status).toBe(200);
-    const html = await page.text();
+    expect(html).toContain('data-dialog-open="smazat-ucet"');
+    expect(html).toContain('<dialog id="smazat-ucet"');
+    expect(html).toContain('action="/t/t1/ucty/a1/smazat"');
     expect(html).toContain('výpisy: 1');
     expect(html).toContain('pohyby: 2');
 
@@ -146,7 +141,9 @@ describe('smazání účtu', () => {
       (await post({ potvrzeno: '1', nazev: 'Omylem' }, 'member')).status,
     );
     const wrong = await post({ potvrzeno: '1', nazev: 'Zůstává' });
-    expect(wrong.status).toBe(400);
+    expect(wrong.status).toBe(303);
+    expect(wrong.headers.get('location')).toBe('/t/t1/ucty/a1');
+    expect(flashOf(wrong)).toMatchObject({ k: 'account_delete_name' });
     expect(await count("accounts WHERE id = 'a1'")).toBe(1);
     expect(await count("transactions WHERE account_id = 'a1'")).toBe(2);
   });
@@ -198,15 +195,14 @@ describe('smazání účtu', () => {
       `INSERT INTO rules (id, tenant_id, name, conditions, actions)
        VALUES ('r1', 't1', 'Účet', '{"accountId":"a1"}', '{}')`,
     ).run();
-    const page = await app.request(
-      `${BASE}/t/t1/ucty/a1/smazat`,
-      { headers: { cookie: await cookie('owner') } },
-      env,
-    );
-    expect(page.status).toBe(409);
-    expect(await page.text()).toContain('pravidla');
+    const page = await (
+      await app.request(`${BASE}/t/t1/ucty/a1`, { headers: { cookie: await cookie('owner') } }, env)
+    ).text();
+    expect(page).toContain('Účet teď smazat nejde');
+    expect(page).toContain('pravidla');
+    expect(page).not.toContain('action="/t/t1/ucty/a1/smazat"');
     const res = await post({ potvrzeno: '1', nazev: 'Omylem' });
-    expect(res.status).toBe(409);
+    expect(flashOf(res)).toMatchObject({ k: 'account_delete_blocked', s: 'pravidla' });
     expect(await count("accounts WHERE id = 'a1'")).toBe(1);
     expect(await count('audit_log')).toBe(0);
   });

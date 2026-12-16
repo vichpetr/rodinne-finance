@@ -109,6 +109,12 @@ export const UI_JS = `(() => {
       toggle.setAttribute('aria-expanded', String(open));
       return;
     }
+    const opener = e.target.closest && e.target.closest('[data-dialog-open]');
+    if (opener) {
+      const dialog = document.getElementById(opener.getAttribute('data-dialog-open'));
+      if (dialog && !dialog.open) { e.preventDefault(); dialog.showModal(); }
+      return;
+    }
     closeTips(null);
     const inside = e.target.closest && e.target.closest('details.confirm');
     document.querySelectorAll('details.confirm[open]').forEach(d => { if (d !== inside) d.open = false; });
