@@ -179,7 +179,10 @@ pravidla (`enabled = 1`) v pořadí klasifikace (`priority`, `created_at`, `id`)
 - Host bez `transactions:read` se dál přesměruje na Doklady nebo Investice; host bez obou modulů dostane místo 403
   stránku s upozorněním, že jeho přístup nezahrnuje žádný přehled (bez jakýchkoli bankovních dat).
 - **Výpisy** (`/vypisy`) jsou jen nahrané výpisy: nahrávání, filtry, stránkování, Zpracovat znovu, Schválit účet a
-  nahrát, odkaz na E-maily.
+  nahrát, odkaz na E-maily. Smazat výpis (`POST /vypisy/:id/smazat` za potvrzením, `statements/delete.ts`) jde jen
+  u nezpracovaného výpisu: ne `imported`, bez `change_set_id` a bez navázaných pohybů či snímků hodnoty (guard ve
+  stejné D1 dávce). Smaže řádek i originál v R2, zapíše sadu `ui` s auditem `delete` (bez undo, výpis jde nahrát
+  znovu) a výsledek přílohy v `inbound_emails.result` se stejným otiskem označí `deleted`, aby e-mail nezůstal ke kontrole.
 - **E-maily** (`/emaily`, `apps/web/src/statements/email-routes.ts`, jen `transactions:write`): adresa domácnosti
   a kratší adresa s tlačítkem Kopírovat (`data-copy`, tlačítko odkryje až `/assets/ui.js`, bez JS jde adresu
   označit), nová adresa za potvrzením, přijaté e-maily s filtry a Povolit a nahrát, povolení odesílatelé a hesla

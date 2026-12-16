@@ -30,7 +30,7 @@ export interface AttachmentResult {
   /** Doklad (RFIN-36) uložený odděleně od výpisů a zaevidovaný k párování. */
   documentIntakeId?: string;
   filename: string | null;
-  status: ImportResult['status'] | 'error' | 'document' | 'info';
+  status: ImportResult['status'] | 'error' | 'document' | 'info' | 'deleted';
   imported: number;
   skipped: number;
   message: string | null;

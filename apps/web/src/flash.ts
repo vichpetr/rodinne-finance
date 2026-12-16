@@ -104,6 +104,12 @@ const MESSAGES = {
   }),
   drive_disconnected: fixed('info', 'Google Disk je odpojený. Soubory na Disku zůstaly.'),
   upload_summary: uploadSummary,
+  statement_deleted: fixed('success', 'Výpis je smazaný.'),
+  statement_processed: fixed(
+    'error',
+    'Výpis už je zpracovaný nebo jsou z něj zapsané údaje, proto ho smazat nejde.',
+  ),
+  statement_not_found: fixed('error', 'Výpis už neexistuje.'),
   password_saved: (p: FlashPayload) => ({
     kind: 'success' as const,
     text: `Heslo uloženo. Zamčených výpisů: ${p.n?.zamcenych ?? 0}, z toho otevřeno: ${p.n?.otevreno ?? 0}.`,

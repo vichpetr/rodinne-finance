@@ -24,6 +24,7 @@ const fixture = (lines: Line[]) => async () => lines;
 
 beforeEach(async () => {
   for (const t of [
+    'inbound_emails',
     'valuation_holdings',
     'valuations',
     'audit_log',
@@ -628,6 +629,144 @@ describe('statement pages', () => {
 
     const script = await app.request(`${BASE}/assets/upload.js`, {}, env);
     expect(script.headers.get('content-type')).toContain('javascript');
+  });
+});
+
+describe('smazání nezpracovaného výpisu', () => {
+  const post = async (id: string, user: string, confirm = true) => {
+    const form = new FormData();
+    if (confirm) form.append('potvrzeno', '1');
+    return app.request(
+      `${BASE}/t/t1/vypisy/${id}/smazat`,
+      {
+        method: 'POST',
+        body: form,
+        headers: { cookie: await cookie(user), origin: BASE },
+        redirect: 'manual',
+      },
+      env,
+    );
+  };
+
+  it('smaže výpis s chybou i jeho soubor, zapíše audit a e-mail už nehlásí ke kontrole', async () => {
+    const scope = await scopeFor('owner');
+    const failed = await importStatement(scope, env.FILES, {
+      data: PDF,
+      filename: 'nectelny.pdf',
+      source: 'email',
+      userId: 'owner',
+    });
+    expect(failed.status).toBe('failed');
+    const st = await env.DB.prepare('SELECT r2_key, sha256 FROM statements WHERE id = ?1')
+      .bind(failed.statementId)
+      .first<{ r2_key: string; sha256: string }>();
+    expect(await env.FILES.head(st!.r2_key)).not.toBeNull();
+    await env.DB.prepare(
+      `INSERT INTO inbound_emails (id, tenant_id, envelope_from, status, attachments, result)
+       VALUES ('e1', 't1', 'banka@example.com', 'processed', 1, ?1)`,
+    )
+      .bind(
+        JSON.stringify([
+          {
+            statementId: failed.statementId,
+            sha256: st!.sha256,
+            filename: 'nectelny.pdf',
+            status: 'failed',
+            imported: 0,
+            skipped: 0,
+            message: 'Výpis se nepodařilo přečíst',
+          },
+        ]),
+      )
+      .run();
+
+    const page = await (
+      await app.request(`${BASE}/t/t1/vypisy`, { headers: { cookie: await cookie('owner') } }, env)
+    ).text();
+    expect(page).toContain(`action="/t/t1/vypisy/${failed.statementId}/smazat"`);
+
+    expect((await post(failed.statementId, 'member')).status).toBe(403);
+    const unconfirmed = await post(failed.statementId, 'owner', false);
+    expect(flashOf(unconfirmed)).toMatchObject({ k: 'confirm_required' });
+    expect(
+      await env.DB.prepare('SELECT 1 FROM statements WHERE id = ?1')
+        .bind(failed.statementId)
+        .first(),
+    ).not.toBeNull();
+
+    const res = await post(failed.statementId, 'owner');
+    expect(res.status).toBe(303);
+    expect(res.headers.get('location')).toBe('/t/t1/vypisy');
+    expect(flashOf(res)).toMatchObject({ k: 'statement_deleted' });
+    expect(await env.DB.prepare('SELECT count(*) AS n FROM statements').first()).toEqual({ n: 0 });
+    expect(await env.FILES.head(st!.r2_key)).toBeNull();
+    const audit = await env.DB.prepare(
+      "SELECT a.action, a.before, c.source, c.status FROM audit_log a JOIN change_sets c ON c.id = a.change_set_id WHERE a.entity = 'statements'",
+    ).first<{ action: string; before: string; source: string; status: string }>();
+    expect(audit).toMatchObject({ action: 'delete', source: 'ui', status: 'applied' });
+    expect(JSON.parse(audit!.before)).toMatchObject({ status: 'failed', filename: 'nectelny.pdf' });
+    const email = await env.DB.prepare("SELECT result FROM inbound_emails WHERE id = 'e1'").first<{
+      result: string;
+    }>();
+    expect(JSON.parse(email!.result)).toEqual([
+      expect.objectContaining({ sha256: st!.sha256, status: 'deleted', message: null }),
+    ]);
+    const emails = await (
+      await app.request(`${BASE}/t/t1/emaily`, { headers: { cookie: await cookie('owner') } }, env)
+    ).text();
+    expect(emails).toContain('výpis smazán');
+
+    expect(flashOf(await post(failed.statementId, 'owner'))).toMatchObject({
+      k: 'statement_not_found',
+    });
+  });
+
+  it('smaže výpis ke kontrole, ale nahraný výpis s pohyby nechá', async () => {
+    await env.DB.prepare("DELETE FROM accounts WHERE id = 'a1'").run();
+    const scope = await scopeFor('owner');
+    const pending = await importStatement(
+      scope,
+      env.FILES,
+      { data: PDF, filename: 'vypis.pdf', source: 'upload', userId: 'owner' },
+      fixture(airbank),
+    );
+    expect(pending.status).toBe('needs_review');
+    expect(flashOf(await post(pending.statementId, 'owner'))).toMatchObject({
+      k: 'statement_deleted',
+    });
+
+    await env.DB.prepare(
+      "INSERT INTO accounts (id, tenant_id, name, number, bank_code) VALUES ('a1', 't1', 'Podnikatelský', '000000-1111111111', '9901')",
+    ).run();
+    const imported = await importStatement(
+      scope,
+      env.FILES,
+      { data: PDF, filename: 'vypis.pdf', source: 'upload', userId: 'owner' },
+      fixture(airbank),
+    );
+    expect(imported.status).toBe('imported');
+    const page = await (
+      await app.request(`${BASE}/t/t1/vypisy`, { headers: { cookie: await cookie('owner') } }, env)
+    ).text();
+    expect(page).not.toContain(`/vypisy/${imported.statementId}/smazat`);
+    expect(flashOf(await post(imported.statementId, 'owner'))).toMatchObject({
+      k: 'statement_processed',
+    });
+
+    // I výpis vrácený ke kontrole zůstane, když na něj odkazují zapsané pohyby.
+    await env.DB.prepare(
+      "UPDATE statements SET status = 'needs_review', change_set_id = NULL",
+    ).run();
+    expect(flashOf(await post(imported.statementId, 'owner'))).toMatchObject({
+      k: 'statement_processed',
+    });
+    expect(
+      await env.DB.prepare('SELECT 1 FROM statements WHERE id = ?1')
+        .bind(imported.statementId)
+        .first(),
+    ).not.toBeNull();
+    const r2 = await env.DB.prepare('SELECT r2_key FROM statements').first<{ r2_key: string }>();
+    expect(await env.FILES.head(r2!.r2_key)).not.toBeNull();
   });
 });
 
