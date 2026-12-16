@@ -15,6 +15,7 @@ import {
   symbol,
   tableLines,
 } from './common';
+import { isCsasExport, parseCsasExport } from './csas-export';
 import { parseCsasMu } from './csas-mu';
 import type { Line } from './pdf';
 import type { ParsedStatement, ParsedTransaction } from './types';
@@ -25,6 +26,7 @@ export function parseCsas(lines: Line[]): ParsedStatement {
   if (lines.some((l) => l.text.includes('Číslo majetkového účtu:'))) return parseCsasMu(lines);
   if (lines.some((l) => l.text.startsWith('Identifikační údaje účtu')))
     return parseFeeOverview(lines);
+  if (isCsasExport(lines)) return parseCsasExport(lines);
   const accountNumber = parseAccount(
     firstMatch(lines, /Číslo účtu\/kód banky:\s*([\d\s/-]+)/)?.[1],
   );
