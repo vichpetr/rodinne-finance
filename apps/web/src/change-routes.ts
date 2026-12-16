@@ -448,6 +448,9 @@ function changeToasts(c: Context<AppEnv>): Toast[] {
 
 const changePage = (c: Context<AppEnv>, title: string, body: string) =>
   tenantPage(c, title, `<div class="change-preview">${body}</div>`, { toasts: changeToasts(c) });
+/** Jen pole s datem; stejně vypadající text jinde (klíčové slovo pravidla, ID) zůstává doslovně. */
+const DATE_KEY = /(_at|At|_on|On|[Dd]ate|_from|_to|From|To|as_?[Oo]f)$/;
+
 function renderValue(
   key: string,
   value: unknown,
@@ -511,10 +514,10 @@ function renderValue(
           `<dt>${escape(label(field))}</dt><dd>${renderValue(field, v, refs, field === 'counterAmountMinor' && typeof (value as Record<string, unknown>).counterCurrency === 'string' ? String((value as Record<string, unknown>).counterCurrency) : typeof (value as Record<string, unknown>).currency === 'string' ? String((value as Record<string, unknown>).currency) : currency, bankCurrency)}</dd>`,
       )
       .join('')}</dl>`;
-  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value))
-    return escape(formatDate(value));
-  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value))
-    return escape(formatDateTime(value));
+  if (typeof value === 'string' && DATE_KEY.test(key)) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return escape(formatDate(value));
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) return escape(formatDateTime(value));
+  }
   return escape(
     typeof value === 'string' &&
       [
