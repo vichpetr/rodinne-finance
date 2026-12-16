@@ -32,7 +32,7 @@ const fake = (
   id: string,
   points: Point[],
   opts: {
-    flows?: { date: string; amountMinor: number; kind: string; counterProductId?: string }[];
+    flows?: { date: string; amountMinor: number; kind: string; counterProductId?: string | null }[];
     status?: 'known' | 'incomplete';
     currency?: string;
     closedAt?: string | null;
@@ -235,6 +235,137 @@ describe('přehled investic – časová řada', () => {
     const noFlows = portfolioTimeline([a, b], aggregate, { state: 'no_flows', productIds: ['B'] });
     expect(noFlows.flowsKnown).toBe(false);
     expect(noFlows.rows[3]).toMatchObject({ valueMinor: 128000, cumulativeGainMinor: null });
+  });
+
+  const monthly = (
+    id: string,
+    values: [string, number | null][],
+    opts: Parameters<typeof fake>[2] = {},
+  ) =>
+    fake(
+      id,
+      values.map(([date, valueMinor]) => ({ date, valueMinor })),
+      opts,
+    );
+  const knownAggregate = (seriesFlows: unknown[] = []) =>
+    ({ currency: 'CZK', status: 'known', seriesFlows }) as never;
+
+  it('uzavřený produkt bez nulového snímku je mezera, ne syntetická nula', () => {
+    const b = monthly('B', [
+      ['2025-01-31', 1000],
+      ['2025-02-28', 1000],
+      ['2025-03-31', 1000],
+    ]);
+    const closed = monthly('A', [['2025-01-31', 100000]], { closedAt: '2025-01-31' });
+    const t = portfolioTimeline([closed, b], knownAggregate(), { state: 'known' });
+    expect(t.rows.map((r) => [r.gap, r.valueMinor])).toEqual([
+      [null, 101000],
+      ['closed_without_zero_snapshot', null],
+      ['closed_without_zero_snapshot', null],
+    ]);
+    // S doloženým nulovým snímkem při uzavření platí nula dál a výběr nedělá fiktivní ztrátu.
+    const withdrawal = {
+      date: '2025-02-05',
+      amountMinor: 100000,
+      kind: 'withdrawal',
+      productId: 'A',
+      counterProductId: null,
+    };
+    const zero = monthly(
+      'A',
+      [
+        ['2025-01-31', 100000],
+        ['2025-02-05', 0],
+      ],
+      { closedAt: '2025-02-05', flows: [withdrawal] },
+    );
+    const z = portfolioTimeline([zero, b], knownAggregate([withdrawal]), { state: 'known' });
+    expect(z.rows.map((r) => [r.gap, r.valueMinor, r.cumulativeGainMinor])).toEqual([
+      [null, 101000, 0],
+      [null, 1000, 0],
+      [null, 1000, 0],
+    ]);
+  });
+
+  it('sporný potřebný snímek dělá mezeru a starší hodnota ho nenahradí', () => {
+    const a = monthly('A', [
+      ['2025-01-31', 100],
+      ['2025-02-28', null],
+      ['2025-03-31', 120],
+    ]);
+    const b = monthly('B', [
+      ['2025-01-31', 50],
+      ['2025-02-28', 50],
+      ['2025-03-31', 50],
+    ]);
+    const t = portfolioTimeline([a, b], knownAggregate(), { state: 'known' });
+    expect(t.rows.map((r) => [r.gap, r.valueMinor])).toEqual([
+      [null, 150],
+      ['snapshot_conflict', null],
+      [null, 170],
+    ]);
+    // Graf čáru přes sporný měsíc nespojí.
+    const svg = timeChart({
+      id: 'c',
+      title: 'T',
+      desc: 'D',
+      currency: 'CZK',
+      series: [
+        {
+          name: 'Hodnota',
+          cls: 'iv-value',
+          points: t.rows.map((r) => ({ date: r.date, value: r.valueMinor })),
+        },
+      ],
+    });
+    expect(svg).not.toContain('class="iv-line');
+  });
+
+  it('snímky na opačných stranách interního převodu: hodnota ano, přírůstek nedostupný', () => {
+    // A i B po 100, převod 100 A→B 15. 2.; A má 28. 2. hodnotu 0, B 10. 2. ještě 100.
+    const a = monthly(
+      'A',
+      [
+        ['2025-01-31', 100],
+        ['2025-02-28', 0],
+        ['2025-03-31', 0],
+      ],
+      {
+        flows: [
+          { date: '2025-02-15', amountMinor: 100, kind: 'internal_out', counterProductId: 'B' },
+        ],
+      },
+    );
+    const b = monthly(
+      'B',
+      [
+        ['2025-01-31', 100],
+        ['2025-02-10', 100],
+        ['2025-03-31', 200],
+      ],
+      {
+        flows: [
+          { date: '2025-02-15', amountMinor: -100, kind: 'internal_in', counterProductId: 'A' },
+        ],
+      },
+    );
+    // RFIN-31 převod mezi vybranými produkty v agregátu vynechá.
+    const t = portfolioTimeline([a, b], knownAggregate([]), { state: 'known' });
+    expect(t.rows[1]).toMatchObject({
+      valueMinor: 100,
+      flowsUnavailable: 'internal_transfer_split',
+      investedMinor: null,
+      cumulativeGainMinor: null,
+      interval: { valueChangeMinor: -100, gainMinor: null },
+    });
+    // Březen: oba snímky po převodu – bez fiktivní ztráty v únoru a zisku v březnu.
+    expect(t.rows[2]).toMatchObject({
+      valueMinor: 200,
+      flowsUnavailable: null,
+      cumulativeGainMinor: 0,
+      investedMinor: 200,
+      interval: { gainMinor: null },
+    });
   });
 
   it('souhrn hodnot přizná stáří a produkty bez ocenění; složení nesčítá měny', () => {
