@@ -15,6 +15,7 @@ import { PAGE_SIZE, pageNumber, pager } from './listing';
 import { errorSummary, isDatabaseBusy } from './log';
 import { decideApproved, requireOwner } from './mcp/approved-changes';
 import { ToolError } from './mcp/tools';
+import { FlowSourceConflictError } from './investments/flow-source';
 import { TenantAccessError, type TenantScope } from './tenancy';
 import { categoryOptions, personOptions } from './transactions';
 import type { AppEnv } from './types';
@@ -292,7 +293,8 @@ async function decideBulk(
           n.nestihlo = ids.length - index;
           break;
         }
-        if (error instanceof ToolError) fail(name, 'context');
+        if (error instanceof FlowSourceConflictError) fail(name, 'flowSource');
+        else if (error instanceof ToolError) fail(name, 'context');
         else if (error instanceof TenantAccessError) fail(name, 'access');
         else {
           console.error('bulk decision failed', errorSummary(error));

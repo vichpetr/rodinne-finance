@@ -13,6 +13,14 @@ import { ToolError } from '../mcp/tools';
 import { calendarDate, minor, period } from '../mcp/read-common';
 import { opaqueId, ownData } from '../mcp/write-validation';
 import { investmentProposalSchema, type Allocation } from './schema';
+import {
+  FLOW_SOURCE_HINT,
+  FlowSourceConflictError,
+  type ProposedFlow,
+  describeFlow,
+  flowSourceKey,
+  pendingFlowSourceWarnings,
+} from './flow-source';
 
 export const BANK_COUNTERPART_SQL = `SELECT b.id FROM investment_bank_legs a JOIN investment_bank_legs b ON b.tenant_id=a.tenant_id WHERE a.tenant_id=?1 AND a.id=?2 AND b.id!=a.id AND a.account_id!=b.account_id AND (a.counterparty_key=b.own_key OR a.counterparty_key=b.iban_key) AND (b.counterparty_key=a.own_key OR b.counterparty_key=a.iban_key) AND ((a.amount<0 AND b.amount>0) OR(a.amount>0 AND b.amount<0)) AND (a.currency!=b.currency OR a.amount=-b.amount) AND b.booked_at>=coalesce(date(a.booked_at,'-3 days'),'0001-01-01') AND b.booked_at<coalesce(date(a.booked_at,'+4 days'),'9999-12-31'||char(127)) AND abs(julianday(substr(a.booked_at,1,10))-julianday(substr(b.booked_at,1,10)))<=3 ORDER BY b.id LIMIT 3`;
 export const BANK_UNBALANCED_SQL = `SELECT b.id FROM investment_bank_legs a JOIN investment_bank_legs b ON b.tenant_id=a.tenant_id WHERE a.tenant_id=?1 AND a.id=?2 AND b.id!=a.id AND a.account_id!=b.account_id AND (a.counterparty_key=b.own_key OR a.counterparty_key=b.iban_key) AND (b.counterparty_key=a.own_key OR b.counterparty_key=a.iban_key) AND ((a.amount<0 AND b.amount>0) OR(a.amount>0 AND b.amount<0)) AND a.currency=b.currency AND a.amount!=-b.amount AND b.booked_at>=coalesce(date(a.booked_at,'-3 days'),'0001-01-01') AND b.booked_at<coalesce(date(a.booked_at,'+4 days'),'9999-12-31'||char(127)) AND abs(julianday(substr(a.booked_at,1,10))-julianday(substr(b.booked_at,1,10)))<=3 ORDER BY b.id LIMIT 3`;
@@ -74,10 +82,12 @@ function snapshot(entity: string, id: string, row: Row): ChangeSnapshot {
     ),
   };
 }
+/** S `warnings` navíc ohlásí kolize klíče zdroje toku s jinými čekajícími sadami. */
 export async function proposeInvestment(
   scope: TenantScope,
   userId: string,
   input: unknown,
+  warnings?: string[],
 ): Promise<string> {
   requireInvestmentOwner(scope);
   if (!ownData(input)) throw investmentError();
@@ -283,6 +293,31 @@ export async function proposeInvestment(
         );
     }
     await put(entity, id, values);
+  };
+  /** Stav po dosud zpracovaných operacích sady; tok smazaný nebo přeložený dřív v sadě klíč uvolní. */
+  const uniqueFlowSource = async (flow: ProposedFlow) => {
+    const holds = (id: string) => {
+      const row = virtual.get(`investment_flows:${id}`);
+      return row !== undefined ? row?.source_key === flow.key : null;
+    };
+    for (const other of flowSources)
+      if (other.flowId !== flow.flowId && holds(other.flowId))
+        throw new FlowSourceConflictError(
+          `Stejný zdroj jako ${describeFlow(flow)} má v téže sadě ${describeFlow(other)}. ${FLOW_SOURCE_HINT}`,
+        );
+    const stored = (
+      await scope
+        .prepare(
+          'SELECT id,occurred_at,amount,currency FROM investment_flows WHERE tenant_id=?1 AND source_key=?2 AND id!=?3 LIMIT 5',
+          flow.key,
+          flow.flowId,
+        )
+        .all<{ id: string; occurred_at: string; amount: number; currency: string }>()
+    ).results.find((row) => holds(row.id) ?? true);
+    if (stored)
+      throw new FlowSourceConflictError(
+        `Stejný zdroj jako ${describeFlow(flow)} už nese uložený tok ${stored.id} (${stored.occurred_at}, amountMinor ${stored.amount} ${stored.currency}). ${FLOW_SOURCE_HINT}`,
+      );
   };
   const product = async (id: unknown, currency?: unknown, day?: unknown) => {
     const p = (await read('investment_products', id))!;
@@ -490,7 +525,8 @@ export async function proposeInvestment(
       pair_occurred_at: other ? String(other.booked_at).slice(0, 10) : null,
     };
   };
-  for (const op of parsed.operations) {
+  const flowSources: ProposedFlow[] = [];
+  for (const [index, op] of parsed.operations.entries()) {
     for (const key of [
       'productId',
       'personId',
@@ -744,9 +780,23 @@ export async function proposeInvestment(
           pair_occurred_at: values.pair_occurred_at,
         });
       else {
-        values.source_key = await sha256Hex(
-          JSON.stringify([values.source_ref, values.source_date, values.currency]),
+        values.source_key = await flowSourceKey(
+          values.source_ref,
+          values.source_date,
+          values.currency,
         );
+        const flow: ProposedFlow = {
+          index,
+          flowId: String(op.flowId),
+          key: String(values.source_key),
+          sourceRef: values.source_ref,
+          sourceDate: values.source_date,
+          occurredAt: values.occurred_at,
+          amount: values.amount,
+          currency: values.currency,
+        };
+        await uniqueFlowSource(flow);
+        flowSources.push(flow);
         const old = await read('investment_flows', op.flowId, false);
         if (
           old?.transaction_id &&
@@ -1042,6 +1092,7 @@ export async function proposeInvestment(
   if (!operations.length && unchanged)
     throw new ToolError('Sazby a náklady už jsou zaznamenané beze změny; nová sada nevznikne.');
   if (operations.length > 40) throw investmentError();
+  if (warnings) warnings.push(...(await pendingFlowSourceWarnings(scope, flowSources)));
   try {
     return await proposeChanges(
       scope,
