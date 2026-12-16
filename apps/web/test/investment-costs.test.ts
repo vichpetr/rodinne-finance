@@ -887,6 +887,7 @@ describe('investiční náklady – D1 a MCP', () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain('Náklady produktu');
+    expect(html).toContain('<input type="hidden" name="produkt" value="A">');
     await apply([
       {
         kind: 'set_fee_rate',
