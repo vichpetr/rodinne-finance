@@ -84,6 +84,15 @@ const MESSAGES = {
   },
   suggestion_confirmed: fixed('success', 'Pravidlo je potvrzené. Rozhodnutí uloženo.'),
   suggestion_rejected: fixed('info', 'Návrh je odmítnutý. Rozhodnutí uloženo.'),
+  suggestions_one_off_rejected: (p: FlashPayload) => {
+    const n = p.n?.['odmitnuto'] ?? 0;
+    return {
+      kind: 'info',
+      text: n
+        ? `Odmítnuto ${n} návrhů z plateb, které se neopakují. Vrátit to jde v historii změn.`
+        : 'Všechny čekající návrhy se týkají opakovaných plateb, nic se neodmítlo.',
+    } as const;
+  },
   drive_connected: fixed(
     'success',
     'Google Disk je připojený. První záloha proběhne v noci, nebo hned tlačítkem Zálohovat teď.',
