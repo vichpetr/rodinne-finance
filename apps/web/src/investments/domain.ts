@@ -10,6 +10,9 @@ import { investmentProposalSchema, type Allocation } from './schema';
 
 export const BANK_COUNTERPART_SQL = `SELECT b.id FROM investment_bank_legs a JOIN investment_bank_legs b ON b.tenant_id=a.tenant_id WHERE a.tenant_id=?1 AND a.id=?2 AND b.id!=a.id AND a.account_id!=b.account_id AND (a.counterparty_key=b.own_key OR a.counterparty_key=b.iban_key) AND (b.counterparty_key=a.own_key OR b.counterparty_key=a.iban_key) AND ((a.amount<0 AND b.amount>0) OR(a.amount>0 AND b.amount<0)) AND (a.currency!=b.currency OR a.amount=-b.amount) AND b.booked_at>=coalesce(date(a.booked_at,'-3 days'),'0001-01-01') AND b.booked_at<coalesce(date(a.booked_at,'+4 days'),'9999-12-31'||char(127)) AND abs(julianday(substr(a.booked_at,1,10))-julianday(substr(b.booked_at,1,10)))<=3 ORDER BY b.id LIMIT 3`;
 export const BANK_UNBALANCED_SQL = `SELECT b.id FROM investment_bank_legs a JOIN investment_bank_legs b ON b.tenant_id=a.tenant_id WHERE a.tenant_id=?1 AND a.id=?2 AND b.id!=a.id AND a.account_id!=b.account_id AND (a.counterparty_key=b.own_key OR a.counterparty_key=b.iban_key) AND (b.counterparty_key=a.own_key OR b.counterparty_key=a.iban_key) AND ((a.amount<0 AND b.amount>0) OR(a.amount>0 AND b.amount<0)) AND a.currency=b.currency AND a.amount!=-b.amount AND b.booked_at>=coalesce(date(a.booked_at,'-3 days'),'0001-01-01') AND b.booked_at<coalesce(date(a.booked_at,'+4 days'),'9999-12-31'||char(127)) AND abs(julianday(substr(a.booked_at,1,10))-julianday(substr(b.booked_at,1,10)))<=3 ORDER BY b.id LIMIT 3`;
+// Levná nadmnožina podmínek BANK_COUNTERPART_SQL a BANK_UNBALANCED_SQL: jiný účet, ±3 dny, opačné
+// znaménko a číslo účtu nebo IBAN protějšku obsažené v protiúčtu. Drahý pohled se bez ní vůbec nepřipravuje.
+export const BANK_POSSIBLE_SQL = `SELECT 1 FROM transactions pt JOIN transactions po ON po.tenant_id=pt.tenant_id AND po.booked_at>=date(pt.booked_at,'-3 days') AND po.booked_at<date(pt.booked_at,'+4 days') AND po.account_id!=pt.account_id AND po.amount*pt.amount<0 JOIN accounts pa ON pa.tenant_id=po.tenant_id AND pa.id=po.account_id WHERE pt.tenant_id=?1 AND pt.id=?2 AND (pa.number IS NULL OR instr(replace(pt.counterparty_account,' ',''),ltrim(CASE WHEN instr(replace(pa.number,' ',''),'-')>0 THEN substr(replace(pa.number,' ',''),instr(replace(pa.number,' ',''),'-')+1) ELSE replace(pa.number,' ','') END,'0'))>0 OR (pa.iban IS NOT NULL AND instr(upper(replace(pt.counterparty_account,' ','')),upper(replace(pa.iban,' ','')))>0)) LIMIT 1`;
 export function bankContextConflict(alias: 'f' | 'NEW'): string {
   const bind = (sql: string) =>
     sql.replaceAll('?1', `${alias}.tenant_id`).replaceAll('?2', `${alias}.transaction_id`);
@@ -318,7 +321,10 @@ export async function proposeInvestment(
             .all<{ id: string }>()
         ).results
       : [];
-    if (!pair.length) {
+    const possible =
+      typeof requestedPair === 'string' ||
+      !!(await scope.prepare(BANK_POSSIBLE_SQL, tx.id).first());
+    if (!pair.length && possible) {
       pair = (await scope.prepare(BANK_COUNTERPART_SQL, tx.id).all<{ id: string }>()).results;
       if (typeof requestedPair === 'string' && !pair.some((row) => row.id === requestedPair))
         pair = (
@@ -333,7 +339,7 @@ export async function proposeInvestment(
     }
     if (!tx.pair_id && pair.length > 1 && typeof requestedPair === 'string')
       pair = pair.filter((row) => row.id === requestedPair);
-    if (!pair.length && (await scope.prepare(BANK_UNBALANCED_SQL, tx.id).first()))
+    if (!pair.length && possible && (await scope.prepare(BANK_UNBALANCED_SQL, tx.id).first()))
       throw new ToolError(
         'Vlastní protějšek má jinou nativní částku. Vyžaduje doložený rozpis a kontrolu; nevzniknou dva vklady.',
       );
