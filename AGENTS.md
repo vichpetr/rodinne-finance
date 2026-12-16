@@ -82,6 +82,10 @@ Jak s tím pracovat:
 - Komentáře v kódu jen tam, kde nejsou zřejmé z kódu. Texty UI česky.
 - Tenant (`tenant_id`) se vynucuje v datové vrstvě – žádný dotaz na data bez něj. Data rodiny čti a zapisuj jen přes `TenantScope.prepare` (`apps/web/src/tenancy.ts`), kde `?1` je vždy `tenant_id`.
 - Každá změna dat jde přes auditní log / change set (viz specifikace).
+- D1 je pro celou aplikaci jedna fronta: dotaz, který běží sekundy (UI, MCP i cron), zdrží všechny ostatní a D1 pak
+  odmítá i jednoduché požadavky („DB is overloaded“, aplikace odpoví 503 se Zkusit znovu). `json_each(?)` spojuj
+  s tabulkou přes `CROSS JOIN` (jinak plánovač projde celou tabulku), korelovaný poddotaz počítej až po stránkování
+  a drahý pohled `investment_bank_legs` jen za levnou `BANK_POSSIBLE_SQL`. Pomalé dotazy ukáže D1 Insights.
 
 ## Project profile
 

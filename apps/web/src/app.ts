@@ -29,7 +29,7 @@ import { csrf } from 'hono/csrf';
 import { HTTPException } from 'hono/http-exception';
 import { routePath } from 'hono/route';
 import { secureHeaders } from 'hono/secure-headers';
-import { errorSummary } from './log';
+import { BUSY_RETRY_AFTER, errorSummary, isDatabaseBusy } from './log';
 import { rateLimit } from './rate-limit';
 import { statementRoutes } from './statements/routes';
 import { emailSettingsRoutes } from './statements/email-routes';
@@ -54,6 +54,38 @@ import {
 } from './layout';
 import { listMemberships, requireTenant, TenantAccessError } from './tenancy';
 import type { AppEnv } from './types';
+import type { Context } from 'hono';
+
+/**
+ * Odpověď na neočekávanou chybu: srozumitelná hláška s možností zkusit znovu místo holého textu.
+ * Přetížená D1 je dočasná (503 + Retry-After). Kód `ray` páruje hlášení uživatele s logem.
+ */
+function errorResponse(c: Context<AppEnv>, busy: boolean, ray: string | null): Response {
+  const status = busy ? 503 : 500;
+  const message = busy
+    ? 'Databáze je teď vytížená, požadavek se nestihl zpracovat. Zkuste to prosím za chvíli znovu.'
+    : 'Něco se pokazilo a požadavek se nepodařilo dokončit. Zkuste to prosím znovu.';
+  const headers: Record<string, string> = { 'Cache-Control': 'no-store' };
+  if (busy) headers['Retry-After'] = String(BUSY_RETRY_AFTER);
+  if (wantsJson(c)) return c.json({ error: message, retryable: true }, status, headers);
+  const method = c.req.method;
+  const url = new URL(c.req.url);
+  const again =
+    method === 'GET' || method === 'HEAD'
+      ? `<a class="button" href="${escape(url.pathname + url.search)}">Zkusit znovu</a>`
+      : '';
+  const formNote =
+    method === 'GET' || method === 'HEAD'
+      ? ''
+      : '<p>Pokud jste odesílali formulář, vraťte se zpět a zkontrolujte, zda se změna uložila, než ji zadáte znovu.</p>';
+  const body =
+    `<div class="card stack"><h1>${busy ? 'Aplikace je teď vytížená' : 'Něco se pokazilo'}</h1>` +
+    `<p>${message}</p>${formNote}` +
+    `<p class="inline">${again}<a class="button secondary" href="/">Na úvod</a></p>` +
+    (ray ? `<p class="muted">Kód chyby pro správce: ${escape(ray)}</p>` : '') +
+    '</div>';
+  return c.html(page(busy ? 'Aplikace je vytížená' : 'Chyba', body), status, headers);
+}
 
 export type { Bindings } from './types';
 
@@ -102,8 +134,9 @@ export function createApp(provider: IdentityProvider = google) {
   app.onError((err, c) => {
     if (err instanceof HTTPException) return err.getResponse();
     if (err instanceof TenantAccessError) return c.text('Přístup odepřen', 403);
-    console.error('request failed', c.req.method, routePath(c, -1), errorSummary(err));
-    return c.text('Interní chyba', 500);
+    const ray = c.req.header('cf-ray') ?? null;
+    console.error('request failed', c.req.method, routePath(c, -1), ray, errorSummary(err));
+    return errorResponse(c, isDatabaseBusy(err), ray);
   });
 
   app.get('/healthz', async (c) => {

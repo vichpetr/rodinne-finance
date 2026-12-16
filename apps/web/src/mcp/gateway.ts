@@ -1,3 +1,4 @@
+import { BUSY_RETRY_AFTER, errorSummary, isDatabaseBusy } from '../log';
 import type { Bindings } from '../types';
 import { AUTHORIZE_PATH, MCP_PATH, mcpConfig, REGISTER_PATH, TOKEN_PATH } from './config';
 import { createProvider } from './provider';
@@ -96,11 +97,16 @@ export function createGateway(
       provider = createProvider(config, { fetch: appFetch }, tools);
       providers.set(config.resource, provider);
     }
-    const response = await provider.fetch(
-      limited as Parameters<typeof provider.fetch>[0],
-      env,
-      ctx,
-    );
+    let response: Response;
+    try {
+      response = await provider.fetch(limited as Parameters<typeof provider.fetch>[0], env, ctx);
+    } catch (error) {
+      if (!protocol || !isDatabaseBusy(error)) throw error;
+      console.error('mcp database busy', path, errorSummary(error));
+      const busy = plain('Databáze je přetížená, zkuste požadavek za chvíli znovu.', 503);
+      busy.headers.set('Retry-After', String(BUSY_RETRY_AFTER));
+      return busy;
+    }
     return protocol ? protocolHeaders(response) : response;
   };
 }

@@ -15,3 +15,19 @@ export function errorSummary(error: unknown): string {
     : '';
   return [`${error.name}${d1}`, ...frames].join(' | ');
 }
+
+/**
+ * D1 odmítla dotaz kvůli vytížení (fronta, limit CPU v desetisekundovém okně, reset po překročení).
+ * Není to chyba dat ani kódu požadavku; za chvíli projde.
+ */
+export function isDatabaseBusy(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    /D1_[A-Z_]*:.*(overloaded|exceeded its CPU time limit|was reset|too many requests queued)/i.test(
+      error.message,
+    )
+  );
+}
+
+/** Doporučená pauza před dalším pokusem, když je D1 přetížená (sekundy). */
+export const BUSY_RETRY_AFTER = 10;

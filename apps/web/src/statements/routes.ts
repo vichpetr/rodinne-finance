@@ -142,14 +142,17 @@ export function statementRoutes() {
     const [rows, total, accounts, unfinishedCount] = await Promise.all([
       tenant
         .prepare(
+          // Stránka se vybere dřív než ocenění: korelovaný poddotaz by jinak běžel pro všechny výpisy rodiny.
           `SELECT s.id, s.received_at, s.filename, s.bank, a.name AS account_name, s.period_from, s.period_to,
              s.status, s.error, s.balance_difference, s.account_id, s.transaction_count, s.imported_count,
              (SELECT json_group_array(json_object('value', v.value, 'currency', v.currency)) FROM valuations v
                WHERE v.tenant_id = s.tenant_id AND v.statement_id = s.id) AS valuations
-           FROM statements s LEFT JOIN accounts a ON a.tenant_id = s.tenant_id AND a.id = s.account_id
-           WHERE s.tenant_id = ?1${where.sql()}
-           ORDER BY s.status = 'imported', s.received_at DESC, s.id
-           LIMIT ${PAGE_SIZE} OFFSET ${(pageNo - 1) * PAGE_SIZE}`,
+           FROM (SELECT * FROM statements s
+                 WHERE s.tenant_id = ?1${where.sql()}
+                 ORDER BY s.status = 'imported', s.received_at DESC, s.id
+                 LIMIT ${PAGE_SIZE} OFFSET ${(pageNo - 1) * PAGE_SIZE}) s
+           LEFT JOIN accounts a ON a.tenant_id = s.tenant_id AND a.id = s.account_id
+           ORDER BY s.status = 'imported', s.received_at DESC, s.id`,
           ...where.params,
         )
         .all<StatementRow>(),
