@@ -98,6 +98,9 @@ const RETURN_REASONS: Record<string, string> = {
   product_incomplete: 'některý produkt nemá úplná data',
   missing_fx_rate: 'chybí kurz ČNB',
   percent_only_cost: 'náklad jen v procentech',
+  cost_outside_amount_unknown: 'náklad placený mimo portfolio nemá známou částku',
+  cost_outside_not_countable:
+    'náklad placený mimo portfolio je v rozporu, ke kontrole nebo jen zčásti v období',
   cost_charge_method_unknown: 'neuvedený způsob úhrady nákladu',
   cost_conflict: 'rozpor nákladových záznamů',
   cost_needs_review: 'nákladové záznamy ke kontrole',
@@ -117,10 +120,13 @@ const XIRR_STATES: Record<string, string> = {
   undefined: 'nedefinováno (toky jen jednoho znaménka)',
   no_convergence: 'výpočet nekonvergoval',
   ambiguous: 'nejednoznačné (více řešení)',
+  uniqueness_unproven: 'jednoznačnost řešení nelze prokázat',
   incomplete_data: 'neúplná data',
 };
 const xirrText = (x: XirrResult) =>
-  x.status === 'ok' ? `${pct(x.annualRate)} p.a.` : escape(XIRR_STATES[x.status] ?? x.status);
+  x.status === 'ok'
+    ? `${pct(x.annualRate)} p.a.`
+    : `Nedostupné – ${escape(XIRR_STATES[x.status] ?? x.status)}`;
 const TWR_STATES: Record<string, string> = {
   missing_valuations: 'chybí ocenění ke dni toků (nepravidelné snímky)',
   zero_base_value: 'nulová výchozí hodnota',

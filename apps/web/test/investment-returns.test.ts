@@ -28,7 +28,7 @@ describe('XIRR', () => {
         { date: '2025-01-01', amount: -100000 },
         { date: '2026-01-01', amount: 110000 },
       ]),
-    ).toMatchObject({ status: 'ok', annualRate: 0.1, uniquenessGuaranteed: true });
+    ).toMatchObject({ status: 'ok', annualRate: 0.1, uniqueness: 'descartes' });
     const negative = xirr([
       { date: '2025-01-01', amount: -100000 },
       { date: '2026-01-01', amount: 90000 },
@@ -82,6 +82,31 @@ describe('XIRR', () => {
     expect(r.roots).toHaveLength(2);
     expect(r.roots[0]).toBeCloseTo(0.1, 6);
     expect(r.roots[1]).toBeCloseTo(0.2, 6);
+  });
+
+  const yearly = (amounts: number[]) =>
+    amounts.map((amount, i) => ({ date: `${2021 + i}-01-01`, amount }));
+  it('kořeny mezi body sítě nepřehlédne jako jednoznačný výnos', () => {
+    // Kořeny 10 %, 10,1 % a 20 % (ověřeno numpy.roots nad Σ cₖ·vᵏ); síť rozliší jen 20 %.
+    const r = xirr(yearly([-1000000, 3401000, -3852300, 1453320]));
+    expect(r.status === 'uniqueness_unproven' || r.status === 'ambiguous').toBe(true);
+    expect(r.annualRate).toBeNull();
+    // Jedna změna znaménka kumulativních součtů dopředu nestačí: kořeny −86,87 %, −29,64 %, +116,51 %.
+    expect(xirr(yearly([-1, 3, -1.9, 0.2]))).toMatchObject({
+      status: 'ambiguous',
+      annualRate: null,
+    });
+  });
+
+  it('jednoznačnost s výběrem a dalším vkladem dokáže kumulativními součty', () => {
+    // Descartes dá 3 změny; kumulativní součty mají jednu změnu jen v jednom směru času.
+    // Reference: numpy.roots nad Σ cₖ·vᵏ, r = 1/v − 1.
+    const gain = xirr(yearly([-100, 20, -10, 95]));
+    expect(gain).toMatchObject({ status: 'ok', uniqueness: 'cumulative_sign_changes' });
+    expect(gain.annualRate).toBeCloseTo(0.0181737764, 8);
+    const loss = xirr(yearly([-100, 20, -10, 80]));
+    expect(loss).toMatchObject({ status: 'ok', uniqueness: 'cumulative_sign_changes' });
+    expect(loss.annualRate).toBeCloseTo(-0.0385575537, 8);
   });
 
   it('je deterministický', () => {
@@ -444,6 +469,34 @@ describe('výnos za období – D1', () => {
       beforeFees: { gainMinor: 5000 },
       flows: { costsOutsideMinor: 200 },
     });
+  });
+
+  it('náklad mimo portfolio jen v procentech znemožní výsledek po nákladech', async () => {
+    const percentOnly: Record<string, unknown> = cost('pct', {
+      chargeMethod: 'paid_outside',
+      percent: '0.5',
+      periodFrom: '2025-01-01',
+      periodTo: '2025-12-31',
+      granularity: 'summary',
+    });
+    delete percentOnly.amountMinor;
+    await apply([
+      product('A'),
+      snap('A', '2024-12-31', 100000),
+      snap('A', '2025-12-31', 110000),
+      percentOnly,
+    ]);
+    const a = (await returnsOf()).products[0]!;
+    expect(a).toMatchObject({
+      status: 'incomplete',
+      reasons: ['cost_outside_amount_unknown'],
+      values: { valueChangeMinor: 10000 },
+      afterFees: { gainMinor: null },
+      beforeFees: { reconstruction: 'unavailable' },
+    });
+    expect(a.afterFees.xirr.status).not.toBe('ok');
+    expect(a.afterFees.twr.status).not.toBe('ok');
+    expect((await returnsOf()).portfolio.byCurrency[0]!.status).toBe('incomplete');
   });
 
   it('nedoložený TER je částečná rekonstrukce a odhad se do výsledku nepřimíchá', async () => {

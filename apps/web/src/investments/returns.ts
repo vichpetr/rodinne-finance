@@ -41,8 +41,8 @@ export type XirrResult =
       annualRate: number;
       dayCount: 'ACT/365';
       signChanges: number;
-      /** Jediná změna znaménka (Descartes) zaručuje jediný kořen; jinak síť našla právě jeden. */
-      uniquenessGuaranteed: boolean;
+      /** Čím je jednoznačnost kořene dokázaná; bez důkazu se sazba nevrací. */
+      uniqueness: 'descartes' | 'cumulative_sign_changes';
       iterations: number;
     }
   | {
@@ -54,7 +54,7 @@ export type XirrResult =
       annualRate: null;
       reason: 'no_root_in_interval' | 'iteration_limit';
     }
-  | { status: 'ambiguous'; annualRate: null; roots: number[] };
+  | { status: 'ambiguous' | 'uniqueness_unproven'; annualRate: null; roots: number[] };
 
 /** Prohledávaný interval roční sazby; mimo něj se kořen nehledá (nekonvergence, ne odhad). */
 export const XIRR_INTERVAL = [-0.9999, 10] as const;
@@ -64,6 +64,8 @@ const GRID = 4000;
  * XIRR: roční sazba r, pro kterou Σ cᵢ·(1+r)^(−tᵢ) = 0, tᵢ = dny od prvního toku / 365 (ACT/365). Znaménka
  * z pohledu investora (vklad záporně, hodnota na konci kladně). Kořeny se hledají na husté síti v ln(1+r)
  * v intervalu XIRR_INTERVAL a každý se dopočte Newtonem jištěným bisekcí; víc kořenů je `ambiguous`.
+ * Síť nemusí rozlišit dva blízké kořeny, proto je `ok` jen s dokázanou jednoznačností (`provenUnique`),
+ * jinak `uniqueness_unproven` s nalezenými kořeny.
  */
 export function xirr(flows: DatedAmount[]): XirrResult {
   const byDate = new Map<string, number>();
@@ -83,9 +85,11 @@ export function xirr(flows: DatedAmount[]): XirrResult {
   if (dayNumber(series.at(-1)![0]) === d0) return { status: 'zero_length', annualRate: null };
   if (!series.some(([, a]) => a > 0) || !series.some(([, a]) => a < 0))
     return { status: 'undefined', annualRate: null };
-  let signChanges = 0;
-  for (let i = 1; i < series.length; i++)
-    if (Math.sign(series[i]![1]) !== Math.sign(series[i - 1]![1])) signChanges++;
+  const signChanges = countSignChanges(series.map(([, a]) => a));
+  const uniqueness = provenUnique(
+    series.map(([, a]) => a),
+    signChanges,
+  );
   const scale = Math.max(...series.map(([, a]) => Math.abs(a)));
   const c = series.map(([, a]) => a / scale);
   const t = series.map(([d]) => (dayNumber(d) - d0) / 365);
@@ -138,9 +142,9 @@ export function xirr(flows: DatedAmount[]): XirrResult {
     if (!done) return { status: 'no_convergence', annualRate: null, reason: 'iteration_limit' };
     roots.push({ x, iterations: i });
   }
-  if (roots.length > 1)
+  if (roots.length > 1 || !uniqueness)
     return {
-      status: 'ambiguous',
+      status: roots.length > 1 ? 'ambiguous' : 'uniqueness_unproven',
       annualRate: null,
       roots: roots.map((r) => round(Math.expm1(r.x), 8)),
     };
@@ -149,9 +153,49 @@ export function xirr(flows: DatedAmount[]): XirrResult {
     annualRate: round(Math.expm1(roots[0]!.x)),
     dayCount: 'ACT/365',
     signChanges,
-    uniquenessGuaranteed: signChanges === 1,
+    uniqueness,
     iterations: roots[0]!.iterations,
   };
+}
+
+function countSignChanges(values: number[]): number {
+  let changes = 0,
+    last = 0;
+  for (const v of values) {
+    const sign = Math.sign(v);
+    if (sign === 0) continue;
+    if (last !== 0 && sign !== last) changes++;
+    last = sign;
+  }
+  return changes;
+}
+/**
+ * Důkaz jediného kořene v (−1, ∞) pro toky v časovém pořadí. Descartes: jedna změna znaménka toků.
+ * Jinak Norströmova mez: kořenů s r > 0 je nejvýš tolik, kolikrát změní znaménko kumulativní součty
+ * od začátku, a kořenů s −1 < r < 0 (obrácený čas) nejvýš tolik, kolikrát je změní součty od konce.
+ * Parita počtu kořenů v každé polovině plyne ze znamének NPV v r → ∞ (první tok), r = 0 (součet všech)
+ * a r → −1 (poslední tok). Jednoznačné, když obě meze jsou nejvýš 1 a parity dávají dohromady právě
+ * jeden kořen. Samotná dopředná mez nestačí: −1, +3, −1,9, +0,2 (po roce) má jeden kladný a dva
+ * záporné kořeny.
+ */
+function provenUnique(
+  amounts: number[],
+  signChanges: number,
+): 'descartes' | 'cumulative_sign_changes' | null {
+  if (signChanges === 1) return 'descartes';
+  const total = amounts.reduce((s, a) => s + a, 0);
+  const scale = Math.max(...amounts.map(Math.abs));
+  if (Math.abs(total) <= scale * 1e-12) return null;
+  const forward: number[] = [],
+    backward: number[] = [];
+  let sum = 0;
+  for (const a of amounts) forward.push((sum += a));
+  sum = 0;
+  for (const a of [...amounts].reverse()) backward.push((sum += a));
+  if (countSignChanges(forward) > 1 || countSignChanges(backward) > 1) return null;
+  const positiveRoots = Math.sign(amounts[0]!) !== Math.sign(total) ? 1 : 0;
+  const negativeRoots = Math.sign(amounts.at(-1)!) !== Math.sign(total) ? 1 : 0;
+  return positiveRoots + negativeRoots === 1 ? 'cumulative_sign_changes' : null;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -676,6 +720,13 @@ export async function investmentReturns(scope: TenantScope, input: ReturnsInput)
     let outsideRecords = 0,
       addedBack = 0;
     for (const r of summary.records) {
+      // Náklad zaplacený mimo portfolio, jehož částku nelze započítat, znemožní výsledek po nákladech.
+      if (r.chargeMethod === 'paid_outside' && !r.flowId && r.certainty !== 'estimate') {
+        if (r.status === 'unknown' || (r.status === 'counted' && r.amountMinor === null))
+          s.reasons.add('cost_outside_amount_unknown');
+        else if (['conflict', 'needs_review', 'partial_period'].includes(r.status))
+          s.reasons.add('cost_outside_not_countable');
+      }
       if (r.certainty !== 'actual' || r.status !== 'counted') continue;
       s.costRecordCount++;
       // Náklad navázaný na tok je už v toku a znovu se neodečte ani nepřičte.
