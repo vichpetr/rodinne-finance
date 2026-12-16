@@ -54,7 +54,7 @@ export async function proposeInvestmentMatches(
       `SELECT r.id,r.product_id,r.account_id,r.counterparty_account,r.vs,r.direction,r.valid_from,r.valid_to,p.currency,p.asset_type,p.account_id AS product_account_id FROM investment_mapping_rules r JOIN investment_products p ON p.tenant_id=r.tenant_id AND p.id=r.product_id WHERE r.tenant_id=?1 AND r.enabled=1 LIMIT 1001`,
     ),
     scope.prepare(
-      `SELECT t.id,t.account_id,t.booked_at,t.amount,t.currency,t.counterparty_account,t.vs FROM transactions t WHERE t.tenant_id=?1 AND t.booked_at>=?2 AND t.booked_at<?3 AND t.amount!=0 AND t.account_id IN (SELECT account_id FROM investment_mapping_rules WHERE tenant_id=?1 AND enabled=1) AND NOT EXISTS (SELECT 1 FROM investment_flows f WHERE f.tenant_id=?1 AND (f.transaction_id=t.id OR f.pair_transaction_id=t.id)) ORDER BY t.booked_at,t.id LIMIT ${MAX_SCAN + 1}`,
+      `SELECT t.id,t.account_id,t.booked_at,t.amount,t.currency,t.counterparty_account,t.vs FROM transactions t WHERE t.tenant_id=?1 AND t.booked_at>=?2 AND t.booked_at<?3 AND t.amount!=0 AND t.account_id IN (SELECT account_id FROM investment_mapping_rules WHERE tenant_id=?1 AND enabled=1) AND t.id NOT IN (SELECT transaction_id FROM investment_flows WHERE tenant_id=?1 AND transaction_id IS NOT NULL) AND t.id NOT IN (SELECT pair_transaction_id FROM investment_flows WHERE tenant_id=?1 AND pair_transaction_id IS NOT NULL) ORDER BY t.booked_at,t.id LIMIT ${MAX_SCAN + 1}`,
       from,
       nextDay(to),
     ),
