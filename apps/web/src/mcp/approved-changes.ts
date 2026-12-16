@@ -410,6 +410,23 @@ async function proposedSplit(
     const planned = await planSplit(scope, tx, current, input);
     if (!planned)
       throw new ToolError(`Rozdělení pohybu ${op.transactionId} je beze změny; návrh nic nemění.`);
+    // Náhled musí platbu identifikovat (datum, účet, protistrana); snapshot to zároveň hlídá při schválení.
+    const parent = planned.expected.find((s) => s.entity === 'transactions' && s.id === tx.id)!;
+    parent.values = {
+      ...parent.values,
+      account_id: tx.account_id,
+      booked_at: tx.booked_at,
+      counterparty_name: tx.counterparty_name,
+    };
+    const account = await scope
+      .prepare('SELECT name FROM accounts WHERE tenant_id = ?1 AND id = ?2', tx.account_id)
+      .first<{ name: string }>();
+    if (account)
+      planned.expected.push({
+        entity: 'accounts',
+        id: tx.account_id,
+        values: { name: account.name },
+      });
     return planned;
   } catch (error) {
     if (error instanceof SplitError)
@@ -597,6 +614,34 @@ export async function getApprovedPreview(
             };
           })
       : [];
+  const splitIds = new Set(
+    items.flatMap((op) =>
+      op.entity === 'transaction_splits'
+        ? [String(op.after?.transaction_id ?? op.before?.transaction_id)]
+        : [],
+    ),
+  );
+  const splitPayments = review.snapshots
+    .filter(
+      (s, i, all) =>
+        s.entity === 'transactions' &&
+        s.values !== null &&
+        splitIds.has(s.id) &&
+        all.findIndex((o) => o.entity === s.entity && o.id === s.id) === i,
+    )
+    .map((s) => {
+      const row = s.values!;
+      return {
+        transactionId: s.id,
+        accountName:
+          review.snapshots.find((a) => a.entity === 'accounts' && a.id === row.account_id)?.values
+            ?.name ?? row.account_id,
+        bookedAt: row.booked_at,
+        amountMinor: row.amount,
+        currency: row.currency,
+        counterpartyName: row.counterparty_name,
+      };
+    });
   const resolvedIds = new Set(
     review.policy === 'mcp_investments_v1'
       ? review.operations.flatMap((op) =>
@@ -667,6 +712,7 @@ export async function getApprovedPreview(
         : [],
     references,
     bankReferences,
+    splitPayments,
     valuationCandidates,
     referencesTruncated: false,
     displayOnly: true,

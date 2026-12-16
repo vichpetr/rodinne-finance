@@ -558,7 +558,7 @@ function operationCard(
   const guardianship = Object.hasOwn(GUARDIANSHIP_TITLES, op.entity);
   const fieldLabel = (key: string) =>
     op.entity === 'transaction_splits' && key === 'amount'
-      ? 'Částka části (nejmenší jednotky měny pohybu)'
+      ? 'Částka části'
       : contract && Object.hasOwn(CONTRACT_LABELS, key)
         ? CONTRACT_LABELS[key]!
         : guardianship && Object.hasOwn(GUARDIANSHIP_LABELS, key)
@@ -618,13 +618,19 @@ function operationCard(
   const bankAccount = bank
     ? result.references.find((r) => r.entity === 'accounts' && r.id === bank.account_id)
     : undefined;
-  const heading = isDocument
-    ? `<p>${escape(String(context.name ?? op.after?.name ?? 'Doklad nebo explicitní očekávání'))}</p>${bank ? `<p>Pohyb ${escape(formatDate(String(bank.booked_at)))}, ${escape(formatMinorAmount(bank.amount as number, String(bank.currency)))}; účet ${escape(String(bankAccount?.name ?? ''))}; protistrana ${escape(String(bank.counterparty_name ?? 'neuvedena'))}, ${escape(String(bank.counterparty_account ?? ''))}; variabilní symbol ${escape(String(bank.vs ?? 'neuveden'))}.</p>` : ''}`
-    : op.entity === 'transactions'
-      ? `<p>Datum zaúčtování: ${escape(formatDate(String(context.booked_at)))}; účet: ${escape(String(account?.name ?? context.account_id))}.</p><p>Částka: <strong>${escape(formatMinorAmount(context.amount as number, String(context.currency)))}</strong>; protistrana: ${escape(String(context.counterparty_name ?? 'neuvedena'))}.</p>`
-      : subscription
-        ? `<p>${escape(String(result.references.find((r) => r.entity === 'subscriptions' && r.id === (context.subscription_id ?? op.id))?.name ?? context.name ?? op.after?.name ?? (op.entity === 'subscriptions' ? title : `Předplatné ${String(context.subscription_id)}`)))}</p>`
-        : `<p>${escape(String(context.name ?? op.after?.name ?? title))}</p>`;
+  const payment =
+    op.entity === 'transaction_splits'
+      ? result.splitPayments.find((p) => p.transactionId === txid)
+      : undefined;
+  const heading = payment
+    ? `<p>Rozdělovaná platba: ${escape(formatDate(String(payment.bookedAt)))}; účet: ${escape(String(payment.accountName))}.</p><p>Částka: <strong>${escape(formatMinorAmount(payment.amountMinor as number, String(payment.currency)))}</strong>; protistrana: ${escape(String(payment.counterpartyName ?? 'neuvedena'))}.</p>`
+    : isDocument
+      ? `<p>${escape(String(context.name ?? op.after?.name ?? 'Doklad nebo explicitní očekávání'))}</p>${bank ? `<p>Pohyb ${escape(formatDate(String(bank.booked_at)))}, ${escape(formatMinorAmount(bank.amount as number, String(bank.currency)))}; účet ${escape(String(bankAccount?.name ?? ''))}; protistrana ${escape(String(bank.counterparty_name ?? 'neuvedena'))}, ${escape(String(bank.counterparty_account ?? ''))}; variabilní symbol ${escape(String(bank.vs ?? 'neuveden'))}.</p>` : ''}`
+      : op.entity === 'transactions'
+        ? `<p>Datum zaúčtování: ${escape(formatDate(String(context.booked_at)))}; účet: ${escape(String(account?.name ?? context.account_id))}.</p><p>Částka: <strong>${escape(formatMinorAmount(context.amount as number, String(context.currency)))}</strong>; protistrana: ${escape(String(context.counterparty_name ?? 'neuvedena'))}.</p>`
+        : subscription
+          ? `<p>${escape(String(result.references.find((r) => r.entity === 'subscriptions' && r.id === (context.subscription_id ?? op.id))?.name ?? context.name ?? op.after?.name ?? (op.entity === 'subscriptions' ? title : `Předplatné ${String(context.subscription_id)}`)))}</p>`
+          : `<p>${escape(String(context.name ?? op.after?.name ?? title))}</p>`;
   const parentId =
     op.after?.loan_id ??
     op.before?.loan_id ??
@@ -663,7 +669,7 @@ function operationCard(
               key,
               row[key],
               result.references,
-              String(row.currency ?? context.currency ?? ''),
+              String(row.currency ?? payment?.currency ?? context.currency ?? ''),
             );
   const keys = [...new Set([...Object.keys(op.before ?? {}), ...Object.keys(op.after ?? {})])];
   const rows = keys

@@ -167,8 +167,10 @@ export function transactionWhere(
     w.raw(categoryMatchSql('t', w.partFilter));
   }
   if (args.categoryMissing !== undefined) {
-    w.partFilter = (col) => `${col} IS ${args.categoryMissing ? '' : 'NOT '}NULL`;
-    w.raw(categoryMatchSql('t', w.partFilter));
+    const previous = w.partFilter;
+    const missing = (col: string) => `${col} IS ${args.categoryMissing ? '' : 'NOT '}NULL`;
+    w.partFilter = previous ? (col) => `(${previous(col)} AND ${missing(col)})` : missing;
+    w.raw(categoryMatchSql('t', missing));
   }
   if (args.typeMissing !== undefined) w.raw(`t.type IS ${args.typeMissing ? '' : 'NOT '}NULL`);
   if (args.type) w.add((p) => `t.type = ${p}`, args.type);

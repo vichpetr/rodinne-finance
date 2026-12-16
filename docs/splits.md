@@ -54,12 +54,14 @@ Jen aktuální vlastník (`transactions:write`), vždy sadou `applyChanges` s au
 
 - UI editor `/t/:tenantId/pohyby/:id/rozdeleni` (přidat/odebrat řádek, kategorie, částka, poznámka, použít
   šablonu, zrušit rozdělení). Uložení nahradí celý rozpad (smazání starých částí + vložení nových) s CAS na otisk
-  pohybu i částí, který vlastník viděl, a snapshot guardy pohybu, částí a kategorií ve stejné dávce. Hláška nabízí
-  Vrátit (`/rozdeleni/sady/:id/vratit`).
-- Šablony `/t/:tenantId/pohyby/sablony-rozdeleni` (založit, upravit s CAS, archivovat/obnovit, Vrátit).
+  pohybu i částí, který vlastník viděl, a snapshot guardy pohybu, částí a kategorií ve stejné dávce. Otisk nese
+  každé odeslání včetně mezikroků (Přidat řádky, Odebrat, Použít šablonu, chyba validace); nesedí-li s aktuálním
+  stavem, server úpravy odmítne (409), ukáže aktuální stav a nic neuloží. Hláška nabízí Vrátit (`/rozdeleni/sady/:id/vratit`).
+- Šablony `/t/:tenantId/pohyby/sablony-rozdeleni` (založit, upravit s CAS na otisk šablony, který hlídá i mezikroky formuláře, archivovat/obnovit, Vrátit).
 - MCP: operace `split_transaction` v `propose_changes` (politika `mcp_classification_v1`, entita
   `transaction_splits`) s úplným `parts` (prázdné pole = zrušení) nebo `templateId`. Server spočte konkrétní části
-  při návrhu, review je neměnné a apply hlídá stejné snapshoty. Na jeden pohyb jedna operace a ne zároveň
+  při návrhu; náhled sady (UI i `get_change_set`, pole `splitPayments`) ukazuje rozdělovanou platbu (datum, účet,
+  částka, protistrana) a části v její měně, snapshot pohybu tyto údaje hlídá i při schválení, review je neměnné a apply hlídá stejné snapshoty. Na jeden pohyb jedna operace a ne zároveň
   `classify_transaction`. Šablony MCP jen čte (`list_split_templates`).
 
 ## Čtení

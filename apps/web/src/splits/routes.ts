@@ -37,6 +37,10 @@ import {
 import { formatPercent, kindFitsType, MAX_NOTE, MAX_PARTS, parsePercent } from './template';
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
+const STALE_SPLIT =
+  'Pohyb nebo jeho rozdělení se mezitím změnily (jiná záložka, jiný člověk nebo oprava výpisu). Vaše úpravy nejsou uložené; níže je aktuální stav, zadejte je prosím znovu.';
+const STALE_TEMPLATE =
+  'Šablona se mezitím změnila. Vaše úpravy nejsou uložené; níže je aktuální stav šablony, zadejte je prosím znovu.';
 const pohyby = (scope: TenantScope) => `/t/${encodeURIComponent(scope.tenantId)}/pohyby`;
 const templatesBase = (scope: TenantScope) => `${pohyby(scope)}/sablony-rozdeleni`;
 const plainAmount = (minor: number) => {
@@ -192,6 +196,17 @@ export function splitRoutes() {
       amount: r.castka!,
       note: r.poznamka!,
     }));
+    // Každé odeslání (i mezikroky Přidat/Odebrat/šablona) nese otisk stavu, ze kterého formulář vznikl;
+    // nový otisk by jinak tiše přepsal souběžnou změnu.
+    if (str(form.zaklad) !== splitFingerprint(tx, current))
+      return editorPage(
+        c,
+        tx,
+        current,
+        padded(partRows(current)),
+        callout('error', `<p>${escape(STALE_SPLIT)}</p>`, true),
+        409,
+      );
     const akce = str(form.akce);
     const error = (message: string, status: 400 | 409 = 400) =>
       editorPage(c, tx, current, rows, callout('error', `<p>${escape(message)}</p>`, true), status);
@@ -301,7 +316,7 @@ async function templateForm(
   lines: TemplateLineRow[],
   input: { name: string; currency: string; from: string; to: string; rows: TemplateRow[] },
   notice = '',
-  status: 200 | 400 = 200,
+  status: 200 | 400 | 409 = 200,
 ) {
   const scope = c.get('tenant');
   const options = await categoryOptions(scope, true);
@@ -387,6 +402,27 @@ const blankTemplateRow = (mode = 'percent'): TemplateRow => ({
   note: '',
 });
 
+const storedInput = (template: Template, lines: TemplateLineRow[]) => ({
+  name: template.name,
+  currency: template.currency,
+  from: template.valid_from ?? '',
+  to: template.valid_to ?? '',
+  rows: [
+    ...lines.map((l) => ({
+      category: l.category_id,
+      mode: l.mode,
+      value:
+        l.mode === 'fixed'
+          ? plainAmount(l.amount!)
+          : l.mode === 'percent'
+            ? formatPercent(l.percent_bp!).replace(' %', '')
+            : '',
+      note: l.note ?? '',
+    })),
+    blankTemplateRow(),
+  ],
+});
+
 /** Šablony rozdělení (RFIN-62); mountuje se pod /t/:tenantId/pohyby/sablony-rozdeleni. Jen vlastník. */
 export function splitTemplateRoutes() {
   const app = new Hono<AppEnv>();
@@ -441,6 +477,15 @@ export function splitTemplateRoutes() {
     const input = formInput(form);
     const template = loaded?.template ?? null;
     const lines = loaded?.lines ?? [];
+    if (loaded && str(form.zaklad) !== templateFingerprint(loaded.template, loaded.lines))
+      return templateForm(
+        c,
+        loaded.template,
+        loaded.lines,
+        storedInput(loaded.template, loaded.lines),
+        callout('error', `<p>${escape(STALE_TEMPLATE)}</p>`, true),
+        409,
+      );
     if (str(form.akce) === 'radky')
       return templateForm(c, template, lines, {
         ...input,
@@ -496,27 +541,12 @@ export function splitTemplateRoutes() {
     const scope = c.get('tenant');
     const loaded = await loadTemplate(scope, c.req.param('id'));
     if (!loaded) return c.notFound();
-    const { template, lines } = loaded;
-    return templateForm(c, template, lines, {
-      name: template.name,
-      currency: template.currency,
-      from: template.valid_from ?? '',
-      to: template.valid_to ?? '',
-      rows: [
-        ...lines.map((l) => ({
-          category: l.category_id,
-          mode: l.mode,
-          value:
-            l.mode === 'fixed'
-              ? plainAmount(l.amount!)
-              : l.mode === 'percent'
-                ? formatPercent(l.percent_bp!).replace(' %', '')
-                : '',
-          note: l.note ?? '',
-        })),
-        blankTemplateRow(),
-      ],
-    });
+    return templateForm(
+      c,
+      loaded.template,
+      loaded.lines,
+      storedInput(loaded.template, loaded.lines),
+    );
   });
   app.post('/:id', (c) => save(c, c.req.param('id')));
 

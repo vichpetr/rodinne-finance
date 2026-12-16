@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../src/app';
 import { applyChanges, revertChangeSet } from '../src/changes';
 import { sha256Hex } from '../src/crypto';
+import { escape } from '../src/layout';
 import { decideApproved, proposeApproved } from '../src/mcp/approved-changes';
 import { maskAccounts } from '../src/mcp/mask';
 import { FAMILY_TOOLS } from '../src/mcp/server';
@@ -16,6 +17,9 @@ import {
   SPLIT_DESCRIPTIONS,
   SplitError,
   splitFingerprint,
+  loadTemplate,
+  templateFingerprint,
+  updateTemplate,
   type PartInput,
 } from '../src/splits/domain';
 import { TenantScope } from '../src/tenancy';
@@ -556,5 +560,131 @@ describe('SSR', () => {
     await expect(
       saveSplit(owner('t2'), 'owner', 'x1', [part('food', -40000), part('house', -20000)], ''),
     ).rejects.toThrow(SplitError);
+  });
+});
+
+describe('review findings', () => {
+  const twoLines = {
+    name: 'Test šablona',
+    currency: 'CZK',
+    validFrom: null,
+    validTo: null,
+    lines: [
+      { categoryId: 'food', mode: 'percent' as const, amount: null, percent_bp: 5000, note: null },
+      {
+        categoryId: 'house',
+        mode: 'remainder' as const,
+        amount: null,
+        percent_bp: null,
+        note: null,
+      },
+    ],
+  };
+
+  it('shows the parent payment and part amounts in its currency in the approval preview', async () => {
+    await env.DB.prepare(
+      "UPDATE transactions SET counterparty_name = 'Test 000000-1234567890' WHERE id = 'x1'",
+    ).run();
+    const id = await proposeApproved(owner(), 'owner', {
+      reason: 'Test',
+      operations: [
+        {
+          kind: 'split_transaction',
+          transactionId: 'x1',
+          parts: [
+            { categoryId: 'food', amountMinor: -45000 },
+            { categoryId: 'house', amountMinor: -15000 },
+          ],
+        },
+      ],
+    });
+    const html = await (await request(`/t/t1/zmeny/${id}`)).text();
+    expect(html).toContain('Rozdělovaná platba');
+    expect(html).toContain('Běžný test');
+    expect(html).toContain('Test 000000-1234567890');
+    expect(html).toMatch(/600,00\s*CZK/);
+    expect(html).toMatch(/450,00\s*CZK/);
+    expect(html).not.toContain('>-45000<');
+
+    const preview = await mcp('get_change_set', { changeSetId: id });
+    expect(preview.splitPayments).toEqual([
+      expect.objectContaining({
+        transactionId: 'x1',
+        accountName: 'Běžný test',
+        bookedAt: '2026-01-05',
+        amountMinor: -60000,
+        currency: 'CZK',
+      }),
+    ]);
+    expect(JSON.stringify(preview)).not.toContain('1234567890');
+
+    await env.DB.prepare("UPDATE transactions SET booked_at = '2026-01-04' WHERE id = 'x1'").run();
+    await expect(decideApproved(owner(), id, 'owner', 'apply')).rejects.toThrow();
+    expect(await partRows('x1')).toEqual([]);
+  });
+
+  it('rejects intermediate and final editor submits over a state that changed meanwhile', async () => {
+    const stale = await base('x1');
+    await split('x1', [part('food', -30000), part('house', -30000)]);
+    const rows = {
+      zaklad: stale,
+      radku: '2',
+      kategorie_0: 'food',
+      castka_0: '500',
+      kategorie_1: 'house',
+      castka_1: '100',
+    };
+    for (const akce of ['radky', 'odebrat-1', 'ulozit']) {
+      const res = await form('/t/t1/pohyby/x1/rozdeleni', { ...rows, akce });
+      expect(res.status).toBe(409);
+      const html = await res.text();
+      expect(html).toContain('mezitím změnily');
+      expect(html).toContain(`value="${escape(await base('x1'))}"`);
+    }
+    expect((await partRows('x1')).map((r) => r.amount)).toEqual([-30000, -30000]);
+
+    const fresh = await form('/t/t1/pohyby/x1/rozdeleni', {
+      ...rows,
+      zaklad: await base('x1'),
+      akce: 'radky',
+    });
+    expect(fresh.status).toBe(200);
+  });
+
+  it('rejects template submits over a template that changed meanwhile', async () => {
+    const { id } = await createTemplate(owner(), 'owner', twoLines);
+    const before = (await loadTemplate(owner(), id))!;
+    const stale = templateFingerprint(before.template, before.lines);
+    await updateTemplate(owner(), 'owner', id, { ...twoLines, name: 'Test jiná' }, stale);
+    const data = {
+      zaklad: stale,
+      nazev: 'Test přepis',
+      mena: 'CZK',
+      radku: '2',
+      kategorie_0: 'food',
+      rezim_0: 'percent',
+      hodnota_0: '',
+      kategorie_1: 'house',
+      rezim_1: 'remainder',
+      hodnota_1: '',
+    };
+    for (const akce of ['radky', 'ulozit']) {
+      const res = await form(`/t/t1/pohyby/sablony-rozdeleni/${id}`, { ...data, akce });
+      expect(res.status).toBe(409);
+      expect(await res.text()).toContain('Šablona se mezitím změnila');
+    }
+    expect(
+      await env.DB.prepare('SELECT name FROM split_templates WHERE id = ?1').bind(id).first('name'),
+    ).toBe('Test jiná');
+  });
+
+  it('combines categoryId with categoryMissing=false instead of overwriting the part filter', async () => {
+    await split('x1', [part('food', -40000), part('house', -20000)]);
+    const args = { from: '2026-01-01', to: '2026-01-31', categoryId: 'food' };
+    const plain = await mcp('summarize_transactions', args);
+    const combined = await mcp('summarize_transactions', { ...args, categoryMissing: false });
+    expect(plain.totals.expense.totalMinor).toBe(-50000);
+    expect(combined.totals.expense.totalMinor).toBe(-50000);
+    expect(combined.totals.expense.count).toBe(2);
   });
 });
