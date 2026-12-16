@@ -8,6 +8,7 @@ import {
   decimal,
   flowBoundary,
   BANK_COUNTERPART_SQL,
+  BANK_POSSIBLE_SQL,
 } from '../src/investments/domain';
 import { decideApproved, getApprovedPreview } from '../src/mcp/approved-changes';
 import {
@@ -1178,6 +1179,12 @@ describe('hromadné párování a čistý přírůstek', () => {
     ]);
     const again = await proposeInvestmentMatches(scope(), 'owner', period);
     expect(again.proposedFlows).toBe(0);
+  });
+  it('předběžná kontrola protějšku porovnává alfanumerické číslo účtu bez ohledu na velikost písmen', async () => {
+    await env.DB.prepare("UPDATE accounts SET number='000000-AbCd' WHERE id='broker'").run();
+    await tx('out-mixed', -7000, 'bank', null, '2026-02-03', 'CZK', 'ABCD/9902');
+    await tx('in-mixed', 7000, 'broker', null, '2026-02-03', 'CZK', '000000-1111111111/9901');
+    expect(await scope().prepare(BANK_POSSIBLE_SQL, 'out-mixed').first()).toBeTruthy();
   });
   it('převod mezi dvěma mapovanými produkty nechá ke kontrole', async () => {
     await env.DB.prepare(
