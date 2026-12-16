@@ -234,6 +234,7 @@ const overlaps = (a: CostRecord, b: CostRecord) =>
   a.periodFrom <= b.periodTo && b.periodFrom <= a.periodTo;
 const sameValue = (a: CostRecord, b: CostRecord) =>
   a.amountMinor === b.amountMinor &&
+  (a.chargeMethod === null || b.chargeMethod === null || a.chargeMethod === b.chargeMethod) &&
   (a.percent === null ? null : canonicalDecimal(a.percent)) ===
     (b.percent === null ? null : canonicalDecimal(b.percent));
 
@@ -241,7 +242,7 @@ const sameValue = (a: CostRecord, b: CostRecord) =>
  * Pravidlo proti dvojímu započtení (jedna měna, stejná jistota): souhrn za období je autoritativní pro typy,
  * které pokrývá (`total` = vše kromě daní). Položky a menší souhrny uvnitř jeho období jsou jen rozpis
  * (`within_summary`, `parentId` = nejbližší obsahující souhrn) a nepřičítají se. Každá dvojice souhrnů, které se
- * překrývají, aniž by jeden obsahoval druhý (nebo stejné souhrny s odlišnou částkou), je rozpor: oba nevstupují
+ * překrývají, aniž by jeden obsahoval druhý (nebo stejné souhrny s odlišnou částkou či uvedeným způsobem úhrady), je rozpor: oba nevstupují
  * do součtů ani pokrytí. Rozpis vyšší než jeho přímý souhrn je označen.
  */
 function resolve(records: ResolvedCost[]): void {

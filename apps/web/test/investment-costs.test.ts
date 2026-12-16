@@ -349,6 +349,37 @@ describe('investiční náklady – čisté funkce', () => {
     });
   });
 
+  it('stejné souhrny s odlišným uvedeným způsobem úhrady jsou rozpor, ne výběr podle ID', () => {
+    const summary = (id: string, chargeMethod: CostRecord['chargeMethod']) =>
+      record({
+        id,
+        granularity: 'summary',
+        chargeMethod,
+        amountMinor: 1000,
+        periodFrom: '2026-01-01',
+        periodTo: '2026-03-31',
+      });
+    for (const [a, b] of [
+      ['a', 'b'],
+      ['b', 'a'],
+    ] as const) {
+      const s = summarizeCosts(
+        [summary(a, 'included_in_price'), summary(b, 'paid_outside')],
+        '2026-01-01',
+        '2026-03-31',
+      );
+      expect(s.coverage.state).toBe('conflict');
+      expect(s.actual).toEqual([]);
+    }
+    const same = summarizeCosts(
+      [summary('a', 'paid_outside'), summary('b', null)],
+      '2026-01-01',
+      '2026-03-31',
+    );
+    expect(same.coverage.state).toBe('full');
+    expect(same.actual[0]).toMatchObject({ totalExTaxMinor: 1000 });
+  });
+
   it('odhad nahradí doložený skutečný náklad, odhad zůstane v historii', () => {
     const estimate = record({
       id: 'est',
