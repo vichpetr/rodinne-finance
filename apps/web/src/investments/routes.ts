@@ -98,6 +98,9 @@ const RETURN_REASONS: Record<string, string> = {
   product_incomplete: 'některý produkt nemá úplná data',
   missing_fx_rate: 'chybí kurz ČNB',
   percent_only_cost: 'náklad jen v procentech',
+  linked_cost_charge_method_conflict:
+    'náklady navázané na poplatek v toku uvádějí různý způsob úhrady',
+  linked_cost_contradicts_bank: 'způsob úhrady navázaného nákladu odporuje bankovnímu pohybu',
   cost_outside_amount_unknown: 'náklad placený mimo portfolio nemá známou částku',
   cost_outside_not_countable:
     'náklad placený mimo portfolio je v rozporu, ke kontrole nebo jen zčásti v období',

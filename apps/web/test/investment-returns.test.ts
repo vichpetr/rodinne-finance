@@ -471,6 +471,55 @@ describe('výnos za období – D1', () => {
     });
   });
 
+  it('způsob úhrady poplatku v toku určuje navázaný náklad, rozpor s bankou je neúplný', async () => {
+    const linked = (id: string, flowId: string, chargeMethod: string, extra = {}) =>
+      cost(id, {
+        flowId,
+        chargeMethod,
+        amountMinor: 500,
+        periodFrom: '2025-03-01',
+        periodTo: '2025-03-01',
+        ...extra,
+      });
+    await apply([
+      product('A'),
+      snap('A', '2024-12-31', 100000),
+      snap('A', '2025-12-31', 105000),
+      flow('FEE', '2025-03-01', 500, [{ productId: 'A', kind: 'fee', amountMinor: 500 }]),
+      linked('lf', 'FEE', 'deducted_in_portfolio'),
+    ]);
+    // Historický tok bez banky, náklad výslovně stržený v portfoliu: poplatek je už v hodnotě.
+    expect((await returnsOf()).products[0]).toMatchObject({
+      status: 'known',
+      afterFees: { gainMinor: 5000 },
+      beforeFees: { gainMinor: 5500 },
+      flows: { costsOutsideMinor: 0, feesAddedBackBeforeFeesMinor: 500 },
+    });
+
+    // Bankovní pohyb z účtu produktu, ale navázaný náklad tvrdí úhradu mimo: nehádá se.
+    await env.DB.prepare(
+      "INSERT INTO transactions(id,tenant_id,account_id,dedup_key,booked_at,amount,currency,counterparty_account) VALUES('fee-in','t1','broker','fee-in','2025-03-02',-500,'CZK','000000-4444444444/9904')",
+    ).run();
+    await apply([
+      product('B'),
+      snap('B', '2024-12-31', 100000),
+      snap('B', '2025-12-31', 105000),
+      flow('FB', '2025-03-02', 500, [{ productId: 'B', kind: 'fee', amountMinor: 500 }], {
+        transactionId: 'fee-in',
+      }),
+      linked('lb', 'FB', 'paid_outside', {
+        productId: 'B',
+        periodFrom: '2025-03-02',
+        periodTo: '2025-03-02',
+      }),
+    ]);
+    expect((await returnsOf({ productIds: ['B'] })).products[0]).toMatchObject({
+      status: 'incomplete',
+      reasons: ['linked_cost_contradicts_bank'],
+      afterFees: { gainMinor: null },
+    });
+  });
+
   it('náklad mimo portfolio jen v procentech znemožní výsledek po nákladech', async () => {
     const percentOnly: Record<string, unknown> = cost('pct', {
       chargeMethod: 'paid_outside',

@@ -492,7 +492,7 @@ export async function investmentReturns(scope: TenantScope, input: ReturnsInput)
   const ids = products.map((p) => p.id);
   const lookback = addDays(from, -START_LOOKBACK_DAYS);
 
-  const [valuationResult, flowResult] = ids.length
+  const [valuationResult, flowResult, linkedCostResult] = ids.length
     ? await scope.batch([
         scope.prepare(
           `SELECT v.id,v.product_id,v.as_of,v.value,${SNAPSHOT_CONFLICT_COLUMNS} FROM valuations v JOIN investment_products p ON p.tenant_id=v.tenant_id AND p.id=v.product_id WHERE v.tenant_id=?1 AND v.product_id IN (SELECT value FROM json_each(?2)) AND v.currency=p.currency AND v.selected=1 AND v.state='valid' AND v.value IS NOT NULL AND v.as_of>=?3 AND v.as_of<=?4 ORDER BY v.product_id,v.as_of,v.id LIMIT ${MAX_ROWS + 1}`,
@@ -505,11 +505,29 @@ export async function investmentReturns(scope: TenantScope, input: ReturnsInput)
           lookback,
           to,
         ),
+        scope.prepare(
+          `SELECT c.flow_id,c.product_id,c.fee_type,c.charge_method FROM investment_costs c WHERE c.tenant_id=?1 AND c.flow_id IN (SELECT f.id FROM investment_flows f WHERE f.tenant_id=?1 AND f.occurred_at>?2 AND f.occurred_at<=?3) LIMIT ${MAX_ROWS + 1}`,
+          lookback,
+          to,
+        ),
       ])
-    : [undefined, undefined];
+    : [undefined, undefined, undefined];
   const valuationRows = (valuationResult?.results ?? []) as ValuationRow[];
   const flowRows = (flowResult?.results ?? []) as Row[];
-  if (valuationRows.length > MAX_ROWS || flowRows.length > MAX_ROWS)
+  const linkedCostRows = (linkedCostResult?.results ?? []) as Row[];
+  // Doložený způsob úhrady nákladů navázaných na alokaci fee/tax toku (RFIN-41 `flowId`).
+  const linkedCosts = new Map<string, Set<string | null>>();
+  for (const r of linkedCostRows) {
+    const key = `${String(r.flow_id)}|${String(r.product_id)}|${r.fee_type === 'tax' ? 'tax' : 'fee'}`;
+    const methods = linkedCosts.get(key) ?? new Set();
+    methods.add((r.charge_method as string | null) ?? null);
+    linkedCosts.set(key, methods);
+  }
+  if (
+    valuationRows.length > MAX_ROWS ||
+    flowRows.length > MAX_ROWS ||
+    linkedCostRows.length > MAX_ROWS
+  )
     throw new ToolError('Příliš mnoho ocenění nebo toků v období. Zužte období nebo výběr.');
 
   type State = {
@@ -607,7 +625,8 @@ export async function investmentReturns(scope: TenantScope, input: ReturnsInput)
       const flowId = String(row.id);
       s.flowIds.add(flowId);
       // Náklad stržený z účtu produktu už je v hodnotě ocenění.
-      const inside =
+      const bankEvidence = String(row.bank_accounts ?? '') !== '';
+      const bankInside =
         s.product.account_id !== null &&
         String(row.bank_accounts ?? '')
           .split(',')
@@ -655,7 +674,28 @@ export async function investmentReturns(scope: TenantScope, input: ReturnsInput)
             break;
           case 'fee':
           case 'tax':
-          case 'insurance_risk':
+          case 'insurance_risk': {
+            // Způsob úhrady z navázaného nákladu má přednost před pravidlem podle účtu; s bankovním
+            // pohybem se ale musí shodovat, jinak se nehádá. Víc navázaných nákladů na jednu alokaci
+            // dnes brání unikátní index migrace 0038; kontrola rozporu je pojistka.
+            const documented = [
+              ...(a.kind === 'insurance_risk'
+                ? []
+                : (linkedCosts.get(`${flowId}|${id}|${a.kind === 'tax' ? 'tax' : 'fee'}`) ?? [])),
+            ].filter((m): m is string => m !== null);
+            if (new Set(documented).size > 1) {
+              s.reasons.add('linked_cost_charge_method_conflict');
+              break;
+            }
+            let inside = bankInside;
+            if (documented.length) {
+              const documentedInside = documented[0] !== 'paid_outside';
+              if (bankEvidence && documentedInside !== bankInside) {
+                s.reasons.add('linked_cost_contradicts_bank');
+                break;
+              }
+              inside = documentedInside;
+            }
             if (inside) {
               if (a.kind === 'fee') {
                 push(a.amountMinor, a.currency, {
@@ -675,6 +715,7 @@ export async function investmentReturns(scope: TenantScope, input: ReturnsInput)
                 feeAllocations.push({ state: s, flowId, inside: false });
             }
             break;
+          }
           case 'unresolved':
             s.reasons.add('unresolved_allocation');
             break;
@@ -709,7 +750,10 @@ export async function investmentReturns(scope: TenantScope, input: ReturnsInput)
       paidOutsideMinor: e.paidOutsideMinor,
       amountsComplete: e.amountsComplete,
     }));
-    const linkedFlows = new Set(records.map((r) => r.flowId).filter((id): id is string => !!id));
+    const linkedFlows = new Set([
+      ...records.map((r) => r.flowId).filter((id): id is string => !!id),
+      ...linkedCostRows.filter((r) => r.product_id === s.product.id).map((r) => String(r.flow_id)),
+    ]);
     for (const f of feeAllocations.filter((x) => x.state === s && !linkedFlows.has(x.flowId)))
       (f.inside ? s.unlinkedInsideFeeFlows : s.unlinkedOutsideCostFlows).add(f.flowId);
     const parent = new Map(summary.records.map((r) => [r.id, r.parentId]));
