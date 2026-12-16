@@ -20,6 +20,7 @@ import {
   airbankIncomingAlert,
   airbankTransferAlert,
   csasBalanceInfo,
+  csasCardAlert,
   csasIncoming,
   csob,
   csobOrderAlert,
@@ -780,6 +781,26 @@ describe('Air Bank payment alerts', () => {
     expect(
       (await env.DB.prepare('SELECT amount FROM transactions').first<{ amount: number }>())!.amount,
     ).toBe(12345);
+  });
+
+  it('keeps two same-day ČS card payments of the same amount at different merchants', async () => {
+    await env.DB.prepare("UPDATE accounts SET bank_code = '0800' WHERE id = 'a1'").run();
+    await oldEmail('card-1', csasCardAlert);
+    await oldEmail('card-2', csasCardAlert.replace('TESTOVACI.SLUZBA.COM', 'JINY OBCHOD'));
+    await oldEmail('card-3', csasCardAlert);
+    const cookie = await cookieFor();
+    await app.request(
+      `${BASE}/t/t1/emaily/prijate/zpracovat-bez-vypisu`,
+      { method: 'POST', headers: { cookie, origin: BASE } },
+      env,
+    );
+    const rows = await env.DB.prepare(
+      'SELECT counterparty_name FROM transactions ORDER BY counterparty_name',
+    ).all();
+    expect(rows.results).toEqual([
+      { counterparty_name: 'JINY OBCHOD' },
+      { counterparty_name: 'TESTOVACI.SLUZBA.COM' },
+    ]);
   });
 
   it('lets only the owner re-read e-mails in bulk', async () => {

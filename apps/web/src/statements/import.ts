@@ -11,7 +11,7 @@ import {
   StatementFormatError,
 } from './index';
 import type { Line } from './pdf';
-import type { ParsedAlert } from './alerts';
+import { CSAS_CARD_ALERT_KIND, type ParsedAlert } from './alerts';
 import {
   ALERT_DATE_TOLERANCE_DAYS,
   matchAlertTransactions,
@@ -540,6 +540,8 @@ export async function importAlert(
         tx.counterpartyAccount ?? '',
         tx.vs ?? '',
         tx.message ?? '',
+        // Karetní oznámení nemá protiúčet ani zprávu; dvě platby téže částky odliší obchodník.
+        ...(tx.kind === CSAS_CARD_ALERT_KIND && tx.counterpartyName ? [tx.counterpartyName] : []),
       ].join(':');
   const previous =
     (await scope

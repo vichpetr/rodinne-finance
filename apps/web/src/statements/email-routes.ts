@@ -26,7 +26,7 @@ import {
   Where,
 } from '../listing';
 import { retryLockedStatements } from './import';
-import { parseAlert } from './alerts';
+import { informationalNotice, parseAlert } from './alerts';
 import {
   describeEmailResults,
   emailResultBadge,
@@ -330,12 +330,20 @@ export function emailSettingsRoutes() {
       .prepare(
         `SELECT id, envelope_from, header_from, snippet, status, result FROM inbound_emails
          WHERE tenant_id = ?1 AND attachments = 0 AND status = 'no_pdf'
-         ORDER BY received_at, id LIMIT ${REPROCESS_LIMIT}`,
+         ORDER BY received_at, id`,
       )
       .all<EmailTextRow & { id: string }>();
     const patterns = await senderPatterns(tenant);
+    // Nerozpoznané zprávy se vyřadí dřív, než se uplatní limit, aby neblokovaly novější e-maily.
+    const recognized = rows.results
+      .filter(
+        (r) =>
+          senderAllowed(patterns, [r.envelope_from, r.header_from]) &&
+          (parseAlert(r.snippet) || informationalNotice(r.snippet)),
+      )
+      .slice(0, REPROCESS_LIMIT);
     let done = 0;
-    for (const row of rows.results) {
+    for (const row of recognized) {
       if (await reprocessText(tenant, user.id, patterns, row.id, row)) done++;
     }
     setFlash(c, 'emails_reprocessed', { n: { zpracovano: done, celkem: rows.results.length } });

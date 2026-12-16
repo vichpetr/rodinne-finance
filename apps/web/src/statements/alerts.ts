@@ -1,6 +1,8 @@
 import { currencyOf, emptyTx, parseAccount, parseDate, parseMoney, symbol } from './common';
 import type { BankId, ParsedTransaction } from './types';
 
+export const CSAS_CARD_ALERT_KIND = 'Platba kartou z oznámení ČS';
+
 export interface ParsedAlert {
   bank: BankId;
   accountNumber: string;
@@ -74,7 +76,7 @@ function parseCsasCardAlert(text: string): ParsedAlert | null {
   tx.amount = -amount;
   tx.currency = 'CZK';
   tx.counterpartyName = payment[3]!.trim();
-  tx.kind = 'Platba kartou z oznámení ČS';
+  tx.kind = CSAS_CARD_ALERT_KIND;
   tx.bankTxId = null;
   return { bank: 'csas', accountNumber, transaction: tx };
 }
