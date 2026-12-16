@@ -74,6 +74,12 @@ Jak s tím pracovat:
 - Sloučení účtů (`/t/:tenantId/ucty/:id/sloucit`, jen vlastník) smaže jen účet bez navázaných dat
   (`ACCOUNT_REFERENCES` + guard ve stejné D1 dávce) a přenese chybějící číslo/IBAN k cíli; sada `ui` s undo.
   Nová tabulka s vazbou na účet musí přibýt do `ACCOUNT_REFERENCES`.
+- Smazání účtu (`/t/:tenantId/ucty/:id/smazat`, jen vlastník, potvrzení názvem účtu, `account-delete.ts`) je samostatný
+  krok: smaže účet s výpisy (i R2), pohyby, jejich tagy a rozpady, snímky hodnoty a očekávanými výpisy v jedné D1 dávce
+  se sadou `ui` a auditem `delete` se snímkem každého řádku (bez undo). Vazby z jiných modulů (`ACCOUNT_DELETE_BLOCKERS`:
+  předplatná, úvěry, smlouvy, doklady, investice, obálky, pravidla…) smazání zastaví i guardem ve stejné dávce. Nová
+  tabulka s vazbou na účet nebo pohyb musí přibýt do blokací, nebo do mazaných tabulek a `SNAPSHOT_COLUMNS`.
+  Jednotlivý výpis jde smazat jen nezpracovaný (`/vypisy/:id/smazat`, `statements/delete.ts`).
 
 ## Konvence
 

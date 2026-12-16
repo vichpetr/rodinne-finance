@@ -1,12 +1,13 @@
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import { accountKeys, czechAccountFromIban, ibanIsValid, normalizeIban } from './account-identity';
+import { accountDeleteBlockers, accountDeleteSummary, deleteAccount } from './account-delete';
 import { applyChanges, type Operation } from './changes';
 import { escape, formatDate, tenantPage } from './layout';
 import { pairInternalTransfers } from './pairing';
 import { missingAccountOf, reprocessStatements } from './statements/import';
 import { BANKS, flashResults } from './statements/routes';
 import { formResult, setFlash, wantsJson } from './flash';
-import { button, callout, linkButton, saveState } from './ui';
+import { button, callout, confirmed, linkButton, saveState } from './ui';
 import type { TenantScope } from './tenancy';
 import type { AppEnv } from './types';
 
@@ -532,10 +533,80 @@ export function accountRoutes() {
                 account,
                 await mergeCandidates(tenant, account),
                 await accountReferences(tenant, account.id),
-              )
+              ) +
+              `<section class="card stack"><h2>Smazat účet</h2>
+                <p class="muted">Smaže účet i se všemi jeho výpisy a pohyby. Je to samostatný krok s vlastním potvrzením.</p>
+                <div class="actions">${linkButton('Smazat účet…', `${base}/${encodeURIComponent(account.id)}/smazat`, { variant: 'reject', icon: 'trash' })}</div></section>`
             : ''),
       ),
     );
+  });
+
+  const deletePage = async (
+    c: Context<AppEnv>,
+    tenant: TenantScope,
+    account: AccountRow,
+    error: string | null,
+  ) => {
+    const base = `/t/${encodeURIComponent(tenant.tenantId)}/ucty`;
+    const here = `${base}/${encodeURIComponent(account.id)}`;
+    const [blockers, summary] = await Promise.all([
+      accountDeleteBlockers(tenant, account.id),
+      accountDeleteSummary(tenant, account.id),
+    ]);
+    const body = blockers.length
+      ? `<section class="card stack"><p>Účet teď smazat nejde, odkazují na něj data jinde v aplikaci: <strong>${escape(blockers.join(', '))}</strong>.</p>
+           <p class="muted">Nejdřív tyto vazby zrušte v příslušné sekci, smazání účtu je samo nepřepojí ani nesmaže.</p></section>`
+      : `<form class="card stack" method="post" action="${escape(`${here}/smazat`)}">
+           ${error ? callout('error', `<p>${escape(error)}</p>`, true) : ''}
+           <p>Smaže se účet „${escape(account.name)}“ a s ním natrvalo:</p>
+           <ul><li>výpisy: ${summary.statements} (i uložené soubory)</li><li>pohyby: ${summary.transactions} (včetně jejich tagů a rozdělení na části)</li>
+             <li>snímky hodnoty: ${summary.valuations}</li><li>očekávané výpisy a rozpoznané pravidelné platby účtu</li></ul>
+           <p class="muted">Smazání se zapíše do historie změn se snímkem všech smazaných řádků, ale nejde vrátit tlačítkem. Pro smazání jen jednoho nezpracovaného výpisu použijte stránku Výpisy.</p>
+           <label>Pro potvrzení napište název účtu<input name="nazev" autocomplete="off" required></label>
+           <input type="hidden" name="potvrzeno" value="1">
+           <div class="actions">${button('Smazat účet se všemi daty', { variant: 'danger', icon: 'trash' })}</div>
+         </form>`;
+    return c.html(
+      await tenantPage(
+        c,
+        `Smazat účet ${account.name}`,
+        `<p><a href="${escape(here)}">← ${escape(account.name)}</a></p><h1>Smazat účet ${escape(account.name)}</h1>${body}`,
+      ),
+      error ? 400 : blockers.length ? 409 : 200,
+    );
+  };
+
+  app.get('/:id/smazat', async (c) => {
+    const tenant = c.get('tenant');
+    tenant.require('transactions', 'write');
+    if (tenant.membership.role !== 'owner') return c.notFound();
+    const account = await tenant
+      .prepare('SELECT * FROM accounts WHERE tenant_id = ?1 AND id = ?2', c.req.param('id'))
+      .first<AccountRow>();
+    if (!account) return c.notFound();
+    return deletePage(c, tenant, account, null);
+  });
+
+  app.post('/:id/smazat', async (c) => {
+    const tenant = c.get('tenant');
+    tenant.require('transactions', 'write');
+    if (tenant.membership.role !== 'owner') return c.notFound();
+    const account = await tenant
+      .prepare('SELECT * FROM accounts WHERE tenant_id = ?1 AND id = ?2', c.req.param('id'))
+      .first<AccountRow>();
+    if (!account) return c.notFound();
+    const body = await c.req.parseBody();
+    if (!confirmed(body) || typeof body.nazev !== 'string' || body.nazev.trim() !== account.name) {
+      return deletePage(c, tenant, account, 'Název účtu nesouhlasí, nic se nesmazalo.');
+    }
+    const result = await deleteAccount(tenant, c.env.FILES, c.get('user').id, account.id);
+    if (result.status === 'not_found') return c.notFound();
+    if (result.status === 'blocked') return deletePage(c, tenant, account, null);
+    setFlash(c, 'account_deleted', {
+      n: { vypisu: result.summary.statements, pohybu: result.summary.transactions },
+    });
+    return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/ucty`, 303);
   });
 
   app.post('/:id/sloucit', async (c) => {

@@ -68,6 +68,10 @@ const MESSAGES = {
   access_removed: fixed('info', 'Přístup je odebraný.'),
   account_created: fixed('success', 'Účet je přidaný.'),
   accounts_merged: fixed('success', 'Účty jsou sloučené.'),
+  account_deleted: (p: FlashPayload) => ({
+    kind: 'success' as const,
+    text: `Účet je smazaný i s výpisy (${p.n?.vypisu ?? 0}) a pohyby (${p.n?.pohybu ?? 0}).`,
+  }),
   category_saved: fixed('success', 'Kategorie uložena.'),
   recurrence_exempt_conflict: fixed(
     'error',
