@@ -32,6 +32,8 @@ const GAP_LABELS: Record<string, string> = {
   closed_without_zero_snapshot: 'uzavřený produkt bez doloženého nulového snímku',
   internal_transfer_split:
     'vloženo a přírůstek nedostupné – snímky produktů leží na opačných stranách interního převodu',
+  composition_change:
+    'změna složení portfolia – vklady a přírůstek přes změnu nejsou dostupné, další body se počítají od ní',
 };
 
 export const reasonList = (reasons: string[]) =>
@@ -88,6 +90,8 @@ export function timeChart(opts: {
   series: ChartSeries[];
   markers?: { date: string; label: string }[];
   gaps?: { date: string; label: string }[];
+  /** Změny složení portfolia: svislá tečkovaná čára přes celý graf. */
+  breaks?: { date: string; label: string }[];
   includeZero?: boolean;
 }): string {
   const W = 720,
@@ -102,6 +106,7 @@ export function timeChart(opts: {
     ...opts.series.flatMap((s) => s.points.map((p) => p.date)),
     ...(opts.markers ?? []).map((m) => m.date),
     ...(opts.gaps ?? []).map((g) => g.date),
+    ...(opts.breaks ?? []).map((g) => g.date),
   ].sort();
   let d0 = day(dates[0]!),
     d1 = day(dates.at(-1)!);
@@ -179,14 +184,23 @@ export function timeChart(opts: {
         `<g class="iv-gap"><line x1="${x(g.date)}" x2="${x(g.date)}" y1="${base - 18}" y2="${base}"/><title>${escape(`${formatDate(g.date)} · ${g.label}`)}</title></g>`,
     )
     .join('');
+  const breaks = (opts.breaks ?? [])
+    .map(
+      (g) =>
+        `<g class="iv-break"><line x1="${x(g.date)}" x2="${x(g.date)}" y1="${top}" y2="${base}"/><title>${escape(`${formatDate(g.date)} · ${g.label}`)}</title></g>`,
+    )
+    .join('');
   const legend = [
     ...opts.series.map((s) => `<span><i class="iv-key ${s.cls}"></i>${escape(s.name)}</span>`),
     ...(opts.markers?.length
       ? ['<span><i class="iv-key iv-plan"></i>Plánovaný vklad (očekávání, ne platba)</span>']
       : []),
     ...(opts.gaps?.length ? ['<span><i class="iv-key iv-gap"></i>Chybí data (mezera)</span>'] : []),
+    ...(opts.breaks?.length
+      ? ['<span><i class="iv-key iv-break"></i>Změna složení portfolia</span>']
+      : []),
   ].join('');
-  return `<figure class="chart iv-chart"><figcaption>${escape(opts.title)}</figcaption><div class="legend iv-legend">${legend}</div><p class="muted iv-chart-hint">Graf lze posunout vodorovně.</p><div class="iv-chart-scroll" tabindex="0" role="region" aria-label="${escape(opts.title)} – posuvný graf"><svg viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="${opts.id}-t ${opts.id}-d"><title id="${opts.id}-t">${escape(opts.title)}</title><desc id="${opts.id}-d">${escape(opts.desc)}</desc><text x="${left - 6}" y="12" text-anchor="end" class="tick">${escape(unit(opts.currency))}</text>${grid.join('')}${xTicks}${gaps}${lines}${markers}</svg></div></figure>`;
+  return `<figure class="chart iv-chart"><figcaption>${escape(opts.title)}</figcaption><div class="legend iv-legend">${legend}</div><p class="muted iv-chart-hint">Graf lze posunout vodorovně.</p><div class="iv-chart-scroll" tabindex="0" role="region" aria-label="${escape(opts.title)} – posuvný graf"><svg viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="${opts.id}-t ${opts.id}-d"><title id="${opts.id}-t">${escape(opts.title)}</title><desc id="${opts.id}-d">${escape(opts.desc)}</desc><text x="${left - 6}" y="12" text-anchor="end" class="tick">${escape(unit(opts.currency))}</text>${grid.join('')}${xTicks}${gaps}${breaks}${lines}${markers}</svg></div></figure>`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -224,6 +238,21 @@ export function timelineSection(opts: {
       date: r.date,
       label: GAP_LABELS[r.gap!] ?? r.gap!,
     }));
+  const nameOf = (pid: string) => opts.names.get(pid) ?? pid;
+  const exitText = (e: Timeline['exits'][number]) =>
+    `Od ${formatMonth(e.month)} bez ${e.products.map((x) => `${nameOf(x.productId)} (poslední ocenění ${formatDate(x.lastDate)})`).join(', ')}`;
+  const breaks = t.rows
+    .filter((r) => r.segmentStart)
+    .map((r) => {
+      const exit = [...t.exits].reverse().find((e) => e.month <= r.date.slice(0, 7));
+      return { date: r.date, label: exit ? exitText(exit) : 'Změna složení portfolia' };
+    });
+  // Na začátku nového úseku se čáry přeruší (vloženo a přírůstek se od něj počítají znovu).
+  const line = (v: (r: Timeline['rows'][number]) => number | null): ChartPoint[] =>
+    t.rows.flatMap((r) => [
+      ...(r.segmentStart ? [{ date: r.date, value: null }] : []),
+      point(r, v(r)),
+    ]);
   const valueChart = timeChart({
     id: `${id}-v`,
     title: `${opts.heading}: hodnota a vložené prostředky (${unit(t.currency)})`,
@@ -233,20 +262,21 @@ export function timelineSection(opts: {
       {
         name: 'Hodnota (snímky)',
         cls: 'iv-value',
-        points: t.rows.map((r) => point(r, r.valueMinor)),
+        points: line((r) => r.valueMinor),
       },
       ...(t.flowsKnown
         ? [
             {
               name: 'Počáteční hodnota + čisté vklady',
               cls: 'iv-invested',
-              points: t.rows.map((r) => point(r, r.investedMinor)),
+              points: line((r) => r.investedMinor),
             },
           ]
         : []),
     ],
     ...(opts.plans?.length ? { markers: opts.plans } : {}),
     gaps,
+    breaks,
   });
   const gainSeries = [
     ...(t.flowsKnown
@@ -254,7 +284,7 @@ export function timelineSection(opts: {
           {
             name: 'Přírůstek od začátku (po nákladech)',
             cls: 'iv-gain',
-            points: t.rows.map((r) => point(r, r.cumulativeGainMinor)),
+            points: line((r) => r.cumulativeGainMinor),
           },
         ]
       : []),
@@ -263,7 +293,7 @@ export function timelineSection(opts: {
           {
             name: `Skutečné náklady kumulovaně${t.costsPartial ? ' (částečné pokrytí)' : ''}`,
             cls: 'iv-cost',
-            points: t.rows.map((r) => point(r, r.cumulativeCostsMinor)),
+            points: line((r) => r.cumulativeCostsMinor),
           },
         ]
       : []),
@@ -276,9 +306,14 @@ export function timelineSection(opts: {
         currency: t.currency,
         series: gainSeries,
         gaps,
+        breaks,
       })
     : '';
   const notes = [
+    ...t.exits.map(
+      (e) =>
+        `${escape(exitText(e))} – v období už nemá pozdější snímek, z hodnoty portfolia vypadává (není to nula ani výběr). Vklady a přírůstek přes změnu složení nejsou dostupné, další body je počítají od ní.`,
+    ),
     t.rows.some((r) => r.flowsUnavailable)
       ? 'V některých bodech leží snímky produktů na opačných stranách interního převodu mezi nimi; vloženo a přírůstek tam nejsou dostupné (hodnota ano).'
       : '',
@@ -313,7 +348,7 @@ export function timelineSection(opts: {
     .map((r) =>
       r.gap
         ? `<tr><td>${escape(t.granularity === 'month' ? formatMonth(r.date.slice(0, 7)) : formatDate(r.date))}</td><td colspan="${header.length - 1}" class="muted">Mezera – ${escape(GAP_LABELS[r.gap] ?? r.gap)}</td></tr>`
-        : `<tr><td>${escape(formatDate(r.date))}${r.simultaneous ? '' : `<br><span class="muted">nejstarší ${escape(formatDate(r.oldestDate))}</span>`}</td><td>${na(r.valueMinor)}</td><td>${na(r.investedMinor)}${r.flowsUnavailable ? `<br><span class="muted">${escape(GAP_LABELS[r.flowsUnavailable] ?? r.flowsUnavailable)}</span>` : ''}</td><td>${r.interval ? na(r.interval.valueChangeMinor) : '–'}</td><td>${r.interval ? na(r.interval.netDepositsMinor) : '–'}</td><td>${r.interval ? na(r.interval.payoutsMinor) : '–'}</td><td>${r.interval ? na(r.interval.costsOutsideMinor) : '–'}</td><td>${r.interval ? na(r.interval.gainMinor) : '–'}</td><td>${na(r.cumulativeGainMinor)}</td><td>${na(r.cumulativeCostsMinor)}</td></tr>`,
+        : `<tr><td>${escape(formatDate(r.date))}${r.simultaneous ? '' : `<br><span class="muted">nejstarší ${escape(formatDate(r.oldestDate))}</span>`}</td><td>${na(r.valueMinor)}</td><td>${na(r.investedMinor)}${r.flowsUnavailable ? `<br><span class="muted">${escape(GAP_LABELS[r.flowsUnavailable] ?? r.flowsUnavailable)}</span>` : ''}</td><td>${r.interval ? na(r.interval.valueChangeMinor) : '–'}</td><td>${r.interval ? na(r.interval.netDepositsMinor) : '–'}</td><td>${r.interval ? na(r.interval.payoutsMinor) : '–'}</td><td>${r.interval ? na(r.interval.costsOutsideMinor) : '–'}</td><td>${r.interval ? na(r.interval.gainMinor) : '–'}${r.interval?.unavailable ? `<br><span class="muted">${escape(GAP_LABELS[r.interval.unavailable] ?? r.interval.unavailable)}</span>` : ''}</td><td>${na(r.cumulativeGainMinor)}</td><td>${na(r.cumulativeCostsMinor)}</td></tr>`,
     )
     .join('');
   return `<h3>${escape(opts.heading)}</h3><div class="iv-charts">${valueChart}${gainChart}</div>${notes.map((n) => `<p class="muted">${n}</p>`).join('')}<details class="iv-data"><summary>Data grafu v tabulce</summary><div class="table-wrap" tabindex="0" role="region" aria-label="${escape(opts.heading)} – data grafu"><table><caption class="sr-only">${escape(opts.heading)} – body grafu a intervalové přírůstky</caption><thead><tr>${header.map((h) => `<th scope="col">${escape(h)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div></details>`;
@@ -347,12 +382,17 @@ export function cardsSection(opts: {
     const without = v?.withoutValuation.length
       ? `; ${productCount(v.withoutValuation.length)} bez ocenění v období (známý mezisoučet)`
       : '';
+    const ended = v?.ended.length
+      ? `; ukončené (nesčítají se): ${v.ended.map((x) => `${escape(opts.names.get(x.productId) ?? x.productId)} – ${escape(money(x.valueMinor, g.currency))} k ${escape(formatDate(x.date))}`).join(', ')}`
+      : '';
     const f = a?.flows;
     const tiles = [
       tile(
         `Hodnota (${unit(g.currency)})`,
-        v?.valuedProducts ? escape(money(v.valueMinor, g.currency)) : escape(UNKNOWN.noValuation),
-        valueNote + without,
+        v?.valuedProducts
+          ? escape(money(v.valueMinor, g.currency))
+          : escape(v?.ended.length ? 'Všechny produkty v období skončily' : UNKNOWN.noValuation),
+        valueNote + without + ended,
         !!v?.withoutValuation.length,
       ),
       tile(

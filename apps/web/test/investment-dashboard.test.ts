@@ -18,6 +18,7 @@ import {
   flowsUnknownText,
   money,
   timeChart,
+  timelineSection,
   twrLabel,
   xirrLabel,
 } from '../src/investments/dashboard-view';
@@ -250,7 +251,7 @@ describe('přehled investic – časová řada', () => {
   const knownAggregate = (seriesFlows: unknown[] = []) =>
     ({ currency: 'CZK', status: 'known', seriesFlows }) as never;
 
-  it('uzavřený produkt bez nulového snímku je mezera, ne syntetická nula', () => {
+  it('uzavřený produkt bez nulového snímku vypadne jako změna složení, ne syntetická nula', () => {
     const b = monthly('B', [
       ['2025-01-31', 1000],
       ['2025-02-28', 1000],
@@ -258,11 +259,22 @@ describe('přehled investic – časová řada', () => {
     ]);
     const closed = monthly('A', [['2025-01-31', 100000]], { closedAt: '2025-01-31' });
     const t = portfolioTimeline([closed, b], knownAggregate(), { state: 'known' });
-    expect(t.rows.map((r) => [r.gap, r.valueMinor])).toEqual([
-      [null, 101000],
-      ['closed_without_zero_snapshot', null],
-      ['closed_without_zero_snapshot', null],
+    expect(t.rows.map((r) => [r.gap, r.valueMinor, r.segmentStart])).toEqual([
+      [null, 101000, false],
+      [null, 1000, true],
+      [null, 1000, false],
     ]);
+    expect(t.exits).toEqual([
+      { month: '2025-02', products: [{ productId: 'A', lastDate: '2025-01-31' }] },
+    ]);
+    // Přechod přes změnu složení nemá vklady ani přírůstek; nový úsek začíná na 1000.
+    expect(t.rows[1]).toMatchObject({
+      investedMinor: 1000,
+      cumulativeGainMinor: 0,
+      interval: { valueChangeMinor: -100000, gainMinor: null, unavailable: 'composition_change' },
+    });
+    expect(t.rows[2]!.interval).toMatchObject({ gainMinor: 0 });
+    expect(t.rows[2]!.interval!.unavailable).toBeUndefined();
     // S doloženým nulovým snímkem při uzavření platí nula dál a výběr nedělá fiktivní ztrátu.
     const withdrawal = {
       date: '2025-02-05',
@@ -285,6 +297,172 @@ describe('přehled investic – časová řada', () => {
       [null, 1000, 0],
       [null, 1000, 0],
     ]);
+  });
+
+  it('produkční tvar: 31 produktů, 2+3+2 ukončené – žádná mezera, 3 změny složení', () => {
+    const dates = [
+      '2024-01-02',
+      '2024-02-01',
+      '2024-03-30',
+      '2024-05-02',
+      '2024-06-28',
+      '2024-08-01',
+      '2024-09-30',
+      '2024-12-03',
+      '2025-01-31',
+      '2025-03-03',
+      '2025-04-30',
+      '2025-06-02',
+      '2025-07-31',
+      '2025-09-01',
+      '2025-10-31',
+      '2025-12-01',
+      '2026-01-30',
+      '2026-03-02',
+      '2026-04-30',
+      '2026-06-01',
+      '2026-08-03',
+      '2026-10-01',
+      '2026-11-13',
+    ];
+    const product = (id: string, until: string, value: number) =>
+      fake(
+        id,
+        dates.filter((d) => d <= until).map((date) => ({ date, valueMinor: value })),
+      );
+    const full = Array.from({ length: 24 }, (_, i) => product(`F${i}`, '2026-12-31', 1000));
+    const old = ['O1', 'O2'].map((id) => product(id, '2024-03-30', 500));
+    const mid = ['M1', 'M2', 'M3'].map((id) => product(id, '2025-12-01', 300));
+    const zero = ['Z1', 'Z2'].map((id) => product(id, '2024-12-03', 0));
+    const all = [...full, ...old, ...mid, ...zero];
+    const t = portfolioTimeline(all, undefined, { state: 'no_flows', productIds: [] });
+    expect(t.rows).toHaveLength(23);
+    expect(t.rows.filter((r) => r.gap)).toEqual([]);
+    expect(t.rows.filter((r) => r.segmentStart).map((r) => r.date)).toEqual([
+      '2024-06-28',
+      '2025-03-03',
+      '2026-03-02',
+    ]);
+    expect(t.exits.map((e) => [e.month, e.products.map((p) => p.productId)])).toEqual([
+      ['2024-06', ['O1', 'O2']],
+      ['2025-03', ['Z1', 'Z2']],
+      ['2026-03', ['M1', 'M2', 'M3']],
+    ]);
+    expect(t.exits[2]!.products[0]!.lastDate).toBe('2025-12-01');
+    expect(t.rows.at(-1)!.valueMinor).toBe(24000);
+    // Karta Hodnota sčítá jen produkty, které neskončily; ukončené se vypíšou zvlášť.
+    const [v] = valueSummary(all);
+    expect(v).toMatchObject({ valueMinor: 24000, valuedProducts: 24 });
+    expect(v!.ended.map((e) => e.productId).sort()).toEqual([
+      'M1',
+      'M2',
+      'M3',
+      'O1',
+      'O2',
+      'Z1',
+      'Z2',
+    ]);
+    // Graf: čára hodnoty se na změně složení přeruší a pod grafem je poznámka.
+    const html = timelineSection({
+      id: 'p',
+      timeline: t,
+      heading: 'Portfolio',
+      unknownFlows: 'neznámé',
+      names: new Map(all.map((p) => [p.productId, `Produkt ${p.productId}`])),
+    });
+    expect(html).toContain('Od 03/2026 bez Produkt M1 (poslední ocenění 01. 12. 2025)');
+    expect(html).toContain('class="iv-break"');
+    expect(html.match(/<path d="[^"]*" class="iv-line iv-value"/)![0].match(/M/g)).toHaveLength(4);
+  });
+
+  it('dočasně chybějící produkt s pozdějším snímkem zůstává mezerou', () => {
+    const a = monthly('A', [
+      ['2025-01-31', 100],
+      ['2025-02-28', 100],
+      ['2025-03-31', 100],
+      ['2025-04-30', 100],
+      ['2025-05-30', 100],
+      ['2025-06-30', 100],
+    ]);
+    // B má obvyklý měsíční odstup; v květnu je poslední snímek 60 dní starý, ale v červnu přijde další.
+    const b = monthly('B', [
+      ['2025-01-31', 10],
+      ['2025-02-28', 10],
+      ['2025-03-31', 10],
+      ['2025-06-30', 10],
+    ]);
+    const t = portfolioTimeline([a, b], undefined, { state: 'no_flows', productIds: [] });
+    expect(t.rows.map((r) => r.gap)).toEqual([
+      null,
+      null,
+      null,
+      null,
+      'missing_product_snapshot',
+      null,
+    ]);
+    expect(t.exits).toEqual([]);
+    expect(t.rows.some((r) => r.segmentStart)).toBe(false);
+    expect(valueSummary([a, b])[0]!.ended).toEqual([]);
+  });
+
+  it('sporný první snímek je mezera, ne vynechaný produkt ani bod bez data', () => {
+    const only = monthly('A', [
+      ['2025-01-31', null],
+      ['2025-02-28', 100],
+    ]);
+    const t = portfolioTimeline([only], undefined, { state: 'no_flows', productIds: [] });
+    expect(t.rows.map((r) => [r.date, r.gap, r.valueMinor])).toEqual([
+      ['2025-01-01', 'snapshot_conflict', null],
+      ['2025-02-28', null, 100],
+    ]);
+    const other = monthly('B', [
+      ['2025-01-31', 5],
+      ['2025-02-28', 5],
+    ]);
+    const both = portfolioTimeline([only, other], undefined, { state: 'no_flows', productIds: [] });
+    expect(both.rows.map((r) => [r.gap, r.valueMinor])).toEqual([
+      ['snapshot_conflict', null],
+      [null, 105],
+    ]);
+    expect(both.rows.every((r) => r.gap !== null || typeof r.date === 'string')).toBe(true);
+    const html = timelineSection({
+      id: 'c',
+      timeline: t,
+      heading: 'Portfolio',
+      unknownFlows: 'neznámé',
+      names: new Map(),
+    });
+    expect(html).not.toContain('NaN');
+  });
+
+  it('náklad jen v procentech bez částky: křivka nákladů není známá, ne nula', () => {
+    const p = monthly('A', [
+      ['2025-01-31', 100],
+      ['2025-02-28', 100],
+    ]);
+    const costs = (p as unknown as { series: { costs: Record<string, unknown> } }).series.costs;
+    costs.coverage = {
+      state: 'full',
+      actualCoverage: 'full',
+      hasUnknown: false,
+      needsReview: false,
+    };
+    costs.actual = [
+      {
+        currency: 'CZK',
+        totalExTaxMinor: 0,
+        taxMinor: 0,
+        alreadyInValueMinor: 0,
+        paidOutsideMinor: 0,
+        amountsComplete: false,
+      },
+    ];
+    const product = productTimeline(p, false);
+    expect(product.costsKnown).toBe(false);
+    expect(product.rows.map((r) => r.cumulativeCostsMinor)).toEqual([null, null]);
+    const portfolio = portfolioTimeline([p], undefined, { state: 'no_flows', productIds: [] });
+    expect(portfolio.costsKnown).toBe(false);
+    expect(portfolio.rows.map((r) => r.cumulativeCostsMinor)).toEqual([null, null]);
   });
 
   it('sporný potřebný snímek dělá mezeru a starší hodnota ho nenahradí', () => {
@@ -381,6 +559,7 @@ describe('přehled investic – časová řada', () => {
         newestDate: '2025-03-31',
         valuedProducts: 2,
         withoutValuation: ['C'],
+        ended: [],
       },
       {
         currency: 'EUR',
@@ -389,6 +568,7 @@ describe('přehled investic – časová řada', () => {
         newestDate: '2025-03-31',
         valuedProducts: 1,
         withoutValuation: [],
+        ended: [],
       },
     ]);
     const meta = new Map<string, ProductMeta>(

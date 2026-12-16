@@ -1,5 +1,5 @@
 import { exactSum } from './domain';
-import type { investmentReturns, SeriesFlow } from './returns';
+import type { investmentReturns, SeriesFlow, SeriesPoint } from './returns';
 
 /*
  * Přehled investic (RFIN-43): čisté funkce, které jen skládají výsledky RFIN-31 (`investmentReturns`
@@ -82,6 +82,8 @@ export type TimelineRow = {
   gap: string | null;
   /** Hodnota je známá, ale vloženo a přírůstek bodu ne (např. snímky na opačných stranách interního převodu). */
   flowsUnavailable: string | null;
+  /** Bod začíná nový úsek po změně složení portfolia (čáry se přeruší). */
+  segmentStart: boolean;
   /** Nejstarší snímek, ze kterého je hodnota složená (u produktu = date). */
   oldestDate: string | null;
   simultaneous: boolean;
@@ -95,6 +97,8 @@ export type TimelineRow = {
     payoutsMinor: number | null;
     costsOutsideMinor: number | null;
     gainMinor: number | null;
+    /** Proč vklady a přírůstek intervalu nejsou dostupné (např. `composition_change`). */
+    unavailable?: string;
   } | null;
 };
 
@@ -108,6 +112,8 @@ export type Timeline = {
   costsPartial: boolean;
   /** Produkty skupiny bez jediného platného snímku v období (v hodnotě chybí). */
   withoutValuation: string[];
+  /** Portfolio: produkty, které v měsíci skončily a z hodnoty vypadly, s dnem posledního platného snímku. */
+  exits: { month: string; products: { productId: string; lastDate: string }[] }[];
 };
 
 const PRINCIPAL = new Set<SeriesFlow['kind']>([
@@ -126,9 +132,17 @@ const costsOutside = (flows: SeriesFlow[]) => sumFlows(flows, (f) => f.kind === 
 const gainOf = (valueChange: number, flows: SeriesFlow[]) =>
   exactSum([valueChange, ...flows.map((f) => f.amountMinor)]);
 
+/**
+ * Křivka nákladů je známá jen s doloženými částkami: pokrytí bez částek (např. náklad jen v procentech,
+ * `amountsComplete: false`) by kreslilo nulu, proto je pak nedostupná.
+ */
 const costsKnownOf = (p: ProductResult) => {
   const c = p.series?.costs.coverage;
-  return { known: !!c && c.actualCoverage !== 'none', partial: !!c && c.actualCoverage !== 'full' };
+  const amounts = (p.series?.costs.actual ?? []).every((t) => t.amountsComplete);
+  return {
+    known: !!c && c.actualCoverage !== 'none' && amounts,
+    partial: !!c && c.actualCoverage !== 'full',
+  };
 };
 const countedCosts = (p: ProductResult, until: string) =>
   exactSum(
@@ -159,6 +173,7 @@ export function productTimeline(p: ProductResult, hasRecordedFlows: boolean): Ti
       valueMinor: pt.valueMinor,
       gap: null,
       flowsUnavailable: null,
+      segmentStart: false,
       oldestDate: pt.date,
       simultaneous: true,
       investedMinor: flowsKnown ? exactSum([first!.valueMinor!, netDeposits(total)]) : null,
@@ -180,6 +195,7 @@ export function productTimeline(p: ProductResult, hasRecordedFlows: boolean): Ti
     costsKnown: cost.known,
     costsPartial: cost.partial,
     withoutValuation: first ? [] : [p.productId],
+    exits: [],
   };
 }
 
@@ -188,6 +204,7 @@ const emptyRow = (date: string, gap: string): TimelineRow => ({
   valueMinor: null,
   gap,
   flowsUnavailable: null,
+  segmentStart: false,
   oldestDate: null,
   simultaneous: false,
   investedMinor: null,
@@ -209,16 +226,49 @@ const intervalOf = (
   gainMinor: flowsKnown ? gainOf(valueChange, flows) : null,
 });
 
+type Entry = {
+  p: ProductResult;
+  /** Všechny body produktu včetně sporných. */
+  all: SeriesPoint[];
+  /** Platné snímky. */
+  points: SeriesPoint[];
+};
+const entriesOf = (group: ProductResult[]): Entry[] =>
+  group
+    .map((p) => ({
+      p,
+      all: p.series!.points,
+      points: p.series!.points.filter((pt) => !pt.gap),
+    }))
+    .filter((x) => x.all.length);
+
+/**
+ * Produkt skončil k referenčnímu dni `newest`, když jeho poslední bod v období (`last`, i sporný) nemá žádný
+ * pozdější snímek a je starší než jeho obvyklý odstup (`staleLimit`), nebo když byl produkt uzavřen po tomto
+ * posledním nenulovém snímku. Ukončený produkt z hodnoty vypadne (změna složení), nedoplní se nulou.
+ */
+function endedAt(e: Entry, needed: SeriesPoint, newest: string): boolean {
+  if (needed !== e.all.at(-1) || needed.date >= newest) return false;
+  const closed = e.p.closedAt !== null && e.p.closedAt <= newest && needed.date <= e.p.closedAt;
+  if (closed) return needed.gap || needed.valueMinor !== 0;
+  return dayDiff(needed.date, newest) > staleLimit(e.points);
+}
+
 /**
  * Časová řada portfolia jedné měny po měsících, v nichž má snímek aspoň jeden produkt. Každý produkt, který
- * už do portfolia vstoupil, přispěje posledním skutečným snímkem nejvýš o jeho obvyklý odstup (`staleLimit`)
- * starším než nejnovější snímek měsíce; jinak je měsíc mezera. Nic se neinterpoluje ani nedoplňuje nulou:
+ * už do portfolia vstoupil (má v měsíci nebo dřív bod, i sporný), přispěje posledním skutečným snímkem nejvýš
+ * o jeho obvyklý odstup (`staleLimit`) starším než nejnovější snímek měsíce. Nic se neinterpoluje ani
+ * nedoplňuje nulou:
  * - potřebný snímek v rozporu zdrojů je mezera (starší hodnota ho nenahradí),
- * - produkt uzavřený před referenčním dnem měsíce přispěje nulou jen s doloženým nulovým snímkem, jinak mezera,
+ * - produkt bez pozdějšího snímku v období, jehož poslední snímek zastaral (nebo který byl po něm uzavřen),
+ *   skončil: z výběru vypadne a začne nový úsek (`segmentStart`, `exits`); interval přes změnu složení nemá
+ *   vklady ani přírůstek (`composition_change`), vloženo a přírůstek se počítají od začátku úseku,
+ * - produkt, který pozdější snímek má, ale v měsíci chybí, je mezera,
+ * - uzavřený produkt s doloženým nulovým snímkem přispívá nulou dál,
  * - leží-li snímky dvou produktů bodu na opačných stranách interního převodu mezi nimi, hodnota zůstane, ale
  *   vloženo a přírůstek bodu (i intervaly k němu) jsou nedostupné (`flowsUnavailable`).
  * Snímky z různých dnů se označí (`simultaneous: false`, `oldestDate`). Toky jsou hraniční toky RFIN-31
- * (přesun mezi vybranými produkty se vynechá), každý produkt do dne svého snímku.
+ * (přesun mezi vybranými produkty se vynechá), každý produkt od začátku úseku do dne svého snímku.
  */
 export function portfolioTimeline(
   group: ProductResult[],
@@ -226,22 +276,26 @@ export function portfolioTimeline(
   flows: FlowsState,
 ): Timeline {
   const currency = group[0]?.currency ?? aggregate?.currency ?? 'CZK';
-  const valued = group
-    .map((p) => ({
-      p,
-      all: p.series!.points,
-      points: p.series!.points.filter((pt) => !pt.gap),
-    }))
-    .filter((x) => x.points.length);
+  const entries = entriesOf(group);
   const boundaryFlows =
     aggregate && 'seriesFlows' in aggregate ? (aggregate.seriesFlows ?? null) : null;
   const flowsKnown = flows.state === 'known' && aggregate?.status === 'known' && !!boundaryFlows;
   const costStates = group.map(costsKnownOf);
   const costsKnown = group.length > 0 && costStates.every((c) => c.known);
-  const months = [...new Set(valued.flatMap((x) => x.all.map((pt) => pt.date.slice(0, 7))))].sort();
-  const startOf = (productId: string) =>
-    valued.find((x) => x.p.productId === productId)!.points[0]!;
+  const months = [
+    ...new Set(entries.flatMap((x) => x.all.map((pt) => pt.date.slice(0, 7)))),
+  ].sort();
+  const firstValid = (productId: string) =>
+    entries.find((x) => x.p.productId === productId)!.points[0]!;
   const rows: TimelineRow[] = [];
+  const exits: Timeline['exits'] = [];
+  const exited = new Set<string>();
+  // Začátek úseku: hodnota a den snímku každého produktu, který v něm byl od začátku.
+  let segment = new Map<string, { date: string; value: number }>();
+  const startOf = (productId: string) => {
+    const s = segment.get(productId);
+    return s ?? { date: firstValid(productId).date, value: firstValid(productId).valueMinor! };
+  };
   let prev: {
     date: string;
     value: number;
@@ -250,17 +304,26 @@ export function portfolioTimeline(
   } | null = null;
   for (const month of months) {
     const picks = new Map<string, string>();
-    const value: number[] = [];
+    const values = new Map<string, number>();
+    const ended: { productId: string; lastDate: string }[] = [];
     let gap: string | null = null;
-    const newest = valued
+    const newest = entries
       .flatMap((x) => x.all.filter((pt) => pt.date.slice(0, 7) === month))
       .map((pt) => pt.date)
       .sort()
       .at(-1)!;
-    for (const { p, all, points } of valued) {
-      if (points[0]!.date.slice(0, 7) > month) continue;
+    for (const e of entries) {
+      const { p, all } = e;
+      if (all[0]!.date.slice(0, 7) > month) continue;
       // Potřebný snímek je poslední do konce měsíce včetně sporných; sporný ani starší hodnota ho nenahradí.
       const needed = all.filter((pt) => pt.date.slice(0, 7) <= month).at(-1)!;
+      if (endedAt(e, needed, newest)) {
+        if (!exited.has(p.productId)) {
+          const lastValid = e.points.at(-1);
+          ended.push({ productId: p.productId, lastDate: lastValid?.date ?? needed.date });
+        }
+        continue;
+      }
       if (needed.gap) {
         gap ??= 'snapshot_conflict';
         continue;
@@ -269,22 +332,30 @@ export function portfolioTimeline(
       if (closedBefore && needed.valueMinor === 0) {
         // Doložený nulový snímek uzavřeného produktu platí i dál; jeho toky zůstávají.
         picks.set(p.productId, needed.date);
-        value.push(0);
+        values.set(p.productId, 0);
       } else if (closedBefore && needed.date < newest) {
         gap ??= 'closed_without_zero_snapshot';
-      } else if (dayDiff(needed.date, newest) <= staleLimit(points)) {
+      } else if (dayDiff(needed.date, newest) <= staleLimit(e.points)) {
         picks.set(p.productId, needed.date);
-        value.push(needed.valueMinor!);
+        values.set(p.productId, needed.valueMinor!);
       } else gap ??= 'missing_product_snapshot';
     }
-    if (gap) {
-      rows.push(emptyRow(`${month}-01`, gap));
+    if (ended.length) {
+      for (const x of ended) exited.add(x.productId);
+      exits.push({ month, products: ended });
+    }
+    if (gap || !picks.size) {
+      rows.push(emptyRow(`${month}-01`, gap ?? 'missing_product_snapshot'));
       continue;
     }
     const dates = [...new Set(picks.values())].sort();
     const date = dates.at(-1)!;
-    const total = exactSum(value);
-    const flowsOk = flowsKnown && !splitsInternalTransfer(valued, picks, startOf);
+    const total = exactSum([...values.values()]);
+    // Změna složení: produkt z minulého bodu skončil. Nový úsek začíná tímto bodem.
+    const segmentStart = !!prev && [...prev.picks.keys()].some((id) => !picks.has(id));
+    if (segmentStart)
+      segment = new Map([...picks].map(([id, d]) => [id, { date: d, value: values.get(id)! }]));
+    const flowsOk = flowsKnown && !splitsInternalTransfer(entries, picks, (id) => startOf(id));
     const flowsUntil = (map: Map<string, string>, after?: Map<string, string>) =>
       (boundaryFlows ?? []).filter((f) => {
         const until = map.get(f.productId);
@@ -292,8 +363,8 @@ export function portfolioTimeline(
         const from = after?.get(f.productId) ?? startOf(f.productId).date;
         return f.date > from;
       });
-    const baseline = () => exactSum([...picks.keys()].map((id) => startOf(id).valueMinor!));
-    const all = flowsOk ? flowsUntil(picks) : [];
+    const baseline = () => exactSum([...picks.keys()].map((id) => startOf(id).value));
+    const sinceStart = flowsOk ? flowsUntil(picks) : [];
     const costs = costsKnown
       ? exactSum(
           [...picks].map(([id, until]) =>
@@ -304,11 +375,16 @@ export function portfolioTimeline(
           ),
         )
       : null;
-    // Produkt, který v tomto měsíci do portfolia vstoupil, přidá svou počáteční hodnotu do obou stran.
     let interval: TimelineRow['interval'] = null;
-    if (prev) {
+    if (prev && segmentStart) {
+      interval = {
+        ...intervalOf(prev.date, exactSum([total, -prev.value]), false, [])!,
+        unavailable: 'composition_change',
+      };
+    } else if (prev) {
+      // Produkt, který v tomto měsíci do portfolia vstoupil, přidá svou počáteční hodnotu do obou stran.
       const entered = [...picks.keys()].filter((id) => !prev!.picks.has(id));
-      const entry = exactSum(entered.map((id) => startOf(id).valueMinor!));
+      const entry = exactSum(entered.map((id) => startOf(id).value));
       const intervalOk = flowsOk && prev.flowsOk;
       interval = intervalOf(
         prev.date,
@@ -322,10 +398,11 @@ export function portfolioTimeline(
       valueMinor: total,
       gap: null,
       flowsUnavailable: flowsKnown && !flowsOk ? 'internal_transfer_split' : null,
+      segmentStart,
       oldestDate: dates[0]!,
       simultaneous: dates.length === 1,
-      investedMinor: flowsOk ? exactSum([baseline(), netDeposits(all)]) : null,
-      cumulativeGainMinor: flowsOk ? gainOf(exactSum([total, -baseline()]), all) : null,
+      investedMinor: flowsOk ? exactSum([baseline(), netDeposits(sinceStart)]) : null,
+      cumulativeGainMinor: flowsOk ? gainOf(exactSum([total, -baseline()]), sinceStart) : null,
       cumulativeCostsMinor: costs,
       interval,
     });
@@ -339,8 +416,9 @@ export function portfolioTimeline(
     costsKnown,
     costsPartial: costStates.some((c) => c.partial),
     withoutValuation: group
-      .filter((p) => !valued.some((x) => x.p.productId === p.productId))
+      .filter((p) => !entries.some((x) => x.p.productId === p.productId && x.points.length))
       .map((p) => p.productId),
+    exits,
   };
 }
 
@@ -350,11 +428,11 @@ export function portfolioTimeline(
  * srovnatelný s hraničními toky.
  */
 function splitsInternalTransfer(
-  valued: { p: ProductResult }[],
+  entries: { p: ProductResult }[],
   picks: ReadonlyMap<string, string>,
   startOf: (productId: string) => { date: string },
 ): boolean {
-  for (const { p } of valued) {
+  for (const { p } of entries) {
     const own = picks.get(p.productId);
     if (own === undefined) continue;
     for (const f of p.series!.flows) {
@@ -396,13 +474,28 @@ export type ValueSummary = {
   newestDate: string;
   valuedProducts: number;
   withoutValuation: string[];
+  /** Produkty, které v období skončily (stejné pravidlo jako graf portfolia); do hodnoty se nesčítají. */
+  ended: { productId: string; date: string; valueMinor: number }[];
 };
-/** Součet posledních známých hodnot po měnách; různá data se přiznají (nejstarší a nejnovější). */
+/**
+ * Součet posledních známých hodnot po měnách jen za produkty, které neskončily; různá data se přiznají
+ * (nejstarší a nejnovější), ukončené produkty se vypíšou zvlášť s posledním oceněním.
+ */
 export function valueSummary(products: ProductResult[]): ValueSummary[] {
   const currencies = [...new Set(products.map((p) => p.currency))].sort();
   return currencies.map((currency) => {
     const group = products.filter((p) => p.currency === currency);
-    const known = group.map((p) => ({ p, v: latestValue(p) })).filter((x) => x.v !== null);
+    const entries = entriesOf(group);
+    const newest = entries
+      .map((e) => e.all.at(-1)!.date)
+      .sort()
+      .at(-1);
+    const isEnded = (p: ProductResult) => {
+      const e = entries.find((x) => x.p.productId === p.productId);
+      return !!e && newest !== undefined && endedAt(e, e.all.at(-1)!, newest);
+    };
+    const all = group.map((p) => ({ p, v: latestValue(p) })).filter((x) => x.v !== null);
+    const known = all.filter((x) => !isEnded(x.p));
     const dates = known.map((x) => x.v!.date).sort();
     return {
       currency,
@@ -411,6 +504,9 @@ export function valueSummary(products: ProductResult[]): ValueSummary[] {
       newestDate: dates.at(-1) ?? '',
       valuedProducts: known.length,
       withoutValuation: group.filter((p) => !latestValue(p)).map((p) => p.productId),
+      ended: all
+        .filter((x) => isEnded(x.p))
+        .map((x) => ({ productId: x.p.productId, date: x.v!.date, valueMinor: x.v!.valueMinor })),
     };
   });
 }

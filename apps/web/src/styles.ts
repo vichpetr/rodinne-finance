@@ -638,6 +638,8 @@ path.iv-line { fill: none; stroke-width: 2.25; stroke-linejoin: round; stroke-li
 .iv-plan { fill: var(--muted); background: var(--muted); }
 .iv-gap line { stroke: var(--muted); stroke-width: 2; stroke-dasharray: 3 3; }
 .legend i.iv-key.iv-gap { background: repeating-linear-gradient(90deg, var(--muted) 0 2px, transparent 2px 4px); }
+.iv-break line { stroke: var(--text); stroke-width: 1.5; stroke-dasharray: 1 4; }
+.legend i.iv-key.iv-break { background: repeating-linear-gradient(90deg, var(--text) 0 1px, transparent 1px 4px); }
 .legend i.iv-key.iv-plan { clip-path: polygon(50% 0, 100% 100%, 0 100%); border-radius: 0; }
 .iv-data { margin: 4px 0 16px; }
 .iv-data summary, .iv-comp summary { cursor: pointer; font-weight: 600; min-height: 32px; }
