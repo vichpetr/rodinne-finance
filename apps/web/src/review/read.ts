@@ -2,7 +2,7 @@ import { formatAmount } from '../transactions';
 import { formatDate } from '../layout';
 import { PAGE_SIZE, Where } from '../listing';
 import { PAIR_MAX_DAYS } from '../pairing';
-import { normAccount } from '../rules';
+import { ownAccountIndex } from '../account-identity';
 import { TYPE_LABELS } from '../rule-admin';
 import { ALERT_DATE_TOLERANCE_DAYS } from '../statements/alert-matching';
 import { loadEmailStatements } from '../statements/email-results';
@@ -391,7 +391,8 @@ async function transferItems(scope: TenantScope, f: ReviewFilter, ctx: Context) 
     accountFilters(w, f, 't.account_id');
     const [accounts, txs] = await scope.batch([
       scope.prepare(
-        'SELECT id, name, number, bank_code, tracked FROM accounts WHERE tenant_id = ?1 AND number IS NOT NULL AND bank_code IS NOT NULL',
+        `SELECT id, name, number, bank_code, iban, currency, tracked FROM accounts
+         WHERE tenant_id = ?1 AND ((number IS NOT NULL AND bank_code IS NOT NULL) OR iban IS NOT NULL)`,
       ),
       scope.prepare(
         `SELECT t.id, t.account_id, t.booked_at, t.amount, t.currency, t.counterparty_name, t.counterparty_account,
@@ -403,24 +404,26 @@ async function transferItems(scope: TenantScope, f: ReviewFilter, ctx: Context) 
         ...w.params,
       ),
     ]);
-    const own = new Map(
-      (
-        accounts!.results as {
-          id: string;
-          name: string;
-          number: string;
-          bank_code: string;
-          tracked: number;
-        }[]
-      ).map((a) => [normAccount(`${a.number}/${a.bank_code}`), a]),
+    const own = ownAccountIndex(
+      accounts!.results as {
+        id: string;
+        name: string;
+        number: string | null;
+        bank_code: string | null;
+        iban: string | null;
+        currency: string;
+        tracked: number;
+      }[],
     );
     const list = txs!.results as TransferRow[];
     const { byAccount } = await ctx.statements(scope);
     const items: Item[] = [];
     for (const t of list.slice(0, SOURCE_LIMIT)) {
-      const target = own.get(normAccount(t.counterparty_account));
+      const target = own
+        .find(t.counterparty_account, t.currency)
+        .find((a) => a.id !== t.account_id && a.tracked);
       // Převod na nesledovaný vlastní účet protějšek nemá; jiný protiúčet není vlastní převod mezi účty rodiny.
-      if (!target || !target.tracked || target.id === t.account_id) continue;
+      if (!target) continue;
       const day = t.booked_at.slice(0, 10);
       const window = { from: addDays(day, -PAIR_MAX_DAYS), to: addDays(day, PAIR_MAX_DAYS) };
       const covered = !gaps(window, imported(byAccount.get(target.id))).length;

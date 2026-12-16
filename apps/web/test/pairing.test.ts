@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { czechIban, ibanIsValid } from '../src/account-identity';
 import { pairInternalTransfers } from '../src/pairing';
 import { listMemberships, TenantScope } from '../src/tenancy';
 
@@ -148,5 +149,53 @@ describe('noční údržba', () => {
       "SELECT count(*) AS n FROM audit_log WHERE source = 'system'",
     ).first<{ n: number }>();
     expect(audit!.n).toBeGreaterThan(0);
+  });
+});
+
+describe('párování podle IBAN', () => {
+  it('pozná vlastní účet v protiúčtu zapsaném českým IBANem', async () => {
+    await env.DB.prepare(
+      `INSERT INTO transactions (id, tenant_id, account_id, dedup_key, booked_at, amount, counterparty_account) VALUES
+        ('iban-out', 't1', 'a2', 'k20', '2026-12-01', -70000, ?1),
+        ('iban-in', 't1', 'a1', 'k21', '2026-12-02', 70000, '000000-2222222222/0000')`,
+    )
+      .bind(czechIban('000000-1111111111', '0000'))
+      .run();
+    const scope = new TenantScope(env.DB, (await listMemberships(env.DB, 'owner'))[0]!);
+    await pairInternalTransfers(scope, 'owner');
+    const rows = await env.DB.prepare(
+      "SELECT id, type, pair_id FROM transactions WHERE id LIKE 'iban-%' ORDER BY id",
+    ).all<{ id: string; type: string; pair_id: string | null }>();
+    expect(rows.results.map((r) => r.type)).toEqual(['internal_transfer', 'internal_transfer']);
+    expect(rows.results[0]!.pair_id).toBeTruthy();
+    expect(rows.results[0]!.pair_id).toBe(rows.results[1]!.pair_id);
+  });
+
+  it('zahraniční IBAN s více měnovými účty spáruje s účtem v měně pohybu', async () => {
+    let iban = '';
+    for (let check = 2; check <= 98 && !iban; check++) {
+      const candidate = `LT${String(check).padStart(2, '0')}0000000000000000`;
+      if (ibanIsValid(candidate)) iban = candidate;
+    }
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO accounts (id, tenant_id, name, number, bank_code, currency, tracked) VALUES
+          ('r-czk', 't1', 'Revolut CZK', ?1, 'REVOLUT', 'CZK', 1),
+          ('r-eur', 't1', 'Revolut EUR', ?2, 'REVOLUT', 'EUR', 1),
+          ('a-eur', 't1', 'EUR účet', '000000-4444444444', '0000', 'EUR', 1)`,
+      ).bind(`${iban}-CZK`, `${iban}-EUR`),
+      env.DB.prepare(
+        `INSERT INTO transactions (id, tenant_id, account_id, dedup_key, booked_at, amount, currency, counterparty_account) VALUES
+          ('eur-in', 't1', 'a-eur', 'k30', '2026-12-05', 20000, 'EUR', ?1),
+          ('eur-out', 't1', 'r-eur', 'k31', '2026-12-04', -20000, 'EUR', '000000-4444444444/0000')`,
+      ).bind(iban),
+    ]);
+    const scope = new TenantScope(env.DB, (await listMemberships(env.DB, 'owner'))[0]!);
+    await pairInternalTransfers(scope, 'owner');
+    const rows = await env.DB.prepare(
+      "SELECT id, pair_id FROM transactions WHERE id LIKE 'eur-%' ORDER BY id",
+    ).all<{ id: string; pair_id: string | null }>();
+    expect(rows.results[0]!.pair_id).toBeTruthy();
+    expect(rows.results[0]!.pair_id).toBe(rows.results[1]!.pair_id);
   });
 });

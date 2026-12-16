@@ -67,6 +67,7 @@ const MESSAGES = {
   access_added: fixed('success', 'Přístup je přidaný.'),
   access_removed: fixed('info', 'Přístup je odebraný.'),
   account_created: fixed('success', 'Účet je přidaný.'),
+  accounts_merged: fixed('success', 'Účty jsou sloučené.'),
   category_saved: fixed('success', 'Kategorie uložena.'),
   recurrence_exempt_conflict: fixed(
     'error',

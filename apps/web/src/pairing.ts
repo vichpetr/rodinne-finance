@@ -1,5 +1,5 @@
 import { applyChanges, MAX_OPERATIONS, type Operation } from './changes';
-import { normAccount } from './rules';
+import { ownAccountIndex } from './account-identity';
 import type { TenantScope } from './tenancy';
 import { categoryFitsAmount } from './category-direction';
 
@@ -25,7 +25,14 @@ type Tx = {
 /** Typy, které párování nepřepisuje: převod do jiné rodiny a mimořádné pohyby mají vlastní význam. */
 const KEEP_TYPES = new Set(['tenant_transfer', 'extraordinary']);
 
-type OwnAccount = { id: string; key: string; tracked: number };
+type OwnAccount = {
+  id: string;
+  number: string | null;
+  bank_code: string | null;
+  iban: string | null;
+  currency: string;
+  tracked: number;
+};
 
 export type PairingResult = { pairs: number; untrackedTransfers: number; changeSetIds: string[] };
 
@@ -95,16 +102,14 @@ export async function pairInternalTransfers(
 ): Promise<PairingResult> {
   const accounts = await scope
     .prepare(
-      'SELECT id, number, bank_code, tracked FROM accounts WHERE tenant_id = ?1 AND number IS NOT NULL AND bank_code IS NOT NULL',
+      `SELECT id, number, bank_code, iban, currency, tracked FROM accounts
+       WHERE tenant_id = ?1 AND ((number IS NOT NULL AND bank_code IS NOT NULL) OR iban IS NOT NULL)`,
     )
-    .all<{ id: string; number: string; bank_code: string; tracked: number }>();
-  const own = new Map<string, OwnAccount>(
-    accounts.results.map((a) => {
-      const key = normAccount(`${a.number}/${a.bank_code}`);
-      return [key, { id: a.id, key, tracked: a.tracked }];
-    }),
-  );
-  if (own.size === 0) return { pairs: 0, untrackedTransfers: 0, changeSetIds: [] };
+    .all<OwnAccount>();
+  if (accounts.results.length === 0) return { pairs: 0, untrackedTransfers: 0, changeSetIds: [] };
+  /** Protiúčet může být číslo/kód banky i IBAN; IBAN s více měnovými účty dá přednost měně pohybu. */
+  const index = ownAccountIndex(accounts.results);
+  const ownOf = (tx: Tx) => index.find(tx.counterparty_account, tx.currency);
 
   const txs = await scope
     .prepare(
@@ -132,13 +137,8 @@ export async function pairInternalTransfers(
     ).results.map((c) => [c.id, c.direction]),
   );
   const candidates = txs.results
-    .map((tx) => ({ tx, target: own.get(normAccount(tx.counterparty_account)) }))
-    .filter(
-      (c): c is { tx: Tx; target: OwnAccount } =>
-        c.target !== undefined &&
-        c.target.id !== c.tx.account_id &&
-        !KEEP_TYPES.has(c.tx.type ?? ''),
-    );
+    .map((tx) => ({ tx, targets: ownOf(tx).filter((a) => a.id !== tx.account_id) }))
+    .filter((c) => c.targets.length > 0 && !KEEP_TYPES.has(c.tx.type ?? ''));
   const paired = new Set(
     (
       await scope
@@ -187,7 +187,7 @@ export async function pairInternalTransfers(
       (o) =>
         !used.has(o.tx.id) &&
         o.tx.id !== tx.id &&
-        own.get(normAccount(o.tx.counterparty_account))?.id === tx.account_id &&
+        ownOf(o.tx).some((a) => a.id === tx.account_id) &&
         days(o.tx.booked_at, tx.booked_at) <= PAIR_MAX_DAYS,
     );
   const findMatch = (tx: Tx, targetId: string) =>
@@ -212,13 +212,14 @@ export async function pairInternalTransfers(
     return match && bestFx(match.tx, tx.account_id)?.tx.id === tx.id ? match : undefined;
   };
 
-  for (const { tx, target } of candidates) {
+  for (const { tx, targets } of candidates) {
     if (paired.has(tx.id)) {
       markOnly(tx, true);
       continue;
     }
     if (used.has(tx.id)) continue;
-    if (!target.tracked) {
+    const tracked = targets.filter((a) => a.tracked);
+    if (!tracked.length) {
       used.add(tx.id);
       // Nesledovaný „vlastní“ účet bývá i sběrný účet pojišťovny; věcná kategorie z pravidla má přednost.
       if (tx.category_kind && tx.category_kind !== 'transfer') continue;
@@ -226,7 +227,9 @@ export async function pairInternalTransfers(
       markOnly(tx, false);
       continue;
     }
-    const match = findMatch(tx, target.id) ?? findFxMatch(tx, target.id);
+    const match =
+      tracked.map((a) => findMatch(tx, a.id)).find(Boolean) ??
+      tracked.map((a) => findFxMatch(tx, a.id)).find(Boolean);
     if (!match) {
       markOnly(tx, true);
       continue;
