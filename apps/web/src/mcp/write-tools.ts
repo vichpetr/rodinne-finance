@@ -9,24 +9,30 @@ import { idSchema, pageProperties, readTool, type PageInput } from './read-commo
 import { proposalSchema } from './write-validation';
 import type { AnyFamilyTool } from './tools';
 
-const preview = readTool<PageInput & { changeSetId: string }>(
-  'get_change_set',
-  'Konkrétní neměnný náhled schvalované MCP sady: před/po, důvod, autor, stav a auditní počet. Pouze aktuální vlastník. Výstup je maskovaný display-only; nepoužívat jako plnou náhradu pravidla.',
-  'transactions',
-  { ...pageProperties, changeSetId: idSchema },
-  (args, { tenant }) => getApprovedPreview(tenant, args.changeSetId, args),
-  ['changeSetId'],
-);
-const list = readTool<PageInput & { status?: string }>(
-  'list_change_sets',
-  'Schvalované sady klasifikace, ručních pravidel, dokladů a investiční evidence. Pouze aktuální vlastník, žádné nepodporované importy nebo starší sady bez bezpečného náhledu.',
-  'transactions',
-  {
-    ...pageProperties,
-    status: { type: 'string', enum: ['proposed', 'applied', 'rejected', 'reverted'] },
-  },
-  (args, { tenant }) => listApprovedSets(tenant, args),
-);
+const preview: AnyFamilyTool = {
+  ...readTool<PageInput & { changeSetId: string }>(
+    'get_change_set',
+    'Konkrétní neměnný náhled schvalované MCP sady: před/po, důvod, autor, stav a auditní počet. Pouze aktuální vlastník. Výstup je maskovaný display-only; nepoužívat jako plnou náhradu pravidla.',
+    'transactions',
+    { ...pageProperties, changeSetId: idSchema },
+    (args, { tenant }) => getApprovedPreview(tenant, args.changeSetId, args),
+    ['changeSetId'],
+  ),
+  policyModule: true,
+};
+const list: AnyFamilyTool = {
+  ...readTool<PageInput & { status?: string }>(
+    'list_change_sets',
+    'Schvalované sady klasifikace, ručních pravidel, dokladů a investiční evidence. Pouze aktuální vlastník, žádné nepodporované importy nebo starší sady bez bezpečného náhledu.',
+    'transactions',
+    {
+      ...pageProperties,
+      status: { type: 'string', enum: ['proposed', 'applied', 'rejected', 'reverted'] },
+    },
+    (args, { tenant }) => listApprovedSets(tenant, args),
+  ),
+  policyModule: true,
+};
 const propose: AnyFamilyTool = {
   ...readTool(
     'propose_changes',
@@ -62,6 +68,8 @@ const actions = (['apply', 'reject', 'revert'] as const).map((action): AnyFamily
     ['changeSetId'],
   ),
   access: 'write',
+  approval: true,
+  policyModule: true,
   inputSchema: fromJsonSchema<{ changeSetId: string }>({
     type: 'object',
     additionalProperties: false,

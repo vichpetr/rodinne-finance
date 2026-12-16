@@ -12,7 +12,7 @@ import {
 } from './config';
 import { CONNECTION_DAYS, loadConnection, redeemCode, type McpProps } from './connections';
 import { serveMcp } from './server';
-import type { AnyFamilyTool } from './tools';
+import { LIST_HOUSEHOLDS, type AnyFamilyTool } from './tools';
 
 export const ACCESS_TOKEN_SECONDS = 600;
 
@@ -31,8 +31,8 @@ export function createProvider(
         const auth = (ctx as unknown as { auth: Parameters<typeof insufficientScope>[0] }).auth;
         const props = (ctx as unknown as { props: McpProps }).props;
         if (new URL(request.url).pathname !== MCP_PATH) return new Response(null, { status: 404 });
-        const tenant = await loadConnection(env.DB, props);
-        if (!tenant) {
+        const connection = await loadConnection(env.DB, props);
+        if (!connection) {
           return new Response(null, {
             status: 401,
             headers: {
@@ -48,8 +48,18 @@ export function createProvider(
             headers: { 'Retry-After': String(3600 - (Math.floor(Date.now() / 1000) % 3600)) },
           });
         }
-        const principal = { ...props, clientId: auth.clientId ?? '', scopes: auth.scope };
-        const attempts = await logAttempts(tenant, principal, tools, parsed.calls);
+        const principal = {
+          userId: props.userId,
+          connectionId: props.connectionId,
+          clientId: auth.clientId ?? '',
+          scopes: auth.scope,
+        };
+        const attempts = await logAttempts(
+          env.DB,
+          principal,
+          [LIST_HOUSEHOLDS, ...tools],
+          parsed.calls,
+        );
         try {
           if (parsed.tooLarge) {
             return new Response(`Dávka smí mít nejvýš ${MAX_BATCH} zpráv.`, { status: 400 });

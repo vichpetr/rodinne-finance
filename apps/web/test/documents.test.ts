@@ -478,7 +478,10 @@ describe('upload sessions and immutable publication', () => {
   });
   it('rechecks owner disabled/connection revocation after part upload and at final commit', async () => {
     await sql(
-      `INSERT INTO mcp_connections(id,tenant_id,user_id,client_id,client_name,redirect_host,scopes) VALUES('upload-conn','t1','owner','client','Klient','client.test','mcp:read mcp:write')`,
+      `INSERT INTO mcp_connections(id,user_id,client_id,client_name,redirect_host,scopes) VALUES('upload-conn','owner','client','Klient','client.test','mcp:read mcp:write')`,
+    );
+    await sql(
+      `INSERT INTO mcp_connection_households(connection_id,tenant_id,user_id,level) VALUES('upload-conn','t1','owner','apply')`,
     );
     const who = { userId: 'owner', connectionId: 'upload-conn' },
       u = await staged(undefined, undefined, scope(), who);
@@ -583,7 +586,10 @@ describe('current authorization, explicit missing evidence and HTTP', () => {
     await sql("UPDATE document_grants SET expires_at='2000-01-01'");
     expect((await download(guestScope, env.FILES, guest, token)).status).toBe(404);
     await sql(
-      `INSERT INTO mcp_connections(id,tenant_id,user_id,client_id,client_name,redirect_host,scopes) VALUES('conn','t1','guest','client','Klient','client.test','mcp:read')`,
+      `INSERT INTO mcp_connections(id,user_id,client_id,client_name,redirect_host,scopes) VALUES('conn','guest','client','Klient','client.test','mcp:read')`,
+    );
+    await sql(
+      `INSERT INTO mcp_connection_households(connection_id,tenant_id,user_id,level) VALUES('conn','t1','guest','read')`,
     );
     const connGrant = await createGrant(guestScope, { ...guest, connectionId: 'conn' }, p.linkId);
     await sql("UPDATE mcp_connections SET revoked_at='2026-01-01' WHERE id='conn'");

@@ -388,14 +388,22 @@ describe('archivovaná domácnost', () => {
   });
 
   it('MCP připojení a noční údržba ji vynechají', async () => {
-    await env.DB.prepare(
-      `INSERT INTO mcp_connections (id, tenant_id, user_id, client_id, client_name, redirect_host, scopes)
-       VALUES ('c2', 't2', 'owner', 'cl', 'Klient', 'client.example', 'mcp:read')`,
-    ).run();
-    const props = { userId: 'owner', tenantId: 't2', connectionId: 'c2' };
-    expect(await loadConnection(env.DB, props)).toBeNull();
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO mcp_connections (id, user_id, client_id, client_name, redirect_host, scopes)
+         VALUES ('c2', 'owner', 'cl', 'Klient', 'client.example', 'mcp:read')`,
+      ),
+      env.DB.prepare(
+        `INSERT INTO mcp_connection_households (connection_id, tenant_id, user_id, level)
+         VALUES ('c2', 't2', 'owner', 'read')`,
+      ),
+    ]);
+    const props = { userId: 'owner', connectionId: 'c2' };
+    const households = async () =>
+      (await loadConnection(env.DB, props))?.households.map((h) => h.membership.tenantId);
+    expect(await households()).toEqual([]);
     await env.DB.prepare("UPDATE tenants SET archived_at = NULL WHERE id = 't2'").run();
-    expect(await loadConnection(env.DB, props)).not.toBeNull();
+    expect(await households()).toEqual(['t2']);
     await env.DB.prepare("UPDATE tenants SET archived_at = 'x' WHERE id = 't2'").run();
     expect(Object.keys(await runMaintenance(env)).sort()).toEqual(['t1', 't3']);
   });

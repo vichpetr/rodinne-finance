@@ -22,6 +22,9 @@ export type Membership = {
 
 export class TenantAccessError extends Error {}
 
+/** Zúžení přístupu MCP připojením (RFIN-69): moduly (null = vše, co dovolí role) a zda smí zapisovat. */
+export type ScopeLimits = { modules: Module[] | null; write: boolean };
+
 const TENANT_PARAM = /\btenant_id\b[\s\S]*\?1\b|\?1\b[\s\S]*\btenant_id\b/;
 
 /**
@@ -32,6 +35,7 @@ export class TenantScope {
   constructor(
     private readonly db: D1Database,
     readonly membership: Membership,
+    readonly limits: ScopeLimits | null = null,
   ) {}
 
   get tenantId(): string {
@@ -39,6 +43,12 @@ export class TenantScope {
   }
 
   can(module: Module, access: Access): boolean {
+    const limits = this.limits;
+    if (
+      limits &&
+      (!(limits.modules?.includes(module) ?? true) || (access === 'write' && !limits.write))
+    )
+      return false;
     const { role, modules } = this.membership;
     if (role === 'owner') return true;
     if (access === 'write') return false;
@@ -56,6 +66,8 @@ export class TenantScope {
 
   /** Rozsah jiné rodiny téhož uživatele, jen podle jeho aktuálního členství (null bez přístupu). */
   async forMembership(userId: string, tenantId: string): Promise<TenantScope | null> {
+    // Připojení MCP pracuje vždy jen s jednou domácností.
+    if (this.limits) return null;
     const membership = (await listMemberships(this.db, userId)).find(
       (m) => m.tenantId === tenantId,
     );

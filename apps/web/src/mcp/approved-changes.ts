@@ -725,20 +725,18 @@ export async function listApprovedSets(
 ) {
   requireOwner(scope);
   const { limit, offset } = pagination(args);
+  const policies = Object.entries(CHANGE_POLICIES)
+    .filter(([, p]) => scope.can(p.module, 'read'))
+    .map(([name]) => name);
   const rows = await scope
     .prepare(
       `SELECT id,status,source,author_user_id,description,created_at,json_array_length(operations) AS operation_count,json_extract(review,'$.policy') AS policy
-    FROM change_sets WHERE tenant_id = ?1 AND source IN ('mcp','ui') AND json_extract(review,'$.policy') IN (?2,?5,?6,?7,?8,?9,'mcp_documents_v1','mcp_category_catalog_v1')
+    FROM change_sets WHERE tenant_id = ?1 AND source IN ('mcp','ui') AND json_extract(review,'$.policy') IN (SELECT value FROM json_each(?2))
     AND NOT (${FOREIGN_SQL})
-    ${args.status ? 'AND status = ?10' : ''} ORDER BY created_at DESC,id LIMIT ?3 OFFSET ?4`,
-      APPROVAL_POLICY,
+    ${args.status ? 'AND status = ?5' : ''} ORDER BY created_at DESC,id LIMIT ?3 OFFSET ?4`,
+      JSON.stringify(policies),
       limit + 1,
       offset,
-      'mcp_investments_v1',
-      SUBSCRIPTION_POLICY,
-      NETWORTH_POLICY,
-      CONTRACTS_POLICY,
-      GUARDIANSHIP_POLICY,
       ...(args.status ? [args.status] : []),
     )
     .all<{

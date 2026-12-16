@@ -10,7 +10,7 @@ export const now = () => new Date().toISOString();
 const denied = () =>
   new ToolError('Nahrávání není dostupné, vypršelo nebo se změnilo. Obnovte jeho stav.');
 export function accessSql(write: boolean): string {
-  return `EXISTS(SELECT 1 FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.tenant_id=?1 AND m.user_id=?2 AND u.disabled=0 AND ${write ? "m.role='owner'" : "(m.role IN ('owner','member') OR EXISTS(SELECT 1 FROM json_each(m.modules) WHERE value='documents'))"}) AND (?3 IS NULL OR EXISTS(SELECT 1 FROM mcp_connections c WHERE c.tenant_id=?1 AND c.id=?3 AND c.user_id=?2 AND c.revoked_at IS NULL AND c.created_at>strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 days') AND instr(' '||c.scopes||' ',' mcp:${write ? 'write' : 'read'} ')>0))`;
+  return `EXISTS(SELECT 1 FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.tenant_id=?1 AND m.user_id=?2 AND u.disabled=0 AND ${write ? "m.role='owner'" : "(m.role IN ('owner','member') OR EXISTS(SELECT 1 FROM json_each(m.modules) WHERE value='documents'))"}) AND (?3 IS NULL OR EXISTS(SELECT 1 FROM mcp_connections c JOIN mcp_connection_households h ON h.connection_id=c.id AND h.tenant_id=?1 WHERE c.id=?3 AND c.user_id=?2 AND c.revoked_at IS NULL AND c.created_at>strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 days') AND instr(' '||c.scopes||' ',' mcp:${write ? 'write' : 'read'} ')>0${write ? " AND h.level IN ('propose','apply')" : ''} AND (h.modules IS NULL OR EXISTS(SELECT 1 FROM json_each(h.modules) WHERE value='documents'))))`;
 }
 export function accessGuard(scope: TenantScope, actor: Actor, write = true): D1PreparedStatement {
   return scope.prepare(
