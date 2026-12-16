@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { cashCzkSql, LINKED_CASH_JOIN } from './cash/ledger';
 import { CATEGORY_CLOSURE_CTE } from './category-tree';
+import { partCzkSql, splitJoinSql } from './splits/sql';
 import { callout } from './ui';
 import { escape, formatMonth, page, tenantPage } from './layout';
 import { filterPanel, filterSummary, periodField } from './filter-panel';
@@ -374,13 +375,17 @@ const CASH_CZK = cashCzkSql('c', 'w');
  * Bankovní pohyby a hotovost v jednom tvaru (RFIN-22, docs/cash.md). Útraty propojené s výběrem z bankomatu
  * se od výběru odečtou (jen u typů, které se sčítají), takže výběr a útrata nejsou dva výdaje; nevyúčtovaný
  * zbytek zůstává u výběru. Předání hotovosti mezi členy je vlastní převod, ne příjem ani výdaj.
+ * Pohyb s platným rozdělením (RFIN-62) dá jeden řádek na část (stejné `id`, typ pohybu, kategorie a částka
+ * části); počty proto počítají odlišná `id`.
  */
-export const LEDGER_SQL = `SELECT t.id, t.account_id, t.booked_at, t.currency, t.category_id, t.type,
-    t.amount + coalesce(l.native, 0) AS amount,
-    CASE WHEN l.native IS NULL THEN t.amount_czk WHEN t.amount_czk IS NULL OR l.czk IS NULL THEN NULL
+export const LEDGER_SQL = `SELECT t.id, t.account_id, t.booked_at, t.currency,
+    CASE WHEN s.id IS NULL THEN t.category_id ELSE s.category_id END AS category_id, t.type,
+    CASE WHEN s.id IS NOT NULL THEN s.amount ELSE t.amount + coalesce(l.native, 0) END AS amount,
+    CASE WHEN s.id IS NOT NULL THEN ${partCzkSql('t')} WHEN l.native IS NULL THEN t.amount_czk
+      WHEN t.amount_czk IS NULL OR l.czk IS NULL THEN NULL
       ELSE t.amount_czk + l.czk END AS amount_czk,
     ${PERSON_SQL} AS effective_person_id, (${RECONCILIATION_SQL}) AS reconciliation_state
-  FROM transactions t ${LINKED_CASH_JOIN}
+  FROM transactions t ${LINKED_CASH_JOIN} ${splitJoinSql('t')}
   WHERE t.tenant_id = ?1
   UNION ALL
   SELECT c.id, w.account_id, c.occurred_at, c.currency, c.category_id,

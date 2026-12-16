@@ -155,7 +155,10 @@ export const INVESTMENT_ENTITIES = {
   },
 };
 export const CHANGE_POLICIES = {
-  mcp_classification_v1: { module: 'transactions' as const, entities: ['transactions', 'rules'] },
+  mcp_classification_v1: {
+    module: 'transactions' as const,
+    entities: ['transactions', 'rules', 'transaction_splits'],
+  },
   [DOCUMENT_POLICY]: { module: 'documents' as const, entities: Object.keys(DOCUMENT_ENTITIES) },
   [INVESTMENT_POLICY]: {
     module: 'investments' as const,

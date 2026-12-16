@@ -10,6 +10,14 @@ Peníze jsou celé haléře, zobrazení zachovává haléře. Jen měsíční pr
 
 Přepočet do Kč používá uložené `amount_czk`, jinak původní částku u CZK. Cizí měna bez přepočtu není nula: příslušný součet, bilance a měsíční průměr jsou označené jako známý mezisoučet. Grafy ukazují pouze známé částky; dostupné hodnoty a chybějící přepočty jsou také v měsíční tabulce. Míra úspor se nevyčísluje při chybějícím přepočtu příjmu/výdaje, chybějícím typu nebo nekladném příjmu. Meziroční rozdíl se nevyčísluje při neúplném příslušném typu, neurčených typech nebo prázdném období. Ani jinak nejde o potvrzení úplné historie.
 
+## Rozdělené pohyby (RFIN-62)
+
+Platně rozdělený pohyb (docs/splits.md) vstupuje do `LEDGER_SQL` po částech: každá část nese svou kategorii a
+podepsanou částku, Kč se dělí z `amount_czk` pohybu rozdílem zaokrouhlených kumulativních podílů (součet částí je
+přesně Kč pohybu). Typ pohybu se rozdělením nemění, takže příjmy, výdaje a bilance zůstanou stejné; mění se jen
+rozložení do kategorií včetně stromu. Počty pohybů se počítají `count(DISTINCT id)`, rozdělený pohyb je jeden.
+Neplatný rozpad (součet nesedí, např. po opravě částky) se ignoruje a pohyb se počítá celý ve své kategorii.
+
 ## Kategorie jako strom (RFIN-61)
 
 Tabulky „Výdaje/Příjmy podle kategorií“ ukazují strom katalogu (nejvýš 5 úrovní, docs/categories.md). Kořenový řádek nese součet celé větve: pohyby přímo v kategorii i ve všech podkategoriích; pohyb se na každé úrovni započte právě jednou (uzávěr předků `CATEGORY_CLOSURE_CTE` v `apps/web/src/category-tree.ts` s `DISTINCT`). Rozbalení je SSR `<details>` (výchozí sbalené) bez JavaScriptu; uvnitř je řádek „Přímo v kategorii …“ (jen pohyby přímo v rodiči) a podkategorie se součty svých větví, takže přímé pohyby + podkategorie = rodič. Pohyby se čtou dál přes `LEDGER_SQL` (hotovost podle stejných pravidel, nic dvakrát). Archivované kategorie zůstávají pod svou nadřazenou s poznámkou „(archivovaná)“. Neznámý přepočet měny zůstává známým mezisoučtem i v součtu větve, nikdy nulou. Sloupec „Stejné měsíce loni“ je součet téže větve za stejné kalendářní měsíce o rok dříve se stejným účtem, osobou a typem; kategorie s pohyby jen v jednom z obou období se zobrazí také. Období se mohou překrývat (výběr delší než 12 měsíců), proto se počítají odděleně (`UNION ALL`).

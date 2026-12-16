@@ -70,10 +70,10 @@ const EVIDENCE_SQL = `SELECT a.id, a.name, a.kind, a.currency, a.closed_at,
 /** Skutečné výdaje po měsících stejně jako Přehledy (`LEDGER_SQL`, typ výdaj, Kč z uloženého přepočtu). */
 function expenseMonthsStatement(scope: TenantScope, from: string, to: string): D1PreparedStatement {
   return scope.prepare(
-    `WITH ledger AS (${LEDGER_SQL}) SELECT substr(t.booked_at, 1, 7) AS month, count(*) AS movements,
+    `WITH ledger AS (${LEDGER_SQL}) SELECT substr(t.booked_at, 1, 7) AS month, count(DISTINCT t.id) AS movements,
        sum(CASE WHEN t.type IS NULL THEN 1 ELSE 0 END) AS untyped,
        coalesce(sum(CASE WHEN t.type = 'expense' THEN ${CZK} END), 0) AS expenseCzk,
-       sum(CASE WHEN t.type = 'expense' AND ${CZK} IS NULL THEN 1 ELSE 0 END) AS missingFx
+       count(DISTINCT CASE WHEN t.type = 'expense' AND ${CZK} IS NULL THEN t.id END) AS missingFx
      FROM ledger t WHERE t.booked_at >= ?2 AND substr(t.booked_at, 1, 10) <= ?3
      GROUP BY 1 ORDER BY 1`,
     `${from}-01`,

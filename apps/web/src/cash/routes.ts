@@ -28,6 +28,8 @@ import {
 import { CURRENCIES, MAX_PURPOSE, validDate } from './parse';
 
 const UNDOABLE = new Set(['cash_saved', 'cash_updated', 'cash_deleted']);
+/** Rozdělení pohybu (RFIN-62) se ukládá z Pohybů, hláška s Vrátit se ukazuje tam. */
+const SPLIT_UNDOABLE = new Set(['split_saved', 'split_cleared']);
 const KIND_LABELS = { expense: 'Výdaj', income: 'Příjem', handover: 'Předání hotovosti' } as const;
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -52,6 +54,8 @@ export function cashToasts(c: Context<AppEnv>): Toast[] {
   const scope = c.get('tenant');
   if (UNDOABLE.has(flash.k) && flash.id && scope.can('transactions', 'write'))
     toast.action = `<form method="post" action="${cashBase(scope)}/sady/${encodeURIComponent(flash.id)}/vratit"><button type="submit">Vrátit</button></form>`;
+  if (SPLIT_UNDOABLE.has(flash.k) && flash.id && scope.can('transactions', 'write'))
+    toast.action = `<form method="post" action="${pohyby(scope)}/rozdeleni/sady/${encodeURIComponent(flash.id)}/vratit"><button type="submit">Vrátit</button></form>`;
   return [toast];
 }
 

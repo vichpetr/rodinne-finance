@@ -20,6 +20,7 @@ import { listValuations, listValuationHoldings } from './read-investments';
 import { listRecurringSeries } from './read-recurrence';
 import {
   listTags,
+  listSplitTemplates,
   listTransactions,
   listUnclassified,
   summarizeTransactions,
@@ -51,6 +52,7 @@ export const FAMILY_TOOLS: readonly AnyFamilyTool[] = [
   listPersons,
   listCategories,
   listTags,
+  listSplitTemplates,
   listRules,
   listRuleSuggestions,
   listValuations,

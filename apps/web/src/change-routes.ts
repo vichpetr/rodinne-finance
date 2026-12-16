@@ -29,6 +29,7 @@ const LABELS: Record<string, string> = {
   active: 'Aktivní vazba',
   expected: 'Doklad očekáván',
   note: 'Poznámka',
+  position: 'Pořadí části',
   sha256: 'SHA-256 originálu',
   size: 'Velikost (bajty)',
   mime: 'Detekovaný formát',
@@ -556,15 +557,17 @@ function operationCard(
   const contract = Object.hasOwn(CONTRACT_TITLES, op.entity);
   const guardianship = Object.hasOwn(GUARDIANSHIP_TITLES, op.entity);
   const fieldLabel = (key: string) =>
-    contract && Object.hasOwn(CONTRACT_LABELS, key)
-      ? CONTRACT_LABELS[key]!
-      : guardianship && Object.hasOwn(GUARDIANSHIP_LABELS, key)
-        ? GUARDIANSHIP_LABELS[key]!
-        : Object.hasOwn(NETWORTH_TITLES, op.entity) && Object.hasOwn(NETWORTH_LABELS, key)
-          ? NETWORTH_LABELS[key]!
-          : subscription && Object.hasOwn(SUBSCRIPTION_LABELS, key)
-            ? SUBSCRIPTION_LABELS[key]!
-            : label(key);
+    op.entity === 'transaction_splits' && key === 'amount'
+      ? 'Částka části (nejmenší jednotky měny pohybu)'
+      : contract && Object.hasOwn(CONTRACT_LABELS, key)
+        ? CONTRACT_LABELS[key]!
+        : guardianship && Object.hasOwn(GUARDIANSHIP_LABELS, key)
+          ? GUARDIANSHIP_LABELS[key]!
+          : Object.hasOwn(NETWORTH_TITLES, op.entity) && Object.hasOwn(NETWORTH_LABELS, key)
+            ? NETWORTH_LABELS[key]!
+            : subscription && Object.hasOwn(SUBSCRIPTION_LABELS, key)
+              ? SUBSCRIPTION_LABELS[key]!
+              : label(key);
   const investment = op.entity.startsWith('investment_') || op.entity === 'valuations';
   const networth = Object.hasOwn(NETWORTH_TITLES, op.entity) || contract || guardianship;
   const values = contract ? CONTRACT_VALUES : guardianship ? GUARDIANSHIP_VALUES : NETWORTH_VALUES;
@@ -601,9 +604,11 @@ function operationCard(
                 ? 'Návrh naučeného pravidla'
                 : op.entity === 'transactions'
                   ? 'Zařazení pohybu'
-                  : op.action === 'insert'
-                    ? 'Nové ruční pravidlo'
-                    : 'Úprava ručního pravidla';
+                  : op.entity === 'transaction_splits'
+                    ? 'Část rozděleného pohybu'
+                    : op.action === 'insert'
+                      ? 'Nové ruční pravidlo'
+                      : 'Úprava ručního pravidla';
   const context = op.context;
   const account = result.references.find(
     (r) => r.entity === 'accounts' && r.id === context.account_id,
@@ -757,6 +762,7 @@ export function changeRoutes() {
       transactions: 'Zařazení pohybu',
       rules: 'Pravidlo',
       rule_suggestions: 'Učení z oprav',
+      transaction_splits: 'Část rozděleného pohybu',
     };
     return c.html(
       await changePage(

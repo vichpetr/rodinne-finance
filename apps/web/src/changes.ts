@@ -44,6 +44,7 @@ import {
   ruleCategoryFits,
 } from './category-direction';
 import type { Conditions } from './rules';
+import { kindFitsTypeSql, splitInvalidSql } from './splits/sql';
 
 export type Source = 'ui' | 'mcp' | 'import' | 'system';
 export type Row = Record<string, unknown>;
@@ -215,6 +216,23 @@ const ENTITIES: Record<
     actions: ['insert', 'delete'],
     columns: ['transaction_id', 'tag_id'],
   },
+  // Rozdělení pohybu (RFIN-62): části se jen nahrazují (smazat + vložit), docs/splits.md.
+  transaction_splits: {
+    module: 'transactions',
+    actions: ['insert', 'delete'],
+    columns: ['transaction_id', 'position', 'category_id', 'amount', 'note'],
+  },
+  split_templates: {
+    module: 'transactions',
+    actions: ['insert', 'update'],
+    undoActions: ['delete'],
+    columns: ['name', 'currency', 'valid_from', 'valid_to', 'archived'],
+  },
+  split_template_lines: {
+    module: 'transactions',
+    actions: ['insert', 'delete'],
+    columns: ['template_id', 'position', 'category_id', 'mode', 'amount', 'percent_bp', 'note'],
+  },
   cash_entries: {
     module: 'transactions',
     columns: [
@@ -342,6 +360,7 @@ async function plan(
   statements.push(...(await paymentScheduleGuards(scope, ops)));
   statements.push(...(await participantPaymentGuards(scope, ops)));
   const matchGuards = context.undo ? [] : documentMatchGuards(scope, ops, currentRows);
+  const postSplit = splitGuards(scope, ops, currentRows, Boolean(context.undo));
   for (const op of ops) {
     const spec = ENTITIES[op.entity]!;
     let id: string;
@@ -496,7 +515,7 @@ async function plan(
     );
   }
   // Postcondition after this set's own link writes, so two targets in one set also conflict.
-  statements.push(...matchGuards);
+  statements.push(...matchGuards, ...postSplit);
   if (corrections.size) {
     const learning = await planLearning(scope, [...corrections.values()]);
     if (learning.operations.length) {
@@ -508,6 +527,88 @@ async function plan(
     }
   }
   return statements;
+}
+
+/** Guard dávky: řádek `change_sets` s NULL source selže na NOT NULL a vrátí celou dávku. */
+function failWhen(scope: TenantScope, condition: string, ...params: unknown[]) {
+  return scope.prepare(
+    `INSERT INTO change_sets (tenant_id, id, source) SELECT ?1, ?2, NULL WHERE ${condition}`,
+    crypto.randomUUID(),
+    ...params,
+  );
+}
+
+/**
+ * Postcondition rozdělení pohybů (RFIN-62) pro každého zapisovatele včetně undo: dotčený pohyb má po sadě
+ * buď žádné části, nebo platný rozpad; pohyb s rozpadem nemění kategorii ani typ; šablona má po sadě 2–20
+ * řádků s právě jedním zbytkem a procenty pod 100 %. Druh a směr kategorií částí se kontroluje mimo undo,
+ * které vrací historický stav. Čte se stav na začátku sady (`rows`).
+ */
+function splitGuards(
+  scope: TenantScope,
+  ops: Operation[],
+  rows: Map<string, Row | undefined>,
+  undo: boolean,
+): D1PreparedStatement[] {
+  const parent = (op: Operation, key: string) =>
+    String(op.action === 'insert' ? op.values[key] : rows.get(`${op.entity}:${op.id}`)?.[key]);
+  const splits = new Set<string>();
+  const templates = new Set<string>();
+  const recategorized = new Set<string>();
+  for (const op of ops) {
+    if (op.entity === 'transaction_splits') splits.add(parent(op, 'transaction_id'));
+    if (op.entity === 'split_template_lines') templates.add(parent(op, 'template_id'));
+    if (op.entity === 'split_templates' && op.action !== 'delete')
+      templates.add(op.action === 'insert' ? String(op.values.id) : op.id);
+    if (op.entity === 'transactions' && op.action === 'update') {
+      const current = rows.get(`transactions:${op.id}`);
+      if (
+        (['category_id', 'type'] as const).some(
+          (k) => Object.hasOwn(op.values, k) && (op.values[k] ?? null) !== (current?.[k] ?? null),
+        )
+      )
+        recategorized.add(op.id);
+    }
+  }
+  return [
+    ...[...splits].flatMap((id) => [
+      failWhen(
+        scope,
+        `EXISTS (SELECT 1 FROM transactions t WHERE t.tenant_id = ?1 AND t.id = ?3 AND ${splitInvalidSql('t')})`,
+        id,
+      ),
+      ...(undo
+        ? []
+        : [
+            failWhen(
+              scope,
+              `EXISTS (SELECT 1 FROM transaction_splits p
+                JOIN transactions t ON t.tenant_id = p.tenant_id AND t.id = p.transaction_id
+                JOIN categories c ON c.tenant_id = p.tenant_id AND c.id = p.category_id
+                WHERE p.tenant_id = ?1 AND p.transaction_id = ?3
+                  AND (NOT ${kindFitsTypeSql('c.kind', 't.type')} OR NOT ${fitsSql('c', 'p.amount')}))`,
+              id,
+            ),
+          ]),
+    ]),
+    ...[...recategorized].map((id) =>
+      failWhen(
+        scope,
+        'EXISTS (SELECT 1 FROM transaction_splits WHERE tenant_id = ?1 AND transaction_id = ?3)',
+        id,
+      ),
+    ),
+    ...[...templates].map((id) =>
+      failWhen(
+        scope,
+        `EXISTS (SELECT 1 FROM split_templates WHERE tenant_id = ?1 AND id = ?3) AND NOT EXISTS (
+          SELECT 1 FROM split_template_lines l WHERE l.tenant_id = ?1 AND l.template_id = ?3
+          GROUP BY l.template_id HAVING count(*) BETWEEN 2 AND 20
+            AND sum(l.mode = 'remainder') = 1 AND coalesce(sum(l.percent_bp), 0) < 10000)`,
+        id,
+      ),
+    ),
+  ];
 }
 
 /** Potvrzené párování (RFIN-36) nesmí připojit doklad k pohybu, který už má aktivní jiný doklad. */

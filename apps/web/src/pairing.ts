@@ -120,6 +120,7 @@ export async function pairInternalTransfers(
          AND (t.classified_by IS NULL OR t.classified_by <> 'user')
          AND NOT EXISTS (SELECT 1 FROM guardianship_settlements g
            WHERE g.tenant_id = t.tenant_id AND g.transaction_id = t.id)
+         AND NOT EXISTS (SELECT 1 FROM transaction_splits sp WHERE sp.tenant_id = ?1 AND sp.transaction_id = t.id)
        ORDER BY t.booked_at, t.id`,
     )
     .all<Tx>();

@@ -7,6 +7,7 @@ import { TYPE_LABELS } from '../rule-admin';
 import { ALERT_DATE_TOLERANCE_DAYS } from '../statements/alert-matching';
 import { loadEmailStatements } from '../statements/email-results';
 import { RECONCILIATION_SQL } from '../statements/reconciliation';
+import { splitInvalidSql } from '../splits/sql';
 import type { TenantScope } from '../tenancy';
 import { describe, NEEDS_REVIEW_SQL, type Reason } from '../documents/matching';
 import {
@@ -851,6 +852,23 @@ export const GROUPS: GroupDef[] = [
     condition: "t.currency <> 'CZK' AND t.amount_czk IS NULL",
     reason: 'Chybí přepočet do Kč (kurz ČNB k datu pohybu).',
     state: () => 'Přepočet doplní hodinová úloha kurzů, jakmile ČNB kurz zná.',
+  }),
+  txGroup({
+    key: 'rozdeleni',
+    label: 'Rozdělené platby, které nesedí',
+    tone: 'error',
+    description:
+      'Uložené rozdělení pohybu nesedí na jeho částku (typicky po opravě výpisu). Nic se nepřepočítává: dokud ho vlastník neupraví nebo nezruší, počítá se pohyb celý ve své kategorii.',
+    condition: splitInvalidSql('t'),
+    bulk: txBase('rozdeleni=nesedi'),
+    reason: 'Součet částí se neshoduje s částkou pohybu nebo části nemají jeho znaménko.',
+    state: () => 'V součtech se pohyb počítá celý v kategorii pohybu.',
+    extraLinks: (scope, r) => [
+      {
+        href: `${tenantBase(scope)}/pohyby/${encodeURIComponent(r.id)}/rozdeleni`,
+        label: 'Upravit rozdělení',
+      },
+    ],
   }),
   rulesGroup,
   intakeGroup,
