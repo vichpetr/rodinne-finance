@@ -12,6 +12,16 @@ const obj = (
   properties: NonNullable<JsonSchemaType['properties']>,
   required: string[],
 ): JsonSchemaType => ({ type: 'object', additionalProperties: false, properties, required });
+export const ASSET_TYPES = [
+  'fund',
+  'stock',
+  'bond',
+  'metal',
+  'savings',
+  'insurance',
+  'receivable',
+  'other',
+] as const;
 const status = { type: 'string', enum: ['unverified', 'verified', 'disputed'] };
 const recurrence = { type: 'string', enum: ['one_off', 'monthly', 'quarterly', 'yearly'] };
 export const FLOW_KINDS = [
@@ -49,10 +59,7 @@ const product = obj(
     productId: idSchema,
     name: str,
     platform: str,
-    assetType: {
-      type: 'string',
-      enum: ['fund', 'stock', 'bond', 'metal', 'savings', 'insurance', 'receivable', 'other'],
-    },
+    assetType: { type: 'string', enum: ASSET_TYPES },
     personId: idSchema,
     currency,
     isin: nullable(str),
