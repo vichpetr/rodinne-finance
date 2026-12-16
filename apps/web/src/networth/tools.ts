@@ -7,7 +7,7 @@ import { loadNetWorthData, loanDetailView, netWorthOn, netWorthSeries } from './
 import { netWorthProposalSchema } from './schema';
 
 const DEFINITION =
-  'Aktiva = doložené zůstatky posledních výpisů bankovních účtů (kreditní karta se zápornou hodnotou), produktové investice z vybraných snímků (účetní ocenění jen u účtů bez navázaných produktů), ručně potvrzená ocenění dalších aktiv a doložené jistiny pohledávek; závazky = doložená jistina úvěrů. Úvěrové a investiční účty se ze zůstatků výpisů nepočítají, obálky se nepřičítají. Vše jen k datu nebo dříve, s datem a stářím; chybějící hodnota je null (neznámá), nikdy nula ani dnešní hodnota zpětně. Měny po měnách; Kč jen přes kurz ČNB k datu (nejvýš 10 dní starý), jinak známý mezisoučet. Bankovní detail jen s modulem pohybů, investiční jen s modulem investic (jinak souhrn po měnách).';
+  'Aktiva = doložené zůstatky posledních výpisů bankovních účtů (kreditní karta se zápornou hodnotou), produktové investice z vybraných snímků (účetní ocenění jen u účtů bez navázaných produktů), ručně potvrzená ocenění dalších aktiv a doložené jistiny pohledávek; závazky = doložená jistina úvěrů. Úvěrové a investiční účty se ze zůstatků výpisů nepočítají, obálky se nepřičítají. Vše jen k datu nebo dříve, s datem a stářím; chybějící hodnota je null (neznámá), nikdy nula ani dnešní hodnota zpětně. Měny po měnách; souhrn v Kč (czk) a v primární měně domácnosti (primary, primaryCurrency; jiná než CZK křížově přes Kč) jen přes kurz ČNB k datu (nejvýš 10 dní starý), jinak známý mezisoučet. Bankovní detail jen s modulem pohybů, investiční jen s modulem investic (jinak souhrn po měnách).';
 
 const write = {
   access: 'write' as const,

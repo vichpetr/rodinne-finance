@@ -1120,4 +1120,56 @@ describe('přehled investic – D1 a stránka', () => {
     expect(html).toContain('ročně 37,40 Kč');
     expect(html).toContain('měsíčně 3,11 Kč');
   });
+
+  it('primární měna EUR: souhrn, graf a podíly kurzem ke dni snímku, bez kurzu neúplné', async () => {
+    await apply([
+      product('A'),
+      product('U', { currency: 'USD', platform: 'Zahraniční platforma' }),
+      snap('A', '2024-12-31', 250000),
+      snap('A', '2025-12-31', 480000),
+      snap('U', '2024-12-31', 10000, 'USD'),
+      snap('U', '2025-12-31', 12000, 'USD'),
+    ]);
+    // Syntetické kurzy ČNB (Kč za jednotku).
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO fx_rates (currency, rate_date, czk_per_unit) VALUES
+          ('EUR', '2024-12-31', 25), ('USD', '2024-12-31', 22.5), ('EUR', '2025-12-31', 24)`,
+      ),
+      env.DB.prepare("UPDATE tenants SET primary_currency = 'EUR' WHERE id = 't1'"),
+    ]);
+    // USD k 31. 12. 2025 chybí: hodnota v EUR je jen známý mezisoučet, ne nula ani starší snímek.
+    const partial = await page(`/t/t1/investice/prehled?${PERIOD}`, owner);
+    expect(partial.html).toContain('Celkem v EUR (primární měna domácnosti)');
+    expect(partial.html).toContain('200,00 EUR');
+    expect(partial.html).toContain('neúplné – známý mezisoučet');
+    expect(partial.html).toContain('Fond U (USD k 31. 12. 2025)');
+    expect(partial.html).toContain('chybí kurz ČNB k datu snímku');
+    expect(partial.html).toContain('Portfolio v CZK (1 produkt)');
+    expect(partial.html).toContain('Portfolio v USD (1 produkt)');
+
+    await env.DB.prepare(
+      "INSERT INTO fx_rates (currency, rate_date, czk_per_unit) VALUES ('USD', '2025-12-31', 20)",
+    ).run();
+    const full = await page(`/t/t1/investice/prehled?${PERIOD}`, owner);
+    // 4800 Kč / 24 = 200 EUR; 120 USD × 20 / 24 = 100 EUR
+    expect(full.html).toContain('300,00 EUR');
+    expect(full.html).not.toContain('neúplné – známý mezisoučet');
+    expect(full.html).toContain('Portfolio celkem v EUR');
+    // Graf v EUR: 31. 12. 2024 = 2500 Kč / 25 + 100 USD × 22,5 / 25 = 190 EUR
+    expect(full.html).toContain('190,00 EUR');
+    expect(full.html).toContain('= 100,00 EUR');
+    expect(full.html).toContain('Podíl (v EUR)');
+    expect(full.html).toContain('Celkem přepočteno na EUR kurzem ČNB');
+    const returns = await investmentReturns(scope(), {
+      from: '2025-01-01',
+      to: '2025-12-31',
+    });
+    expect(returns.primaryCurrency).toBe('EUR');
+    expect(returns.portfolio.combinedPrimary).toMatchObject({
+      currency: 'EUR',
+      values: { startMinor: 19000, endMinor: 30000 },
+    });
+    expect(returns.portfolio.combinedCzk?.currency).toBe('CZK');
+  });
 });

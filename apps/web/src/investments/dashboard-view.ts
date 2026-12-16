@@ -5,11 +5,13 @@ import type {
   CompositionGroup,
   CostSummary,
   FlowsState,
+  PrimaryView,
   ProductResult,
   Returns,
   Timeline,
   ValueSummary,
 } from './dashboard';
+import { latestValue } from './dashboard';
 import { COVERAGE, RETURN_REASONS, STATES, TWR_STATES, XIRR_STATES, pct } from './routes';
 
 /** Částka v nejmenších jednotkách; koruny jako „Kč“, jiné měny kódem. */
@@ -17,7 +19,7 @@ export const money = (amount: number, currency: string) =>
   investmentMoney(amount, currency).replace(/ CZK$/, ' Kč');
 export const productCount = (n: number) =>
   `${n} ${n === 1 ? 'produkt' : n >= 2 && n <= 4 ? 'produkty' : 'produktů'}`;
-const unit = (currency: string) => (currency === 'CZK' ? 'Kč' : currency);
+export const unit = (currency: string) => (currency === 'CZK' ? 'Kč' : currency);
 
 export const UNKNOWN = {
   noFlows: 'Neznámé – chybí spárované platby',
@@ -32,6 +34,7 @@ const GAP_LABELS: Record<string, string> = {
   snapshot_invalid: 'neplatný snímek',
   missing_product_snapshot: 'některý produkt nemá v měsíci dost čerstvý snímek',
   closed_without_zero_snapshot: 'uzavřený produkt bez doloženého nulového snímku',
+  missing_fx_rate: 'chybí kurz ČNB k datu snímku (hodnota v primární měně neznámá)',
   internal_transfer_split:
     'vloženo a přírůstek nedostupné – snímky produktů leží na opačných stranách interního převodu',
   composition_change:
@@ -324,11 +327,13 @@ export function timelineSection(opts: {
       : '',
     !t.costsKnown
       ? `Náklady: ${
-          t.costsUnavailable === 'other_currency'
-            ? 'některý skutečný náklad je v jiné měně než graf (kurz se neodhaduje)'
-            : t.costsUnavailable === 'amounts_incomplete'
-              ? 'některý skutečný náklad nemá doloženou částku (např. jen procento)'
-              : `${UNKNOWN.noCosts.toLowerCase()} u některého produktu`
+          t.costsUnavailable === 'converted'
+            ? 'v primární měně se nepřepočítávají, jsou u portfolia v měně produktů'
+            : t.costsUnavailable === 'other_currency'
+              ? 'některý skutečný náklad je v jiné měně než graf (kurz se neodhaduje)'
+              : t.costsUnavailable === 'amounts_incomplete'
+                ? 'některý skutečný náklad nemá doloženou částku (např. jen procento)'
+                : `${UNKNOWN.noCosts.toLowerCase()} u některého produktu`
         } – křivka nákladů se nekreslí, není to nula.`
       : '',
     nonSimultaneous.length
@@ -370,7 +375,9 @@ export function cardsSection(opts: {
     flows: FlowsState;
     products: number;
   }[];
-  combinedCzk: Returns['portfolio']['combinedCzk'];
+  combined: Returns['portfolio']['combinedPrimary'];
+  /** Souhrn v primární měně domácnosti (RFIN-71), jen když se přepočítává. */
+  primary?: { view: PrimaryView; summary: ValueSummary | undefined } | undefined;
   costs: CostSummary;
   names: ReadonlyMap<string, string>;
   single?: boolean;
@@ -476,22 +483,67 @@ export function cardsSection(opts: {
       cov.full !== cov.full + cov.partial + cov.none + cov.conflict + cov.unavailable,
     ),
   ].join('')}</div>`;
-  const czk = opts.combinedCzk;
-  const combined = czk
-    ? `<p><strong>Celkem přepočteno na Kč kurzem ČNB ke dni každého ocenění a toku:</strong> ${
-        czk.status === 'known' && czk.values
-          ? `hodnota ${escape(money(czk.values.endMinor, 'CZK'))}${opts.groups.some((g) => g.flows.state !== 'known') ? '' : `, přírůstek ${escape(money(czk.afterFees.gainMinor!, 'CZK'))}`}`
-          : `neúplná data – ${escape(reasonList(czk.reasons))}`
+  const total = opts.combined;
+  const combined = total
+    ? `<p><strong>Celkem přepočteno na ${escape(unit(total.currency))} kurzem ČNB ke dni každého ocenění a toku:</strong> ${
+        total.status === 'known' && total.values
+          ? `hodnota ${escape(money(total.values.endMinor, total.currency))}${opts.groups.some((g) => g.flows.state !== 'known') ? '' : `, přírůstek ${escape(money(total.afterFees.gainMinor!, total.currency))}`}`
+          : `neúplná data – ${escape(reasonList(total.reasons))}`
       }</p>`
     : '';
-  return `${blocks.join('')}${combined}<h3>Náklady</h3>${costTiles}`;
+  return `${opts.primary ? primaryBlock(opts.primary.view, opts.primary.summary, opts.names, tile) : ''}${blocks.join('')}${combined}<h3>Náklady</h3>${costTiles}`;
+}
+
+/** Hodnota portfolia v primární měně: každý snímek kurzem ČNB ke svému dni, bez kurzu známý mezisoučet. */
+function primaryBlock(
+  view: PrimaryView,
+  v: ValueSummary | undefined,
+  names: ReadonlyMap<string, string>,
+  tile: (label: string, value: string, note?: string, warn?: boolean) => string,
+): string {
+  const name = (id: string) => escape(names.get(id) ?? id);
+  const incomplete = view.missing.length > 0 || !!v?.withoutValuation.length;
+  const notes = [
+    !v?.valuedProducts
+      ? ''
+      : v.oldestDate === v.newestDate
+        ? `k ${escape(formatDate(v.newestDate))}`
+        : `poslední známé hodnoty, nejstarší z ${escape(formatDate(v.oldestDate))}, nejnovější z ${escape(formatDate(v.newestDate))}`,
+    'každý snímek kurzem ČNB ke dni snímku',
+    view.missing.length
+      ? `<strong>neúplné – známý mezisoučet</strong>, bez kurzu: ${view.missing.map((m) => `${name(m.productId)} (${escape(m.currency)} k ${escape(formatDate(m.date))})`).join(', ')}`
+      : '',
+    v?.withoutValuation.length
+      ? `${productCount(v.withoutValuation.length)} bez ocenění v období (známý mezisoučet)`
+      : '',
+    v?.ended.length
+      ? `ukončené (nesčítají se): ${v.ended.map((x) => name(x.productId)).join(', ')}`
+      : '',
+  ].filter(Boolean);
+  return `<h3 class="iv-currency">Celkem v ${escape(unit(view.currency))} (primární měna domácnosti)</h3><div class="tiles iv-tiles">${tile(
+    `Hodnota (${unit(view.currency)})`,
+    v?.valuedProducts
+      ? escape(money(v.valueMinor, view.currency))
+      : `<span class="iv-unknown">Neznámá – ${view.missing.length ? 'chybí kurz' : UNKNOWN.noValuation.toLowerCase()}</span>`,
+    notes.join('; '),
+    incomplete,
+  )}</div>`;
 }
 
 export function comparisonTable(
   products: ProductResult[],
   flowCounts: ReadonlyMap<string, number>,
   link: (productId: string) => string,
+  primary?: PrimaryView,
 ): string {
+  const inPrimary = (p: ProductResult) => {
+    if (!primary || p.currency === primary.currency) return '';
+    const date = latestValue(p)?.date;
+    const last = primary.products
+      .find((x) => x.productId === p.productId)
+      ?.series?.points.find((pt) => pt.date === date);
+    return `<br><span class="muted">${last && !last.gap ? `= ${escape(money(last.valueMinor, primary.currency))}` : `v ${escape(unit(primary.currency))} neznámé (chybí kurz)`}</span>`;
+  };
   if (!products.length) return '';
   const rows = products.map((p) => {
     const last = p.series?.points.filter((pt) => !pt.gap).at(-1);
@@ -502,7 +554,7 @@ export function comparisonTable(
       : `${UNKNOWN.incomplete} – ${reasonList(p.reasons)}`;
     const cov = p.series?.costs.coverage;
     const actual = p.series?.costs.actual ?? [];
-    return `<tr><th scope="row"><a href="${escape(link(p.productId))}">${escape(p.name)}</a><br><span class="muted">${escape(p.currency)}</span></th><td>${last ? `${escape(money(last.valueMinor!, p.currency))}<br><span class="muted">k ${escape(formatDate(last.date))}</span>` : `<span class="muted">${UNKNOWN.noValuation}</span>`}</td><td>${known ? `${escape(money(p.flows.ownContributionsMinor, p.currency))}<br>${escape(money(p.flows.withdrawalsMinor, p.currency))}${p.flows.internalInMinor || p.flows.internalOutMinor ? `<br><span class="muted">přesuny ${escape(money(p.flows.internalInMinor, p.currency))} / ${escape(money(p.flows.internalOutMinor, p.currency))}</span>` : ''}` : `<span class="iv-unknown">${escape(unknown)}</span>`}</td><td>${known ? `<strong>${escape(money(p.afterFees.gainMinor!, p.currency))}</strong>` : '<span class="muted">neznámé</span>'}</td><td>${known ? escape(xirrLabel(p.afterFees.xirr)) : '<span class="muted">nedostupné</span>'}</td><td>${known ? escape(twrLabel(p.afterFees.twr)) : '<span class="muted">nedostupné</span>'}</td><td>${actual.length ? actual.map((t) => escape(money(t.totalExTaxMinor, t.currency))).join('<br>') : `<span class="muted">${UNKNOWN.noCosts}</span>`}<br><span class="muted">${escape(cov ? (COVERAGE[cov.state] ?? cov.state) : 'Bez období ocenění')}${p.beforeFees.reconstruction === 'partial' ? '; před poplatky částečná rekonstrukce' : ''}</span></td></tr>`;
+    return `<tr><th scope="row"><a href="${escape(link(p.productId))}">${escape(p.name)}</a><br><span class="muted">${escape(p.currency)}</span></th><td>${last ? `${escape(money(last.valueMinor!, p.currency))}<br><span class="muted">k ${escape(formatDate(last.date))}</span>${inPrimary(p)}` : `<span class="muted">${UNKNOWN.noValuation}</span>`}</td><td>${known ? `${escape(money(p.flows.ownContributionsMinor, p.currency))}<br>${escape(money(p.flows.withdrawalsMinor, p.currency))}${p.flows.internalInMinor || p.flows.internalOutMinor ? `<br><span class="muted">přesuny ${escape(money(p.flows.internalInMinor, p.currency))} / ${escape(money(p.flows.internalOutMinor, p.currency))}</span>` : ''}` : `<span class="iv-unknown">${escape(unknown)}</span>`}</td><td>${known ? `<strong>${escape(money(p.afterFees.gainMinor!, p.currency))}</strong>` : '<span class="muted">neznámé</span>'}</td><td>${known ? escape(xirrLabel(p.afterFees.xirr)) : '<span class="muted">nedostupné</span>'}</td><td>${known ? escape(twrLabel(p.afterFees.twr)) : '<span class="muted">nedostupné</span>'}</td><td>${actual.length ? actual.map((t) => escape(money(t.totalExTaxMinor, t.currency))).join('<br>') : `<span class="muted">${UNKNOWN.noCosts}</span>`}<br><span class="muted">${escape(cov ? (COVERAGE[cov.state] ?? cov.state) : 'Bez období ocenění')}${p.beforeFees.reconstruction === 'partial' ? '; před poplatky částečná rekonstrukce' : ''}</span></td></tr>`;
   });
   return `<div class="table-wrap" tabindex="0" role="region" aria-label="Porovnání produktů – vodorovně posuvná tabulka"><table class="iv-compare"><thead><tr>${['Produkt', 'Hodnota a její datum', 'Vklady / výběry', 'Přírůstek (měna produktu)', 'XIRR', 'TWR', 'Skutečné náklady a stav'].map((h) => `<th scope="col">${escape(h)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div><p class="muted">Výnosy produktů se nesčítají ani neprůměrují; portfolio má vlastní výpočet ze sečtených hodnot a toků.</p>`;
 }
@@ -516,6 +568,8 @@ const COMPOSITION_LABELS = {
 } as const;
 export function compositionSection(
   byDimension: [keyof typeof COMPOSITION_LABELS, CompositionGroup[]][],
+  primary?: PrimaryView,
+  names: ReadonlyMap<string, string> = new Map(),
 ): string {
   const parts = byDimension
     .filter(([, groups]) => groups.length > 0)
@@ -526,10 +580,10 @@ export function compositionSection(
             `<tr><th scope="row">${escape(dimension === 'assetType' ? (STATES[g.label] ?? g.label) : g.label)}</th><td>${escape(money(g.valueMinor, g.currency))}</td><td>${g.share === null ? '–' : `${escape(pct(g.share))} z ${escape(g.currency)}`}<span class="iv-share" aria-hidden="true"><span class="iv-share-bar iv-w${Math.round((g.share ?? 0) * 20) * 5}"></span></span></td></tr>`,
         )
         .join('');
-      return `<details class="iv-comp"><summary>Podle: ${escape(COMPOSITION_LABELS[dimension].toLowerCase())}</summary><table><thead><tr><th scope="col">${escape(COMPOSITION_LABELS[dimension])}</th><th scope="col">Poslední známá hodnota</th><th scope="col">Podíl v měně</th></tr></thead><tbody>${rows}</tbody></table></details>`;
+      return `<details class="iv-comp"><summary>Podle: ${escape(COMPOSITION_LABELS[dimension].toLowerCase())}</summary><table><thead><tr><th scope="col">${escape(COMPOSITION_LABELS[dimension])}</th><th scope="col">Poslední známá hodnota</th><th scope="col">${primary ? `Podíl (v ${escape(unit(primary.currency))})` : 'Podíl v měně'}</th></tr></thead><tbody>${rows}</tbody></table></details>`;
     });
   return parts.length
-    ? `<div class="iv-comps">${parts.join('')}</div><p class="muted">Složení z posledních produktových snímků v období (mohou být z různých dnů). Účetní snímek celého účtu ani jeho pozice se nepřičítají, měny se nesčítají.</p>`
+    ? `<div class="iv-comps">${parts.join('')}</div><p class="muted">Složení z posledních produktových snímků v období (mohou být z různých dnů). Účetní snímek celého účtu ani jeho pozice se nepřičítají, ${primary ? `hodnoty jsou přepočtené na ${escape(unit(primary.currency))} kurzem ČNB ke dni každého snímku.${primary.missing.length ? ` <strong>Neúplné – známý mezisoučet</strong>, bez kurzu: ${escape(primary.missing.map((m) => `${names.get(m.productId) ?? m.productId} (${m.currency} k ${formatDate(m.date)})`).join(', '))}.` : ''}` : 'měny se nesčítají.'}</p>`
     : '<p class="muted">Žádný produkt nemá v období ocenění, složení nelze ukázat.</p>';
 }
 

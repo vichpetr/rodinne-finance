@@ -2,7 +2,7 @@ import type { Row } from '../changes';
 import type { TenantScope } from '../tenancy';
 import { ToolError } from '../mcp/tools';
 import { calendarDate, minor, period } from '../mcp/read-common';
-import { MAX_RATE_AGE_DAYS, rateAt, toCzk, type FxRate } from '../networth/compute';
+import { convertMinor, loadFxRates, readPrimaryCurrency, type UsedRate } from '../currency';
 import { bankContextConflict, exactSum, investmentError } from './domain';
 import type { Allocation } from './schema';
 import { SNAPSHOT_CONFLICT_COLUMNS, isOpenConflict } from './read';
@@ -466,7 +466,7 @@ export type SeriesPoint =
       date: string;
       valueMinor: null;
       gap: true;
-      reason: 'snapshot_conflict' | 'snapshot_missing' | 'snapshot_invalid';
+      reason: 'snapshot_conflict' | 'snapshot_missing' | 'snapshot_invalid' | 'missing_fx_rate';
     };
 export type SeriesCost = {
   date: string;
@@ -1142,48 +1142,42 @@ export async function investmentReturns(scope: TenantScope, input: ReturnsInput)
     ),
   }));
 
+  const primaryCurrency = await readPrimaryCurrency(scope);
+  const combineInto = (target: string) =>
+    all.length && (currencies.length > 1 || currencies[0] !== target);
   let combinedCzk = null;
-  if (all.length && (currencies.length > 1 || currencies[0] !== 'CZK')) {
+  let combinedPrimary = null;
+  if (combineInto('CZK') || combineInto(primaryCurrency)) {
     const dates = all.flatMap((s) =>
       s.start && s.end
         ? [s.start.as_of, s.end.as_of, ...s.flows.map((f) => f.date), ...s.valuations.keys()]
         : [],
     );
-    const foreign = currencies.filter((c) => c !== 'CZK');
-    const sortedDates = [...dates].sort();
-    const rates =
-      foreign.length && sortedDates.length
-        ? // Kurzy ČNB jsou veřejná data bez tenant_id; podmínka na rodinu jen splní kontrakt TenantScope.
-          (
-            await scope
-              .prepare(
-                `SELECT currency, rate_date, czk_per_unit FROM fx_rates
-                 WHERE currency IN (SELECT value FROM json_each(?2)) AND rate_date >= ?3 AND rate_date <= ?4
-                   AND EXISTS (SELECT 1 FROM memberships WHERE tenant_id = ?1)`,
-                JSON.stringify(foreign),
-                addDays(sortedDates[0]!, -MAX_RATE_AGE_DAYS),
-                sortedDates.at(-1)!,
-              )
-              .all<FxRate>()
-          ).results
-        : [];
-    const usedRates = new Map<string, { currency: string; rateDate: string; czkPerUnit: number }>();
-    combinedCzk = {
-      currency: 'CZK',
-      convertedFrom: currencies,
-      method: 'cnb_rate_at_each_flow_and_valuation_date',
-      ...aggregate(all, (amount, currency, date) => {
-        if (currency === 'CZK') return amount;
-        const rate = rateAt(rates, currency, date);
-        if (!rate) return null;
-        usedRates.set(`${currency}|${rate.rateDate}`, { currency, ...rate });
-        return Number(toCzk(BigInt(amount), currency, rate.czkPerUnit));
-      }),
-      ratesUsed: [] as { currency: string; rateDate: string; czkPerUnit: number }[],
+    const rates = await loadFxRates(scope, [...currencies, primaryCurrency], dates);
+    const combined = (target: string) => {
+      const usedRates = new Map<string, UsedRate>();
+      const result = {
+        currency: target,
+        convertedFrom: currencies,
+        method: 'cnb_rate_at_each_flow_and_valuation_date',
+        ...aggregate(all, (amount, currency, date) => {
+          const converted = convertMinor(BigInt(amount), currency, target, date, rates);
+          if (!converted) return null;
+          for (const r of converted.rates) usedRates.set(`${r.currency}|${r.rateDate}`, r);
+          return Number(converted.amount);
+        }),
+        ratesUsed: [] as UsedRate[],
+      };
+      result.ratesUsed = [...usedRates.values()]
+        .sort(
+          (a, b) => a.currency.localeCompare(b.currency) || a.rateDate.localeCompare(b.rateDate),
+        )
+        .slice(0, 200);
+      return result;
     };
-    combinedCzk.ratesUsed = [...usedRates.values()]
-      .sort((a, b) => a.currency.localeCompare(b.currency) || a.rateDate.localeCompare(b.rateDate))
-      .slice(0, 200);
+    if (combineInto('CZK')) combinedCzk = combined('CZK');
+    if (combineInto(primaryCurrency))
+      combinedPrimary = primaryCurrency === 'CZK' ? combinedCzk : combined(primaryCurrency);
   }
 
   const annuity =
@@ -1211,7 +1205,8 @@ export async function investmentReturns(scope: TenantScope, input: ReturnsInput)
     productIds: ids,
     currencyFilter: input.currency ?? null,
     products: productResults,
-    portfolio: { byCurrency, combinedCzk },
+    primaryCurrency,
+    portfolio: { byCurrency, combinedCzk, combinedPrimary },
     annuityScenario: annuity,
     methodology: {
       boundary: 'selected_products',
@@ -1226,6 +1221,7 @@ export async function investmentReturns(scope: TenantScope, input: ReturnsInput)
       afterFees: 'documented_values_flows_and_actual_costs_paid_outside',
       beforeFees: 'actual_documented_fees_added_back_taxes_kept',
       currency: 'product_currency_czk_only_via_cnb_rate_per_date',
+      primaryCurrency: 'household_primary_currency_via_cnb_czk_cross_rate_per_date',
     },
     historyCoverageVerified: false,
     estimatesIncludedInResults: false,

@@ -156,6 +156,8 @@ export type NetWorthInput = {
   balances: LoanBalance[];
   payments: LoanPayment[];
   rates: FxRate[];
+  /** Primární měna domácnosti (RFIN-71); bez ní CZK. */
+  primaryCurrency?: string;
 };
 
 export type Item = {
@@ -207,20 +209,25 @@ export type CurrencyTotal = {
   complete: boolean;
 };
 
+export type UsedRate = { currency: string; rateDate: string; czkPerUnit: number };
+export type ConvertedTotal = {
+  assets: bigint;
+  liabilities: bigint;
+  net: bigint;
+  /** Kurz k datu je doložený pro všechny měny a všechny položky mají hodnotu. */
+  complete: boolean;
+  rates: UsedRate[];
+  missingRates: string[];
+};
+
 export type NetWorth = {
   date: string;
   items: Item[];
   excluded: Excluded[];
   currencies: CurrencyTotal[];
-  czk: {
-    assets: bigint;
-    liabilities: bigint;
-    net: bigint;
-    /** Kurz k datu je doložený pro všechny měny a všechny položky mají hodnotu. */
-    complete: boolean;
-    rates: { currency: string; rateDate: string; czkPerUnit: number }[];
-    missingRates: string[];
-  };
+  czk: ConvertedTotal;
+  /** Totéž v primární měně domácnosti (RFIN-71); u CZK domácnosti shodné s `czk`. */
+  primary: ConvertedTotal & { currency: string };
   complete: boolean;
   missing: number;
   conflicts: number;
@@ -299,6 +306,71 @@ export function toCzk(amount: bigint, currency: string, czkPerUnit: number): big
   const value = Math.round(Number(amount) * czkPerUnit * scale);
   if (!Number.isSafeInteger(value)) throw new RangeError('Přepočet překračuje bezpečný rozsah.');
   return BigInt(value);
+}
+
+/**
+ * Jediný přepočet mezi měnami (RFIN-71): nejmenší jednotky `from` na nejmenší jednotky `to` kurzem ČNB
+ * k datu (`rateAt`, poslední den nejvýš MAX_RATE_AGE_DAYS před datem). Mimo CZK křížově přes Kč za jednotku
+ * obou měn. Stejná měna je beze změny; chybí-li kurz kterékoli nohy, výsledek je null (neznámý, nikdy 0).
+ * Zaokrouhluje se jednou na konci na celé nejmenší jednotky cílové měny (`Math.round`, polovina nahoru),
+ * do Kč přesně jako `toCzk`.
+ */
+export function convertMinor(
+  amount: bigint,
+  from: string,
+  to: string,
+  date: string,
+  rates: FxRate[],
+): { amount: bigint; rates: UsedRate[] } | null {
+  if (from === to) return { amount, rates: [] };
+  const fromRate = from === 'CZK' ? null : rateAt(rates, from, date);
+  if (from !== 'CZK' && !fromRate) return null;
+  const used: UsedRate[] = fromRate ? [{ currency: from, ...fromRate }] : [];
+  if (to === 'CZK') return { amount: toCzk(amount, from, fromRate!.czkPerUnit), rates: used };
+  const toRate = rateAt(rates, to, date);
+  if (!toRate) return null;
+  const fromDigits = currencyDigits(from),
+    toDigits = currencyDigits(to);
+  const value = Math.round(
+    (Number(amount) * (fromRate?.czkPerUnit ?? 1) * 10 ** Math.max(0, toDigits - fromDigits)) /
+      (toRate.czkPerUnit * 10 ** Math.max(0, fromDigits - toDigits)),
+  );
+  if (!Number.isSafeInteger(value)) throw new RangeError('Přepočet překračuje bezpečný rozsah.');
+  return { amount: BigInt(value), rates: [...used, { currency: to, ...toRate }] };
+}
+
+/** Součty po měnách přepočtené do cílové měny k jednomu datu; měna bez kurzu se vyjmenuje, nesčítá. */
+function convertTotals(
+  totals: CurrencyTotal[],
+  target: string,
+  date: string,
+  rates: FxRate[],
+): ConvertedTotal {
+  const out: ConvertedTotal = {
+    assets: 0n,
+    liabilities: 0n,
+    net: 0n,
+    complete: true,
+    rates: [],
+    missingRates: [],
+  };
+  const used = new Map<string, UsedRate>();
+  for (const t of totals) {
+    if (!t.complete) out.complete = false;
+    const assets = convertMinor(t.assets, t.currency, target, date, rates);
+    const liabilities = convertMinor(t.liabilities, t.currency, target, date, rates);
+    if (!assets || !liabilities) {
+      out.complete = false;
+      out.missingRates.push(t.currency);
+      continue;
+    }
+    for (const r of assets.rates) used.set(r.currency, r);
+    out.assets += assets.amount;
+    out.liabilities += liabilities.amount;
+  }
+  out.rates = [...used.values()];
+  out.net = out.assets - out.liabilities;
+  return out;
 }
 
 function bankItems(input: NetWorthInput, date: string, items: Item[], excluded: Excluded[]) {
@@ -608,30 +680,14 @@ export function netWorthAt(input: NetWorthInput, date: string): NetWorth {
   const currencies = [...byCurrency.values()].sort((a, b) =>
     a.currency === 'CZK' ? -1 : b.currency === 'CZK' ? 1 : a.currency.localeCompare(b.currency),
   );
-  const czk = {
-    assets: 0n,
-    liabilities: 0n,
-    net: 0n,
-    complete: true,
-    rates: [] as NetWorth['czk']['rates'],
-    missingRates: [] as string[],
+  const czk = convertTotals(currencies, 'CZK', date, input.rates);
+  const primaryCurrency = input.primaryCurrency ?? 'CZK';
+  const primary = {
+    currency: primaryCurrency,
+    ...(primaryCurrency === 'CZK'
+      ? czk
+      : convertTotals(currencies, primaryCurrency, date, input.rates)),
   };
-  for (const t of currencies) {
-    if (!t.complete) czk.complete = false;
-    const rate =
-      t.currency === 'CZK'
-        ? { rateDate: date, czkPerUnit: 1 }
-        : rateAt(input.rates, t.currency, date);
-    if (!rate) {
-      czk.complete = false;
-      czk.missingRates.push(t.currency);
-      continue;
-    }
-    if (t.currency !== 'CZK') czk.rates.push({ currency: t.currency, ...rate });
-    czk.assets += toCzk(t.assets, t.currency, rate.czkPerUnit);
-    czk.liabilities += toCzk(t.liabilities, t.currency, rate.czkPerUnit);
-  }
-  czk.net = czk.assets - czk.liabilities;
   const missing = items.filter((i) => i.state === 'missing').length;
   const conflicts = items.filter((i) => i.state === 'conflict').length;
   return {
@@ -640,6 +696,7 @@ export function netWorthAt(input: NetWorthInput, date: string): NetWorth {
     excluded,
     currencies,
     czk,
+    primary,
     complete: missing === 0 && conflicts === 0,
     missing,
     conflicts,
