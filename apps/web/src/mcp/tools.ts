@@ -4,7 +4,7 @@ import {
   type McpServer,
   type StandardSchemaWithJSON,
 } from '@modelcontextprotocol/server';
-import { TenantAccessError, type Access, type Module, type TenantScope } from '../tenancy';
+import { MODULES, TenantAccessError, type Access, type Module, type TenantScope } from '../tenancy';
 import type { AttemptLog } from './attempts';
 import { SCOPE_READ, SCOPE_WRITE } from './config';
 import {
@@ -38,6 +38,8 @@ export type FamilyTool<Input extends StandardSchemaWithJSON> = {
   access: Access;
   /** Rozhoduje o sadě změn (potvrzení, odmítnutí, vrácení): jen s úrovní „Návrhy i schvalování“. */
   approval?: boolean;
+  /** Modul určuje politika konkrétní sady změn; nástroj ho ověřuje sám (`loadApprovedSet`, `decideApproved`). */
+  policyModule?: boolean;
   formatOutput?(masked: unknown): unknown;
   annotations?: {
     readOnlyHint?: boolean;
@@ -197,10 +199,13 @@ export function registerFamilyTool(
         }
         tenantId = household.membership.tenantId;
         const tenant = householdScope(db, household);
-        if (!tenant.can(tool.module, tool.access)) {
+        const allowed = tool.policyModule
+          ? MODULES.some((m) => tenant.can(m, tool.access))
+          : tenant.can(tool.module, tool.access);
+        if (!allowed) {
           await attempts.finish(callId, 'denied', tenantId);
           return text(
-            `K této akci nemáte v domácnosti oprávnění (${tool.access === 'write' ? 'zápis' : 'čtení'}, modul ${tool.module}).`,
+            `K této akci nemáte v domácnosti oprávnění (${tool.access === 'write' ? 'zápis' : 'čtení'}${tool.policyModule ? '' : `, modul ${tool.module}`}).`,
             true,
           );
         }

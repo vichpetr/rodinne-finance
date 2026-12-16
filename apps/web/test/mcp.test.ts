@@ -3284,6 +3284,61 @@ describe('schválené investiční MCP zápisy', () => {
     await readData(tokens.access_token, 'revert_changes', { changeSetId: preview.id });
     expect(await count('investment_products')).toBe(0);
   });
+
+  it('řídí sdílené nástroje sad modulem politiky sady, ne modulem pohybů', async () => {
+    await env.DB.prepare(
+      "INSERT INTO persons(id,tenant_id,name) VALUES('investor','t1','Investorka Testová')",
+    ).run();
+    const { tokens } = await connect('owner', { write: true });
+    const grant = (modules: string) =>
+      env.DB.prepare(
+        "UPDATE mcp_connection_households SET modules = ?1 WHERE user_id = 'owner' AND tenant_id = 't1'",
+      )
+        .bind(modules)
+        .run();
+    await grant('["investments"]');
+    const set = await readData<{ id: string }>(tokens.access_token, 'propose_investment_changes', {
+      reason: 'Syntetický produkt',
+      operations: [
+        {
+          kind: 'set_product',
+          productId: 'fund-scope',
+          name: 'Testovací fond',
+          platform: 'Syntetická platforma',
+          assetType: 'fund',
+          personId: 'investor',
+          currency: 'CZK',
+        },
+      ],
+    });
+    const listed = await readData<DataPage<{ id: string }>>(
+      tokens.access_token,
+      'list_change_sets',
+    );
+    expect(listed.items.map((i) => i.id)).toEqual([set.id]);
+    expect((await call(tokens.access_token, 'get_change_set', { changeSetId: set.id })).error).toBe(
+      false,
+    );
+    expect((await call(tokens.access_token, 'list_transactions')).error).toBe(true);
+
+    await grant('["transactions"]');
+    const hidden = await readData<DataPage<{ id: string }>>(
+      tokens.access_token,
+      'list_change_sets',
+    );
+    expect(hidden.items).toEqual([]);
+    expect((await call(tokens.access_token, 'get_change_set', { changeSetId: set.id })).error).toBe(
+      true,
+    );
+    expect((await call(tokens.access_token, 'apply_changes', { changeSetId: set.id })).error).toBe(
+      true,
+    );
+    expect(await count('investment_products')).toBe(0);
+
+    await grant('["investments"]');
+    await readData(tokens.access_token, 'apply_changes', { changeSetId: set.id });
+    expect(await count('investment_products')).toBe(1);
+  });
 });
 
 describe('category catalog OAuth / SDK approval', () => {
