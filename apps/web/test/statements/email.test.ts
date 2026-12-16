@@ -803,6 +803,28 @@ describe('Air Bank payment alerts', () => {
     ]);
   });
 
+  it('stops bulk re-reading on a database error and keeps what was already done', async () => {
+    await oldEmail('balance-cs', csasBalanceInfo);
+    await oldEmail('incoming', airbankIncomingAlert);
+    await env.DB.prepare(
+      "CREATE TRIGGER fail_tx BEFORE INSERT ON transactions BEGIN SELECT RAISE(ABORT, 'overloaded'); END",
+    ).run();
+    const cookie = await cookieFor();
+    const response = await app.request(
+      `${BASE}/t/t1/emaily/prijate/zpracovat-bez-vypisu`,
+      { method: 'POST', headers: { cookie, origin: BASE } },
+      env,
+    );
+    expect(response.status).toBe(303);
+    expect(toastFrom(response)?.text).toContain('Zpracováno: 1.');
+    const rows = await env.DB.prepare('SELECT id, status FROM inbound_emails ORDER BY id').all();
+    expect(rows.results).toEqual([
+      { id: 'balance-cs', status: 'processed' },
+      { id: 'incoming', status: 'no_pdf' },
+    ]);
+    await env.DB.prepare('DROP TRIGGER fail_tx').run();
+  });
+
   it('lets only the owner re-read e-mails in bulk', async () => {
     await oldEmail('incoming', airbankIncomingAlert);
     const member = await cookieFor('member');

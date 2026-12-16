@@ -13,6 +13,7 @@ import {
 } from '../email';
 import { escape, formatDate, formatDateTime, tenantPage } from '../layout';
 import { setFlash } from '../flash';
+import { errorSummary } from '../log';
 import { button, callout, confirmAction, confirmed, iconButton, infoTip } from '../ui';
 import {
   containsSql,
@@ -343,8 +344,15 @@ export function emailSettingsRoutes() {
       )
       .slice(0, REPROCESS_LIMIT);
     let done = 0;
-    for (const row of recognized) {
-      if (await reprocessText(tenant, user.id, patterns, row.id, row)) done++;
+    try {
+      for (const row of recognized) {
+        if (await reprocessText(tenant, user.id, patterns, row.id, row)) done++;
+      }
+    } catch (error) {
+      // Každý e-mail se ukládá samostatně, takže zpracované zůstanou a další kliknutí naváže.
+      console.error('bulk email reprocessing stopped', errorSummary(error));
+      setFlash(c, 'emails_reprocess_interrupted', { n: { zpracovano: done } });
+      return c.redirect(`${emailsPath(tenant)}#prijate`, 303);
     }
     setFlash(c, 'emails_reprocessed', { n: { zpracovano: done, celkem: rows.results.length } });
     return c.redirect(`${emailsPath(tenant)}#prijate`, 303);
