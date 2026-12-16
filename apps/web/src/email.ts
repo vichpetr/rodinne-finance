@@ -4,7 +4,7 @@ import { detect } from './documents/files';
 import { REASONS, receiveEmailDocument } from './documents/matching';
 import { errorSummary } from './log';
 import { ToolError } from './mcp/tools';
-import { parseAlert } from './statements/alerts';
+import { informationalNotice, parseAlert } from './statements/alerts';
 import {
   importAlert,
   importStatement,
@@ -30,7 +30,7 @@ export interface AttachmentResult {
   /** Doklad (RFIN-36) uložený odděleně od výpisů a zaevidovaný k párování. */
   documentIntakeId?: string;
   filename: string | null;
-  status: ImportResult['status'] | 'error' | 'document';
+  status: ImportResult['status'] | 'error' | 'document' | 'info';
   imported: number;
   skipped: number;
   message: string | null;
@@ -76,14 +76,20 @@ export function senderAllowed(patterns: string[], addresses: (string | null)[]):
   });
 }
 
-/** Pohyb z textu upozornění banky, nebo null, když text žádné známé upozornění není. */
+/**
+ * Pohyb z textu upozornění banky; u čistě informační zprávy (zůstatek, potvrzení přeposílání) výsledek „info“.
+ * Null, když text žádné známé upozornění není.
+ */
 export async function importAlertText(
   scope: TenantScope,
   text: string | null,
   userId: string | null,
 ): Promise<AttachmentResult | null> {
   const alert = parseAlert(text);
-  if (!alert) return null;
+  if (!alert) {
+    const info = informationalNotice(text);
+    return info ? { filename: null, status: 'info', imported: 0, skipped: 0, message: info } : null;
+  }
   const r = await importAlert(scope, alert, userId);
   return { filename: null, ...r };
 }

@@ -1570,3 +1570,69 @@ export const revolutPnl = [
   L(1, 461, [680, 'Net other income'], [780, 'US$4.24']),
   L(1, 420, [28, '© 2026 Revolut Securities Europe UAB']),
 ];
+
+/** Novější podoba upozornění ČS (George): „Z účtu“ a „Na účet“ místo „Číslo účtu“. */
+export const csasOutgoingFromTo = `Dobrý den, pane Nováku,
+
+z účtu Osobní účet - Jan 000000-1111111111/0800 odešla platba ve výši 1 000,00 Kč .
+
+Na účtu zůstává k dispozici 0,00 Kč.
+
+Vaše Česká spořitelna
+
+Informace o transakci
+
+Datum a čas platby: 14. 12. 2026 17:04
+
+Směr platby: odchozí
+
+Z účtu: 000000-1111111111/0800
+
+Na účet: 000000-3333333333/9903
+
+Částka v měně transakce: 1 000,00 Kč
+
+Částka v měně účtu: 1 000,00 Kč
+
+Konstantní symbol: 0`;
+
+export const csasCardAlert = `Dobrý den, pane Nováku,
+
+potvrzujeme platbu kartou 0001 ve výši 1 419,00 Kč ze dne 16. 12. 2026 u TESTOVACI.SLUZBA.COM .
+
+Na účtu Osobní účet - Jan 000000-1111111111 je k dispozici 3 304,80 Kč .
+
+Česká spořitelna`;
+
+export const csasBalanceInfo = `Dobrý den,
+
+dostupný zůstatek na Vašem účtu 000000-1111111111 k 14.12.2026 00:45 je 0,00 USD.
+
+Vaše Česká spořitelna`;
+
+export const gmailForwardingConfirmation = `Účet jan@example.com žádá o automatické přeposílání e‑mailů na vaši
+e‑mailovou
+adresu vypisy+test@example.com.
+
+potvrďte žádost kliknutím na následující odkaz:
+
+https://mail.google.com/mail/vf-%5BTEST%5D-TEST
+
+Děkujeme, že používáte Gmail.`;
+
+export const airbankNamedTransferAlert = airbankTransferAlert
+  .replace('Odchozí úhrada na účet číslo', 'Odchozí úhrada na účet TESTOVACI FIRMA A.S. číslo')
+  .replace(
+    'Variabilní symbol: 00000123',
+    'Variabilní symbol: 00000123\nZpráva pro příjemce: 0\n0\n000000000001',
+  );
+
+export const airbankIncomingAlert = airbankCardAlert
+  .replace('se snížil o částku', 'se zvýšil o částku')
+  .replace(
+    'Platba kartou (nezaúčtováno) v TESTOVACI OBCHOD, Brno 1, 000',
+    'Příchozí úhrada z účtu NOVAK JAN číslo 000000-2222222222/9902',
+  )
+  .replace('Karta: 400000******0001\n', '')
+  .replace('Datum provedení', 'Datum zaúčtování')
+  .replace('Kód transakce: 900000000001', 'Kód transakce: 100000000003');

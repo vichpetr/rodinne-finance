@@ -17,7 +17,10 @@ import {
 import {
   airbank,
   airbankCardAlert,
+  airbankIncomingAlert,
   airbankTransferAlert,
+  csasBalanceInfo,
+  csasCardAlert,
   csasIncoming,
   csob,
   csobOrderAlert,
@@ -748,6 +751,68 @@ describe('Air Bank payment alerts', () => {
       (await env.DB.prepare("SELECT status FROM inbound_emails WHERE id = 'balance'").first())!
         .status,
     ).toBe('no_pdf');
+  });
+  it('re-reads all e-mails without a statement at once and closes informational ones', async () => {
+    await oldEmail('incoming', airbankIncomingAlert);
+    await oldEmail('balance-cs', csasBalanceInfo);
+    await oldEmail('unknown', 'Novinky z banky.');
+    const cookie = await cookieFor();
+    const page = await app.request(`${BASE}/t/t1/emaily`, { headers: { cookie } }, env);
+    expect(await page.text()).toContain('Znovu přečíst e-maily bez výpisu (3)');
+    const response = await app.request(
+      `${BASE}/t/t1/emaily/prijate/zpracovat-bez-vypisu`,
+      { method: 'POST', headers: { cookie, origin: BASE } },
+      env,
+    );
+    expect(response.status).toBe(303);
+    expect(toastFrom(response)?.text).toBe(
+      'Znovu přečteno e-mailů bez výpisu: 3, z toho rozpoznáno: 2.',
+    );
+    const rows = await env.DB.prepare(
+      'SELECT id, status, result FROM inbound_emails ORDER BY id',
+    ).all<{ id: string; status: string; result: string | null }>();
+    expect(
+      rows.results.map((r) => [r.id, r.status, r.result && JSON.parse(r.result)[0].status]),
+    ).toEqual([
+      ['balance-cs', 'processed', 'info'],
+      ['incoming', 'processed', 'imported'],
+      ['unknown', 'no_pdf', null],
+    ]);
+    expect(
+      (await env.DB.prepare('SELECT amount FROM transactions').first<{ amount: number }>())!.amount,
+    ).toBe(12345);
+  });
+
+  it('keeps two same-day ČS card payments of the same amount at different merchants', async () => {
+    await env.DB.prepare("UPDATE accounts SET bank_code = '0800' WHERE id = 'a1'").run();
+    await oldEmail('card-1', csasCardAlert);
+    await oldEmail('card-2', csasCardAlert.replace('TESTOVACI.SLUZBA.COM', 'JINY OBCHOD'));
+    await oldEmail('card-3', csasCardAlert);
+    const cookie = await cookieFor();
+    await app.request(
+      `${BASE}/t/t1/emaily/prijate/zpracovat-bez-vypisu`,
+      { method: 'POST', headers: { cookie, origin: BASE } },
+      env,
+    );
+    const rows = await env.DB.prepare(
+      'SELECT counterparty_name FROM transactions ORDER BY counterparty_name',
+    ).all();
+    expect(rows.results).toEqual([
+      { counterparty_name: 'JINY OBCHOD' },
+      { counterparty_name: 'TESTOVACI.SLUZBA.COM' },
+    ]);
+  });
+
+  it('lets only the owner re-read e-mails in bulk', async () => {
+    await oldEmail('incoming', airbankIncomingAlert);
+    const member = await cookieFor('member');
+    const response = await app.request(
+      `${BASE}/t/t1/emaily/prijate/zpracovat-bez-vypisu`,
+      { method: 'POST', headers: { cookie: member, origin: BASE } },
+      env,
+    );
+    expect(response.status).toBe(403);
+    expect((await env.DB.prepare('SELECT count(*) AS n FROM transactions').first())!.n).toBe(0);
   });
 });
 

@@ -13,6 +13,7 @@ const LABELS: Record<string, string> = {
   parsed: 'přečteno',
   quarantined: 'v karanténě',
   document: 'doklad',
+  info: 'jen informace',
 };
 
 export const UNFINISHED_EMAIL_SQL = `status <> 'processed' OR EXISTS (

@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import {
+  type AttachmentResult,
   importAlertText,
   importAttachments,
   importDocumentAttachments,
@@ -25,7 +26,7 @@ import {
   Where,
 } from '../listing';
 import { retryLockedStatements } from './import';
-import { parseAlert } from './alerts';
+import { informationalNotice, parseAlert } from './alerts';
 import {
   describeEmailResults,
   emailResultBadge,
@@ -46,6 +47,17 @@ const STATUS: Record<string, string> = {
 /** Hodnota filtru stavu: e-maily, u kterých se něco nenahrálo. */
 const UNFINISHED = 'nezpracovane';
 const UNFINISHED_SQL = UNFINISHED_EMAIL_SQL;
+
+interface EmailTextRow {
+  envelope_from: string;
+  header_from: string | null;
+  snippet: string | null;
+  status: string;
+  result: string | null;
+}
+
+/** Kolik e-mailů bez výpisu se znovu přečte jedním kliknutím. */
+const REPROCESS_LIMIT = 50;
 
 interface InboundRow {
   id: string;
@@ -122,7 +134,7 @@ export function emailSettingsRoutes() {
       if (filter.od) where.add((p) => containsSql(['header_from', 'envelope_from'], p), filter.od);
       if (filter.hledat) where.add((p) => containsSql(['subject', 'snippet'], p), filter.hledat);
     }
-    const [inbox, senders, inbound, total, passwords] = await Promise.all([
+    const [inbox, senders, inbound, total, passwords, noPdf] = await Promise.all([
       tenant
         .prepare('SELECT local_part, short_local_part FROM email_inboxes WHERE tenant_id = ?1')
         .first<{ local_part: string; short_local_part: string | null }>(),
@@ -145,6 +157,11 @@ export function emailSettingsRoutes() {
         )
         .first<{ n: number }>(),
       listPasswords(tenant),
+      tenant
+        .prepare(
+          `SELECT count(*) AS n FROM inbound_emails WHERE tenant_id = ?1 AND attachments = 0 AND status = 'no_pdf'`,
+        )
+        .first<{ n: number }>(),
     ]);
     const statementResults = await loadEmailStatements(
       tenant,
@@ -249,7 +266,11 @@ export function emailSettingsRoutes() {
         c,
         'E-maily',
         `<h1>E-maily</h1><div class="card">${address}</div>` +
-          `<h2 id="prijate">Přijaté e-maily</h2>${filters}${searchErrors.map((e) => callout('error', `<p>${escape(e)}</p>`, true)).join('')}${inboundTable}${pages}` +
+          `<h2 id="prijate">Přijaté e-maily</h2>${
+            (noPdf?.n ?? 0) > 0
+              ? `<form method="post" action="${base}/prijate/zpracovat-bez-vypisu">${button(`Znovu přečíst e-maily bez výpisu (${noPdf!.n})`, { variant: 'secondary', icon: 'refresh' })}</form>`
+              : ''
+          }${filters}${searchErrors.map((e) => callout('error', `<p>${escape(e)}</p>`, true)).join('')}${inboundTable}${pages}` +
           `<h2 id="odesilatele">Povolení odesílatelé</h2><div class="card">${senderList}
            <form class="inline" method="post" action="${base}/odesilatele">
              <label>Adresa nebo doména <input name="pattern" placeholder="jan@example.com nebo @banka.cz" required></label>
@@ -263,37 +284,17 @@ export function emailSettingsRoutes() {
     );
   });
 
-  app.post('/prijate/:emailId/zpracovat', async (c) => {
-    const tenant = c.get('tenant');
-    const user = c.get('user');
-    const emailId = c.req.param('emailId');
-    const row = await tenant
-      .prepare(
-        `SELECT envelope_from, header_from, snippet, status, result FROM inbound_emails
-       WHERE tenant_id = ?1 AND id = ?2 AND attachments = 0 AND status IN ('no_pdf', 'processed')`,
-        emailId,
-      )
-      .first<{
-        envelope_from: string;
-        header_from: string | null;
-        snippet: string | null;
-        status: string;
-        result: string | null;
-      }>();
-    if (!row) return c.notFound();
-    const senders = await tenant
-      .prepare('SELECT pattern FROM email_senders WHERE tenant_id = ?1')
-      .all<{ pattern: string }>();
-    if (
-      !senderAllowed(
-        senders.results.map((s) => s.pattern),
-        [row.envelope_from, row.header_from],
-      )
-    ) {
-      return c.text('Odesílatel není povolený', 400);
-    }
-    const alert = await importAlertText(tenant, row.snippet, user.id);
-    if (!alert) return c.text('Text zprávy není podporované platební oznámení', 400);
+  /** Znovu přečte text e-mailu bez příloh; null, když odesílatel není povolený nebo text nic nerozpoznal. */
+  async function reprocessText(
+    tenant: TenantScope,
+    userId: string,
+    patterns: string[],
+    emailId: string,
+    row: EmailTextRow,
+  ): Promise<AttachmentResult | null> {
+    if (!senderAllowed(patterns, [row.envelope_from, row.header_from])) return null;
+    const alert = await importAlertText(tenant, row.snippet, userId);
+    if (!alert) return null;
     const after = { status: 'processed', result: JSON.stringify([alert]) };
     await tenant.batch([
       tenant.prepare(
@@ -304,7 +305,7 @@ export function emailSettingsRoutes() {
       ),
       audit(
         tenant,
-        user.id,
+        userId,
         'inbound_emails',
         emailId,
         'update',
@@ -312,6 +313,61 @@ export function emailSettingsRoutes() {
         after,
       ),
     ]);
+    return alert;
+  }
+
+  const senderPatterns = async (tenant: TenantScope) =>
+    (
+      await tenant
+        .prepare('SELECT pattern FROM email_senders WHERE tenant_id = ?1')
+        .all<{ pattern: string }>()
+    ).results.map((s) => s.pattern);
+
+  app.post('/prijate/zpracovat-bez-vypisu', async (c) => {
+    const tenant = c.get('tenant');
+    const user = c.get('user');
+    const rows = await tenant
+      .prepare(
+        `SELECT id, envelope_from, header_from, snippet, status, result FROM inbound_emails
+         WHERE tenant_id = ?1 AND attachments = 0 AND status = 'no_pdf'
+         ORDER BY received_at, id`,
+      )
+      .all<EmailTextRow & { id: string }>();
+    const patterns = await senderPatterns(tenant);
+    // Nerozpoznané zprávy se vyřadí dřív, než se uplatní limit, aby neblokovaly novější e-maily.
+    const recognized = rows.results
+      .filter(
+        (r) =>
+          senderAllowed(patterns, [r.envelope_from, r.header_from]) &&
+          (parseAlert(r.snippet) || informationalNotice(r.snippet)),
+      )
+      .slice(0, REPROCESS_LIMIT);
+    let done = 0;
+    for (const row of recognized) {
+      if (await reprocessText(tenant, user.id, patterns, row.id, row)) done++;
+    }
+    setFlash(c, 'emails_reprocessed', { n: { zpracovano: done, celkem: rows.results.length } });
+    return c.redirect(`${emailsPath(tenant)}#prijate`, 303);
+  });
+
+  app.post('/prijate/:emailId/zpracovat', async (c) => {
+    const tenant = c.get('tenant');
+    const user = c.get('user');
+    const emailId = c.req.param('emailId');
+    const row = await tenant
+      .prepare(
+        `SELECT envelope_from, header_from, snippet, status, result FROM inbound_emails
+       WHERE tenant_id = ?1 AND id = ?2 AND attachments = 0 AND status IN ('no_pdf', 'processed')`,
+        emailId,
+      )
+      .first<EmailTextRow>();
+    if (!row) return c.notFound();
+    const patterns = await senderPatterns(tenant);
+    if (!senderAllowed(patterns, [row.envelope_from, row.header_from])) {
+      return c.text('Odesílatel není povolený', 400);
+    }
+    const alert = await reprocessText(tenant, user.id, patterns, emailId, row);
+    if (!alert) return c.text('Text zprávy není podporované platební oznámení', 400);
     setFlash(c, 'email_processed');
     return c.redirect(`${emailsPath(tenant)}#prijate`, 303);
   });
