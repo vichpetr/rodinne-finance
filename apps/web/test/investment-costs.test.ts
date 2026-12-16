@@ -240,6 +240,72 @@ describe('investiční náklady – čisté funkce', () => {
     expect(tooMuch.actual[0]!.amountsComplete).toBe(false);
   });
 
+  it('vnořený rozpis porovná se svým nejbližším souhrnem, ne s ročním', () => {
+    const q = (n: number, from: string, to: string) =>
+      record({
+        id: `q${n}`,
+        feeType: 'total',
+        granularity: 'summary',
+        amountMinor: 250,
+        periodFrom: from,
+        periodTo: to,
+      });
+    const s = summarizeCosts(
+      [
+        record({
+          id: 'year',
+          feeType: 'total',
+          granularity: 'summary',
+          amountMinor: 1000,
+          periodFrom: '2026-01-01',
+          periodTo: '2026-12-31',
+        }),
+        q(1, '2026-01-01', '2026-03-31'),
+        q(2, '2026-04-01', '2026-06-30'),
+        q(3, '2026-07-01', '2026-09-30'),
+        q(4, '2026-10-01', '2026-12-31'),
+        record({ id: 'fee', amountMinor: 100 }),
+      ],
+      '2026-01-01',
+      '2026-12-31',
+    );
+    expect(s.actual[0]).toMatchObject({ totalExTaxMinor: 1000, amountsComplete: true });
+    expect(s.records.find((r) => r.id === 'fee')!.parentId).toBe('q1');
+    expect(s.records.find((r) => r.id === 'q2')!.parentId).toBe('year');
+    expect(s.records.some((r) => r.detailExceedsSummary)).toBe(false);
+    expect(s.coverage.state).toBe('full');
+  });
+
+  it('řetěz překryvů bez vnoření je celý rozpor a nic z něj se nezapočte', () => {
+    const part = (id: string, from: string, to: string) =>
+      record({
+        id,
+        feeType: 'management',
+        granularity: 'summary',
+        amountMinor: 100,
+        periodFrom: from,
+        periodTo: to,
+      });
+    const s = summarizeCosts(
+      [
+        part('a', '2026-01-01', '2026-01-20'),
+        part('b', '2026-01-10', '2026-01-28'),
+        part('c', '2026-01-25', '2026-02-10'),
+        part('inner', '2026-01-02', '2026-01-05'),
+      ],
+      '2026-01-01',
+      '2026-02-28',
+    );
+    expect(Object.fromEntries(s.records.map((r) => [r.id, r.status]))).toEqual({
+      a: 'conflict',
+      b: 'conflict',
+      c: 'conflict',
+      inner: 'counted',
+    });
+    expect(s.actual[0]).toMatchObject({ totalExTaxMinor: 100, amountsComplete: false });
+    expect(s.coverage.state).toBe('conflict');
+  });
+
   it('náklad zahrnutý v ceně fondu (NAV) se od hodnoty znovu neodečítá', () => {
     const s = summarizeCosts(
       [
@@ -620,6 +686,27 @@ describe('investiční náklady – D1 a MCP', () => {
         decideApproved(scope(), p, 'owner', 'apply'),
       ),
     ).rejects.toThrow();
+    // Přepis toku: poplatek 200 + jistina 100 by nechal navázaný náklad 300 bez opory.
+    const flowRow = (allocations: unknown[], currency = 'CZK') =>
+      env.DB.prepare("UPDATE investment_flows SET allocations=?1, currency=?2 WHERE id='F'")
+        .bind(JSON.stringify(allocations), currency)
+        .run();
+    await expect(
+      flowRow([
+        { productId: 'A', amountMinor: 200, kind: 'fee' },
+        { productId: 'A', amountMinor: 100, kind: 'principal_deposit' },
+      ]),
+    ).rejects.toThrow('linked cost');
+    await expect(
+      flowRow([{ productId: 'A', amountMinor: 300, kind: 'fee' }], 'EUR'),
+    ).rejects.toThrow('linked cost');
+    await expect(
+      flowRow([{ productId: 'A', amountMinor: 300, kind: 'fee', currency: 'EUR' }]),
+    ).rejects.toThrow('linked cost');
+    await flowRow([{ productId: 'A', amountMinor: 300, kind: 'fee', currency: 'CZK' }]);
+    await expect(
+      env.DB.prepare("UPDATE investment_costs SET amount=299 WHERE id='f'").run(),
+    ).rejects.toThrow('flow mismatch');
     await decideApproved(scope(), id, 'owner', 'revert');
     expect(await count('investment_costs')).toBe(0);
     await apply([cost('f', { flowId: 'F', chargeMethod: 'paid_outside' })]);

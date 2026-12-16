@@ -103,20 +103,27 @@ WHEN NEW.valuation_id IS NOT NULL AND NOT EXISTS (
   WHERE v.tenant_id = NEW.tenant_id AND v.id = NEW.valuation_id AND v.product_id IS NULL AND v.costs IS NOT NULL
     AND v.currency = NEW.currency AND p.id = NEW.product_id)
 BEGIN SELECT RAISE(ABORT, 'investment cost valuation mismatch'); END;
--- Nákladová položka navázaná na tok musí odpovídat jeho nákladové alokaci téhož produktu.
+-- Nákladová položka navázaná na tok musí přesně odpovídat jeho nákladové alokaci téhož produktu: druh, částka
+-- i měna (alokace bez vlastní měny přebírá měnu toku). Hlídá se i při pozdějším přepisu toku.
 CREATE TRIGGER investment_cost_flow_insert BEFORE INSERT ON investment_costs WHEN NEW.flow_id IS NOT NULL AND NOT EXISTS (
   SELECT 1 FROM investment_flows f, json_each(f.allocations) j
   WHERE f.tenant_id = NEW.tenant_id AND f.id = NEW.flow_id AND json_extract(j.value, '$.productId') = NEW.product_id
-    AND json_extract(j.value, '$.kind') = CASE WHEN NEW.fee_type = 'tax' THEN 'tax' ELSE 'fee' END)
+    AND json_extract(j.value, '$.kind') = CASE WHEN NEW.fee_type = 'tax' THEN 'tax' ELSE 'fee' END
+    AND json_extract(j.value, '$.amountMinor') = NEW.amount
+    AND coalesce(json_extract(j.value, '$.currency'), f.currency) = NEW.currency)
 BEGIN SELECT RAISE(ABORT, 'investment cost flow mismatch'); END;
-CREATE TRIGGER investment_cost_flow_update BEFORE UPDATE OF flow_id, product_id, fee_type ON investment_costs
+CREATE TRIGGER investment_cost_flow_update BEFORE UPDATE OF flow_id, product_id, fee_type, amount, currency ON investment_costs
 WHEN NEW.flow_id IS NOT NULL AND NOT EXISTS (
   SELECT 1 FROM investment_flows f, json_each(f.allocations) j
   WHERE f.tenant_id = NEW.tenant_id AND f.id = NEW.flow_id AND json_extract(j.value, '$.productId') = NEW.product_id
-    AND json_extract(j.value, '$.kind') = CASE WHEN NEW.fee_type = 'tax' THEN 'tax' ELSE 'fee' END)
+    AND json_extract(j.value, '$.kind') = CASE WHEN NEW.fee_type = 'tax' THEN 'tax' ELSE 'fee' END
+    AND json_extract(j.value, '$.amountMinor') = NEW.amount
+    AND coalesce(json_extract(j.value, '$.currency'), f.currency) = NEW.currency)
 BEGIN SELECT RAISE(ABORT, 'investment cost flow mismatch'); END;
-CREATE TRIGGER investment_flow_cost_allocations BEFORE UPDATE OF allocations ON investment_flows WHEN EXISTS (
+CREATE TRIGGER investment_flow_cost_allocations BEFORE UPDATE OF allocations, currency ON investment_flows WHEN EXISTS (
   SELECT 1 FROM investment_costs c WHERE c.tenant_id = NEW.tenant_id AND c.flow_id = NEW.id AND NOT EXISTS (
     SELECT 1 FROM json_each(NEW.allocations) j WHERE json_extract(j.value, '$.productId') = c.product_id
-      AND json_extract(j.value, '$.kind') = CASE WHEN c.fee_type = 'tax' THEN 'tax' ELSE 'fee' END))
+      AND json_extract(j.value, '$.kind') = CASE WHEN c.fee_type = 'tax' THEN 'tax' ELSE 'fee' END
+      AND json_extract(j.value, '$.amountMinor') = c.amount
+      AND coalesce(json_extract(j.value, '$.currency'), NEW.currency) = c.currency))
 BEGIN SELECT RAISE(ABORT, 'investment flow has linked cost'); END;

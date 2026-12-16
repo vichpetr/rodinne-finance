@@ -239,8 +239,9 @@ const sameValue = (a: CostRecord, b: CostRecord) =>
 /**
  * Pravidlo proti dvojímu započtení (jedna měna, stejná jistota): souhrn za období je autoritativní pro typy,
  * které pokrývá (`total` = vše kromě daní). Položky a menší souhrny uvnitř jeho období jsou jen rozpis
- * (`within_summary`) a nepřičítají se. Souhrny, které se překrývají, aniž by jeden obsahoval druhý, nebo stejné
- * souhrny s odlišnou částkou jsou rozpor a do součtů nevstupují. Rozpis vyšší než souhrn je označen.
+ * (`within_summary`, `parentId` = nejbližší obsahující souhrn) a nepřičítají se. Každá dvojice souhrnů, které se
+ * překrývají, aniž by jeden obsahoval druhý (nebo stejné souhrny s odlišnou částkou), je rozpor: oba nevstupují
+ * do součtů ani pokrytí. Rozpis vyšší než jeho přímý souhrn je označen.
  */
 function resolve(records: ResolvedCost[]): void {
   const summaries = records
@@ -255,50 +256,49 @@ function resolve(records: ResolvedCost[]): void {
         Number(b.origin === 'record') - Number(a.origin === 'record') ||
         a.id.localeCompare(b.id),
     );
-  const authoritative: ResolvedCost[] = [];
-  for (const s of summaries) {
-    const touching = authoritative.filter(
-      (a) => a.currency === s.currency && typesOverlap(a, s) && overlaps(a, s),
+  const related = (a: CostRecord, b: CostRecord) =>
+    a.currency === b.currency && typesOverlap(a, b) && overlaps(a, b);
+  const nests = (outer: CostRecord, inner: CostRecord) =>
+    covers(outer, inner) &&
+    contains(outer, inner) &&
+    !(
+      outer.feeType === inner.feeType &&
+      outer.periodFrom === inner.periodFrom &&
+      outer.periodTo === inner.periodTo &&
+      !sameValue(outer, inner)
     );
-    if (!touching.length) {
-      authoritative.push(s);
-      continue;
-    }
-    const parent = touching.find((a) => covers(a, s) && contains(a, s));
-    const identical = touching.find(
-      (a) =>
-        a.feeType === s.feeType &&
-        a.periodFrom === s.periodFrom &&
-        a.periodTo === s.periodTo &&
-        !sameValue(a, s),
-    );
-    if (parent && !identical && touching.every((a) => covers(a, s) && contains(a, s))) {
+  summaries.forEach((a, i) => {
+    for (const b of summaries.slice(i + 1))
+      if (related(a, b) && !nests(a, b) && !nests(b, a)) {
+        a.status = b.status = 'conflict';
+        a.conflictWith.push(b.id);
+        b.conflictWith.push(a.id);
+      }
+  });
+  // Obsahující souhrny bez rozporu tvoří řetěz (jinak by byly v rozporu), v pořadí od nejširšího.
+  const valid = summaries.filter((s) => s.status !== 'conflict');
+  valid.forEach((s, i) => {
+    const parent = valid
+      .slice(0, i)
+      .filter((c) => nests(c, s))
+      .at(-1);
+    if (parent) {
       s.status = 'within_summary';
       s.parentId = parent.id;
-    } else {
-      s.status = 'conflict';
-      for (const a of touching) {
-        a.status = 'conflict';
-        a.conflictWith.push(s.id);
-        s.conflictWith.push(a.id);
-      }
     }
-  }
-  const counted = authoritative.filter((a) => a.status === 'counted');
+  });
   for (const item of records.filter((r) => r.granularity === 'item')) {
-    const touching = counted.filter(
-      (a) => a.currency === item.currency && typesOverlap(a, item) && overlaps(a, item),
-    );
+    const touching = valid.filter((a) => related(a, item));
     if (!touching.length) continue;
     if (touching.every((a) => covers(a, item) && contains(a, item))) {
       item.status = 'within_summary';
-      item.parentId = touching[0]!.id;
+      item.parentId = touching.at(-1)!.id;
     } else {
       item.status = 'conflict';
       item.conflictWith.push(...touching.map((a) => a.id));
     }
   }
-  for (const s of counted) {
+  for (const s of valid) {
     if (s.amountMinor === null) continue;
     const detail = records
       .filter((r) => r.parentId === s.id && r.amountMinor !== null)
