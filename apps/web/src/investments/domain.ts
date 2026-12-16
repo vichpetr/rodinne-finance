@@ -33,6 +33,14 @@ export function decimal(value: unknown): string | null {
     );
   return value.includes('.') ? value.replace(/0+$/, '').replace(/\.$/, '') : value;
 }
+function percentText(value: unknown, max100 = true): string | null {
+  const text = decimal(value);
+  if (text === null) return null;
+  const [int, frac] = text.split('.') as [string, string?];
+  if (max100 && (BigInt(int) > 100n || (BigInt(int) === 100n && frac)))
+    throw new ToolError('Procento musí být nejvýš 100.');
+  return text;
+}
 export function exactSum(values: number[]): number {
   const sum = values.reduce((a, b) => a + BigInt(minor(b)!), 0n);
   return minor(Number(sum))!;
@@ -70,7 +78,18 @@ export async function proposeInvestment(
   };
   nonBlank(parsed.reason);
   for (const op of parsed.operations) {
-    for (const key of ['name', 'platform', 'sourceRef', 'unit']) nonBlank(op[key]);
+    for (const key of [
+      'name',
+      'platform',
+      'sourceRef',
+      'unit',
+      'sourceLocator',
+      'reviewNote',
+      'discountNote',
+      'isin',
+      'shareClass',
+    ])
+      nonBlank(op[key]);
     if (op.fxEvidence) nonBlank((op.fxEvidence as { sourceRef: string }).sourceRef);
     for (const item of [
       ...((op.allocations ?? []) as { fxSourceRef?: string }[]),
@@ -119,7 +138,16 @@ export async function proposeInvestment(
     if (!spec) throw investmentError();
     return spec.columns;
   };
-  const numeric = new Set(['amount', 'value', 'cash', 'costs', 'selected', 'active', 'enabled']);
+  const numeric = new Set([
+    'amount',
+    'value',
+    'cash',
+    'costs',
+    'selected',
+    'active',
+    'enabled',
+    'discount_amount',
+  ]);
   const prepareRead = (entity: string, id: string) => {
     const cols = columns(entity);
     const limit = (col: string) =>
@@ -161,6 +189,8 @@ export async function proposeInvestment(
       valuationId: 'valuations',
       mappingId: 'investment_mapping_rules',
       planId: 'investment_plans',
+      rateId: 'investment_fee_rates',
+      costId: 'investment_costs',
       transactionId: 'transactions',
       pairTransactionId: 'transactions',
     }))
@@ -201,6 +231,47 @@ export async function proposeInvestment(
         : { action: 'insert', entity, values: { id, ...values } },
     );
     virtual.set(`${entity}:${id}`, { ...previous, id, ...values });
+  };
+  const sourceKeys = new Map<string, string>();
+  let unchanged = 0;
+  /** Sazba a náklad: stejný řádek zdroje jen jednou, opakované zpracování beze změny nic nezapíše. */
+  const putEvidence = async (
+    entity: 'investment_fee_rates' | 'investment_costs',
+    id: string,
+    values: Row,
+    correction: boolean,
+    economic: string[],
+  ) => {
+    const key = `${entity}:${String(values.source_key)}`;
+    const duplicate =
+      (sourceKeys.has(key) && sourceKeys.get(key) !== id) ||
+      (await scope
+        .prepare(
+          `SELECT 1 FROM ${entity} WHERE tenant_id=?1 AND source_key=?2 AND id!=?3`,
+          values.source_key,
+          id,
+        )
+        .first());
+    if (duplicate)
+      throw new ToolError(
+        'Stejný řádek zdroje už je zaznamenaný pod jiným ID. Duplicita nevznikne; opravte původní záznam.',
+      );
+    sourceKeys.set(key, id);
+    const current = await read(entity, id, false);
+    if (current) {
+      const changed = Object.keys(values).filter((k) => current[k] !== values[k]);
+      if (!changed.length) {
+        unchanged++;
+        return;
+      }
+      if (!correction && changed.some((k) => economic.includes(k)))
+        throw new ToolError(
+          entity === 'investment_fee_rates'
+            ? 'Změna sazby se zapisuje jako nový řádek s validFrom; minulost se nepřepisuje. Oprava chybně přepsaného údaje vyžaduje correction:true.'
+            : 'Skutečný náklad nenahrazuje odhad přepisem: zapište nový záznam. Oprava chybně přepsaného údaje vyžaduje correction:true.',
+        );
+    }
+    await put(entity, id, values);
   };
   const product = async (id: unknown, currency?: unknown, day?: unknown) => {
     const p = (await read('investment_products', id))!;
@@ -416,6 +487,8 @@ export async function proposeInvestment(
       'valuationId',
       'transactionId',
       'pairTransactionId',
+      'rateId',
+      'costId',
     ])
       if (op[key] != null) {
         if (typeof op[key] !== 'string') throw investmentError();
@@ -691,6 +764,209 @@ export async function proposeInvestment(
         recurrence: op.recurrence,
         enabled: Number(op.enabled),
       });
+    } else if (op.kind === 'remove_cost' || op.kind === 'remove_fee_rate') {
+      const entity = op.kind === 'remove_cost' ? 'investment_costs' : 'investment_fee_rates';
+      const id = String(op.kind === 'remove_cost' ? op.costId : op.rateId);
+      await read(entity, id);
+      operations.push({ action: 'delete', entity, id });
+      virtual.set(`${entity}:${id}`, null);
+    } else if (op.kind === 'set_fee_rate') {
+      dates(op.validFrom, op.validTo, op.foundOn, op.sourceDate, op.verifiedOn);
+      period(String(op.validFrom), (op.validTo ?? undefined) as string | undefined);
+      if (op.verification === 'verified' && !op.verifiedOn) throw investmentError();
+      const p = await product(op.productId);
+      const percent = percentText(op.percent),
+        discount = percentText(op.discountPercent),
+        amount = minor((op.amountMinor ?? null) as number | null);
+      if (
+        op.valueState === 'unknown'
+          ? percent !== null || amount !== null || discount !== null
+          : (percent === null) === (amount === null)
+      )
+        throw new ToolError(
+          'Známá sazba má právě jednu hodnotu: procento, nebo pevnou částku (i skutečnou nulu). Neznámá sazba nemá hodnotu a není nula.',
+        );
+      if (amount !== null && !op.currency) throw investmentError();
+      if (op.sourceKind === 'kid' && !op.isin)
+        throw new ToolError('Sazba z KID vyžaduje ISIN a platnost dokumentu.');
+      if (op.isin && p.isin && op.isin !== p.isin)
+        throw new ToolError('ISIN sazby neodpovídá produktu.');
+      const values: Row = {
+        product_id: p.id,
+        fee_type: op.feeType,
+        value_state: op.valueState,
+        percent,
+        amount,
+        currency: op.currency ?? null,
+        calculation_base: op.calculationBase ?? null,
+        frequency: op.frequency ?? null,
+        charge_method: op.chargeMethod ?? null,
+        discount_percent: discount,
+        discount_note: op.discountNote ?? null,
+        valid_from: op.validFrom,
+        valid_to: op.validTo ?? null,
+        found_on: op.foundOn,
+        source_kind: op.sourceKind,
+        source_ref: op.sourceRef,
+        source_locator: op.sourceLocator ?? null,
+        source_date: op.sourceDate,
+        isin: op.isin ?? null,
+        share_class: op.shareClass ?? null,
+        verification: op.verification,
+        verified_on: op.verifiedOn ?? null,
+        review_note: op.reviewNote ?? null,
+      };
+      values.source_key = await sha256Hex(
+        JSON.stringify([
+          'rate',
+          p.id,
+          op.feeType,
+          op.sourceKind,
+          op.sourceRef,
+          values.source_locator,
+          op.sourceDate,
+          op.validFrom,
+          values.isin,
+          values.share_class,
+        ]),
+      );
+      await putEvidence('investment_fee_rates', String(op.rateId), values, op.correction === true, [
+        'product_id',
+        'fee_type',
+        'value_state',
+        'percent',
+        'amount',
+        'currency',
+        'calculation_base',
+        'frequency',
+        'charge_method',
+        'discount_percent',
+        'valid_from',
+      ]);
+    } else if (op.kind === 'record_cost') {
+      dates(op.periodFrom, op.periodTo, op.foundOn, op.sourceDate, op.verifiedOn);
+      period(String(op.periodFrom), String(op.periodTo));
+      if (op.verification === 'verified' && !op.verifiedOn) throw investmentError();
+      const p = await product(op.productId);
+      const percent = percentText(op.percent),
+        amount = minor((op.amountMinor ?? null) as number | null),
+        discount = minor((op.discountAmountMinor ?? null) as number | null);
+      if (
+        op.certainty === 'unknown'
+          ? percent !== null || amount !== null || discount !== null
+          : percent === null && amount === null
+      )
+        throw new ToolError(
+          'Skutečný nebo odhadnutý náklad má částku či procento; neznámý náklad nemá žádnou hodnotu a není nula.',
+        );
+      if (op.feeType === 'total' && op.granularity !== 'summary') throw investmentError();
+      if (op.granularity === 'item' && !op.sourceLocator)
+        throw new ToolError(
+          'Nákladová položka vyžaduje sourceLocator (strana/řádek), aby opakované zpracování nevytvořilo duplicitu.',
+        );
+      if (op.valuationId) {
+        const v = (await read('valuations', op.valuationId))!;
+        const statement = v.statement_id
+          ? await scope
+              .prepare(
+                'SELECT period_from,period_to FROM statements WHERE tenant_id=?1 AND id=?2',
+                v.statement_id,
+              )
+              .first<{ period_from: string | null; period_to: string | null }>()
+          : null;
+        const statementPeriod = Boolean(statement?.period_from && statement.period_to);
+        if (
+          op.feeType !== 'total' ||
+          op.periodFrom !== (statementPeriod ? statement!.period_from : v.as_of) ||
+          op.periodTo !== (statementPeriod ? statement!.period_to : v.as_of)
+        )
+          throw new ToolError(
+            'Na souhrn nákladů účetního snímku smí navázat jen celkový souhrn (total) za celé období výpisu. Užší souhrn zapište bez valuationId; zůstane rozpisem souhrnu snímku.',
+          );
+        if (
+          op.granularity !== 'summary' ||
+          op.certainty !== 'actual' ||
+          v.product_id !== null ||
+          !p.account_id ||
+          v.account_id !== p.account_id ||
+          v.costs === null ||
+          v.currency !== op.currency
+        )
+          throw new ToolError(
+            'Souhrn nákladů účetního snímku patří jen ke skutečnému souhrnu produktu na stejném účtu a ve stejné měně.',
+          );
+      }
+      if (op.flowId) {
+        const f = (await read('investment_flows', op.flowId))!;
+        const kind = op.feeType === 'tax' ? 'tax' : 'fee';
+        if (
+          op.granularity !== 'item' ||
+          op.certainty !== 'actual' ||
+          !(JSON.parse(String(f.allocations)) as Allocation[]).some(
+            (a) =>
+              a.productId === p.id &&
+              a.kind === kind &&
+              (a.currency ?? f.currency) === op.currency &&
+              a.amountMinor === amount,
+          )
+        )
+          throw new ToolError(
+            'Nákladová položka toku musí odpovídat jeho alokaci poplatku či daně téhož produktu, měny a částky.',
+          );
+      }
+      const values: Row = {
+        product_id: p.id,
+        fee_type: op.feeType,
+        granularity: op.granularity,
+        certainty: op.certainty,
+        amount,
+        percent,
+        currency: op.currency,
+        calculation_base: op.calculationBase ?? null,
+        charge_method: op.chargeMethod ?? null,
+        discount_amount: discount,
+        period_from: op.periodFrom,
+        period_to: op.periodTo,
+        found_on: op.foundOn,
+        source_kind: op.sourceKind,
+        source_ref: op.sourceRef,
+        source_locator: op.sourceLocator ?? null,
+        source_date: op.sourceDate,
+        verification: op.verification,
+        verified_on: op.verifiedOn ?? null,
+        valuation_id: op.valuationId ?? null,
+        flow_id: op.flowId ?? null,
+        review_note: op.reviewNote ?? null,
+      };
+      values.source_key = await sha256Hex(
+        JSON.stringify([
+          'cost',
+          p.id,
+          op.feeType,
+          op.granularity,
+          op.currency,
+          op.sourceKind,
+          op.sourceRef,
+          values.source_locator,
+          op.sourceDate,
+          op.periodFrom,
+          op.periodTo,
+        ]),
+      );
+      await putEvidence('investment_costs', String(op.costId), values, op.correction === true, [
+        'product_id',
+        'fee_type',
+        'granularity',
+        'certainty',
+        'amount',
+        'percent',
+        'currency',
+        'charge_method',
+        'period_from',
+        'period_to',
+        'valuation_id',
+        'flow_id',
+      ]);
     } else if (op.kind === 'set_plan') {
       dates(op.startsOn, op.endsOn);
       period(String(op.startsOn), (op.endsOn ?? undefined) as string | undefined);
@@ -721,7 +997,15 @@ export async function proposeInvestment(
         ref('persons', row.person_id);
         ref('accounts', row.account_id);
       }
-      if (['valuations', 'investment_mapping_rules', 'investment_plans'].includes(entity))
+      if (
+        [
+          'valuations',
+          'investment_mapping_rules',
+          'investment_plans',
+          'investment_fee_rates',
+          'investment_costs',
+        ].includes(entity)
+      )
         ref('investment_products', row.product_id);
       if (entity === 'investment_mapping_rules') ref('accounts', row.account_id);
       if (entity === 'investment_flows')
@@ -741,6 +1025,8 @@ export async function proposeInvestment(
       remember(entity, id, (rows[i]!.results[0] as Row) ?? null),
     );
   }
+  if (!operations.length && unchanged)
+    throw new ToolError('Sazby a náklady už jsou zaznamenané beze změny; nová sada nevznikne.');
   if (operations.length > 40) throw investmentError();
   try {
     return await proposeChanges(

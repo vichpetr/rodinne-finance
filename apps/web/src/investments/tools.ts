@@ -2,6 +2,7 @@ import { idSchema, dateSchema, pageProperties, readTool } from '../mcp/read-comm
 import type { AnyFamilyTool } from '../mcp/tools';
 import { getApprovedPreview } from '../mcp/approved-changes';
 import { proposeInvestment } from './domain';
+import { listCosts, listFeeRates, productCosts } from './costs';
 import { investmentProposalSchema } from './schema';
 import { proposeInvestmentMatches, productPerformance, type MatchInput } from './bulk';
 import {
@@ -27,7 +28,7 @@ export const INVESTMENT_TOOLS: readonly AnyFamilyTool[] = [
   {
     ...readTool(
       'propose_investment_changes',
-      'Navrhne nejvýše 20 produktů, snímků, doložených toků/alokací, mapování či plánů, nebo úzké odstranění chybně odvozeného toku remove_flow (nikoli bankovních údajů). Nejvýše 100 alokací celkem, 60 výslovných / 80 celkových referencí. Nemění obchodní data do výslovného schválení konkrétní sady přes apply_changes nebo SSR. Investice, aktuální vlastník, mcp:write; žádný automatický souhlas.',
+      'Navrhne nejvýše 20 produktů, snímků, doložených toků/alokací, mapování, plánů, sazeb nákladů (set_fee_rate) či nákladových položek a souhrnů (record_cost), nebo úzké odstranění chybně odvozeného toku remove_flow či chybného nákladu remove_cost / remove_fee_rate (nikoli bankovních údajů). Náklady z výpisů, KID a sazebníků: neznámá hodnota je valueState/certainty unknown, nikdy 0; změna sazby je nový řádek s validFrom; skutečný náklad odhad nepřepisuje, ale nahradí ve výpočtu; nejednoznačný vstup uveďte s reviewNote (zůstane ke kontrole). Položka vyžaduje sourceLocator (strana/řádek); opakované zpracování téhož řádku nic nového nezapíše. Nejvýše 100 alokací celkem, 60 výslovných / 80 celkových referencí. Nemění obchodní data do výslovného schválení konkrétní sady přes apply_changes nebo SSR. Investice, aktuální vlastník, mcp:write; žádný automatický souhlas.',
       'investments',
       {},
       async () => null,
@@ -127,6 +128,28 @@ export const INVESTMENT_TOOLS: readonly AnyFamilyTool[] = [
       (args, { tenant }) => (run as typeof products)(tenant, args),
       name === 'match_investment_transactions' ? ['from', 'to'] : [],
     ),
+  ),
+  readTool<{ productId: string; from: string; to: string }>(
+    'summarize_investment_costs',
+    'Náklady produktu za období odděleně: skutečné (actual), odhady (estimates, nahrazené skutečným nákladem jsou superseded_by_actual), neznámé (unknown, nikdy 0) a pokrytí období skutečnými záznamy. Souhrn za období je autoritativní, položky uvnitř jsou jen rozpis (within_summary) a nepřičítají se; překryvy bez vnoření jsou conflict a nevstupují do součtů. Souhrn valuations.costs účetního snímku se váže na období výpisu (jen jediný produkt na účtu, jinak account_level). alreadyInValueMinor (strženo v portfoliu nebo v ceně/NAV) se od hodnoty znovu neodečítá; paidOutsideMinor hodnota neobsahuje. Sazby po úsecích podle validFrom a přednosti zdroje výpis > smlouva > KID > sazebník. Měny se nesčítají; není to výnos. Nejvýš 3700 dní.',
+    'investments',
+    { productId: idSchema, from: dateSchema, to: dateSchema },
+    (args, { tenant }) => productCosts(tenant, args),
+    ['productId', 'from', 'to'],
+  ),
+  readTool<ReadInvestmentInput>(
+    'list_investment_costs',
+    `Zaznamenané nákladové položky a souhrny produktů (skutečné, odhady, neznámé) se zdrojem, ověřením a způsobem úhrady; filtr from/to podle překryvu období. Pro výpočet použijte summarize_investment_costs, výpis sám dvojí započtení neřeší. ${description}`,
+    'investments',
+    properties,
+    (args, { tenant }) => listCosts(tenant, args),
+  ),
+  readTool<ReadInvestmentInput>(
+    'list_investment_fee_rates',
+    `Doložené sazby nákladů (procento nebo pevná částka, základ, frekvence, platnost, zdroj a přednost, ISIN/třída, sleva). Neznámá sazba má valueState unknown, není nula. ${description}`,
+    'investments',
+    properties,
+    (args, { tenant }) => listFeeRates(tenant, args),
   ),
   readTool<{ planId: string; from: string; to: string }>(
     'reconcile_investment_plan',
