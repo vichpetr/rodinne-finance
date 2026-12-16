@@ -12,6 +12,10 @@ const GLOBAL_TABLES = new Set([
   // Stav OAuth vázaný na prohlížeč nebo uživatele, ne na rodinu.
   'mcp_consent_claims',
   'mcp_usage',
+  // MCP připojení patří uživateli (RFIN-69); přístup k domácnosti je v mcp_connection_households.
+  'mcp_connections',
+  // Záznam pokusu vzniká dřív, než nástroj určí domácnost; bez ní zůstane tenant_id NULL.
+  'mcp_tool_calls',
 ]);
 
 async function tables(): Promise<string[]> {

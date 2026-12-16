@@ -132,7 +132,7 @@ const MESSAGES = {
     kind: 'warning' as const,
     text: `Čtení e-mailů se přerušilo (databáze je teď nejspíš přetížená). Zpracováno: ${p.n?.zpracovano ?? 0}. Zkuste to za chvíli znovu, naváže se na zbytek.`,
   }),
-  connection_revoked: fixed('info', 'Přístup aplikace je zrušený.'),
+  connection_revoked: fixed('info', 'Přístup aplikace k domácnosti je odebraný.'),
   change_applied: fixed('success', 'Sada změn je potvrzená a provedená.'),
   change_rejected: fixed('info', 'Sada změn je odmítnutá.'),
   change_reverted: fixed('success', 'Sada změn je vrácená.'),

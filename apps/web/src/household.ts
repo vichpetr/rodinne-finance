@@ -12,7 +12,7 @@ const ROLES: Record<Role, string> = {
   guest: 'host (vidí jen vybrané moduly)',
 };
 
-const MODULE_NAMES: Record<Module, string> = {
+export const MODULE_NAMES: Record<Module, string> = {
   transactions: 'pohyby a výpisy',
   investments: 'investice',
   subscriptions: 'předplatná',

@@ -1,5 +1,5 @@
-import type { TenantScope } from '../tenancy';
-import type { AnyFamilyTool, McpPrincipal } from './tools';
+import type { Access } from '../tenancy';
+import type { McpPrincipal } from './tools';
 
 /** Požadavky (JSON-RPC zprávy) na uživatele za hodinu, přes všechna připojení, klienty a IP. */
 export const HOURLY_REQUEST_LIMIT = 1000;
@@ -68,18 +68,22 @@ export type Outcome = 'ok' | 'denied' | 'error' | 'rejected';
 export type AttemptLog = {
   /** Záznam pro právě spouštěný nástroj; bez něj se nástroj nesmí spustit. */
   take(id: unknown, tool: string): string | undefined;
-  finish(callId: string, outcome: Outcome): Promise<void>;
+  /** `tenantId` = domácnost, se kterou volání pracovalo (null, když se žádná neurčila). */
+  finish(callId: string, outcome: Outcome, tenantId?: string | null): Promise<void>;
   /** Pokusy, které SDK odmítlo dřív, než došlo k nástroji. */
   rejectUntaken(): Promise<void>;
 };
 
 const key = (id: unknown, tool: string) => JSON.stringify([id ?? null, tool]);
 
-/** Zapíše metadata pokusů před jejich zpracováním. Jméno neregistrovaného nástroje se neukládá. */
+/**
+ * Zapíše metadata pokusů před jejich zpracováním, zatím bez domácnosti (určí ji až nástroj).
+ * Jméno neregistrovaného nástroje se neukládá.
+ */
 export async function logAttempts(
-  tenant: TenantScope,
+  db: D1Database,
   principal: McpPrincipal,
-  tools: readonly AnyFamilyTool[],
+  tools: readonly { name: string; access: Access }[],
   calls: ParsedRequest['calls'],
 ): Promise<AttemptLog> {
   const pending = new Map<string, string[]>();
@@ -88,28 +92,31 @@ export async function logAttempts(
     const callId = crypto.randomUUID();
     const slot = key(call.id, tool?.name ?? 'unknown');
     pending.set(slot, [...(pending.get(slot) ?? []), callId]);
-    return tenant.prepare(
-      `INSERT INTO mcp_tool_calls (tenant_id, id, user_id, connection_id, client_id, tool, access, outcome)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'started')`,
-      callId,
-      principal.userId,
-      principal.connectionId,
-      principal.clientId,
-      tool?.name ?? 'unknown',
-      tool?.access ?? null,
-    );
+    return db
+      .prepare(
+        `INSERT INTO mcp_tool_calls (id, user_id, connection_id, client_id, tool, access, outcome)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'started')`,
+      )
+      .bind(
+        callId,
+        principal.userId,
+        principal.connectionId,
+        principal.clientId,
+        tool?.name ?? 'unknown',
+        tool?.access ?? null,
+      );
   });
-  if (statements.length) await tenant.batch(statements);
+  if (statements.length) await db.batch(statements);
 
-  const finish = async (callId: string, outcome: Outcome) => {
+  const finish = async (callId: string, outcome: Outcome, tenantId: string | null = null) => {
     // Práce už proběhla: chyba zápisu nesmí změnit odpověď, záznam zůstane 'started'.
     try {
-      await tenant
+      await db
         .prepare(
-          `UPDATE mcp_tool_calls SET outcome = ?3 WHERE tenant_id = ?1 AND id = ?2 AND outcome = 'started'`,
-          callId,
-          outcome,
+          `UPDATE mcp_tool_calls SET outcome = ?2, tenant_id = ?3
+           WHERE id = ?1 AND connection_id = ?4 AND outcome = 'started'`,
         )
+        .bind(callId, outcome, tenantId, principal.connectionId)
         .run();
     } catch (error) {
       console.error('mcp audit update failed', error instanceof Error ? error.name : 'unknown');

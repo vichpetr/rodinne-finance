@@ -1,9 +1,43 @@
 # Rodinné finance přes MCP
 
-Server používá OAuth připojení z RFIN-23; čtení potřebuje `mcp:read`. Rodina je pevně daná souhlasem; žádný
-nástroj nepřijímá tenant ID, SQL, název tabulky ani sloupce. Aktuální členství, role, modul,
-stáří a zrušení připojení se ověřují při každém volání. Změna role/modulů platí i pro již
-vydaný token. Čtecí nástroje nemění doménová data; kvóta a audit provozních metadat se zapisují. Schvalované zápisy jsou popsány níže.
+Server používá OAuth připojení z RFIN-23; čtení potřebuje `mcp:read`. Žádný nástroj nepřijímá
+SQL, název tabulky ani sloupce. Aktuální členství, role, modul, úroveň, stáří a zrušení připojení
+se ověřují při každém volání. Změna role/modulů/úrovně platí i pro již vydaný token. Čtecí
+nástroje nemění doménová data; kvóta a audit provozních metadat se zapisují. Schvalované zápisy
+jsou popsány níže.
+
+## Připojení a domácnosti (RFIN-69)
+
+Připojení patří uživateli, ne domácnosti. U každé domácnosti, kde je uživatel členem, má
+připojení jednu úroveň (`mcp_connection_households`):
+
+| Úroveň                     | Co smí                                                                                   | Kdo ji může zvolit                     |
+| -------------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------- |
+| bez přístupu (žádný řádek) | nic, domácnost se ani nevypíše                                                           | každý                                  |
+| `read`                     | číst data povolených modulů                                                              | vlastník, člen, host (jen jeho moduly) |
+| `propose`                  | navíc zápisové nástroje (návrhy sad, nahrání výpisu či dokladu); schvaluje se v aplikaci | vlastník                               |
+| `apply`                    | navíc `apply_changes`, `reject_changes`, `revert_changes`                                | vlastník                               |
+
+- Úroveň se vždy omezí aktuální rolí (nevlastník jen `read`) a scope tokenu. Volitelné zúžení
+  modulů (`modules`, null = vše, co dovolí role) platí pro nástroje i pro `TenantScope.can`
+  uvnitř nich, takže kontext jiného modulu se neukáže.
+- Souhlas ukáže všechny nearchivované domácnosti s předvyplněným „Čtení“; povolit jde jen
+  připojení s aspoň jednou domácností. Domácnost, do které uživatel získá přístup později,
+  je bez přístupu. Vlastník domácnosti dostane scope `mcp:write` jako strop; skutečný zápis
+  určuje úroveň.
+- Úrovně a moduly mění uživatel bez nového připojení na `/pripojene-aplikace` (Můj účet ›
+  Připojené aplikace), tam připojení i zruší (pro všechny domácnosti). Na
+  `/t/:tenantId/pripojeni` vidí vlastník připojení všech členů k domácnosti a smí přístup
+  jen odebrat, nikdy zvýšit. Každá změna je v `audit_log` dotčené domácnosti.
+- `list_households` vrátí povolené domácnosti (`householdId`, název, role, úroveň, moduly).
+  Každý doménový nástroj má volitelný `householdId`; bez něj projde, jen když je povolená
+  právě jedna domácnost, jinak chyba vyjmenuje možnosti. Volání nikdy nepracuje s víc
+  domácnostmi; cizí ID sady změn vrací totéž co neexistující.
+- Token nese jen uživatele a připojení. Starší tokeny s `tenantId` fungují dál, domácnost
+  se bere z D1 (migrace 0040 převedla každé připojení na jednu domácnost s úrovní `apply`
+  při `mcp:write`, jinak `read`).
+- `mcp_tool_calls.tenant_id` je domácnost, se kterou volání pracovalo; `list_households` a
+  volání bez platné domácnosti ho mají prázdné. Kvóta zůstává na uživatele.
 
 ## Společný kontrakt
 
@@ -197,8 +231,9 @@ filtr účastníka uvnitř rodiny. Schvalované zápisy níže používají exis
 ## Schvalované zápisy — modul transactions
 
 `propose_changes`, `apply_changes`, `reject_changes` a `revert_changes` potřebují `mcp:write`
-a aktuálního vlastníka. `list_change_sets` a `get_change_set` potřebují `mcp:read`, ale také
-vlastníka. Role, modul, uživatel a pevná rodina připojení se ověřují znovu při každém volání;
+a aktuálního vlastníka; `apply_changes`, `reject_changes` a `revert_changes` navíc úroveň
+`apply` u domácnosti. `list_change_sets` a `get_change_set` potřebují `mcp:read`, ale také
+vlastníka. Role, modul, úroveň, uživatel a domácnost volání se ověřují znovu při každém volání;
 vlastnické oprávnění se kontroluje i uvnitř atomické dávky. Souhlas s OAuth není souhlas
 s finanční změnou. Modelový přepínač typu humanConfirmed se nepřijímá a nepovažoval by se
 za důkaz lidského rozhodnutí.

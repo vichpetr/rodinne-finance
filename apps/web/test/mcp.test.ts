@@ -16,7 +16,7 @@ import { FAMILY_TOOLS } from '../src/mcp/server';
 import { ToolError, type AnyFamilyTool } from '../src/mcp/tools';
 import { importStatement } from '../src/statements/import';
 import { MAX_MCP_STATEMENT_BYTES } from '../src/statements/tools';
-import { listMemberships, TenantScope } from '../src/tenancy';
+import { listMemberships, MODULES, TenantScope } from '../src/tenancy';
 import type { Bindings } from '../src/types';
 import { RB_CSV } from './statements/csv-fixtures';
 
@@ -160,13 +160,28 @@ async function consentPage(cookie: string, url: string) {
   return { res, html, handle, cookie: `${cookie}; ${binding}` };
 }
 
+/**
+ * Formulář souhlasu: `tenant` (a `write`) je zkratka pro jednu domácnost s úrovní čtení (nebo
+ * návrhy i schvalování) a všemi moduly.
+ */
+function consentForm(fields: Record<string, string>): URLSearchParams {
+  const { tenant, write, ...rest } = fields;
+  const form = new URLSearchParams(rest);
+  if (tenant !== undefined) {
+    form.append('h', tenant);
+    form.append(`level:${tenant}`, write === 'on' ? 'apply' : 'read');
+    for (const m of MODULES) form.append(`modules:${tenant}`, m);
+  }
+  return form;
+}
+
 function decide(cookie: string, fields: Record<string, string>, origin = BASE, target?: Bindings) {
   return send(
     `${BASE}/authorize`,
     {
       method: 'POST',
       headers: { cookie, origin, 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams(fields).toString(),
+      body: consentForm(fields).toString(),
     },
     target,
   );
@@ -360,6 +375,7 @@ beforeEach(async () => {
       'DELETE FROM categories',
       'DELETE FROM persons',
       'DELETE FROM mcp_consent_claims',
+      'DELETE FROM mcp_tool_calls',
       'DELETE FROM tenants',
       'DELETE FROM sessions',
       'DELETE FROM users',
@@ -573,7 +589,8 @@ describe('tokens', () => {
   it('issues short-lived tokens, rotates refresh and revokes on code replay', async () => {
     const { tokens, exchange, clientId } = await connect();
     expect(tokens.expires_in).toBe(600);
-    expect(tokens.scope).toBe('mcp:read');
+    // Vlastník dostane zápisový strop; skutečný přístup určují úrovně domácností.
+    expect(tokens.scope).toBe('mcp:read mcp:write');
     const refreshed = await tokenRequest({
       grant_type: 'refresh_token',
       client_id: clientId,
@@ -663,6 +680,7 @@ describe('MCP transport', () => {
       const client = await mcpClient(tokens.access_token, mode);
       const { tools } = await client.listTools();
       expect(tools.map((t) => t.name)).toEqual([
+        'list_households',
         ...FAMILY_TOOLS.map((t) => t.name),
         'test_read',
         'test_docs',
@@ -744,17 +762,22 @@ describe('tool protections', () => {
     ['removed membership', "DELETE FROM memberships WHERE user_id = 'member'"],
     ['disabled user', "UPDATE users SET disabled = 1 WHERE id = 'member'"],
     ['downgrade to guest', "UPDATE memberships SET role = 'guest' WHERE user_id = 'member'"],
-  ])('cuts off access and refresh after %s', async (_name, sql) => {
+  ])('cuts off access to the household after %s', async (name, sql) => {
     const { tokens, clientId } = await connect('member');
-    expect((await rpc(tokens.access_token, 'tools/list')).status).toBe(200);
+    expect((await call(tokens.access_token, 'test_read')).error).toBe(false);
     await env.DB.prepare(sql).run();
-    expect((await rpc(tokens.access_token, 'tools/list')).status).toBe(401);
+    if (name === 'disabled user') {
+      expect((await rpc(tokens.access_token, 'tools/list')).status).toBe(401);
+    } else {
+      expect((await call(tokens.access_token, 'test_read')).error).toBe(true);
+    }
     const refresh = await tokenRequest({
       grant_type: 'refresh_token',
       client_id: clientId,
       refresh_token: tokens.refresh_token,
     });
-    expect(refresh.status).toBe(400);
+    // Zakázaný uživatel ztratí celé připojení; jinak připojení (uživatele) trvá bez té domácnosti.
+    expect(refresh.status).toBe(name === 'disabled user' ? 400 : 200);
   });
 
   it('keeps two clients and two families separate', async () => {
@@ -763,7 +786,7 @@ describe('tool protections', () => {
     ).run();
     const clientId = await registerClient();
     const a = await connect('owner', { clientId });
-    const b = await connect('owner', { clientId, tenant: 't2' });
+    const b = await connect('owner', { tenant: 't2' });
     const [first, second] = await Promise.all([
       call(a.tokens.access_token, 'test_read'),
       call(b.tokens.access_token, 'test_read'),
@@ -772,8 +795,13 @@ describe('tool protections', () => {
     expect(first.text).not.toContain('Cizí účet');
     expect(second.text).toContain('Cizí účet');
     expect(second.text).not.toContain('Účet A');
+    // Připojení k jedné domácnosti nesmí do druhé ani s výslovným householdId.
+    expect(await call(a.tokens.access_token, 'test_read', { householdId: 't2' })).toEqual({
+      error: true,
+      text: 'Domácnost t2 není pro toto připojení dostupná. Dostupné: t1 (Rodina A).',
+    });
 
-    // Nové povolení téhož klienta pro tutéž rodinu nahrazuje staré.
+    // Nové povolení téhož registrovaného klienta nahrazuje uživatelovo staré připojení.
     const again = await connect('owner', { clientId });
     expect((await rpc(a.tokens.access_token, 'tools/list')).status).toBe(401);
     expect((await rpc(again.tokens.access_token, 'tools/list')).status).toBe(200);
@@ -993,7 +1021,12 @@ describe('guests and expiry', () => {
     expect((await call(token, 'test_docs')).error).toBe(true);
     expect((await call(token, 'test_read')).error).toBe(false);
     await setModules('[]');
-    expect((await rpc(token, 'tools/list')).status).toBe(401);
+    // Připojení patří uživateli a trvá; domácnost bez čitelného modulu jen zmizí z jeho přístupu.
+    expect((await rpc(token, 'tools/list')).status).toBe(200);
+    expect(await call(token, 'test_read')).toEqual({
+      error: true,
+      text: 'Připojení nemá přístup k žádné domácnosti. Povolte ji v aplikaci: Můj účet › Připojené aplikace.',
+    });
     expect(writes).toBe(0);
   });
 
@@ -1149,23 +1182,26 @@ describe('guests and expiry', () => {
 });
 
 describe('connected applications', () => {
+  const post = (url: string, cookie: string, body: string | URLSearchParams, origin = BASE) =>
+    send(url, {
+      method: 'POST',
+      headers: { cookie, origin, 'content-type': 'application/x-www-form-urlencoded' },
+      body: body.toString(),
+    });
+
   it('lets only the owner of a connection revoke it, with CSRF protection', async () => {
     const { tokens, clientId } = await connect();
     const row = await env.DB.prepare('SELECT id FROM mcp_connections').first<{ id: string }>();
-    const url = `${BASE}/t/t1/pripojeni`;
+    const url = `${BASE}/pripojene-aplikace`;
     const revoke = (cookie: string, origin = BASE, body = 'potvrzeno=1') =>
-      send(`${url}/${row!.id}/zrusit`, {
-        method: 'POST',
-        headers: { cookie, origin, 'content-type': 'application/x-www-form-urlencoded' },
-        body,
-      });
+      post(`${url}/${row!.id}/zrusit`, cookie, body, origin);
     const owner = await session('owner');
     expect(await (await send(url, { headers: { cookie: owner } })).text()).toContain(
       'Testovací klient',
     );
     expect((await revoke(await session('member'))).status).toBe(404);
     expect((await revoke(owner, 'https://evil.example')).status).toBe(403);
-    expect((await revoke(owner, BASE, '')).status).toBe(303);
+    expect((await revoke(owner, BASE, '')).status).toBe(400);
     expect(
       await env.DB.prepare('SELECT revoked_at FROM mcp_connections').first('revoked_at'),
     ).toBeNull();
@@ -1181,9 +1217,150 @@ describe('connected applications', () => {
     const grants = await Promise.all(keys.map(({ name }) => env.OAUTH_KV.get(name, 'text')));
     expect(grants.join()).not.toContain(row!.id);
     const audit = await env.DB.prepare(
-      "SELECT action FROM audit_log WHERE entity = 'mcp_connections' ORDER BY id",
+      "SELECT tenant_id, entity, action FROM audit_log WHERE entity LIKE 'mcp_%' ORDER BY id",
     ).all();
-    expect(audit.results).toEqual([{ action: 'insert' }, { action: 'update' }]);
+    expect(audit.results).toEqual([
+      { tenant_id: 't1', entity: 'mcp_connection_households', action: 'insert' },
+      { tenant_id: 't1', entity: 'mcp_connections', action: 'insert' },
+      { tenant_id: 't1', entity: 'mcp_connections', action: 'update' },
+    ]);
+  });
+
+  it('lets one connection work with several households, one per call', async () => {
+    await env.DB.prepare(
+      "INSERT INTO memberships (tenant_id, user_id, role) VALUES ('t2', 'owner', 'owner')",
+    ).run();
+    const { tokens } = await connect();
+    const token = tokens.access_token;
+    const households = async () =>
+      JSON.parse((await call(token, 'list_households')).text) as {
+        households: { householdId: string; level: string; modules: string[] }[];
+      };
+    // Domácnost bez povolení na souhlasu je bez přístupu.
+    expect((await households()).households.map((h) => h.householdId)).toEqual(['t1']);
+    expect((await call(token, 'test_read')).text).toContain('Účet A');
+
+    const id = (await env.DB.prepare('SELECT id FROM mcp_connections').first<{ id: string }>())!.id;
+    const owner = await session('owner');
+    const form = new URLSearchParams();
+    for (const [tenant, level] of [
+      ['t1', 'read'],
+      ['t2', 'propose'],
+    ]) {
+      form.append('h', tenant!);
+      form.append(`level:${tenant}`, level!);
+    }
+    form.append('modules:t1', 'transactions');
+    for (const m of MODULES) form.append('modules:t2', m);
+    expect((await post(`${BASE}/pripojene-aplikace/${id}`, owner, form)).status).toBe(303);
+    expect((await households()).households).toEqual([
+      expect.objectContaining({ householdId: 't1', level: 'read', modules: ['transactions'] }),
+      expect.objectContaining({ householdId: 't2', level: 'propose', modules: [...MODULES] }),
+    ]);
+
+    expect(await call(token, 'test_read')).toEqual({
+      error: true,
+      text: 'Připojení má přístup k víc domácnostem, zadejte householdId. Dostupné: t1 (Rodina A), t2 (Rodina B).',
+    });
+    const first = await call(token, 'test_read', { householdId: 't1' });
+    const second = await call(token, 'test_read', { householdId: 't2' });
+    expect(first.text).toContain('Účet A');
+    expect(first.text).not.toContain('Cizí účet');
+    expect(second.text).toContain('Cizí účet');
+    expect(second.text).not.toContain('Účet A');
+    // Zúžené moduly a úroveň platí jen v dané domácnosti.
+    expect((await call(token, 'test_docs', { householdId: 't1' })).error).toBe(true);
+    expect((await call(token, 'test_docs', { householdId: 't2' })).error).toBe(false);
+    expect((await call(token, 'test_write', { householdId: 't1' })).error).toBe(true);
+    expect((await call(token, 'test_write', { householdId: 't2' })).error).toBe(false);
+    expect(writes).toBe(1);
+    // Návrhy smí, schvalovat přes MCP ne.
+    expect(await call(token, 'apply_changes', { householdId: 't2', changeSetId: 'x' })).toEqual({
+      error: true,
+      text: 'Připojení u této domácnosti sady změn jen navrhuje. Potvrďte je v aplikaci na stránce Ke schválení.',
+    });
+    const calls = await env.DB.prepare(
+      "SELECT tenant_id, tool, outcome FROM mcp_tool_calls WHERE tool IN ('test_read', 'apply_changes') ORDER BY rowid",
+    ).all();
+    expect(calls.results).toEqual([
+      { tenant_id: 't1', tool: 'test_read', outcome: 'ok' },
+      { tenant_id: null, tool: 'test_read', outcome: 'denied' },
+      { tenant_id: 't1', tool: 'test_read', outcome: 'ok' },
+      { tenant_id: 't2', tool: 'test_read', outcome: 'ok' },
+      { tenant_id: 't2', tool: 'apply_changes', outcome: 'denied' },
+    ]);
+    const audit = await env.DB.prepare(
+      "SELECT tenant_id, action FROM audit_log WHERE entity = 'mcp_connection_households' ORDER BY id",
+    ).all();
+    expect(audit.results).toEqual([
+      { tenant_id: 't1', action: 'insert' },
+      { tenant_id: 't1', action: 'update' },
+      { tenant_id: 't2', action: 'insert' },
+    ]);
+  });
+
+  it('never raises a level above the role or a member above read', async () => {
+    const { tokens } = await connect('member');
+    const id = (await env.DB.prepare('SELECT id FROM mcp_connections').first<{ id: string }>())!.id;
+    const form = new URLSearchParams({
+      h: 't1',
+      'level:t1': 'apply',
+      'modules:t1': 'transactions',
+    });
+    const res = await post(`${BASE}/pripojene-aplikace/${id}`, await session('member'), form);
+    expect(res.status).toBe(400);
+    expect(
+      await (
+        await post(`${BASE}/pripojene-aplikace/${id}`, await session('owner'), form)
+      ).status,
+    ).toBe(404);
+    expect((await call(tokens.access_token, 'test_read')).error).toBe(false);
+    // Vlastníkovi, kterého degradují, klesne úroveň s rolí bez nového souhlasu.
+    const write = await connect('owner', { write: true });
+    expect((await call(write.tokens.access_token, 'test_write')).error).toBe(false);
+    await env.DB.prepare("UPDATE memberships SET role = 'member' WHERE user_id = 'owner'").run();
+    const listed = JSON.parse((await call(write.tokens.access_token, 'list_households')).text) as {
+      households: { level: string }[];
+    };
+    expect(listed.households).toEqual([expect.objectContaining({ level: 'read' })]);
+  });
+
+  it('lets the household owner see members’ connections and only remove their access', async () => {
+    const member = await connect('member');
+    const own = await connect('owner');
+    const memberConnection = (await env.DB.prepare(
+      "SELECT id FROM mcp_connections WHERE user_id = 'member'",
+    ).first<{ id: string }>())!.id;
+    const ownerConnection = (await env.DB.prepare(
+      "SELECT id FROM mcp_connections WHERE user_id = 'owner'",
+    ).first<{ id: string }>())!.id;
+    const url = `${BASE}/t/t1/pripojeni`;
+    const owner = await session('owner');
+    const memberSession = await session('member');
+    const ownerPage = await (await send(url, { headers: { cookie: owner } })).text();
+    expect(ownerPage).toContain('member@example.com');
+    expect(ownerPage).toContain(`${ownerConnection}/odebrat`);
+    const memberPage = await (await send(url, { headers: { cookie: memberSession } })).text();
+    expect(memberPage).not.toContain(`${ownerConnection}/odebrat`);
+    // Člen cizí připojení neodebere.
+    expect(
+      (await post(`${url}/${ownerConnection}/odebrat`, memberSession, 'potvrzeno=1')).status,
+    ).toBe(404);
+    expect((await post(`${url}/${memberConnection}/odebrat`, owner, 'potvrzeno=1')).status).toBe(
+      303,
+    );
+    expect((await call(member.tokens.access_token, 'test_read')).error).toBe(true);
+    expect((await call(own.tokens.access_token, 'test_read')).error).toBe(false);
+    // Připojení člena trvá; přístup si může vrátit jen sám.
+    expect(
+      await env.DB.prepare('SELECT revoked_at FROM mcp_connections WHERE id = ?1')
+        .bind(memberConnection)
+        .first('revoked_at'),
+    ).toBeNull();
+    const audit = await env.DB.prepare(
+      "SELECT tenant_id, user_id, action FROM audit_log WHERE entity = 'mcp_connection_households' AND action = 'delete'",
+    ).all();
+    expect(audit.results).toEqual([{ tenant_id: 't1', user_id: 'owner', action: 'delete' }]);
   });
 });
 
@@ -3309,10 +3486,13 @@ describe('upload_statement', () => {
       "UPDATE memberships SET modules = '[\"transactions\"]' WHERE user_id = 'guest'",
     ).run();
     const args = { fileName: 'vypis.csv', base64: b64(csv) };
-    const denied = 'K této akci nemáte oprávnění (mcp:write).';
+    const denied = 'K této akci nemáte v domácnosti oprávnění (zápis, modul transactions).';
     for (const user of ['member', 'guest', 'owner']) {
       const token = (await connect(user)).tokens.access_token;
-      expect(await upload(token, args)).toEqual({ error: true, text: denied });
+      expect(await upload(token, args)).toEqual({
+        error: true,
+        text: user === 'owner' ? denied : 'K této akci nemáte oprávnění (mcp:write).',
+      });
     }
     const write = (await connect('owner', { write: true })).tokens.access_token;
     await env.DB.prepare("UPDATE memberships SET role = 'member' WHERE user_id = 'owner'").run();
@@ -3330,11 +3510,10 @@ describe('upload_statement', () => {
     await env.DB.prepare(
       "UPDATE tenants SET archived_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = 't1'",
     ).run();
-    const res = await rpc(write, 'tools/call', {
-      name: 'upload_statement',
-      arguments: { fileName: 'vypis.csv', base64: b64(csv) },
+    expect(await upload(write, { fileName: 'vypis.csv', base64: b64(csv) })).toEqual({
+      error: true,
+      text: 'Připojení nemá přístup k žádné domácnosti. Povolte ji v aplikaci: Můj účet › Připojené aplikace.',
     });
-    expect(res.status).toBe(401);
     expect(await count('statements')).toBe(0);
   });
 

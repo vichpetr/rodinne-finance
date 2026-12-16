@@ -26,7 +26,12 @@ import {
   summarizeTransactions,
 } from './read-transactions';
 import type { AttemptLog } from './attempts';
-import { registerFamilyTool, type AnyFamilyTool, type McpPrincipal } from './tools';
+import {
+  registerFamilyTool,
+  registerHouseholdsTool,
+  type AnyFamilyTool,
+  type McpPrincipal,
+} from './tools';
 
 export const MAX_MCP_BODY = 1024 * 1024;
 
@@ -75,6 +80,7 @@ export async function serveMcp(
         { name: 'rodinne-finance', version: '1.0.0' },
         { capabilities: { tools: { listChanged: false } } },
       );
+      registerHouseholdsTool(server, db, principal, attempts);
       for (const tool of tools)
         registerFamilyTool(server, db, principal, attempts, tool, files, passwordKey);
       return server;

@@ -13,7 +13,8 @@ import { button, callout } from '../ui';
 import { listMemberships, TenantScope, type Membership } from '../tenancy';
 import type { AppEnv } from '../types';
 import { AUTHORIZE_PATH, mcpConfig, SCOPE_READ, SCOPE_WRITE } from './config';
-import { connectionAudit, mayConnect, revokeConnections, type McpProps } from './connections';
+import { grantStatements, mayConnect, revokeConnections, type McpProps } from './connections';
+import { grantsTable, parseGrants } from './grants-form';
 
 function oauth(c: Context<AppEnv>): OAuthHelpers | null {
   return mcpConfig(c.env) ? (c.env.OAUTH_PROVIDER ?? null) : null;
@@ -63,28 +64,27 @@ function failure(c: Context<AppEnv>, error: unknown) {
   throw error;
 }
 
-const ROLE_NOTE = { owner: '', member: ' (jen čtení)', guest: ' (jen čtení vybraných modulů)' };
+/**
+ * Zápisový scope dostane připojení uživatele, který je někde vlastník. Je to jen strop: co smí
+ * v konkrétní domácnosti, určují úrovně v D1 (výchozí čtení), a ty jdou zvýšit bez nového připojení.
+ */
+const grantedScope = (memberships: Membership[]) =>
+  memberships.some((m) => m.role === 'owner') ? [SCOPE_READ, SCOPE_WRITE] : [SCOPE_READ];
 
 function consentBody(
   details: ConsentDescription,
   handle: string,
   memberships: Membership[],
+  error = '',
 ): string {
   const who = details.clientDomain
     ? `Vydavatel: <strong>${escape(details.clientDomain)}</strong>`
     : 'Aplikace se zaregistrovala sama, její název není ověřený.';
-  const options = memberships
-    .map(
-      (m) =>
-        `<option value="${escape(m.tenantId)}">${escape(m.tenantName)}${ROLE_NOTE[m.role]}</option>`,
-    )
-    .join('');
-  const write = memberships.some((m) => m.role === 'owner')
-    ? `<p><label class="check"><input type="checkbox" name="write"${details.scope.includes(SCOPE_WRITE) ? ' checked' : ''}> Zápis a úpravy dat (${SCOPE_WRITE}), jen u rodiny, kde jste vlastník</label></p>`
-    : '';
   return (
-    '<h1>Připojit aplikaci?</h1><div class="card">' +
-    `<p><strong>${escape(details.clientName)}</strong> žádá o přístup k datům rodiny.</p><p>${who}</p>` +
+    '<h1>Připojit aplikaci?</h1>' +
+    (error ? callout('error', `<p>${escape(error)}</p>`) : '') +
+    '<div class="card">' +
+    `<p><strong>${escape(details.clientName)}</strong> žádá o přístup k vašim domácnostem.</p><p>${who}</p>` +
     `<p>Přístup bude odeslán na <strong>${escape(details.redirectHost)}</strong>.</p>` +
     (details.redirectIsLoopback
       ? callout(
@@ -95,11 +95,11 @@ function consentBody(
       : '') +
     `<form method="post" action="${AUTHORIZE_PATH}">` +
     `<input type="hidden" name="handle" value="${escape(handle)}">` +
-    `<p><label>Rodina <select name="tenant">${options}</select></label></p>` +
-    `<p>Čtení dat (${SCOPE_READ}). Čísla účtů se aplikaci předávají zamaskovaná.</p>${write}` +
+    '<p>U každé domácnosti zvolte, jestli a jak k ní aplikace smí. Čísla účtů se aplikaci předávají zamaskovaná.</p>' +
+    grantsTable(memberships, grantedScope(memberships), new Map(), 'read') +
     `<p class="actions">${button('Povolit', { icon: 'check', attrs: 'name="decision" value="approve"' })} ` +
     `${button('Zamítnout', { variant: 'reject', icon: 'close', attrs: 'name="decision" value="deny"' })}</p></form></div>` +
-    '<p class="muted">Přístup platí nejvýš 30 dní, dřív ho zrušíte v sekci Připojené aplikace.</p>'
+    '<p class="muted">Přístup platí nejvýš 30 dní. Úrovně změníte a připojení zrušíte v aplikaci: Můj účet › Připojené aplikace. Domácnost, do které získáte přístup později, bude bez přístupu, dokud ji tam nepovolíte.</p>'
   );
 }
 
@@ -158,7 +158,7 @@ export function consentRoutes() {
     if (!helpers) return c.notFound();
     const user = await getSessionUser(c);
     if (!user) return c.text('Nepřihlášeno', 401);
-    const form = await c.req.parseBody();
+    const form = await c.req.parseBody({ all: true });
     const handle = typeof form.handle === 'string' ? form.handle : '';
     try {
       if (form.decision !== 'approve') {
@@ -166,50 +166,65 @@ export function consentRoutes() {
         if (!(await claimDecision(c.env.DB, handle))) return invalid(c, USED);
         return new Response(null, { status: 302, headers: denied.headers });
       }
-      const membership = (await eligible(c.env.DB, user.id)).find(
-        (m) => m.tenantId === form.tenant,
-      );
-      if (!membership) return invalid(c, 'K této rodině aplikaci připojit nemůžete.');
-      const write = form.write === 'on';
-      if (write && membership.role !== 'owner') {
-        return invalid(c, 'Zápis může povolit jen vlastník rodiny. Vraťte se a zrušte zaškrtnutí.');
+      const memberships = await eligible(c.env.DB, user.id);
+      const grants = parseGrants(form as Record<string, unknown>, memberships, [
+        SCOPE_READ,
+        SCOPE_WRITE,
+      ]);
+      if (typeof grants === 'string') return invalid(c, `${grants} Vraťte se a upravte volbu.`);
+      const chosen = [...grants.values()].filter((g) => g !== null);
+      if (!chosen.length) {
+        return invalid(c, 'Povolte přístup aspoň k jedné domácnosti. Vraťte se a upravte volbu.');
       }
-      const scope = write ? [SCOPE_READ, SCOPE_WRITE] : [SCOPE_READ];
-      const approved = await helpers.approveConsent(c.req.raw, handle, { scope });
+      const approved = await helpers.approveConsent(c.req.raw, handle);
       if (!(await claimDecision(c.env.DB, handle))) return invalid(c, USED);
       const request = approved.request;
       const problem = checkRequest(c, request);
       if (problem) return invalid(c, problem);
-      const details = await helpers.describeConsent(request);
+      const scope = grantedScope(memberships);
+      const details = await helpers.describeConsent({ ...request, scope });
 
-      const tenant = new TenantScope(c.env.DB, membership);
-      const props: McpProps = {
-        userId: user.id,
-        tenantId: tenant.tenantId,
-        connectionId: crypto.randomUUID(),
-      };
+      const props: McpProps = { userId: user.id, connectionId: crypto.randomUUID() };
       const record = {
         clientName: details.clientName.slice(0, 200),
         redirectHost: details.redirectHost.slice(0, 200),
         scopes: scope.join(' '),
       };
-      // Registrovaný klient (ne CIMD) je jedna instalace: nové povolení nahrazuje předchozí pro tutéž rodinu.
+      const db = c.env.DB;
+      // Registrovaný klient (ne CIMD) je jedna instalace: nové povolení nahrazuje uživatelovo předchozí.
       const replaces = details.clientDomain
         ? []
-        : revokeConnections(tenant, user.id, 'client_id', request.clientId, 'ui');
-      await tenant.batch([
+        : revokeConnections(db, user.id, 'client_id', request.clientId, 'ui');
+      const households = memberships.flatMap((m) => {
+        const grant = grants.get(m.tenantId);
+        if (!grant) return [];
+        const tenant = new TenantScope(db, m);
+        return grantStatements(tenant, user.id, props.connectionId, user.id, null, grant).concat(
+          tenant.prepare(
+            `INSERT INTO audit_log (tenant_id, user_id, source, entity, entity_id, action, after)
+             VALUES (?1, ?2, 'ui', 'mcp_connections', ?3, 'insert', ?4)`,
+            user.id,
+            props.connectionId,
+            JSON.stringify(record),
+          ),
+        );
+      });
+      await db.batch([
         ...replaces,
-        tenant.prepare(
-          `INSERT INTO mcp_connections (tenant_id, id, user_id, client_id, client_name, redirect_host, scopes)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
-          props.connectionId,
-          user.id,
-          request.clientId,
-          record.clientName,
-          record.redirectHost,
-          record.scopes,
-        ),
-        connectionAudit(tenant, user.id, props.connectionId, record),
+        db
+          .prepare(
+            `INSERT INTO mcp_connections (id, user_id, client_id, client_name, redirect_host, scopes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
+          )
+          .bind(
+            props.connectionId,
+            user.id,
+            request.clientId,
+            record.clientName,
+            record.redirectHost,
+            record.scopes,
+          ),
+        ...households,
       ]);
       let redirectTo: string;
       try {
@@ -219,11 +234,11 @@ export function consentRoutes() {
           metadata: { connectionId: props.connectionId },
           scope,
           props,
-          // Výchozí chování knihovny by zrušilo i povolení téhož klienta pro jinou rodinu.
-          revokeExistingGrants: false,
+          // Stav v D1 rozhoduje; KV granty starších připojení se uklidí podle stejného pravidla jako D1.
+          revokeExistingGrants: !details.clientDomain,
         }));
       } catch (error) {
-        await tenant.batch(revokeConnections(tenant, user.id, 'id', props.connectionId, 'system'));
+        await db.batch(revokeConnections(db, user.id, 'id', props.connectionId, 'system'));
         throw error;
       }
       approved.headers.set('Location', redirectTo);

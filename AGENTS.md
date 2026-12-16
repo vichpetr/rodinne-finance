@@ -45,12 +45,18 @@ Jak s tím pracovat:
 - Binding `OAUTH_KV` (KV namespace; v `wrangler.jsonc` musí být skutečné id, deploy nulové id odmítne),
   limiter `MCP_LIMITER`, proměnná `MCP_RESOURCE_URL` (kanonická `https://…/mcp`; bez ní je MCP vypnuté,
   adresa se nikdy neodvozuje z hlavičky Host) a příznak `global_fetch_strictly_public`. Žádný nový secret.
-- Doménové nástroje patří do `FAMILY_TOOLS` (`mcp/server.ts`); registruje je jen `registerFamilyTool` (scope, aktuální
-  role a modul, maskování, uzavření záznamu o volání). Zápisy přes `applyChanges` se `source: 'mcp'`. Rodina je
-  pevná pro celé připojení. Vlastník a člen čtou vše, host jen vybrané moduly (bez modulů se nepřipojí), zapisuje
-  jen aktuální vlastník. Nástroje předplatných omezují hosta i na řádky, kterých je účastníkem (RFIN-33).
+- Doménové nástroje patří do `FAMILY_TOOLS` (`mcp/server.ts`); registruje je jen `registerFamilyTool` (scope,
+  domácnost volání, její úroveň a moduly, aktuální role, maskování, uzavření záznamu o volání). Zápisy přes
+  `applyChanges` se `source: 'mcp'`. Vlastník a člen čtou vše, host jen vybrané moduly, zapisuje jen aktuální
+  vlastník. Nástroje předplatných omezují hosta i na řádky, kterých je účastníkem (RFIN-33).
+- Připojení patří uživateli (RFIN-69, migrace 0040): `mcp_connections` je bez `tenant_id`, přístup k domácnosti je
+  `mcp_connection_households` (úroveň read/propose/apply, volitelné zúžení modulů, FK na členství). Úroveň omezuje
+  aktuální role; `TenantScope` z `householdScope` nese limity i do `can()`. Nástroje rozhodující o sadě (`approval`)
+  chtějí `apply`. Každé volání pracuje s jednou domácností (`householdId`, `pickHousehold`), `list_households` je
+  nástroj připojení. Vlastník domácnosti přístup cizímu připojení jen odebírá; změny úrovní jdou do auditu domácnosti.
+  Kontrakt v docs/mcp.md.
 - Stav v D1 rozhoduje (KV je eventually consistent): každý požadavek i obnova tokenu ověří `mcp_connections`
-  (zrušení, stáří nejvýš 30 dní od souhlasu, zakázaný uživatel, role). Výměnu kódu (`code_redeemed_at`) a
+  (zrušení, stáří nejvýš 30 dní od souhlasu, zakázaný uživatel), každé volání nástroje i domácnost, roli a úroveň. Výměnu kódu (`code_redeemed_at`) a
   rozhodnutí souhlasového formuláře (`mcp_consent_claims`, maže se po dni) zabírá atomický zápis, takže projdou
   nejvýš jednou; selže-li potom zápis do KV, začíná se novým souhlasem. Druhá výměna, která projde kontrolou
   knihovny (správné PKCE), připojení v D1 zruší. Pokud knihovna sama pozná už použitý kód, zruší jen grant v KV.
@@ -60,7 +66,8 @@ Jak s tím pracovat:
   přednost před `cacheTtl`.
 - Kvóta: 1000 JSON-RPC zpráv na uživatele a hodinu (`mcp_usage`, přes všechna připojení i IP), dávka nejvýš 20,
   navíc limit na IP. Požadavky nad kvótu se neauditují.
-- `mcp_tool_calls`: jeden řádek na pokus o volání ještě před validací SDK; bez záznamu se nic nespustí. Neznámé
+- `mcp_tool_calls`: jeden řádek na pokus o volání ještě před validací SDK (domácnost se doplní, až ji nástroj určí);
+  bez záznamu se nic nespustí. Neznámé
   jméno se ukládá jako `unknown`; argumenty, výsledky ani tokeny nikdy. `started` po dokončení požadavku znamená
   neznámý výsledek (zápis mohl proběhnout). Záznamy se nemažou.
 - Maskování je podle vzorů (IBAN, účet/kód banky, předčíslí-číslo, karta) ve všech textech včetně identifikátorů

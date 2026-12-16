@@ -325,6 +325,7 @@ describe('export', () => {
       'drive_backups',
       'sessions',
       'mcp_connections',
+      'mcp_connection_households',
       'mcp_tool_calls',
       'transaction_save_receipts',
       'category_catalog_rows',

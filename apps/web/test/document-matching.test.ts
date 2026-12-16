@@ -754,7 +754,10 @@ describe('concurrency, decisions and undo', () => {
   it('returns an explicit proposal from the MCP facts tool and keeps email facts immutable in D1', async () => {
     await tx('tx1', -121000, { vs: '9' });
     await sql(
-      `INSERT INTO mcp_connections(id,tenant_id,user_id,client_id,client_name,redirect_host,scopes) VALUES('conn','t1','owner','client','Klient','client.test','mcp:read mcp:write')`,
+      `INSERT INTO mcp_connections(id,user_id,client_id,client_name,redirect_host,scopes) VALUES('conn','owner','client','Klient','client.test','mcp:read mcp:write')`,
+    );
+    await sql(
+      `INSERT INTO mcp_connection_households(connection_id,tenant_id,user_id,level) VALUES('conn','t1','owner','apply')`,
     );
     const uploadId = await verifiedUpload(pdf(), scope(), {
       userId: 'owner',

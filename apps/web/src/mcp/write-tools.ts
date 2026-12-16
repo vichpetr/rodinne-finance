@@ -62,6 +62,7 @@ const actions = (['apply', 'reject', 'revert'] as const).map((action): AnyFamily
     ['changeSetId'],
   ),
   access: 'write',
+  approval: true,
   inputSchema: fromJsonSchema<{ changeSetId: string }>({
     type: 'object',
     additionalProperties: false,

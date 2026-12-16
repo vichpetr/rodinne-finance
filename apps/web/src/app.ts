@@ -34,7 +34,11 @@ import { BUSY_RETRY_AFTER, errorSummary, isDatabaseBusy } from './log';
 import { rateLimit } from './rate-limit';
 import { statementRoutes } from './statements/routes';
 import { emailSettingsRoutes } from './statements/email-routes';
-import { connectionRoutes } from './mcp/connection-routes';
+import {
+  ACCOUNT_CONNECTIONS_PATH,
+  accountConnectionRoutes,
+  connectionRoutes,
+} from './mcp/connection-routes';
 import { consentRoutes } from './mcp/consent';
 import { CSS } from './styles';
 import { TRANSACTION_JS } from './transaction-script';
@@ -256,6 +260,7 @@ export function createApp(provider: IdentityProvider = google) {
   });
 
   app.route('/sprava', adminRoutes());
+  app.route(ACCOUNT_CONNECTIONS_PATH, accountConnectionRoutes());
 
   // Fetch z automatického ukládání a dávkového nahrávání: výslovná same-origin kontrola ještě před routou,
   // i když tělo není formulářový typ, který hlídá csrf().
