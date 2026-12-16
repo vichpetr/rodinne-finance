@@ -1,7 +1,8 @@
-import { applyChanges, type Operation } from './changes';
+import { applyChanges, MAX_OPERATIONS, type Operation } from './changes';
 import {
   classify,
   loadRules,
+  matches,
   normAccount,
   normalizeRuleText,
   validateRule,
@@ -264,6 +265,7 @@ export async function planLearning(
   let matchingRules: Rule[] | undefined;
   let priorityPlan: Awaited<ReturnType<typeof nextRulePriority>> | undefined;
   let acceptedCount = 0;
+  let history: TxForRules[] | undefined;
   const operations: Operation[] = [];
   const snapshots: Snapshot[] = active.map(({ before }) => ({
     entity: 'transactions',
@@ -316,6 +318,11 @@ export async function planLearning(
       row.origin_transaction_id = null;
     }
     if (!row) {
+      history ??= await learningHistory(
+        scope,
+        [...candidates.values()].map((c) => c.definition.conditions.accountId!),
+      );
+      if (!repeats(history, candidate.definition.conditions)) continue;
       row = {
         id: candidate.id,
         conditions: canonical(candidate.definition.conditions),
@@ -382,6 +389,89 @@ export async function planLearning(
     } else operations.push({ action: 'insert', entity: 'rule_suggestions', values: row });
   }
   return { operations, snapshots };
+}
+
+/** Nejmenší počet pohybů, které musí podmínky návrhu pokrýt, aby šlo o opakovanou platbu. */
+export const LEARNING_MIN_MATCHES = 2;
+
+/** Pohyby účtů, ze kterých se učí, pro ověření, že se protistrana opakuje. */
+export async function learningHistory(
+  scope: TenantScope,
+  accountIds: string[],
+): Promise<TxForRules[]> {
+  return (
+    await scope
+      .prepare(
+        `SELECT t.id, t.account_id, t.amount, t.counterparty_name, t.counterparty_account, t.vs, t.message,
+           t.kind, t.bank_category
+         FROM json_each(?2) j CROSS JOIN transactions t
+         WHERE t.tenant_id = ?1 AND t.account_id = j.value`,
+        JSON.stringify([...new Set(accountIds)]),
+      )
+      .all<TxForRules>()
+  ).results;
+}
+
+/** Návrh pravidla vzniká jen z opakované platby: podmínky musí sedět aspoň na dva pohyby v historii účtu. */
+export function repeats(history: TxForRules[], conditions: Conditions): boolean {
+  const rule: Rule = { id: 'learning', priority: 0, conditions, actions: {} };
+  let n = 0;
+  for (const tx of history) if (matches(rule, tx) && ++n >= LEARNING_MIN_MATCHES) return true;
+  return false;
+}
+
+/**
+ * Odmítne čekající návrhy, jejichž podmínky sedí na méně než dva pohyby (jednorázová platba, karta či VS jednoho
+ * pohybu). Vrací ID sad změn; každá jde vrátit jako celek.
+ */
+export async function rejectOneOffSuggestions(
+  scope: TenantScope,
+  userId: string,
+): Promise<{ rejected: number; changeSetIds: string[] }> {
+  scope.require('transactions', 'write');
+  const pending = (
+    await scope
+      .prepare(
+        `SELECT id, conditions, actions, origin_transaction_id, confirmations, status, rule_id, evidence FROM rule_suggestions
+         WHERE tenant_id = ?1 AND status = 'pending' ORDER BY id`,
+      )
+      .all<Suggestion>()
+  ).results;
+  const parsed = pending.map((row) => {
+    try {
+      return { row, conditions: JSON.parse(row.conditions) as Conditions };
+    } catch {
+      return { row, conditions: null };
+    }
+  });
+  const history = await learningHistory(
+    scope,
+    parsed.flatMap((p) =>
+      typeof p.conditions?.accountId === 'string' ? [p.conditions.accountId] : [],
+    ),
+  );
+  const oneOff = parsed.filter(
+    (p) =>
+      p.conditions && typeof p.conditions.accountId === 'string' && !repeats(history, p.conditions),
+  );
+  const changeSetIds: string[] = [];
+  for (let i = 0; i < oneOff.length; i += MAX_OPERATIONS) {
+    const chunk = oneOff.slice(i, i + MAX_OPERATIONS);
+    changeSetIds.push(
+      await applyChanges(
+        scope,
+        { source: 'ui', userId, description: 'Odmítnutí návrhů pravidel z jednorázových plateb' },
+        chunk.map(({ row }) => ({
+          action: 'update',
+          entity: 'rule_suggestions',
+          id: row.id,
+          values: { status: 'rejected', rule_id: null },
+        })),
+        chunk.map(({ row }) => snapshot(row)),
+      ),
+    );
+  }
+  return { rejected: oneOff.length, changeSetIds };
 }
 
 export function isLearningRace(error: unknown): boolean {

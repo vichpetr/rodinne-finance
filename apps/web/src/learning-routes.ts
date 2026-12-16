@@ -4,6 +4,7 @@ import { approvalReturn, approvalsHref } from './approval-routes';
 import {
   decideSuggestion,
   isLearningRace,
+  rejectOneOffSuggestions,
   LEARNING_DIRECTION_ERROR,
   LearningError,
 } from './rule-learning';
@@ -17,6 +18,24 @@ export function learningRoutes() {
     const tenant = c.get('tenant');
     tenant.require('transactions', 'read');
     return c.redirect(approvalsHref(tenant.tenantId, 'ceka', 'pravidla'), 303);
+  });
+  app.post('/navrhy-jednorazove/odmitnout', async (c) => {
+    const tenant = c.get('tenant');
+    tenant.require('transactions', 'write');
+    let rejected: number;
+    try {
+      ({ rejected } = await rejectOneOffSuggestions(tenant, c.get('user').id));
+    } catch (error) {
+      if (isLearningRace(error))
+        return c.text('Návrhy se mezitím změnily. Obnov stránku a zkus to znovu.', 409);
+      throw error;
+    }
+    setFlash(c, 'suggestions_one_off_rejected', { n: { odmitnuto: rejected } });
+    return c.redirect(
+      approvalReturn(tenant.tenantId, await c.req.parseBody()) ??
+        approvalsHref(tenant.tenantId, 'ceka', 'pravidla'),
+      303,
+    );
   });
   for (const [action, accept] of [
     ['potvrdit', true],

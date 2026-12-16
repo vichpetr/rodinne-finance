@@ -98,6 +98,7 @@ beforeEach(async () => {
       `INSERT INTO transactions (id, tenant_id, account_id, dedup_key, booked_at, amount, counterparty_name) VALUES
         ('x1', 't1', 'a1', 'x1', '2026-01-01', -100, 'Obchod Test'),
         ('x2', 't1', 'a1', 'x2', '2026-01-02', -200, 'Kavárna Test'),
+        ('x3', 't1', 'a1', 'x3', '2026-01-05', -250, 'Kavárna Test'),
         ('y1', 't2', 'b1', 'y1', '2026-01-01', -100, 'Cizí obchod')`,
     ),
     env.DB.prepare(
