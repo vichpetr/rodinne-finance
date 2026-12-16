@@ -191,6 +191,8 @@ describe('hotovost v Pohybech místo samostatné stránky', () => {
     expect(html).toContain(`href="${CASH}/novy"`);
     const member = await (await get('/t/t1/pohyby', 'member')).text();
     expect(member).not.toContain('Přidat hotovostní pohyb');
+    expect(html).toContain('href="/t/t1/pohyby/sablony-rozdeleni"');
+    expect(member).not.toContain('sablony-rozdeleni');
     expect(member).not.toContain('href="/t/t1/hotovost"');
   });
 
