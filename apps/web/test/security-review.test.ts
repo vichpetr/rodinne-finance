@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app';
 import { sha256Hex } from '../src/crypto';
 import { importAttachments, MAX_EMAIL_ATTACHMENTS, receiveEmail } from '../src/email';
-import { errorSummary } from '../src/log';
+import { errorSummary, isDatabaseBusy } from '../src/log';
 import { importStatement } from '../src/statements/import';
 import { parseTabularStatement, verifyXlsxArchive } from '../src/statements/tabular';
 import { TenantScope } from '../src/tenancy';
@@ -82,10 +82,50 @@ describe('logy bez dat rodiny', () => {
       env,
     );
     expect(res.status).toBe(500);
-    expect(await res.text()).toBe('Interní chyba');
+    const text = await res.text();
+    expect(text).toContain('Něco se pokazilo');
+    expect(text).toContain('href="/zkouska-chyby"');
+    expect(text).not.toContain('000000');
+    expect(res.headers.get('retry-after')).toBeNull();
     expect(spy).toHaveBeenCalled();
     expect(logged(spy)).toContain('TypeError');
     expect(logged(spy)).not.toContain('000000');
+  });
+
+  it('přetížená databáze vrátí 503 s možností zkusit znovu, HTML i JSON', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const app = createApp();
+    const busy = () => {
+      throw new Error(
+        'D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.',
+      );
+    };
+    app.get('/zkouska-vytizeni', busy);
+    app.post('/zkouska-vytizeni', busy);
+    const token = 'token-busy';
+    await env.DB.prepare(
+      "INSERT INTO sessions (id, user_id, expires_at) VALUES (?1, 'owner', '2999-01-01T00:00:00.000Z')",
+    )
+      .bind(await sha256Hex(token))
+      .run();
+    const cookie = `__Host-session=${token}`;
+    const get = await app.request(`${BASE}/zkouska-vytizeni?x=1`, { headers: { cookie } }, env);
+    expect(get.status).toBe(503);
+    expect(get.headers.get('retry-after')).toBe('10');
+    const html = await get.text();
+    expect(html).toContain('vytížená');
+    expect(html).toContain('href="/zkouska-vytizeni?x=1"');
+    const json = await app.request(
+      `${BASE}/zkouska-vytizeni`,
+      { headers: { cookie, accept: 'application/json' } },
+      env,
+    );
+    expect(json.status).toBe(503);
+    expect(await json.json()).toMatchObject({ retryable: true });
+    expect(
+      isDatabaseBusy(new Error('D1_ERROR: D1 DB exceeded its CPU time limit and was reset.')),
+    ).toBe(true);
+    expect(isDatabaseBusy(new Error('D1_ERROR: UNIQUE constraint failed'))).toBe(false);
   });
 
   it('selhání importu přílohy e-mailu se nezaloguje s textem zprávy', async () => {

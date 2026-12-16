@@ -138,7 +138,7 @@ export async function proposeInvestmentMatches(
     ? (
         await scope
           .prepare(
-            `SELECT t.id FROM json_each(?2) j JOIN transactions t ON t.tenant_id=?1 AND t.id=j.value WHERE t.pair_id IS NOT NULL OR EXISTS(SELECT 1 FROM transactions o WHERE o.tenant_id=?1 AND o.booked_at>=date(t.booked_at,'-3 days') AND o.booked_at<date(t.booked_at,'+4 days') AND o.account_id!=t.account_id AND ((o.currency=t.currency AND o.amount=-t.amount) OR (o.currency!=t.currency AND o.amount*t.amount<0)))`,
+            `SELECT t.id FROM json_each(?2) j CROSS JOIN transactions t ON t.tenant_id=?1 AND t.id=j.value WHERE t.pair_id IS NOT NULL OR EXISTS(SELECT 1 FROM transactions o WHERE o.tenant_id=?1 AND o.booked_at>=date(t.booked_at,'-3 days') AND o.booked_at<date(t.booked_at,'+4 days') AND o.account_id!=t.account_id AND ((o.currency=t.currency AND o.amount=-t.amount) OR (o.currency!=t.currency AND o.amount*t.amount<0)))`,
             JSON.stringify(head.map((h) => String(h.t.id))),
           )
           .all<{ id: string }>()

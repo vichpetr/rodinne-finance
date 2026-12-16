@@ -555,8 +555,8 @@ export async function importAlert(
     (await scope
       .prepare(
         `SELECT t.id, t.amount, t.currency FROM inbound_emails e
-       JOIN json_each(coalesce(e.result, '[]')) r
-       JOIN transactions t ON t.tenant_id = ?1 AND t.id = json_extract(r.value, '$.transactionId')
+       CROSS JOIN json_each(coalesce(e.result, '[]')) r
+       CROSS JOIN transactions t ON t.tenant_id = ?1 AND t.id = json_extract(r.value, '$.transactionId')
        WHERE e.tenant_id = ?1 AND t.account_id = ?2 AND json_extract(r.value, '$.notificationKey') = ?3
        ORDER BY e.received_at, e.id LIMIT 1`,
         account.id,
