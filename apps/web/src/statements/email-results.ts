@@ -14,6 +14,7 @@ const LABELS: Record<string, string> = {
   quarantined: 'v karanténě',
   document: 'doklad',
   info: 'jen informace',
+  deleted: 'výpis smazán',
 };
 
 export const UNFINISHED_EMAIL_SQL = `status <> 'processed' OR EXISTS (

@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { peekFlash, setFlash, wantsJson } from '../flash';
-import { button, callout, infoTip } from '../ui';
+import { button, callout, confirmAction, confirmed, infoTip } from '../ui';
 import { escape, formatDate, formatDateTime, tenantPage } from '../layout';
 import {
   containsSql,
@@ -14,6 +14,7 @@ import {
   Where,
 } from '../listing';
 import type { AppEnv } from '../types';
+import { deleteUnprocessedStatement } from './delete';
 import { UPLOAD_BATCH_FILES, UPLOAD_JS_URL } from '../upload-script';
 import {
   acceptStatementDifference,
@@ -230,6 +231,17 @@ export function statementRoutes() {
                ${button('Nahrát i přes rozdíl', { variant: 'secondary' })}
                ${infoTip(`rozdil-${r.id}`, 'Pohyby se nahrají a rozdíl zůstane u výpisu. Zůstatek z tohoto výpisu se pak nebere jako ověřený (obálky, čisté jmění, kontrola úplnosti).', 'Nahrát i přes rozdíl')}</form>`
           : '';
+    const remove = (r: StatementRow) =>
+      canWrite && r.status !== 'imported'
+        ? `<div class="actions">${confirmAction({
+            action: `/t/${encodeURIComponent(tenant.tenantId)}/vypisy/${encodeURIComponent(r.id)}/smazat`,
+            text: 'Smazat výpis',
+            trigger: 'reject',
+            question:
+              'Smazat tento nezpracovaný výpis i jeho uložený soubor? Nic se z něj nezapsalo, pohyby ani zůstatky se nemění. Výpis jde později nahrát znovu.',
+            confirm: 'Smazat výpis',
+          })}</div>`
+        : '';
     const table = rows.results.length
       ? `<div class="table-wrap"><table><thead><tr><th>Nahráno</th><th>Soubor</th><th>Banka</th><th>Účet</th><th>Období</th><th>Stav</th><th class="num">Nové / ve výpisu</th></tr></thead><tbody>${rows.results
           .map(
@@ -243,7 +255,7 @@ export function statementRoutes() {
                   .join(' – '),
               )}</td>` +
               `<td><span class="badge ${escape(r.status)}">${escape(STATUS[r.status] ?? r.status)}</span>` +
-              `${r.error ? `<div class="${r.status === 'imported' ? 'muted' : 'error-text'}">${escape(r.error)}</div>` : ''}${approve(r)}` +
+              `${r.error ? `<div class="${r.status === 'imported' ? 'muted' : 'error-text'}">${escape(r.error)}</div>` : ''}${approve(r)}${remove(r)}` +
               `${valuationText(r.valuations)}</td>` +
               `<td class="num">${r.imported_count ?? '–'} / ${r.transaction_count ?? '–'}</td></tr>`,
           )
@@ -339,6 +351,31 @@ export function statementRoutes() {
     }
     flashResults(c, [result]);
     return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy`, 303);
+  });
+
+  app.post('/:id/smazat', async (c) => {
+    const tenant = c.get('tenant');
+    tenant.require('transactions', 'write');
+    const base = `/t/${encodeURIComponent(tenant.tenantId)}/vypisy`;
+    if (!confirmed(await c.req.parseBody())) {
+      setFlash(c, 'confirm_required');
+      return c.redirect(base, 303);
+    }
+    const result = await deleteUnprocessedStatement(
+      tenant,
+      c.env.FILES,
+      c.get('user').id,
+      c.req.param('id'),
+    );
+    setFlash(
+      c,
+      result === 'deleted'
+        ? 'statement_deleted'
+        : result === 'processed'
+          ? 'statement_processed'
+          : 'statement_not_found',
+    );
+    return c.redirect(base, 303);
   });
 
   // Příjem e-mailem se přestěhoval na /emaily (RFIN-59): GET přesměruje s dotazem, POST ze starého
