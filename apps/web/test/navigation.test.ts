@@ -228,7 +228,7 @@ describe('levé menu', () => {
     for (const path of [
       '/t/t1/',
       '/t/t1/prehledy',
-      '/t/t1/investice',
+      '/t/t1/investice/prehled',
       '/t/t1/predplatna',
       '/t/t1/pohyby',
       '/t/t1/kategorie',

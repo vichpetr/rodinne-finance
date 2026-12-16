@@ -646,6 +646,9 @@ path.iv-line { fill: none; stroke-width: 2.25; stroke-linejoin: round; stroke-li
 .legend i.iv-key.iv-plan { clip-path: polygon(50% 0, 100% 100%, 0 100%); border-radius: 0; }
 .iv-data { margin: 4px 0 16px; }
 .iv-data summary, .iv-comp summary { cursor: pointer; font-weight: 600; min-height: 32px; }
+.iv-table { margin: 16px 0; }
+.iv-table summary { cursor: pointer; }
+.iv-table summary h2 { display: inline; margin: 0; }
 .iv-data .table-wrap { max-width: 100%; overflow-x: auto; }
 .iv-data table { min-width: 64rem; font-variant-numeric: tabular-nums; }
 .investment-dashboard .table-wrap { max-width: 100%; overflow-x: auto; }
