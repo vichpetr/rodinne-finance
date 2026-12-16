@@ -149,8 +149,8 @@ export async function proposeInvestmentMatches(
         await scope
           .prepare(
             `SELECT j.value AS id,
- (SELECT json_group_array(json_object('id',o.id,'amount',o.amount,'currency',o.currency,'date',substr(o.booked_at,1,10),'claimed',EXISTS(SELECT 1 FROM investment_flows f WHERE f.tenant_id=?1 AND (f.transaction_id=o.id OR f.pair_transaction_id=o.id)))) FROM transactions o WHERE o.tenant_id=?1 AND o.id IN (SELECT x.id FROM transactions x JOIN transactions s ON s.tenant_id=x.tenant_id AND s.id=j.value WHERE x.tenant_id=?1 AND s.pair_id IS NOT NULL AND x.pair_id=s.pair_id AND x.id!=s.id ORDER BY x.id LIMIT 3)) AS paired,
- (SELECT json_group_array(json_object('id',o.id,'amount',o.amount,'currency',o.currency,'date',substr(o.booked_at,1,10),'claimed',EXISTS(SELECT 1 FROM investment_flows f WHERE f.tenant_id=?1 AND (f.transaction_id=o.id OR f.pair_transaction_id=o.id)))) FROM transactions o WHERE o.tenant_id=?1 AND o.id IN (${BANK_COUNTERPART_SQL.replaceAll('?2', 'j.value')})) AS legs
+ (SELECT json_group_array(json_object('id',o.id,'amount',o.amount,'currency',o.currency,'date',substr(o.booked_at,1,10),'claimed',(EXISTS(SELECT 1 FROM investment_flows f WHERE f.tenant_id=?1 AND f.transaction_id=o.id) OR EXISTS(SELECT 1 FROM investment_flows f WHERE f.tenant_id=?1 AND f.pair_transaction_id=o.id)))) FROM transactions o WHERE o.tenant_id=?1 AND o.id IN (SELECT x.id FROM transactions x JOIN transactions s ON s.tenant_id=x.tenant_id AND s.id=j.value WHERE x.tenant_id=?1 AND s.pair_id IS NOT NULL AND x.pair_id=s.pair_id AND x.id!=s.id ORDER BY x.id LIMIT 3)) AS paired,
+ (SELECT json_group_array(json_object('id',o.id,'amount',o.amount,'currency',o.currency,'date',substr(o.booked_at,1,10),'claimed',(EXISTS(SELECT 1 FROM investment_flows f WHERE f.tenant_id=?1 AND f.transaction_id=o.id) OR EXISTS(SELECT 1 FROM investment_flows f WHERE f.tenant_id=?1 AND f.pair_transaction_id=o.id)))) FROM transactions o WHERE o.tenant_id=?1 AND o.id IN (${BANK_COUNTERPART_SQL.replaceAll('?2', 'j.value')})) AS legs
  FROM json_each(?2) j`,
             JSON.stringify(possible),
           )

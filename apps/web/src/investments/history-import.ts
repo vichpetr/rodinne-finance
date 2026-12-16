@@ -687,7 +687,7 @@ async function load(scope: TenantScope, input: HistoryImportInput) {
   if (keys.length) {
     const [stored, pending] = await scope.batch([
       scope.prepare(
-        `SELECT v.id,v.product_id,v.as_of,v.currency,v.state,v.value,v.quantity,v.price,v.price_currency,v.unit,v.source,v.source_ref,v.source_date,v.selected FROM json_each(?2) j JOIN valuations v ON v.tenant_id=?1 AND v.product_id=json_extract(j.value,'$[0]') AND v.as_of=json_extract(j.value,'$[1]') AND v.currency=json_extract(j.value,'$[2]') ORDER BY v.id LIMIT ${MAX_EXISTING + 1}`,
+        `SELECT v.id,v.product_id,v.as_of,v.currency,v.state,v.value,v.quantity,v.price,v.price_currency,v.unit,v.source,v.source_ref,v.source_date,v.selected FROM json_each(?2) j CROSS JOIN valuations v ON v.tenant_id=?1 AND v.product_id=json_extract(j.value,'$[0]') AND v.as_of=json_extract(j.value,'$[1]') AND v.currency=json_extract(j.value,'$[2]') ORDER BY v.id LIMIT ${MAX_EXISTING + 1}`,
         JSON.stringify(keys),
       ),
       scope.prepare(

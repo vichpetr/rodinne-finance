@@ -91,8 +91,8 @@ export async function loadContractData(
                AND NOT EXISTS (SELECT 1 FROM loan_payments x WHERE x.tenant_id = ?1 AND x.transaction_id = t.id)
                AND NOT EXISTS (SELECT 1 FROM subscription_payments x WHERE x.transaction_tenant_id = ?1 AND x.transaction_id = t.id)
                AND NOT EXISTS (SELECT 1 FROM subscription_participant_payments x WHERE x.tenant_id = ?1 AND x.transaction_id = t.id)
-               AND NOT EXISTS (SELECT 1 FROM investment_flows x WHERE x.tenant_id = ?1
-                 AND (x.transaction_id = t.id OR x.pair_transaction_id = t.id))
+               AND NOT EXISTS (SELECT 1 FROM investment_flows x WHERE x.tenant_id = ?1 AND x.transaction_id = t.id)
+               AND NOT EXISTS (SELECT 1 FROM investment_flows x WHERE x.tenant_id = ?1 AND x.pair_transaction_id = t.id)
              ORDER BY t.booked_at, t.id`,
             addDays(window.from, -reach),
             addDays(window.to, reach + 1),
