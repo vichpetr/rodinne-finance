@@ -131,8 +131,20 @@ export async function proposeInvestmentMatches(
 
   // Protějšek vlastního převodu určuje stejně jako bank(): nejdřív pair_id, jinak účtový pár do 3 dnů.
   // Tok nese datum odchozího legu a jeden pár se v jednom volání navrhne nejvýš jednou.
-  const head = raw.slice(0, maxSets * FLOWS_PER_SET + 100);
-  const partnerRows = head.length
+  const head = raw.slice(0, maxSets * FLOWS_PER_SET + 20);
+  // Pohled investment_bank_legs je drahý (D1 hlásí přetížení), proto se počítá jen pro pohyby,
+  // které mají pair_id nebo levně nalezený možný protějšek (jiný účet, ±3 dny, opačné znaménko).
+  const possible = head.length
+    ? (
+        await scope
+          .prepare(
+            `SELECT t.id FROM json_each(?2) j JOIN transactions t ON t.tenant_id=?1 AND t.id=j.value WHERE t.pair_id IS NOT NULL OR EXISTS(SELECT 1 FROM transactions o WHERE o.tenant_id=?1 AND o.booked_at>=date(t.booked_at,'-3 days') AND o.booked_at<date(t.booked_at,'+4 days') AND o.account_id!=t.account_id AND ((o.currency=t.currency AND o.amount=-t.amount) OR (o.currency!=t.currency AND o.amount*t.amount<0)))`,
+            JSON.stringify(head.map((h) => String(h.t.id))),
+          )
+          .all<{ id: string }>()
+      ).results.map((r) => r.id)
+    : [];
+  const partnerRows = possible.length
     ? (
         await scope
           .prepare(
@@ -140,7 +152,7 @@ export async function proposeInvestmentMatches(
  (SELECT json_group_array(json_object('id',o.id,'amount',o.amount,'currency',o.currency,'date',substr(o.booked_at,1,10),'claimed',EXISTS(SELECT 1 FROM investment_flows f WHERE f.tenant_id=?1 AND (f.transaction_id=o.id OR f.pair_transaction_id=o.id)))) FROM transactions o WHERE o.tenant_id=?1 AND o.id IN (SELECT x.id FROM transactions x JOIN transactions s ON s.tenant_id=x.tenant_id AND s.id=j.value WHERE x.tenant_id=?1 AND s.pair_id IS NOT NULL AND x.pair_id=s.pair_id AND x.id!=s.id ORDER BY x.id LIMIT 3)) AS paired,
  (SELECT json_group_array(json_object('id',o.id,'amount',o.amount,'currency',o.currency,'date',substr(o.booked_at,1,10),'claimed',EXISTS(SELECT 1 FROM investment_flows f WHERE f.tenant_id=?1 AND (f.transaction_id=o.id OR f.pair_transaction_id=o.id)))) FROM transactions o WHERE o.tenant_id=?1 AND o.id IN (${BANK_COUNTERPART_SQL.replaceAll('?2', 'j.value')})) AS legs
  FROM json_each(?2) j`,
-            JSON.stringify(head.map((h) => String(h.t.id))),
+            JSON.stringify(possible),
           )
           .all<{ id: string; paired: string; legs: string }>()
       ).results
