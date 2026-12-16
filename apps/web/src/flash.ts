@@ -104,6 +104,10 @@ const MESSAGES = {
   address_created: fixed('success', 'Adresa pro výpisy je připravená.'),
   address_regenerated: fixed('success', 'Nová adresa je připravená. Stará přestala fungovat.'),
   email_processed: fixed('success', 'E-mail je zpracovaný.'),
+  emails_reprocessed: (p: FlashPayload) => ({
+    kind: 'success' as const,
+    text: `Znovu přečteno e-mailů bez výpisu: ${p.n?.celkem ?? 0}, z toho rozpoznáno: ${p.n?.zpracovano ?? 0}.`,
+  }),
   connection_revoked: fixed('info', 'Přístup aplikace je zrušený.'),
   change_applied: fixed('success', 'Sada změn je potvrzená a provedená.'),
   change_rejected: fixed('info', 'Sada změn je odmítnutá.'),

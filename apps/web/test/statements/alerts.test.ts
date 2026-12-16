@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { parseAlert } from '../../src/statements/alerts';
+import { informationalNotice, parseAlert } from '../../src/statements/alerts';
 import { bodyText } from '../../src/email';
-import { airbankCardAlert, airbankTransferAlert, csasIncoming, csobOrderAlert } from './fixtures';
+import {
+  airbankCardAlert,
+  airbankIncomingAlert,
+  airbankNamedTransferAlert,
+  airbankTransferAlert,
+  csasBalanceInfo,
+  csasCardAlert,
+  csasIncoming,
+  csasOutgoingFromTo,
+  csobOrderAlert,
+  gmailForwardingConfirmation,
+} from './fixtures';
 
 const synthetic = (number: string, bank: string) => `${number}/${bank}`;
 
@@ -148,5 +159,100 @@ describe('Air Bank outgoing transfers', () => {
     ['Odchozí úhrada na účet číslo 000000-3333333333/9903', 'Odchozí úhrada na účet číslo neznámý'],
   ])('does not import incomplete or invalid transfer text: %s', (before, after) => {
     expect(parseAlert(airbankTransferAlert.replace(before, after))).toBeNull();
+  });
+});
+
+describe('Česká spořitelna – newer alerts', () => {
+  it('reads the account from „Z účtu“ and the counterparty from „Na účet“', () => {
+    expect(parseAlert(csasOutgoingFromTo)).toMatchObject({
+      bank: 'csas',
+      accountNumber: synthetic('1111111111', '0800'),
+      transaction: {
+        bookedAt: '2026-12-14',
+        amount: -100000,
+        counterpartyAccount: synthetic('3333333333', '9903'),
+      },
+    });
+  });
+
+  it('swaps the sides for an incoming payment', () => {
+    const incoming = csasOutgoingFromTo
+      .replace('Směr platby: odchozí', 'Směr platby: příchozí')
+      .replace('Z účtu: 000000-1111111111/0800', 'Z účtu: 000000-3333333333/9903')
+      .replace('Na účet: 000000-3333333333/9903', 'Na účet: 000000-1111111111/0800');
+    expect(parseAlert(incoming)).toMatchObject({
+      accountNumber: synthetic('1111111111', '0800'),
+      transaction: { amount: 100000, counterpartyAccount: synthetic('3333333333', '9903') },
+    });
+  });
+
+  it('reads a card payment, adding the ČS bank code to the account', () => {
+    expect(parseAlert(csasCardAlert)).toMatchObject({
+      bank: 'csas',
+      accountNumber: synthetic('1111111111', '0800'),
+      transaction: {
+        bookedAt: '2026-12-16',
+        amount: -141900,
+        currency: 'CZK',
+        counterpartyName: 'TESTOVACI.SLUZBA.COM',
+        kind: 'Platba kartou z oznámení ČS',
+      },
+    });
+  });
+
+  it.each([
+    ['ve výši 1 419,00 Kč', 've výši 10,00 EUR'],
+    ['ze dne 16. 12. 2026', 'ze dne 31. 11. 2026'],
+    ['000000-1111111111 je k dispozici', 'je k dispozici'],
+    ['000000-1111111111 je k dispozici', '000000-1111111111/9901 je k dispozici'],
+  ])('does not import unclear card payments: %s', (before, after) => {
+    expect(parseAlert(csasCardAlert.replace(before, after))).toBeNull();
+  });
+});
+
+describe('Air Bank – named counterparties and incoming payments', () => {
+  it('reads the counterparty name before the account number', () => {
+    expect(parseAlert(airbankNamedTransferAlert)).toMatchObject({
+      transaction: {
+        amount: -12345,
+        counterpartyName: 'TESTOVACI FIRMA A.S.',
+        counterpartyAccount: synthetic('3333333333', '9903'),
+        message: null,
+      },
+    });
+  });
+
+  it('reads an incoming payment as a positive amount', () => {
+    expect(parseAlert(airbankIncomingAlert)).toMatchObject({
+      bank: 'airbank',
+      accountNumber: synthetic('1111111111', '3030'),
+      transaction: {
+        bookedAt: '2026-11-07',
+        amount: 12345,
+        counterpartyName: 'NOVAK JAN',
+        counterpartyAccount: synthetic('2222222222', '9902'),
+        bankTxId: '100000000003',
+        kind: 'Příchozí úhrada z oznámení Air Bank',
+      },
+    });
+  });
+
+  it('rejects a direction that does not match the balance change', () => {
+    expect(parseAlert(airbankIncomingAlert.replace('se zvýšil', 'se snížil'))).toBeNull();
+    expect(parseAlert(airbankNamedTransferAlert.replace('se snížil', 'se zvýšil'))).toBeNull();
+  });
+});
+
+describe('informationalNotice', () => {
+  it('recognizes balance notices and Gmail forwarding confirmations', () => {
+    expect(parseAlert(csasBalanceInfo)).toBeNull();
+    expect(informationalNotice(csasBalanceInfo)).toMatch(/zůstatku/);
+    expect(informationalNotice(gmailForwardingConfirmation)).toMatch(/Gmail/);
+  });
+
+  it('leaves other e-mails unrecognized', () => {
+    expect(informationalNotice('Vaše Česká spořitelna – novinky')).toBeNull();
+    expect(informationalNotice(csasIncoming)).toBeNull();
+    expect(informationalNotice(null)).toBeNull();
   });
 });
