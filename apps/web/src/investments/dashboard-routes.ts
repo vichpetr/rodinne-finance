@@ -1,0 +1,427 @@
+import { Hono } from 'hono';
+import type { AppEnv } from '../types';
+import type { TenantScope } from '../tenancy';
+import { escape, formatDate, tenantPage } from '../layout';
+import { button, callout, infoTip, linkButton } from '../ui';
+import { filterPanel, filterSummary } from '../filter-panel';
+import { period } from '../mcp/read-common';
+import { ToolError } from '../mcp/tools';
+import { pragueDate } from '../recurrence/run';
+import { products, flows, plans, planComparisons } from './read';
+import { productCosts } from './costs';
+import { investmentReturns } from './returns';
+import {
+  composition,
+  costSummary,
+  flowsState,
+  portfolioBoundary,
+  portfolioTimeline,
+  productTimeline,
+  valueSummary,
+  type DashboardFilters,
+  type ProductMeta,
+} from './dashboard';
+import {
+  annuitySection,
+  cardsSection,
+  comparisonTable,
+  compositionSection,
+  flowsUnknownText,
+  money,
+  productCount,
+  timelineSection,
+} from './dashboard-view';
+import { COVERAGE, STATES } from './routes';
+
+const DECIMAL_INPUT = /^\d{1,3}([.,]\d{1,6})?$/;
+const MAX_META_PAGES = 10;
+
+async function productMeta(tenant: TenantScope): Promise<ProductMeta[]> {
+  const out: ProductMeta[] = [];
+  let offset = 0;
+  for (let page = 0; page < MAX_META_PAGES; page++) {
+    const p = await products(tenant, { limit: 100, offset });
+    for (const r of p.items)
+      out.push({
+        id: String(r.id),
+        name: String(r.name),
+        platform: String(r.platform),
+        assetType: String(r.asset_type),
+        personId: String((r as Record<string, unknown>).person_id),
+        personName: String(r.person_name),
+        currency: String(r.currency),
+        closedAt: (r.closed_at as string | null) ?? null,
+      });
+    if (p.nextOffset === null) break;
+    offset = p.nextOffset;
+  }
+  return out;
+}
+
+/** Počet zaznamenaných toků produktu (jakkoli ověřených): bez nich jsou vklady a výnos neznámé. */
+async function flowCounts(tenant: TenantScope): Promise<Map<string, number>> {
+  const rows = await tenant
+    .prepare(
+      `SELECT pid, count(DISTINCT id) AS n FROM (
+         SELECT f.id, json_extract(j.value,'$.productId') AS pid FROM investment_flows f, json_each(f.allocations) j WHERE f.tenant_id=?1
+         UNION ALL
+         SELECT f.id, json_extract(j.value,'$.counterProductId') FROM investment_flows f, json_each(f.allocations) j WHERE f.tenant_id=?1 AND json_extract(j.value,'$.counterProductId') IS NOT NULL
+       ) GROUP BY pid`,
+    )
+    .all<{ pid: string; n: number }>();
+  return new Map(rows.results.map((r) => [r.pid, r.n]));
+}
+
+const option = (value: string, text: string, selected: string | undefined) =>
+  `<option value="${escape(value)}"${selected === value ? ' selected' : ''}>${escape(text)}</option>`;
+const select = (
+  name: string,
+  label: string,
+  options: [string, string][],
+  selected: string | undefined,
+  all = 'Vše',
+) =>
+  `<label>${escape(label)}<select name="${name}">${option('', all, selected ?? '')}${options.map(([v, t]) => option(v, t, selected)).join('')}</select></label>`;
+const unique = (values: [string, string][]) =>
+  [...new Map(values).entries()].sort((a, b) => a[1].localeCompare(b[1], 'cs'));
+
+export function investmentDashboardRoutes() {
+  const app = new Hono<AppEnv>();
+  app.get('/', async (c) => {
+    const tenant = c.get('tenant');
+    tenant.require('investments', 'read');
+    const q = (name: string) => c.req.query(name)?.trim() || undefined;
+    const today = pragueDate();
+    const year = Number(today.slice(0, 4));
+    const filters: DashboardFilters = {
+      from: q('od') ?? `${year - 2}-01-01`,
+      to: q('do') ?? today,
+      personId: q('osoba'),
+      productId: q('produkt'),
+      platform: q('platforma'),
+      assetType: q('typ'),
+      currency: q('mena'),
+    };
+    try {
+      period(filters.from, filters.to);
+    } catch {
+      return c.text('Neplatné období.', 400);
+    }
+    const rawRent = q('renta'),
+      rawWithholding = q('srazka');
+    const rent = rawRent && DECIMAL_INPUT.test(rawRent) ? rawRent.replace(',', '.') : undefined;
+    const withholding =
+      rent && rawWithholding && DECIMAL_INPUT.test(rawWithholding)
+        ? rawWithholding.replace(',', '.')
+        : undefined;
+
+    const [meta, counts] = await Promise.all([productMeta(tenant), flowCounts(tenant)]);
+    const metaById = new Map(meta.map((m) => [m.id, m]));
+    if (filters.productId && !metaById.has(filters.productId)) return c.notFound();
+    const boundary = portfolioBoundary(meta, filters);
+
+    let returns: Awaited<ReturnType<typeof investmentReturns>> | null = null;
+    let limitError: string | null = null;
+    if (boundary.selected.length)
+      returns = await investmentReturns(tenant, {
+        productIds: boundary.productIds,
+        from: filters.from,
+        to: filters.to,
+        annuityPercent: rent,
+        annuityWithholdingPercent: withholding,
+        includeSeries: true,
+      }).catch((error: unknown) => {
+        if (error instanceof ToolError) {
+          limitError = error.message;
+          return null;
+        }
+        throw error;
+      });
+
+    const base = `/t/${encodeURIComponent(tenant.tenantId)}/investice`;
+    const self = `${base}/prehled`;
+    const keep = (extra: Record<string, string | undefined>) => {
+      const params = new URLSearchParams();
+      const all = {
+        od: filters.from,
+        do: filters.to,
+        osoba: filters.personId,
+        platforma: filters.platform,
+        typ: filters.assetType,
+        mena: filters.currency,
+        ...extra,
+      };
+      for (const [k, v] of Object.entries(all)) if (v) params.set(k, v);
+      return `${self}?${params}`;
+    };
+    const productLink = (id: string) => keep({ produkt: id });
+    const names = new Map(meta.map((m) => [m.id, m.name]));
+    const selectedProduct = filters.productId ? metaById.get(filters.productId)! : null;
+
+    const filterForm = filterPanel({
+      action: self,
+      summary: filterSummary([
+        `${formatDate(filters.from)} – ${formatDate(filters.to)}`,
+        selectedProduct && `Produkt: ${selectedProduct.name}`,
+        filters.personId &&
+          `Osoba: ${meta.find((m) => m.personId === filters.personId)?.personName ?? 'neznámá'}`,
+        filters.platform && `Platforma: ${filters.platform}`,
+        filters.assetType && `Typ: ${STATES[filters.assetType] ?? filters.assetType}`,
+        filters.currency && `Měna: ${filters.currency}`,
+      ]),
+      active: !!(
+        q('od') ||
+        q('do') ||
+        filters.personId ||
+        filters.productId ||
+        filters.platform ||
+        filters.assetType ||
+        filters.currency
+      ),
+      open: false,
+      fields: [
+        `<label>Od<input type="date" name="od" value="${escape(filters.from)}"></label>`,
+        `<label>Do<input type="date" name="do" value="${escape(filters.to)}"></label>`,
+        select(
+          'produkt',
+          'Produkt (graf jednoho produktu)',
+          meta.map((m) => [m.id, `${m.name}${m.closedAt ? ' (uzavřený)' : ''}`]),
+          filters.productId,
+          'Celé portfolio',
+        ),
+        select(
+          'osoba',
+          'Osoba',
+          unique(meta.map((m) => [m.personId, m.personName])),
+          filters.personId,
+        ),
+        select(
+          'platforma',
+          'Platforma',
+          unique(meta.map((m) => [m.platform, m.platform])),
+          filters.platform,
+        ),
+        select(
+          'typ',
+          'Typ aktiva',
+          unique(meta.map((m) => [m.assetType, STATES[m.assetType] ?? m.assetType])),
+          filters.assetType,
+        ),
+        select('mena', 'Měna', unique(meta.map((m) => [m.currency, m.currency])), filters.currency),
+        rent ? `<input type="hidden" name="renta" value="${escape(rawRent!)}">` : '',
+        withholding ? `<input type="hidden" name="srazka" value="${escape(rawWithholding!)}">` : '',
+      ],
+    });
+
+    const intro = `<p class="iv-nav">${linkButton('Evidence, toky a plány', `${base}?od=${encodeURIComponent(filters.from)}&do=${encodeURIComponent(filters.to)}${filters.productId ? `&produkt=${encodeURIComponent(filters.productId)}` : ''}`, { variant: 'secondary' })}</p>`;
+    const head = `<h1>Investice – přehled ${infoTip('investice-prehled', 'Grafy a karty jen skládají výsledky výpočtu výnosu (RFIN-31) a nákladů (RFIN-41). Body grafu jsou skutečné snímky, čáry je jen spojují. Vklady a výnos jsou známé jen z ověřených zaznamenaných plateb; bez nich se neukazují (nejsou nula). Měny se nesčítají.', 'Jak přehled číst')}</h1>`;
+    if (!meta.length || !boundary.selected.length || !returns) {
+      const message = limitError
+        ? `Přehled teď nelze spočítat: ${escape(limitError)}`
+        : meta.length
+          ? 'Filtru neodpovídá žádný produkt neuzavřený před začátkem období.'
+          : 'Zatím není evidovaný žádný investiční produkt.';
+      return c.html(
+        await tenantPage(
+          c,
+          'Investice – přehled',
+          `<div class="investment-dashboard">${head}${intro}${filterForm}${callout('info', message)}</div>`,
+        ),
+      );
+    }
+
+    const results = returns.products;
+    const currencies = [...new Set(results.map((p) => p.currency))].sort();
+    const groups = currencies.map((currency) => {
+      const group = results.filter((p) => p.currency === currency);
+      return {
+        currency,
+        group,
+        aggregate: returns.portfolio.byCurrency.find((a) => a.currency === currency),
+        flows: flowsState(group, counts),
+      };
+    });
+
+    // Plány: značky očekávaných vkladů (ne platby).
+    const planRows = (
+      await plans(tenant, {
+        limit: 100,
+        ...(filters.productId ? { productId: filters.productId } : {}),
+      })
+    ).items.filter((p) => results.some((r) => r.productId === p.product_id));
+    const plannedFor = planRows.slice(0, 25);
+    const planResults = plannedFor.length
+      ? await planComparisons(tenant, plannedFor, filters.from, filters.to).catch(
+          (error: unknown) => {
+            if (error instanceof ToolError) return [];
+            throw error;
+          },
+        )
+      : [];
+    const planMarkers = (currency: string) =>
+      planResults.flatMap((r, i) =>
+        r.currency !== currency
+          ? []
+          : r.expectedDates.map((date) => ({
+              date,
+              label: `plán ${names.get(String(plannedFor[i]?.product_id)) ?? ''}: ${money(Number(plannedFor[i]?.amountMinor ?? 0), r.currency as string)}`,
+            })),
+      );
+
+    const charts = selectedProduct
+      ? timelineSection({
+          id: 'iv-p',
+          timeline: productTimeline(results[0]!, !!counts.get(selectedProduct.id)),
+          heading: selectedProduct.name,
+          unknownFlows: flowsUnknownText(groups[0]!.flows),
+          plans: planMarkers(selectedProduct.currency),
+          names,
+        })
+      : groups
+          .map((g, i) =>
+            timelineSection({
+              id: `iv-c${i}`,
+              timeline: portfolioTimeline(g.group, g.aggregate, g.flows),
+              heading: `Portfolio v ${g.currency}`,
+              unknownFlows: flowsUnknownText(g.flows, g.group.length),
+              plans: planMarkers(g.currency),
+              names,
+            }),
+          )
+          .join('');
+    const noFlowsNotice = groups.some((g) => g.flows.state === 'no_flows')
+      ? callout(
+          'info',
+          `<strong>Platby zatím nejsou spárované.</strong> U ${groups.reduce((n, g) => n + (g.flows.state === 'no_flows' ? g.flows.productIds.length : 0), 0)} produktů není zaznamenaná žádná platba, proto vklady, výběry, výplaty a výnos ukazujeme jako neznámé (ne nulu). Hodnota v čase je ze skutečných snímků. Platby lze navrhnout párováním přes MCP (<code>propose_investment_matches</code>) a potvrdit Ke schválení.`,
+        )
+      : '';
+
+    const cards = cardsSection({
+      values: valueSummary(results),
+      groups: groups.map((g) => ({
+        currency: g.currency,
+        aggregate: g.aggregate,
+        flows: g.flows,
+        products: g.group.length,
+      })),
+      combinedCzk: returns.portfolio.combinedCzk,
+      costs: costSummary(results),
+      names,
+      single: !!selectedProduct,
+    });
+
+    let detail = '';
+    if (selectedProduct) {
+      const [flowPage, costs] = await Promise.all([
+        flows(tenant, {
+          productId: selectedProduct.id,
+          from: filters.from,
+          to: filters.to,
+          limit: 25,
+        }),
+        productCosts(tenant, { productId: selectedProduct.id, from: filters.from, to: filters.to }),
+      ]);
+      const flowRows = flowPage.items
+        .map((f) => {
+          const parts = (
+            f.allocations as {
+              productId: string;
+              counterProductId?: string;
+              kind: string;
+              amountMinor: number | null;
+              currency?: string;
+              counterAmountMinor?: number;
+              counterCurrency?: string;
+            }[]
+          )
+            .filter(
+              (a) =>
+                a.productId === selectedProduct.id || a.counterProductId === selectedProduct.id,
+            )
+            .map((a) => {
+              const incoming = a.counterProductId === selectedProduct.id;
+              const amount = incoming ? (a.counterAmountMinor ?? a.amountMinor) : a.amountMinor;
+              const currency = incoming
+                ? (a.counterCurrency ?? a.currency ?? String(f.currency))
+                : (a.currency ?? String(f.currency));
+              return `${escape(STATES[a.kind] ?? a.kind)}${a.kind === 'internal_transfer' ? (incoming ? ' (dovnitř)' : ' (ven)') : ''}: ${amount === null ? 'nezjištěno' : escape(money(amount, currency))}`;
+            });
+          return `<tr><td>${escape(formatDate(String(f.occurred_at)))}</td><td>${parts.join('<br>')}</td><td>${escape(STATES[String(f.verification)] ?? String(f.verification))}${f.eligibleForConfirmedTotals ? '' : '<br><span class="muted">nezapočteno (neověřené, neúplné nebo sporné)</span>'}</td><td>${f.bankLinked ? 'Spárováno s bankou' : 'Historický doklad bez bankovní vazby'}${tenant.can('transactions', 'read') && 'transactionId' in f && f.transactionId ? `<br><a href="/t/${encodeURIComponent(tenant.tenantId)}/pohyby?id=${encodeURIComponent(String(f.transactionId))}">Bankovní pohyb</a>` : ''}</td></tr>`;
+        })
+        .join('');
+      const costRows = costs.records
+        .map(
+          (r) =>
+            `<tr><td>${escape(STATES[r.feeType] ?? r.feeType)}</td><td>${escape(formatDate(r.periodFrom))} – ${escape(formatDate(r.periodTo))}</td><td>${r.amountMinor !== null ? escape(money(r.amountMinor, r.currency)) : r.percent !== null ? `${escape(r.percent)} %` : 'Neznámá (není nula)'}</td><td>${r.certainty === 'actual' ? 'Skutečný' : r.certainty === 'estimate' ? 'Odhad' : 'Neznámý'}; ${escape(COST_STATUS[r.status] ?? r.status)}</td><td>${escape(STATES[r.sourceKind] ?? r.sourceKind)}${r.origin === 'valuation' ? ' (souhrn z výpisu)' : ''}${r.chargeMethod ? `<br>${escape(STATES[r.chargeMethod] ?? r.chargeMethod)}` : '<br><span class="muted">způsob úhrady neuveden</span>'}</td></tr>`,
+        )
+        .join('');
+      const table = (caption: string, headers: string[], body: string, empty: string) =>
+        body
+          ? `<div class="table-wrap" tabindex="0" role="region" aria-label="${escape(caption)}"><table><caption class="sr-only">${escape(caption)}</caption><thead><tr>${headers.map((h) => `<th scope="col">${escape(h)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`
+          : `<p class="muted">${escape(empty)}</p>`;
+      detail = `<h2>Detail produktu</h2><p>${escape(selectedProduct.platform)} · ${escape(selectedProduct.personName)} · ${escape(STATES[selectedProduct.assetType] ?? selectedProduct.assetType)} · ${escape(selectedProduct.currency)}${selectedProduct.closedAt ? ` · uzavřeno ${escape(formatDate(selectedProduct.closedAt))}` : ''}. Snímky jsou v tabulce dat grafu výše.</p><h3>Toky v období</h3>${table(
+        'Toky produktu v období',
+        ['Datum', 'Složky pro tento produkt', 'Ověření', 'Doklad'],
+        flowRows,
+        'V období není zaznamenaný žádný tok.',
+      )}${flowPage.nextOffset !== null ? `<p><a href="${escape(`${base}?produkt=${encodeURIComponent(selectedProduct.id)}&od=${filters.from}&do=${filters.to}`)}">Další toky v evidenci</a></p>` : ''}<h3>Nákladové zdroje</h3><p>${escape(COVERAGE[costs.coverage.state] ?? costs.coverage.state)}${costs.coverage.hasUnknown ? '; některé náklady jsou neznámé' : ''}.</p>${table(
+        'Nákladové záznamy produktu',
+        ['Druh', 'Období', 'Částka / sazba', 'Jistota a stav', 'Zdroj a úhrada'],
+        costRows,
+        'Žádný nákladový záznam v období – náklady jsou neznámé, ne nulové.',
+      )}`;
+    }
+
+    const comparison = selectedProduct
+      ? ''
+      : `<h2>Porovnání produktů</h2>${comparisonTable(results, counts, productLink)}`;
+    const compositionHtml = selectedProduct
+      ? ''
+      : `<h2>Složení</h2>${compositionSection(
+          (['platform', 'person', 'assetType', 'currency', 'product'] as const).map((d) => [
+            d,
+            composition(results, metaById, d),
+          ]),
+        )}`;
+    const rentForm = `<form class="inline filters" method="get" action="${escape(self)}">${Object.entries(
+      {
+        od: filters.from,
+        do: filters.to,
+        osoba: filters.personId,
+        produkt: filters.productId,
+        platforma: filters.platform,
+        typ: filters.assetType,
+        mena: filters.currency,
+      },
+    )
+      .filter(([, v]) => v)
+      .map(([k, v]) => `<input type="hidden" name="${k}" value="${escape(v!)}">`)
+      .join(
+        '',
+      )}<label>Renta % ročně <input type="text" inputmode="decimal" name="renta" size="6" value="${escape(rawRent ?? '')}"></label><label>Srážka % <input type="text" inputmode="decimal" name="srazka" size="6" value="${escape(rawWithholding ?? '')}"></label>${button('Spočítat scénář', { variant: 'secondary' })}</form>`;
+
+    const scope = selectedProduct
+      ? `Produkt <strong>${escape(selectedProduct.name)}</strong> – <a href="${escape(keep({}))}">zpět na portfolio</a>`
+      : `${productCount(results.length)} v hranici portfolia${boundary.productIds ? ' podle filtru (toky mezi nimi jsou interní, ostatní externí)' : ' (všechny neuzavřené před začátkem období)'}`;
+    return c.html(
+      await tenantPage(
+        c,
+        'Investice – přehled',
+        `<div class="investment-dashboard">${head}${intro}${filterForm}<p>${scope}. Období ${escape(formatDate(filters.from))} – ${escape(formatDate(filters.to))}; počáteční ocenění může být až 31 dní před začátkem. Úplnost historie plateb není ověřena.</p>${noFlowsNotice}${cards}<h2>Vývoj v čase</h2>${charts}${comparison}${compositionHtml}${detail}${annuitySection(returns.annuityScenario, rentForm, 'investice-prehled-renta')}</div>`,
+      ),
+    );
+  });
+  return app;
+}
+
+const COST_STATUS: Record<string, string> = {
+  counted: 'započteno',
+  within_summary: 'rozpis souhrnu (nepřičítá se)',
+  conflict: 'rozpor zdrojů',
+  superseded_by_actual: 'nahrazeno skutečným nákladem',
+  replaced_by_record: 'nahrazeno výslovným souhrnem',
+  needs_review: 'ke kontrole',
+  excluded: 'nezapočteno (účet s více produkty nebo bez období)',
+  unknown: 'neznámý',
+  partial_period: 'jen zčásti v období (nepoměruje se)',
+};

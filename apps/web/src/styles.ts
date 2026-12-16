@@ -615,6 +615,54 @@ table.bars .bar-col { width: 30%; min-width: 80px; }
 .investment-change dt { font-weight: 600; }
 .investment-change ol { margin: 0; padding-left: 1.25rem; }
 
+/* Přehled investic (RFIN-43): serverové SVG, barvy jen třídami (CSP bez inline stylů) */
+.investment-dashboard { min-width: 0; overflow-wrap: anywhere; }
+.investment-dashboard .iv-nav { margin: 0 0 8px; }
+.investment-dashboard .iv-tiles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
+.investment-dashboard .iv-tiles .hero { font-size: 1.3rem; overflow-wrap: anywhere; }
+.investment-dashboard .iv-unknown { font-size: 0.95rem; font-weight: 600; color: var(--warn-text); }
+.investment-dashboard .iv-currency { margin-bottom: 0; }
+.iv-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); gap: 0 16px; }
+.iv-chart .iv-legend { flex-wrap: wrap; gap: 6px 16px; }
+.iv-chart-scroll { max-width: 100%; }
+.iv-chart-hint { display: none; }
+.iv-chart .tick { font-size: 12px; }
+path.iv-line { fill: none; stroke-width: 2.25; stroke-linejoin: round; stroke-linecap: round; }
+.iv-dot { stroke-width: 2; }
+.iv-dot.iv-hollow { fill: var(--surface); }
+.iv-value { stroke: var(--series-1); fill: var(--series-1); background: var(--series-1); }
+.iv-invested { stroke: var(--series-2); fill: var(--series-2); background: var(--series-2); }
+.iv-line.iv-invested { stroke-dasharray: 7 4; }
+.iv-gain { stroke: var(--ok); fill: var(--ok); background: var(--ok); }
+.iv-cost { stroke: var(--error); fill: var(--error); background: var(--error); }
+.iv-plan { fill: var(--muted); background: var(--muted); }
+.iv-gap line { stroke: var(--muted); stroke-width: 2; stroke-dasharray: 3 3; }
+.legend i.iv-key.iv-gap { background: repeating-linear-gradient(90deg, var(--muted) 0 2px, transparent 2px 4px); }
+.legend i.iv-key.iv-plan { clip-path: polygon(50% 0, 100% 100%, 0 100%); border-radius: 0; }
+.iv-data { margin: 4px 0 16px; }
+.iv-data summary, .iv-comp summary { cursor: pointer; font-weight: 600; min-height: 32px; }
+.iv-data .table-wrap { max-width: 100%; overflow-x: auto; }
+.iv-data table { min-width: 64rem; font-variant-numeric: tabular-nums; }
+.investment-dashboard .table-wrap { max-width: 100%; overflow-x: auto; }
+.investment-dashboard table { overflow-wrap: normal; }
+.investment-dashboard th[scope='row'] { text-transform: none; letter-spacing: normal; font-size: inherit; color: var(--text); font-weight: 600; }
+.iv-compare { min-width: 60rem; }
+.iv-compare th[scope='row'] { min-width: 11rem; }
+.iv-compare td { min-width: 7.5rem; }
+.iv-compare td, .iv-compare th { vertical-align: top; }
+.iv-comps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 8px 16px; }
+.iv-comp table { width: 100%; }
+.iv-comp td { font-variant-numeric: tabular-nums; }
+.iv-share { display: block; height: 6px; background: var(--grid); border-radius: 3px; margin-top: 4px; }
+.iv-share-bar { display: block; height: 6px; background: var(--series-1); border-radius: 3px; }
+${Array.from({ length: 21 }, (_, i) => `.iv-w${i * 5} { width: ${i * 5}%; }`).join('\n')}
+@media (max-width: 640px) {
+  .iv-chart-scroll { overflow-x: auto; }
+  .iv-chart-scroll svg { min-width: 600px; }
+  .iv-chart-hint { display: block; }
+  .investment-dashboard .iv-tiles .hero { font-size: 1.15rem; }
+}
+
 /* Hotovostní pohyb v Pohybech (RFIN-65) */
 form.stack input[type='radio'] { padding: 0; }
 .cash-form { max-width: 32rem; }
