@@ -68,6 +68,11 @@ const MESSAGES = {
   access_removed: fixed('info', 'Přístup je odebraný.'),
   account_created: fixed('success', 'Účet je přidaný.'),
   accounts_merged: fixed('success', 'Účty jsou sloučené.'),
+  account_delete_name: fixed('error', 'Název účtu nesouhlasí, nic se nesmazalo.'),
+  account_delete_blocked: (p: FlashPayload) => ({
+    kind: 'error' as const,
+    text: `Účet nejde smazat, odkazují na něj: ${p.s ?? 'jiná data'}. Nic se nesmazalo.`,
+  }),
   account_deleted: (p: FlashPayload) => ({
     kind: 'success' as const,
     text: `Účet je smazaný i s výpisy (${p.n?.vypisu ?? 0}) a pohyby (${p.n?.pohybu ?? 0}).`,
