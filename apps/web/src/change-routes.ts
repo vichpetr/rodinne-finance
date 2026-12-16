@@ -1,4 +1,4 @@
-import { approvalReturn, approvalsHref } from './approval-routes';
+import { alreadyDecided, approvalReturn, approvalsHref } from './approval-routes';
 import { investmentMoney } from './investments/money';
 import { claimFlash, setFlash, toastOf, type Toast } from './flash';
 import type { IconName } from './icons';
@@ -823,8 +823,12 @@ export function changeRoutes() {
             303,
           );
       } catch (error) {
-        if (error instanceof ToolError) return c.text(error.message, 409);
-        throw error;
+        if (!(error instanceof ToolError)) throw error;
+        // Opakované odeslání (dvojklik, druhá záložka): sada už je ve stavu, o který se žádalo.
+        const done = await alreadyDecided(tenant, c.req.param('id'), action);
+        if (!done) return c.text(error.message, 409);
+        setFlash(c, done);
+        return c.redirect(own, 303);
       }
       setFlash(
         c,

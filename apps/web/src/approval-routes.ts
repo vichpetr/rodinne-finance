@@ -1,10 +1,21 @@
 import { Hono, type Context } from 'hono';
 import { CATALOG_POLICY } from './catalog/policy';
-import { claimFlash, toastOf, type Toast } from './flash';
+import {
+  BULK_LISTED,
+  BULK_NAME_LENGTH,
+  claimFlash,
+  setFlash,
+  toastOf,
+  type BulkReason,
+  type Toast,
+} from './flash';
 import { CHANGE_POLICIES } from './investment-policy';
 import { escape, formatDateTime, tenantPage } from './layout';
 import { PAGE_SIZE, pageNumber, pager } from './listing';
-import type { TenantScope } from './tenancy';
+import { errorSummary, isDatabaseBusy } from './log';
+import { decideApproved, requireOwner } from './mcp/approved-changes';
+import { ToolError } from './mcp/tools';
+import { TenantAccessError, type TenantScope } from './tenancy';
 import { categoryOptions, personOptions } from './transactions';
 import type { AppEnv } from './types';
 import { button, callout, infoTip, linkButton } from './ui';
@@ -189,6 +200,127 @@ async function definitionRenderer(tenant: TenantScope) {
 const plural = (n: number, one: string, few: string, many: string) =>
   n === 1 ? one : n >= 2 && n <= 4 ? few : many;
 
+const BULK_FORM = 'sady-vybrane';
+/** Nejvýš tolik sad v jednom hromadném rozhodnutí (jedna stránka seznamu). */
+export const BULK_LIMIT = PAGE_SIZE;
+
+/** Hromadně jen sady, které jde potvrdit i jednotlivě přímo ze seznamu (katalog má vlastní náhled). */
+const bulkSelectable = (r: Row, write: boolean) =>
+  write && r.kind === 'set' && r.status === 'proposed' && r.policy !== CATALOG_POLICY;
+
+function bulkBar(tenantId: string, type: ApprovalType): string {
+  const action = `${base(tenantId)}/sady`;
+  const count = `<span data-selection-count="${BULK_FORM}">0</span>`;
+  const open = (
+    dialog: string,
+    text: string,
+    variant: 'primary' | 'reject',
+    name: 'check' | 'close',
+  ) =>
+    button(text, {
+      variant,
+      icon: name,
+      type: 'button',
+      attrs: `data-dialog-open="${dialog}" data-requires-selection="${BULK_FORM}" aria-haspopup="dialog" disabled`,
+    });
+  const dialog = (id: string, title: string, text: string, akce: string, confirm: string) =>
+    `<dialog id="${id}" class="modal modal-confirm" aria-labelledby="${id}-title"><h2 id="${id}-title">${title}</h2><p>${text}</p><form method="dialog"><div class="actions">${button(confirm, { variant: akce === 'schvalit' ? 'primary' : 'reject', icon: akce === 'schvalit' ? 'check' : 'close', attrs: `form="${BULK_FORM}" name="akce" value="${akce}"` })}${button('Zrušit', { variant: 'secondary' })}</div></form></dialog>`;
+  return `<div class="actions bulk-bar"><label class="bulk-all"><input type="checkbox" data-select-all="${BULK_FORM}"> Vybrat vše na stránce</label>${open('schvalit-vybrane', 'Schválit vybrané', 'primary', 'check')}${open('odmitnout-vybrane', 'Odmítnout vybrané', 'reject', 'close')}<span class="muted">Vybrané sady: ${count}. Najednou nejvýš ${BULK_LIMIT}.</span></div><form id="${BULK_FORM}" method="post" action="${action}">${returnFields('ceka', type)}<input type="hidden" name="potvrzeno" value="1"></form>${dialog(
+    'schvalit-vybrane',
+    'Schválit vybrané sady',
+    `Potvrdit a provést vybrané sady změn (${count})? Každá se provede samostatně se stejnými kontrolami jako při potvrzení jedné sady. Sada, u které se změnil kontext, zůstane ke schválení a ostatní se provedou. Provedenou sadu jde vrátit v historii.`,
+    'schvalit',
+    'Schválit vybrané',
+  )}${dialog(
+    'odmitnout-vybrane',
+    'Odmítnout vybrané sady',
+    `Odmítnout vybrané sady změn (${count})? Nic z nich se neprovede a data se nezmění. Odmítnutou sadu nejde potvrdit, návrh je pak potřeba vytvořit znovu.`,
+    'odmitnout',
+    'Odmítnout vybrané',
+  )}`;
+}
+
+type BulkRow = { id: string; status: string; description: string | null; policy: string | null };
+
+const STATUS_REASON: Record<string, BulkReason> = {
+  applied: 'applied',
+  rejected: 'rejected',
+  reverted: 'reverted',
+};
+
+/**
+ * Rozhodne vybrané sady jednu po druhé stávající cestou `decideApproved` (každá vlastní dávka s guardy, auditem
+ * a undo). Neúspěch jedné nezastaví ostatní; přetížená D1 zbytek přeruší, aby se fronta dál nezahlcovala.
+ */
+async function decideBulk(
+  tenant: TenantScope,
+  userId: string,
+  ids: string[],
+  action: 'apply' | 'reject',
+) {
+  const rows = await tenant
+    .prepare(
+      `SELECT c.id, c.status, c.description, json_extract(c.review, '$.policy') AS policy
+       FROM json_each(?2) j CROSS JOIN change_sets c ON c.tenant_id = ?1 AND c.id = j.value
+       WHERE c.source IN ('mcp', 'ui')`,
+      JSON.stringify(ids),
+    )
+    .all<BulkRow>();
+  const byId = new Map(rows.results.map((r) => [r.id, r]));
+  const n = { provedeno: 0, chyb: 0, nestihlo: 0 };
+  const failed: [string, BulkReason][] = [];
+  const fail = (name: string, reason: BulkReason) => {
+    n.chyb++;
+    if (failed.length < BULK_LISTED)
+      failed.push([
+        name.length > BULK_NAME_LENGTH ? `${name.slice(0, BULK_NAME_LENGTH).trimEnd()}…` : name,
+        reason,
+      ]);
+  };
+  for (const [index, id] of ids.entries()) {
+    const row = byId.get(id);
+    const name = row?.description || id;
+    if (!row || !row.policy || !Object.hasOwn(CHANGE_POLICIES, row.policy)) fail(name, 'missing');
+    else if (row.policy === CATALOG_POLICY) fail(name, 'catalog');
+    else if (row.status !== 'proposed') fail(name, STATUS_REASON[row.status] ?? 'context');
+    else
+      try {
+        await decideApproved(tenant, id, userId, action, 'ui');
+        n.provedeno++;
+      } catch (error) {
+        if (isDatabaseBusy(error)) {
+          n.nestihlo = ids.length - index;
+          break;
+        }
+        if (error instanceof ToolError) fail(name, 'context');
+        else if (error instanceof TenantAccessError) fail(name, 'access');
+        else {
+          console.error('bulk decision failed', errorSummary(error));
+          fail(name, 'error');
+        }
+      }
+  }
+  return { n, failed };
+}
+
+/** Stav sady po neúspěšném rozhodnutí: opakované odeslání téhož rozhodnutí není konflikt. */
+export async function alreadyDecided(
+  tenant: TenantScope,
+  id: string,
+  action: 'apply' | 'reject' | 'revert',
+) {
+  const status = await tenant
+    .prepare('SELECT status FROM change_sets WHERE tenant_id = ?1 AND id = ?2', id)
+    .first<string>('status');
+  const wanted = { apply: 'applied', reject: 'rejected', revert: 'reverted' } as const;
+  if (status !== wanted[action]) return null;
+  return action === 'apply'
+    ? 'change_already_applied'
+    : action === 'reject'
+      ? 'change_already_rejected'
+      : 'change_already_reverted';
+}
+
 function setItem(
   tenantId: string,
   r: Row,
@@ -197,6 +329,9 @@ function setItem(
   write: boolean,
 ): string {
   const tid = encodeURIComponent(tenantId);
+  const select = bulkSelectable(r, write)
+    ? `<input type="checkbox" class="approval-select" name="id" value="${escape(r.id)}" form="${BULK_FORM}" aria-label="Vybrat sadu ${escape(r.description ?? r.id)}">`
+    : '';
   const own = `/t/${tid}/zmeny/${encodeURIComponent(r.id)}`;
   const catalog = r.policy === CATALOG_POLICY;
   const preview = catalog ? `/t/${tid}/kategorie/zmeny/${encodeURIComponent(r.id)}` : own;
@@ -225,7 +360,7 @@ function setItem(
     `${ops} ${plural(ops, 'operace', 'operace', 'operací')}`,
   ];
   if (tab === 'historie') meta.push(SET_STATES[r.status] ?? r.status);
-  return `<li class="approval-item"><div class="approval-body"><div class="approval-meta">${chip}<span>${escape(meta.join(' · '))}</span></div><div class="approval-title">${escape(r.description ?? r.id)}</div><div class="approval-detail">${escape(MODULES[r.policy ?? ''] ?? 'Sada změn')}</div></div><div class="actions">${actions.join('')}</div></li>`;
+  return `<li class="approval-item">${select}<div class="approval-body"><div class="approval-meta">${chip}<span>${escape(meta.join(' · '))}</span></div><div class="approval-title">${escape(r.description ?? r.id)}</div><div class="approval-detail">${escape(MODULES[r.policy ?? ''] ?? 'Sada změn')}</div></div><div class="actions">${actions.join('')}</div></li>`;
 }
 
 function ruleItem(
@@ -314,6 +449,10 @@ export function approvalRoutes() {
       write && tab === 'ceka' && type !== 'claude' && counts.rules > 0
         ? `<form method="post" action="/t/${encodeURIComponent(tenant.tenantId)}/pravidla/navrhy-jednorazove/odmitnout" class="inline">${returnFields(tab, type)}${button('Odmítnout návrhy z neopakovaných plateb', { variant: 'secondary', icon: 'close' })}</form>`
         : '';
+    const bulk =
+      tab === 'ceka' && rows.some((r) => bulkSelectable(r, write))
+        ? bulkBar(tenant.tenantId, type)
+        : '';
     const href = base(tenant.tenantId);
     const query: Record<string, string> = {};
     if (tab === 'historie') query.zalozka = 'historie';
@@ -322,10 +461,42 @@ export function approvalRoutes() {
       await tenantPage(
         c,
         'Ke schválení',
-        `<div class="approvals"><h1>Ke schválení ${infoTip('navrhy', 'Oprava zařazení vytvoří návrh pravidla, jen když se platba opakuje (podmínky sedí aspoň na dva pohyby). Dvě shodné opravy různých pohybů jej potvrdí automaticky. Protichůdné návrhy zůstávají k ručnímu potvrzení. Pravidlo se použije na budoucí nezařazené pohyby. Sady změn navržené přes MCP nemění data ani učení, dokud je výslovně nepotvrdíte.', 'Jak vznikají návrhy')}</h1>${intro}<div class="approvals-bar">${tabs}${filter}</div>${oneOff ? `<div class="actions">${oneOff}</div>` : ''}${items ? `<ul class="approval-list">${items}</ul>` : empty}${pager(href, query, page, total)}</div>`,
+        `<div class="approvals"><h1>Ke schválení ${infoTip('navrhy', 'Oprava zařazení vytvoří návrh pravidla, jen když se platba opakuje (podmínky sedí aspoň na dva pohyby). Dvě shodné opravy různých pohybů jej potvrdí automaticky. Protichůdné návrhy zůstávají k ručnímu potvrzení. Pravidlo se použije na budoucí nezařazené pohyby. Sady změn navržené přes MCP nemění data ani učení, dokud je výslovně nepotvrdíte.', 'Jak vznikají návrhy')}</h1>${intro}<div class="approvals-bar">${tabs}${filter}</div>${oneOff ? `<div class="actions">${oneOff}</div>` : ''}${bulk}${items ? `<ul class="approval-list">${items}</ul>` : empty}${pager(href, query, page, total)}</div>`,
         { toasts: toasts(c, type) },
       ),
     );
+  });
+  app.post('/sady', async (c) => {
+    const tenant = c.get('tenant');
+    requireOwner(tenant);
+    tenant.require('transactions', 'write');
+    const body = await c.req.parseBody({ all: true });
+    const back = approvalReturn(tenant.tenantId, body) ?? base(tenant.tenantId);
+    const action = body.akce === 'schvalit' ? 'apply' : body.akce === 'odmitnout' ? 'reject' : null;
+    if (!action) return c.text('Neznámá akce', 400);
+    if (body.potvrzeno !== '1') {
+      setFlash(c, 'confirm_required');
+      return c.redirect(back, 303);
+    }
+    const ids = [
+      ...new Set(
+        [body.id].flat().filter((v): v is string => typeof v === 'string' && v.length > 0),
+      ),
+    ];
+    if (!ids.length) {
+      setFlash(c, 'changes_bulk_empty');
+      return c.redirect(back, 303);
+    }
+    if (ids.length > BULK_LIMIT) {
+      setFlash(c, 'changes_bulk_too_many', { n: { limit: BULK_LIMIT, vybrano: ids.length } });
+      return c.redirect(back, 303);
+    }
+    const { n, failed } = await decideBulk(tenant, c.get('user').id, ids, action);
+    setFlash(c, action === 'apply' ? 'changes_bulk_applied' : 'changes_bulk_rejected', {
+      n,
+      ...(failed.length ? { r: failed } : {}),
+    });
+    return c.redirect(back, 303);
   });
   return app;
 }

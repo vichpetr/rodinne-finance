@@ -124,6 +124,19 @@ a jeho logiku (`/zmeny/:id/potvrdit|odmitnout|vratit`, `/pravidla/navrhy/:id/pot
 - `GET /zmeny` přesměruje (303) na `?typ=claude` (s `?stav=applied|rejected|reverted` na historii), `GET
 /pravidla/navrhy` na `?typ=pravidla`. Detail sady `/zmeny/:id`, jeho audit a POST endpointy zůstávají; odkaz zpět
   z detailu vede na Ke schválení.
+- Hromadné rozhodnutí (RFIN-72): na záložce Čeká má vlastník u každé sady, kterou jde potvrdit přímo ze seznamu,
+  zaškrtávátko (`form="sady-vybrane"`, „Vybrat vše na stránce“) a tlačítka Schválit/Odmítnout vybrané s potvrzením
+  v modalu. `POST /ke-schvaleni/sady` (`akce=schvalit|odmitnout`, `potvrzeno=1`, nejvýš 50 různých `id`) ověří
+  vlastníka znovu a rozhodne sady postupně, každou samostatně přes `decideApproved` (vlastní D1 dávka s guardy,
+  auditem a undo, žádná společná dávka). Neúspěch jedné ostatní nezastaví; katalogové sady, už rozhodnuté a nenalezené
+  se přeskočí s důvodem. Přetížená D1 zbytek přeruší a hláška řekne, kolik se nestihlo (zůstaly ke schválení).
+  Výsledek je flash `changes_bulk_*` (počty a nejvýš 6 neprovedených sad jménem s důvodem z katalogu `BULK_REASONS`).
+  Návrhy pravidel z oprav se hromadně nerozhodují: mají vlastní endpointy, potvrdit jde jen návrh s doloženou
+  opravou a pro hromadné odmítnutí slouží „Odmítnout návrhy z neopakovaných plateb“.
+- Opakované potvrzení, odmítnutí či vrácení sady, která už je v cílovém stavu (dvojklik, druhá záložka), nevrací 409,
+  ale přesměruje na detail sady s informační hláškou „Sada už je provedená/odmítnutá/vrácená“. Obecně `ui.js` po
+  odeslání POST formuláře (mimo autosave a `method="dialog"`) zablokuje jeho tlačítka; uvolní je návrat zpět
+  (bfcache) nebo 10 s bez opuštění stránky.
 
 ## Pravidla (RFIN-58)
 
