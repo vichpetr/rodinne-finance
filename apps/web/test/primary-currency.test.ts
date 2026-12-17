@@ -7,6 +7,7 @@ import {
   composition,
   primaryTimeline,
   primaryValued,
+  newestPointDate,
   toPrimary,
   valueSummary,
   type ProductMeta,
@@ -242,6 +243,18 @@ describe('investice v primární měně', () => {
     expect(summary).toMatchObject({ valueMinor: 260_00, valuedProducts: 2 });
     const timeline = primaryTimeline(view);
     expect(timeline.rows.at(-1)).toMatchObject({ valueMinor: null, gap: 'missing_fx_rate' });
+  });
+
+  it('skončený produkt posuzuje ke dni i nepřepočitatelného snímku', () => {
+    const closed = {
+      ...fake('C', 'CZK', [{ date: '2025-06-30', valueMinor: 2_500_00 }]),
+      closedAt: '2025-07-15',
+    } as ProductResult;
+    const rates = RATES.filter((r) => !(r.currency === 'USD' && r.rate_date === '2025-12-31'));
+    const view = toPrimary([closed, products[1]!], 'EUR', rates);
+    const [summary] = valueSummary(primaryValued(view), newestPointDate(view.products));
+    expect(summary).toMatchObject({ valueMinor: 0, valuedProducts: 0 });
+    expect(summary!.ended.map((e) => e.productId)).toEqual(['C']);
   });
 });
 

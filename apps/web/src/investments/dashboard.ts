@@ -514,15 +514,23 @@ export type ValueSummary = {
  * Součet posledních známých hodnot po měnách jen za produkty, které neskončily; různá data se přiznají
  * (nejstarší a nejnovější), ukončené produkty se vypíšou zvlášť s posledním oceněním.
  */
-export function valueSummary(products: ProductResult[]): ValueSummary[] {
+/** Poslední den, ke kterému má některý z produktů bod (i sporný nebo nepřepočitatelný). */
+export const newestPointDate = (products: ProductResult[]) =>
+  entriesOf(products)
+    .map((e) => e.all.at(-1)!.date)
+    .sort()
+    .at(-1);
+
+/**
+ * `referenceDate` určí, ke kterému dni se posuzuje skončení produktu, když `products` jsou jen část výběru
+ * (např. bez produktů, jejichž poslední snímek nejde přepočítat do primární měny).
+ */
+export function valueSummary(products: ProductResult[], referenceDate?: string): ValueSummary[] {
   const currencies = [...new Set(products.map((p) => p.currency))].sort();
   return currencies.map((currency) => {
     const group = products.filter((p) => p.currency === currency);
     const entries = entriesOf(group);
-    const newest = entries
-      .map((e) => e.all.at(-1)!.date)
-      .sort()
-      .at(-1);
+    const newest = referenceDate ?? newestPointDate(group);
     const isEnded = (p: ProductResult) => {
       const e = entries.find((x) => x.p.productId === p.productId);
       return !!e && newest !== undefined && endedAt(e, e.all.at(-1)!, newest);

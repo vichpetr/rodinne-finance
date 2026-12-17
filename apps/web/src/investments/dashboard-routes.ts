@@ -20,6 +20,7 @@ import {
   portfolioTimeline,
   primaryTimeline,
   primaryValued,
+  newestPointDate,
   productTimeline,
   toPrimary,
   valueSummary,
@@ -348,7 +349,7 @@ export function investmentDashboardRoutes() {
       primary: primary
         ? {
             view: primary,
-            summary: valueSummary(primaryValued(primary))[0],
+            summary: valueSummary(primaryValued(primary), newestPointDate(primary.products))[0],
           }
         : undefined,
       costs: costSummary(results),
