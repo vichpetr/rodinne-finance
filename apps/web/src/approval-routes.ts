@@ -204,6 +204,11 @@ const plural = (n: number, one: string, few: string, many: string) =>
 const BULK_FORM = 'sady-vybrane';
 /** Nejvýš tolik sad v jednom hromadném rozhodnutí (jedna stránka seznamu). */
 export const BULK_LIMIT = PAGE_SIZE;
+/**
+ * Po tolika ms hromadné rozhodnutí další sady nezačne: D1 odmítá dotazy po vyčerpání výkonu za 10 s
+ * a stránka po přesměrování (i ostatní uživatelé) potřebuje rezervu.
+ */
+export const BULK_TIME_BUDGET_MS = 3000;
 
 /** Hromadně jen sady, které jde potvrdit i jednotlivě přímo ze seznamu (katalog má vlastní náhled). */
 const bulkSelectable = (r: Row, write: boolean) =>
@@ -251,7 +256,8 @@ const STATUS_REASON: Record<string, BulkReason> = {
 
 /**
  * Rozhodne vybrané sady jednu po druhé stávající cestou `decideApproved` (každá vlastní dávka s guardy, auditem
- * a undo). Neúspěch jedné nezastaví ostatní; přetížená D1 zbytek přeruší, aby se fronta dál nezahlcovala.
+ * a undo). Neúspěch jedné nezastaví ostatní; přetížená D1 nebo vyčerpaný časový rozpočet zbytek nechá
+ * ke schválení, aby se fronta dál nezahlcovala.
  */
 async function decideBulk(
   tenant: TenantScope,
@@ -268,7 +274,8 @@ async function decideBulk(
     )
     .all<BulkRow>();
   const byId = new Map(rows.results.map((r) => [r.id, r]));
-  const n = { provedeno: 0, chyb: 0, nestihlo: 0 };
+  const n = { provedeno: 0, chyb: 0, nestihlo: 0, odlozeno: 0 };
+  const started = Date.now();
   const failed: [string, BulkReason][] = [];
   const fail = (name: string, reason: BulkReason) => {
     n.chyb++;
@@ -279,6 +286,10 @@ async function decideBulk(
       ]);
   };
   for (const [index, id] of ids.entries()) {
+    if (index > 0 && Date.now() - started >= BULK_TIME_BUDGET_MS) {
+      n.odlozeno = ids.length - index;
+      break;
+    }
     const row = byId.get(id);
     const name = row?.description || id;
     if (!row || !row.policy || !Object.hasOwn(CHANGE_POLICIES, row.policy)) fail(name, 'missing');
