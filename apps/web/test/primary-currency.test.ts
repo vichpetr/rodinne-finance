@@ -256,6 +256,23 @@ describe('investice v primární měně', () => {
     expect(summary).toMatchObject({ valueMinor: 0, valuedProducts: 0 });
     expect(summary!.ended.map((e) => e.productId)).toEqual(['C']);
   });
+
+  it('snímek bez kurzu nemění obvyklý odstup produktu', () => {
+    const quarterly = fake('Q', 'EUR', [
+      { date: '2025-01-01', valueMinor: 10_00 },
+      { date: '2025-04-01', valueMinor: 11_00 },
+      { date: '2025-07-01', valueMinor: 12_00 },
+    ]);
+    const later = fake('K', 'CZK', [{ date: '2025-11-01', valueMinor: 500_00 }]);
+    const rates: FxRate[] = [
+      { currency: 'EUR', rate_date: '2025-01-01', czk_per_unit: 25 },
+      { currency: 'EUR', rate_date: '2025-07-01', czk_per_unit: 25 },
+    ];
+    const view = toPrimary([quarterly, later], 'CZK', rates);
+    const [summary] = valueSummary(primaryValued(view), newestPointDate(view.products));
+    expect(summary).toMatchObject({ valueMinor: 500_00, valuedProducts: 1 });
+    expect(summary!.ended.map((e) => e.productId)).toEqual(['Q']);
+  });
 });
 
 // ---------------------------------------------------------------------------------------------

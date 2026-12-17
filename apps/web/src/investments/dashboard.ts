@@ -256,6 +256,8 @@ type Entry = {
   all: SeriesPoint[];
   /** Platné snímky. */
   points: SeriesPoint[];
+  /** Dny platných snímků pro obvyklý odstup; snímek jen bez kurzu do primární měny (RFIN-71) se počítá. */
+  cadence: SeriesPoint[];
 };
 const entriesOf = (group: ProductResult[]): Entry[] =>
   group
@@ -263,6 +265,7 @@ const entriesOf = (group: ProductResult[]): Entry[] =>
       p,
       all: p.series!.points,
       points: p.series!.points.filter((pt) => !pt.gap),
+      cadence: p.series!.points.filter((pt) => !pt.gap || pt.reason === 'missing_fx_rate'),
     }))
     .filter((x) => x.all.length);
 
@@ -275,7 +278,7 @@ function endedAt(e: Entry, needed: SeriesPoint, newest: string): boolean {
   if (needed !== e.all.at(-1) || needed.date >= newest) return false;
   const closed = e.p.closedAt !== null && e.p.closedAt <= newest && needed.date <= e.p.closedAt;
   if (closed) return needed.gap || needed.valueMinor !== 0;
-  return dayDiff(needed.date, newest) > staleLimit(e.points);
+  return dayDiff(needed.date, newest) > staleLimit(e.cadence);
 }
 
 /**
@@ -361,7 +364,7 @@ export function portfolioTimeline(
         values.set(p.productId, 0);
       } else if (closedBefore && needed.date < newest) {
         gap ??= 'closed_without_zero_snapshot';
-      } else if (dayDiff(needed.date, newest) <= staleLimit(e.points)) {
+      } else if (dayDiff(needed.date, newest) <= staleLimit(e.cadence)) {
         picks.set(p.productId, needed.date);
         values.set(p.productId, needed.valueMinor!);
       } else gap ??= 'missing_product_snapshot';
