@@ -11,7 +11,12 @@ import { products, flows, plans, planComparisons } from './read';
 import { productCosts } from './costs';
 import { investmentReturns } from './returns';
 import { loadFxRates } from '../currency';
-import { savingsAccounts, savingsSection } from './savings';
+import {
+  investmentsTotalSection,
+  savingsAccounts,
+  savingsInPrimary,
+  savingsSection,
+} from './savings';
 import {
   composition,
   costSummary,
@@ -128,13 +133,21 @@ export function investmentDashboardRoutes() {
     const metaById = new Map(meta.map((m) => [m.id, m]));
     if (filters.productId && !metaById.has(filters.productId)) return c.notFound();
     const boundary = portfolioBoundary(meta, filters, meta.length !== allMeta.length);
-    const savings =
+    const savingsList =
       !filters.productId && tenant.can('transactions', 'read')
-        ? savingsSection(
-            await savingsAccounts(tenant, filters.to),
-            (id) => `/t/${encodeURIComponent(tenant.tenantId)}/ucty/${encodeURIComponent(id)}`,
-          )
-        : '';
+        ? await savingsAccounts(tenant, filters.to)
+        : [];
+    const savings = savingsSection(
+      savingsList,
+      (id) => `/t/${encodeURIComponent(tenant.tenantId)}/ucty/${encodeURIComponent(id)}`,
+    );
+    // Celek s úsporami jen pro celé portfolio; filtr osoby, platformy, typu či měny by účty nesedly.
+    const wholeFamily =
+      !filters.productId &&
+      !filters.personId &&
+      !filters.platform &&
+      !filters.assetType &&
+      !filters.currency;
 
     let returns: Awaited<ReturnType<typeof investmentReturns>> | null = null;
     let limitError: string | null = null;
@@ -337,8 +350,30 @@ export function investmentDashboardRoutes() {
         )
       : '';
 
+    const values = valueSummary(results);
+    const primarySummary = primary
+      ? valueSummary(primaryValued(primary), newestPointDate(primary.products))[0]
+      : undefined;
+    let total = '';
+    if (wholeFamily && savingsList.length) {
+      const portfolioValue = primary
+        ? primarySummary
+        : values.find((v) => v.currency === primaryCurrency);
+      const savingsRates = await loadFxRates(
+        tenant,
+        [...savingsList.map((a) => a.currency), primaryCurrency],
+        savingsList.flatMap((a) => (a.asOf ? [a.asOf] : [])),
+      );
+      total = investmentsTotalSection(
+        {
+          valueMinor: portfolioValue?.valuedProducts ? portfolioValue.valueMinor : null,
+          incomplete: !!(primary?.missing.length || portfolioValue?.withoutValuation.length),
+        },
+        savingsInPrimary(savingsList, primaryCurrency, savingsRates),
+      );
+    }
     const cards = cardsSection({
-      values: valueSummary(results),
+      values,
       groups: groups.map((g) => ({
         currency: g.currency,
         aggregate: g.aggregate,
@@ -349,7 +384,7 @@ export function investmentDashboardRoutes() {
       primary: primary
         ? {
             view: primary,
-            summary: valueSummary(primaryValued(primary), newestPointDate(primary.products))[0],
+            summary: primarySummary,
           }
         : undefined,
       costs: costSummary(results),
@@ -456,7 +491,7 @@ export function investmentDashboardRoutes() {
       await tenantPage(
         c,
         'Investice – přehled',
-        `<div class="investment-dashboard">${head}${intro}${filterForm}<p>${scope}. Období ${escape(formatDate(filters.from))} – ${escape(formatDate(filters.to))}; počáteční ocenění může být až 31 dní před začátkem. Úplnost historie plateb není ověřena.</p>${noFlowsNotice}${cards}${savings}<h2>Vývoj v čase</h2>${charts}${comparison}${compositionHtml}${detail}${annuitySection(returns.annuityScenario, rentForm, 'investice-prehled-renta')}</div>`,
+        `<div class="investment-dashboard">${head}${intro}${filterForm}<p>${scope}. Období ${escape(formatDate(filters.from))} – ${escape(formatDate(filters.to))}; počáteční ocenění může být až 31 dní před začátkem. Úplnost historie plateb není ověřena.</p>${noFlowsNotice}${total}${cards}${savings}<h2>Vývoj v čase</h2>${charts}${comparison}${compositionHtml}${detail}${annuitySection(returns.annuityScenario, rentForm, 'investice-prehled-renta')}</div>`,
       ),
     );
   });
