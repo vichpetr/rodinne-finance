@@ -306,7 +306,11 @@ export function portfolioTimeline(
   const entries = entriesOf(group);
   const boundaryFlows =
     aggregate && 'seriesFlows' in aggregate ? (aggregate.seriesFlows ?? null) : null;
-  const flowsKnown = flows.state === 'known' && aggregate?.status === 'known' && !!boundaryFlows;
+  const flowsKnown =
+    flows.state === 'known' &&
+    aggregate?.status === 'known' &&
+    !!boundaryFlows &&
+    group.every((p) => p.series?.flowsComplete !== false);
   const costStates = group.map(costsKnownOf);
   const costsKnown = group.length > 0 && costStates.every((c) => c.known);
   const months = [
@@ -730,7 +734,9 @@ export function toPrimary(
         ...p.series,
         points,
         flowsComplete: p.series.flowsComplete && flowsConverted,
-        flows: flowsConverted ? flows : [],
+        // Bez kurzu zůstávají jen data a protistrany přesunů (pro rozpoznání bodu přes interní převod);
+        // částky jsou neznámé, proto nula a toky neúplné.
+        flows: flowsConverted ? flows : p.series.flows.map((f) => ({ ...f, amountMinor: 0 })),
         costs: { window: null, actual: [], estimates: [], coverage: null, countedActual: [] },
       },
     };

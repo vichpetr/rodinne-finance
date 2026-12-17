@@ -258,8 +258,17 @@ describe('investice v primární měně', () => {
       'EUR',
       RATES.filter((r) => !(r.currency === 'USD' && r.rate_date === '2025-12-31')),
     );
-    expect(noRate.products[0]!.series!.flows).toEqual([]);
+    // Datum a protistrana zůstanou kvůli interním převodům, částka je neznámá.
+    expect(noRate.products[0]!.series!.flows).toMatchObject([
+      { date: '2025-12-31', amountMinor: 0, kind: 'contribution' },
+    ]);
     expect(noRate.products[0]!.series!.flowsComplete).toBe(false);
+    const timeline = primaryTimeline(
+      noRate,
+      { currency: 'EUR', status: 'known', seriesFlows: [] } as never,
+      { state: 'known' },
+    );
+    expect(timeline.flowsKnown).toBe(false);
   });
 
   it('chybějící kurz: bod je mezera a souhrn je známý mezisoučet s výčtem, ne nula', () => {
