@@ -370,6 +370,7 @@ async function plan(
   statements.push(...(await participantPaymentGuards(scope, ops)));
   const matchGuards = context.undo ? [] : documentMatchGuards(scope, ops, currentRows);
   const postSplit = splitGuards(scope, ops, currentRows, Boolean(context.undo));
+  const postSnapshot = selectedSnapshotGuards(scope, ops, currentRows);
   for (const op of ops) {
     const spec = ENTITIES[op.entity]!;
     let id: string;
@@ -524,7 +525,7 @@ async function plan(
     );
   }
   // Postcondition after this set's own link writes, so two targets in one set also conflict.
-  statements.push(...matchGuards, ...postSplit);
+  statements.push(...matchGuards, ...postSplit, ...postSnapshot);
   if (corrections.size) {
     const learning = await planLearning(scope, [...corrections.values()]);
     if (learning.operations.length) {
@@ -618,6 +619,36 @@ function splitGuards(
       ),
     ),
   ];
+}
+
+/**
+ * Postcondition produktových snímků pro každého zapisovatele včetně undo: den a měna produktu, kterých se sada
+ * dotkla, mají po sadě buď žádný snímek, nebo jeden vybraný. Jinak by výnos a graf ten den vynechaly.
+ */
+function selectedSnapshotGuards(
+  scope: TenantScope,
+  ops: Operation[],
+  rows: Map<string, Row | undefined>,
+): D1PreparedStatement[] {
+  const buckets = new Map<string, unknown[]>();
+  for (const op of ops) {
+    if (op.entity !== 'valuations') continue;
+    const row = op.action === 'insert' ? op.values : rows.get(`valuations:${op.id}`);
+    if (!row?.product_id) continue;
+    const key = [row.product_id, row.as_of, row.currency];
+    buckets.set(JSON.stringify(key), key);
+  }
+  return [...buckets.values()].map(([product, asOf, currency]) =>
+    failWhen(
+      scope,
+      `EXISTS (SELECT 1 FROM valuations WHERE tenant_id = ?1 AND product_id = ?3 AND as_of = ?4 AND currency = ?5)
+        AND NOT EXISTS (SELECT 1 FROM valuations WHERE tenant_id = ?1 AND product_id = ?3 AND as_of = ?4
+          AND currency = ?5 AND selected = 1)`,
+      product,
+      asOf,
+      currency,
+    ),
+  );
 }
 
 /** Potvrzené párování (RFIN-36) nesmí připojit doklad k pohybu, který už má aktivní jiný doklad. */

@@ -1077,6 +1077,83 @@ describe('investiční evidence', () => {
     expect(html).toContain('javascript:alert(1)');
   });
 });
+describe('odstranění snímku a duplicitního produktu', () => {
+  const snapshotIds = () =>
+    env.DB.prepare("SELECT id, selected FROM valuations WHERE product_id='A' ORDER BY as_of")
+      .all<{ id: string; selected: number }>()
+      .then((r) => r.results);
+
+  it('odstraní produkt se všemi snímky v jedné sadě a undo obnoví vše', async () => {
+    await apply([
+      product(),
+      snapshot('Tabulka 1', 100000, { origin: 'sheets', asOf: '2026-01-31' }),
+      snapshot('Tabulka 2', 120000, { origin: 'sheets' }),
+    ]);
+    const ids = await snapshotIds();
+    expect(ids).toHaveLength(2);
+    await expect(proposal([{ kind: 'remove_product', productId: 'A' }])).rejects.toThrow(
+      /2 snímků/,
+    );
+    const id = await apply([
+      ...ids.map((r) => ({ kind: 'remove_snapshot', valuationId: r.id })),
+      { kind: 'remove_product', productId: 'A' },
+    ]);
+    expect(await count('valuations')).toBe(0);
+    expect(await count('investment_products')).toBe(0);
+    await decideApproved(scope(), id, 'owner', 'revert');
+    expect(await count('investment_products')).toBe(1);
+    expect(await snapshotIds()).toEqual(ids);
+  });
+
+  it('produkt s toky ani s mapováním neodstraní', async () => {
+    await apply([product(), flow()]);
+    await expect(proposal([{ kind: 'remove_product', productId: 'A' }])).rejects.toThrow(/toky/);
+    await apply([product('B')]);
+    await apply([
+      {
+        kind: 'set_mapping',
+        mappingId: 'm1',
+        productId: 'B',
+        accountId: 'bank',
+        counterpartyAccount: '000000-2222222222/9902',
+        vs: '12',
+        direction: 'out',
+        validFrom: '2026-01-01',
+        recurrence: 'monthly',
+        enabled: true,
+      },
+    ]);
+    await expect(proposal([{ kind: 'remove_product', productId: 'B' }])).rejects.toThrow(
+      /mapování/,
+    );
+  });
+
+  it('vybraný snímek mezi více zdroji odstraní až po výběru jiného', async () => {
+    await apply([product(), snapshot('Zdroj A', 100000), snapshot('Zdroj B', 100000)]);
+    const ids = await snapshotIds();
+    const chosen = ids.find((r) => r.selected === 1)!;
+    const other = ids.find((r) => r.selected === 0)!;
+    await expect(proposal([{ kind: 'remove_snapshot', valuationId: chosen.id }])).rejects.toThrow(
+      /select_snapshot/,
+    );
+    await apply([{ kind: 'remove_snapshot', valuationId: other.id }]);
+    // Zdroj přidaný až po návrhu odstranění: schválení se odmítne, výběr nezůstane prázdný.
+    const stale = await proposal([{ kind: 'remove_snapshot', valuationId: chosen.id }]);
+    await apply([snapshot('Zdroj C', 100000)]);
+    await expect(decideApproved(scope(), stale, 'owner', 'apply')).rejects.toThrow();
+    expect(await count('valuations')).toBe(2);
+  });
+
+  it('účetní snímek z výpisu neodstraní', async () => {
+    await env.DB.prepare(
+      "INSERT INTO valuations(id,tenant_id,account_id,as_of,value,currency,source,state,selected) VALUES('acc-v','t1','broker','2026-03-31',100,'CZK','manual','valid',1)",
+    ).run();
+    await expect(proposal([{ kind: 'remove_snapshot', valuationId: 'acc-v' }])).rejects.toThrow(
+      /produktový snímek/,
+    );
+  });
+});
+
 describe('kolize klíče zdroje toku (RFIN-73)', () => {
   const same = { sourceRef: 'Syntetický kupón 2026', sourceDate: '2026-01-15' };
   it('dva toky se stejným zdrojem a dnem v jedné sadě odmítne už návrh', async () => {

@@ -351,6 +351,11 @@ export const investmentProposalSchema = fromJsonSchema<InvestmentInput>(
             cost,
             obj({ kind: { const: 'remove_cost' }, costId: idSchema }, ['kind', 'costId']),
             obj({ kind: { const: 'remove_fee_rate' }, rateId: idSchema }, ['kind', 'rateId']),
+            obj({ kind: { const: 'remove_snapshot' }, valuationId: idSchema }, [
+              'kind',
+              'valuationId',
+            ]),
+            obj({ kind: { const: 'remove_product' }, productId: idSchema }, ['kind', 'productId']),
             obj({ kind: { const: 'select_snapshot' }, valuationId: idSchema }, [
               'kind',
               'valuationId',
