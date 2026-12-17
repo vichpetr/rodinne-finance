@@ -8,12 +8,14 @@ import {
   acceptStatementDifference,
   alreadyRecorded,
   importStatement,
+  missingAccountOf,
   reprocessStatements,
   StatementInputError,
 } from '../../src/statements/import';
 import type { Line } from '../../src/statements/pdf';
 import { listMemberships, TenantScope } from '../../src/tenancy';
 import { airbank, amundi, conseq } from './fixtures';
+import { csobSecurities, patria } from './investment-fixtures';
 import { L, minimalPdf } from './helpers';
 import { RB_CSV } from './csv-fixtures';
 import { george } from './xlsx-fixtures';
@@ -274,6 +276,47 @@ describe('importStatement', () => {
       table: string;
     }>();
     expect(fk.results.map((r) => r.table)).toEqual(['valuations', 'valuations']);
+  });
+
+  it('records investment statements of the new providers per currency', async () => {
+    await env.DB.prepare(
+      "INSERT INTO accounts (id, tenant_id, name, number, bank_code) VALUES ('pat', 't1', 'Patria', '12345678', 'PATRIA')",
+    ).run();
+    const scope = await scopeFor('owner');
+    const result = await importStatement(
+      scope,
+      env.FILES,
+      { data: PDF, filename: 'patria.pdf', source: 'upload', userId: 'owner' },
+      fixture(patria),
+    );
+    expect(result).toMatchObject({
+      status: 'imported',
+      message: 'Hodnota portfolia k 30. 09. 2026: 16600.25 CZK, 12.34 EUR',
+    });
+    const rows = await env.DB.prepare(
+      'SELECT account_id, currency, value, cash, (SELECT COUNT(*) FROM valuation_holdings h WHERE h.valuation_id = v.id) AS positions FROM valuations v ORDER BY currency',
+    ).all();
+    expect(rows.results).toEqual([
+      { account_id: 'pat', currency: 'CZK', value: 1660025, cash: 150025, positions: 2 },
+      { account_id: 'pat', currency: 'EUR', value: 1234, cash: 1234, positions: 0 },
+    ]);
+
+    const missing = await importStatement(
+      scope,
+      env.FILES,
+      {
+        data: minimalPdf([{ x: 1, y: 1, text: 'csob' }]),
+        filename: 'csob-cp.pdf',
+        source: 'upload',
+        userId: 'owner',
+      },
+      fixture(csobSecurities),
+    );
+    expect(missing).toMatchObject({ status: 'needs_review' });
+    expect(missingAccountOf(missing.message)).toMatchObject({
+      number: '0012345678',
+      bankCode: 'CSOBCP',
+    });
   });
 
   it('sends a portfolio whose funds do not add up to review', async () => {

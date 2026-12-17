@@ -11,8 +11,10 @@ import { parseKb } from './kb';
 import { parseMintos } from './mintos';
 import { parseMoneta } from './moneta';
 import { parsePartners } from './partners';
+import { parsePatria } from './patria';
 import type { Line } from './pdf';
 import { parseRb } from './rb';
+import { parseRentea } from './rentea';
 import { parseRevolut } from './revolut';
 import type { BankId, ParsedStatement } from './types';
 
@@ -39,7 +41,9 @@ const PARSERS: Record<BankId, (lines: Line[]) => ParsedStatement> = {
   mintos: parseMintos,
   moneta: parseMoneta,
   partners: parsePartners,
+  patria: parsePatria,
   rb: parseRb,
+  rentea: parseRentea,
   revolut: parseRevolut,
 };
 
@@ -55,7 +59,10 @@ const SIGNATURES: [BankId, RegExp][] = [
   ['mintos', /^Periodic statement of Financial instruments$|held by Mintos at the end/],
   ['moneta', /MONETA Money Bank, a\. ?s\./],
   ['partners', /Partners Banka, a\.s\./],
+  // Patička se sídlem a IČ, ne název protistrany v pohybech banky.
+  ['patria', /Patria Finance, a\.s\.,.*IČ 26455064/],
   ['rb', /Raiffeisenbank a\.s\./],
+  ['rentea', /Rentea penzijní společnost, a\.s\.; IČ/],
   ['revolut', /^(Revolut Ltd|Revolut Bank UAB)$|Revolut Securities Europe UAB/],
   ['fio', /Pohyby na účtu \d[\d-]*\/2010\b|Fio banka, a\.s\./],
 ];

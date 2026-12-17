@@ -12,6 +12,7 @@ import {
   symbol,
   tableLines,
 } from './common';
+import { CSOB_SECURITIES_TITLE, parseCsobSecurities } from './csob-securities';
 import type { Line } from './pdf';
 import type { ParsedStatement, ParsedTransaction } from './types';
 
@@ -37,6 +38,7 @@ function dayIn(value: string | undefined, periodTo: string): string | null {
 
 /** ČSOB: měsíční výpis z běžného účtu. */
 export function parseCsob(lines: Line[]): ParsedStatement {
+  if (lines.some((l) => l.text === CSOB_SECURITIES_TITLE)) return parseCsobSecurities(lines);
   const accountNumber = parseAccount(cellAfter(lines, 'Účet:') ?? undefined);
   if (!accountNumber) throw new StatementFormatError('Chybí číslo účtu');
   const period = new RegExp(`^${DATE}\\s*-\\s*${DATE}$`).exec(cellAfter(lines, 'Období:') ?? '');

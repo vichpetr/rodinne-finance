@@ -1,0 +1,294 @@
+import { describe, expect, it } from 'vitest';
+import { detectBank, parseStatement } from '../../src/statements';
+import type { Line } from '../../src/statements/pdf';
+import * as bankFixtures from './fixtures';
+import { L } from './helpers';
+import {
+  csobSecurities,
+  patria,
+  rbCustody,
+  rbPortfolio,
+  rbPortfolioPerformance,
+  rbPortfolioTransactions,
+  rentea,
+} from './investment-fixtures';
+
+const replaceLine = (lines: Line[], starts: string, replacement: Line | null) =>
+  lines.flatMap((l) => (l.text.startsWith(starts) ? (replacement ? [replacement] : []) : [l]));
+
+describe('detectBank for investment statements', () => {
+  it.each([
+    ['rentea', rentea],
+    ['patria', patria],
+    ['csob', csobSecurities],
+    ['rb', rbPortfolio],
+    ['rb', rbCustody],
+  ] as const)('%s', (bank, lines) => expect(detectBank(lines)).toBe(bank));
+
+  it('does not detect existing bank fixtures as the new providers', () => {
+    const fixtures = Object.values(bankFixtures).filter(
+      (f): f is Line[] => Array.isArray(f) && f.length > 0,
+    );
+    expect(fixtures.length).toBeGreaterThan(10);
+    for (const lines of fixtures) {
+      expect(['rentea', 'patria']).not.toContain(detectBank(lines));
+    }
+  });
+
+  it('keeps a bank statement with a payment to the provider at its bank', () => {
+    const payments = [
+      L(1, 300, [60, 'Patria Finance, a.s.'], [300, '-1 000,00']),
+      L(1, 290, [60, 'Patria Finance, a.s.'], [300, '-1 000,00']),
+      L(1, 280, [60, 'Rentea penzijní společnost, a.s.'], [300, '-1 000,00']),
+      L(1, 270, [60, 'Rentea penzijní společnost, a.s.'], [300, '-1 000,00']),
+    ];
+    expect(detectBank([...bankFixtures.partners, ...payments])).toBe('partners');
+  });
+});
+
+describe('Rentea', () => {
+  const st = parseStatement(rentea);
+  it('reads the pension account state, funds, cash and fees', () => {
+    expect(st).toMatchObject({
+      bank: 'rentea',
+      accountNumber: '1234567890/RENTEA',
+      currency: 'CZK',
+      periodFrom: '2025-12-31',
+      periodTo: '2026-12-31',
+      openingBalance: null,
+      closingBalance: null,
+      transactions: [],
+    });
+    expect(st.valuations).toEqual([
+      {
+        asOf: '2026-12-31',
+        currency: 'CZK',
+        value: 1525050,
+        cash: 25000,
+        costs: 14550,
+        holdings: [
+          {
+            name: 'Akciový fond (AUF)',
+            isin: null,
+            units: '4000,2000',
+            price: '1,2500',
+            priceDate: '2026-12-31',
+            value: 500025,
+          },
+          {
+            name: 'Alternativní fond (ALTUF)',
+            isin: null,
+            units: '9999,2500',
+            price: '1,0001',
+            priceDate: '2026-12-31',
+            value: 1000025,
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('rejects a statement whose fund value does not match the pension units', () => {
+    const broken = replaceLine(
+      rentea,
+      'ALTUF 0,00 Kč 10 000,25',
+      L(2, 719.1, [122, 'ALTUF'], [307, '0,00 Kč'], [373, '10 000,00 Kč']),
+    );
+    expect(() => parseStatement(broken)).toThrow(/nesedí s přehledem penzijních jednotek/);
+  });
+
+  it('rejects a document without the account state', () => {
+    expect(() => parseStatement(replaceLine(rentea, 'Ke dni ', null))).toThrow(/bez stavu účtu/);
+  });
+});
+
+describe('Patria', () => {
+  const st = parseStatement(patria);
+  it('reads one snapshot per current account currency without conversion', () => {
+    expect(st).toMatchObject({
+      bank: 'patria',
+      accountNumber: '12345678/PATRIA',
+      currency: 'CZK',
+      periodFrom: '2026-07-01',
+      periodTo: '2026-09-30',
+      transactions: [],
+    });
+    expect(st.valuations).toEqual([
+      {
+        asOf: '2026-09-30',
+        currency: 'CZK',
+        value: 1660025,
+        cash: 150025,
+        costs: null,
+        holdings: [
+          {
+            name: 'TESTOVACÍ AKCIE A',
+            isin: 'CZ0000000001',
+            units: '10',
+            price: '1000',
+            priceDate: null,
+            value: 1000000,
+          },
+          {
+            name: 'TESTOVACÍ AKCIE B',
+            isin: 'AT0000000002',
+            units: '200',
+            price: '25,5',
+            priceDate: null,
+            value: 510000,
+          },
+        ],
+      },
+      { asOf: '2026-09-30', currency: 'EUR', value: 1234, cash: 1234, costs: null, holdings: [] },
+    ]);
+  });
+
+  it('rejects the account statement without the state page', () => {
+    expect(() => parseStatement(patria.filter((l) => l.page === 2))).toThrow(
+      /bez stavu evidenčního účtu/,
+    );
+  });
+
+  it('rejects a currency section without its total', () => {
+    expect(() => parseStatement(replaceLine(patria, 'Celkem 12,34', null))).toThrow(
+      /Chybí součet účtu v EUR/,
+    );
+  });
+});
+
+describe('ČSOB securities account', () => {
+  const st = parseStatement(csobSecurities);
+  it('reads the portfolio state per currency of the securities', () => {
+    expect(st).toMatchObject({
+      bank: 'csob',
+      accountNumber: '0012345678/CSOBCP',
+      currency: 'CZK',
+      statementNo: '7/2026',
+      periodFrom: null,
+      periodTo: '2026-09-30',
+      transactions: [],
+    });
+    expect(st.valuations).toEqual([
+      {
+        asOf: '2026-09-30',
+        currency: 'CZK',
+        value: 350050,
+        cash: null,
+        costs: null,
+        holdings: [
+          {
+            name: 'Testovací fond akciový',
+            isin: 'BE0000000001',
+            units: '1,2000',
+            price: '2083,7500',
+            priceDate: null,
+            value: 250050,
+          },
+          {
+            name: 'Testovací fond dluhopisový',
+            isin: 'BE0000000002',
+            units: '0,5000',
+            price: '2000,0000',
+            priceDate: null,
+            value: 100000,
+          },
+        ],
+      },
+      {
+        asOf: '2026-09-30',
+        currency: 'EUR',
+        value: 10000,
+        cash: null,
+        costs: null,
+        holdings: [
+          {
+            name: 'Testovací fond eurový',
+            isin: 'LU0000000003',
+            units: '4,0000',
+            price: '25,0000',
+            priceDate: null,
+            value: 10000,
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('rejects a statement whose barcodes do not identify the account', () => {
+    const other = csobSecurities.map((l) =>
+      l.text.startsWith('>>') ? L(l.page, l.y, [47, '>>0000000001009999999902<<']) : l,
+    );
+    expect(() => parseStatement(other)).toThrow(/chybí identifikace účtu/);
+    const stale = csobSecurities.map((l) =>
+      l.text.startsWith('*') ? L(l.page, l.y, [365, '*0010012345678260101*']) : l,
+    );
+    expect(() => parseStatement(stale)).toThrow(/chybí identifikace účtu/);
+  });
+
+  it('keeps reading ordinary ČSOB account statements', () => {
+    expect(parseStatement(bankFixtures.csob).valuations).toBeUndefined();
+  });
+});
+
+describe('RB Portfolio Management', () => {
+  it('reads the holdings statement in the reporting currency', () => {
+    const st = parseStatement(rbPortfolio);
+    expect(st).toMatchObject({
+      bank: 'rb',
+      accountNumber: '123456/RBPM',
+      currency: 'CZK',
+      periodTo: '2026-12-10',
+      transactions: [],
+    });
+    expect(st.valuations).toEqual([
+      {
+        asOf: '2026-12-10',
+        currency: 'CZK',
+        value: 1400525,
+        cash: null,
+        costs: null,
+        holdings: [
+          {
+            name: 'Testovací dluhopisový fond (USD) Acc',
+            isin: 'LU0000000001',
+            units: '10,5',
+            price: '1000,5',
+            priceDate: null,
+            value: 1050525,
+          },
+          {
+            name: 'Testovací akciový fond',
+            isin: 'CZ0000000002',
+            units: '3500',
+            price: '1',
+            priceDate: null,
+            value: 350000,
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('refuses cash accounts it cannot read yet', () => {
+    const withCash = [...rbPortfolio];
+    withCash.splice(
+      withCash.findIndex((l) => l.text.startsWith('Stav hotovostních účtů')) + 1,
+      0,
+      L(1, 250, [22, 'Běžný účet'], [726, '100,00']),
+    );
+    expect(() => parseStatement(withCash)).toThrow(/s hotovostními účty/);
+  });
+
+  it.each([
+    ['performance', rbPortfolioPerformance, /Výkonnost portfolia/],
+    ['transactions', rbPortfolioTransactions, /Výpis transakcí/],
+    ['custody report', rbCustody, /custody report/],
+  ])('rejects the %s document with a hint', (_, lines, what) => {
+    expect(() => parseStatement(lines)).toThrow(what);
+    expect(() => parseStatement(lines)).toThrow(/nahrajte „Výpis z majetkového účtu vlastníka“/);
+  });
+
+  it('keeps reading ordinary RB account statements', () => {
+    expect(parseStatement(bankFixtures.rb).bank).toBe('rb');
+  });
+});
