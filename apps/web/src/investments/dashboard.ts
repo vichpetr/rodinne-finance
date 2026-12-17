@@ -684,7 +684,7 @@ export function composition(
 
 export type PrimaryView = {
   currency: string;
-  /** Kopie produktů s hodnotami snímků v primární měně (bez toků a nákladů, ty zůstávají v měně produktu). */
+  /** Kopie produktů se snímky a toky v primární měně (náklady zůstávají v měně produktu). */
   products: ProductResult[];
   /** Produkty, jejichž poslední platný snímek nejde k jeho dni přepočítat: v souhrnu a podílech chybí. */
   missing: { productId: string; currency: string; date: string }[];
@@ -692,10 +692,9 @@ export type PrimaryView = {
 };
 
 /**
- * Přepočet snímků do primární měny domácnosti (RFIN-71): každý snímek kurzem ČNB ke svému dni
+ * Přepočet do primární měny domácnosti (RFIN-71): každý snímek i tok kurzem ČNB ke svému dni
  * (`convertMinor`). Snímek bez kurzu je mezera `missing_fx_rate` (neznámá hodnota, nikdy nula ani starší
- * přepočtený snímek). Toky a náklady se nepřepočítávají, převedené produkty proto nemají známé vklady,
- * výnos ani náklady; výnos v primární měně je jen `combinedPrimary` z RFIN-31.
+ * přepočtený snímek); tok bez kurzu udělá toky produktu neúplnými. Náklady se nepřepočítávají.
  */
 export function toPrimary(
   products: ProductResult[],
@@ -716,14 +715,22 @@ export function toPrimary(
     if (last && points.find((pt) => pt.date === last.date)?.gap)
       missing.push({ productId: p.productId, currency: p.currency, date: last.date });
     if (!p.series) return { ...p, currency: primary };
+    const flows: SeriesFlow[] = [];
+    for (const f of p.series.flows) {
+      const c = convertMinor(BigInt(f.amountMinor), p.currency, primary, f.date, rates);
+      if (!c) break;
+      for (const r of c.rates) used.set(`${r.currency}|${r.rateDate}`, r);
+      flows.push({ ...f, amountMinor: Number(c.amount) });
+    }
+    const flowsConverted = flows.length === p.series.flows.length;
     return {
       ...p,
       currency: primary,
       series: {
         ...p.series,
         points,
-        flowsComplete: false,
-        flows: [],
+        flowsComplete: p.series.flowsComplete && flowsConverted,
+        flows: flowsConverted ? flows : [],
         costs: { window: null, actual: [], estimates: [], coverage: null, countedActual: [] },
       },
     };
@@ -742,10 +749,17 @@ export function toPrimary(
 export const primaryValued = (view: PrimaryView) =>
   view.products.filter((p) => !view.missing.some((m) => m.productId === p.productId));
 
-/** Časová řada portfolia v primární měně: jen hodnota (toky a náklady zůstávají v měně produktů). */
-export function primaryTimeline(view: PrimaryView): Timeline {
+/**
+ * Časová řada portfolia v primární měně: hodnota a toky přepočtené kurzem ČNB ke dni (toky hranice
+ * portfolia z `combinedPrimary` výpočtu výnosu); náklady zůstávají v měně produktů.
+ */
+export function primaryTimeline(
+  view: PrimaryView,
+  aggregate?: Returns['portfolio']['byCurrency'][number],
+  flows: FlowsState = { state: 'incomplete', reasons: [] },
+): Timeline {
   return {
-    ...portfolioTimeline(view.products, undefined, { state: 'incomplete', reasons: [] }),
+    ...portfolioTimeline(view.products, aggregate, flows),
     currency: view.currency,
     costsKnown: false,
     costsUnavailable: 'converted',

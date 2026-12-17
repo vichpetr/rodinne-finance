@@ -348,8 +348,9 @@ Jak s tím pracovat:
 - Investiční produkty a snímky zůstávají ve své měně. Souhrny, podíly a graf portfolia (RFIN-43), čisté jmění
   (RFIN-37) a `combinedPrimary` výnosu se přepočítávají do primární měny jediným `convertMinor` kurzem ČNB k datu
   snímku/výpočtu (mimo CZK křížově přes Kč, poslední kurz nejvýš 10 dní starý, zaokrouhlení jednou na konci). Bez
-  kurzu je hodnota neznámá a souhrn známý mezisoučet s výčtem, nikdy nula. Toky a náklady se v primární měně
-  neskládají. Bankovní ledger (`amount_czk`), rozpočet a Pohyby zůstávají v Kč. Pole `czk`/`combinedCzk` v MCP
+  kurzu je hodnota neznámá a souhrn známý mezisoučet s výčtem, nikdy nula. Přehled investic má při víc měnách
+  jediný celek v primární měně (karty, graf, tabulka): toky kurzem ke dni toku (`seriesFlows` z `combinedPrimary`),
+  náklady se nepřepočítávají. Bankovní ledger (`amount_czk`), rozpočet a Pohyby zůstávají v Kč. Pole `czk`/`combinedCzk` v MCP
   zůstávají, primární měna je v nových polích `primaryCurrency`/`primary*`/`combinedPrimary`.
 
 ## Katalog kategorií

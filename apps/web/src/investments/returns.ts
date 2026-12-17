@@ -1121,7 +1121,7 @@ export async function investmentReturns(scope: TenantScope, input: ReturnsInput)
         valueChangeIsReturn: false,
       },
       flows: components(flows),
-      ...(input.includeSeries && !convert ? { seriesFlows: seriesFlows(rawFlows) } : {}),
+      ...(input.includeSeries ? { seriesFlows: seriesFlows(flows) } : {}),
       afterFees: after,
       beforeFees: {
         reconstruction,

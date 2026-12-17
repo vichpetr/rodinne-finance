@@ -227,9 +227,39 @@ describe('investice v primární měně', () => {
       ['2025-06-30', 240_00],
       ['2025-12-31', 360_00],
     ]);
-    // Toky a náklady se nepřepočítávají: jen hodnota.
+    // Bez agregátu výnosu jen hodnota; náklady se nepřepočítávají.
     expect(timeline.flowsKnown).toBe(false);
     expect(timeline.costsUnavailable).toBe('converted');
+  });
+
+  it('toky se přepočtou kurzem ke dni toku; tok bez kurzu udělá toky produktu neúplnými', () => {
+    const withFlow = {
+      ...products[1]!,
+      series: {
+        ...products[1]!.series!,
+        flows: [
+          {
+            date: '2025-12-31',
+            amountMinor: -10_00,
+            kind: 'contribution',
+            productId: 'U',
+            counterProductId: null,
+          },
+        ],
+      },
+    } as ProductResult;
+    const view = toPrimary([withFlow], 'EUR', RATES);
+    const u = view.products[0]!.series!;
+    // −10 USD × 20 / 24 = −8,33 EUR
+    expect(u.flows.map((f) => f.amountMinor)).toEqual([-8_33]);
+    expect(u.flowsComplete).toBe(true);
+    const noRate = toPrimary(
+      [withFlow],
+      'EUR',
+      RATES.filter((r) => !(r.currency === 'USD' && r.rate_date === '2025-12-31')),
+    );
+    expect(noRate.products[0]!.series!.flows).toEqual([]);
+    expect(noRate.products[0]!.series!.flowsComplete).toBe(false);
   });
 
   it('chybějící kurz: bod je mezera a souhrn je známý mezisoučet s výčtem, ne nula', () => {
