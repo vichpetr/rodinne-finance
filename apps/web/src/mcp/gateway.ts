@@ -21,7 +21,7 @@ function bodyLimit(path: string): number | null {
   return null;
 }
 
-const isProtocolPath = (path: string) =>
+export const isProtocolPath = (path: string) =>
   (bodyLimit(path) !== null && path !== AUTHORIZE_PATH) || path.startsWith('/.well-known/oauth-');
 
 /** Načte tělo nejvýš do limitu; null = překročeno. */

@@ -9,7 +9,8 @@ import {
   runRates,
   runRecurrenceDetection,
 } from './maintenance';
-import { createGateway } from './mcp/gateway';
+import { createGateway, isProtocolPath } from './mcp/gateway';
+import { withReadReplicas } from './read-replica';
 import { runMonthlySummaries } from './summary/send';
 import type { Bindings } from './types';
 
@@ -17,7 +18,7 @@ import type { Bindings } from './types';
 const NIGHTLY = '30 1 * * *';
 
 export default {
-  fetch: createGateway(app.fetch),
+  fetch: withReadReplicas(createGateway(app.fetch), isProtocolPath),
   async email(message, env) {
     await receiveEmail(message, env);
   },
