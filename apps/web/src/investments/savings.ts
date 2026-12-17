@@ -1,7 +1,8 @@
 import type { TenantScope } from '../tenancy';
 import { escape, formatDate } from '../layout';
 import { isStale, STALE_BALANCE_DAYS } from '../envelopes/compute';
-import { money } from './dashboard-view';
+import { money, unit } from './dashboard-view';
+import { convertMinor, type FxRate } from '../networth/compute';
 
 /*
  * Spořicí účty v přehledu investic: jedna položka se součtem zůstatků bankovních účtů druhu `savings`
@@ -126,5 +127,67 @@ export function savingsSection(accounts: SavingsAccount[], accountLink: (id: str
         `<tr><td><a href="${escape(accountLink(a.id))}">${escape(a.name)}</a></td><td>${escape(a.personName ?? '')}</td><td class="num">${a.balanceMinor === null ? 'Neznámý (není nula)' : escape(money(a.balanceMinor, a.currency))}</td><td>${a.asOf ? escape(formatDate(a.asOf)) : '–'}</td><td>${escape(VERIFICATION[a.verification])}${a.stale ? `<br><span class="muted">starší než ${STALE_BALANCE_DAYS} dní</span>` : ''}</td></tr>`,
     )
     .join('');
-  return `<h2>Spořicí účty</h2><p class="muted">Součet zůstatků spořicích účtů rodiny z posledního nahraného výpisu. Není součástí hodnoty portfolia ani výnosu; úroky jsou běžné bankovní pohyby.</p><div class="tiles iv-tiles">${tiles}</div><details class="iv-data"><summary>Zobrazit účty</summary><div class="table-wrap" tabindex="0" role="region" aria-label="Spořicí účty"><table><caption class="sr-only">Spořicí účty</caption><thead><tr><th scope="col">Účet</th><th scope="col">Majitel</th><th scope="col">Zůstatek</th><th scope="col">K datu</th><th scope="col">Doklad</th></tr></thead><tbody>${rows}</tbody></table></div></details>`;
+  return `<h2>Spořicí účty</h2><p class="muted">Součet zůstatků spořicích účtů rodiny z posledního nahraného výpisu. Započtený je v souhrnu „Investice celkem“, ne v hodnotě portfolia ani ve výnosu; úroky jsou běžné bankovní pohyby.</p><div class="tiles iv-tiles">${tiles}</div><details class="iv-data"><summary>Zobrazit účty</summary><div class="table-wrap" tabindex="0" role="region" aria-label="Spořicí účty"><table><caption class="sr-only">Spořicí účty</caption><thead><tr><th scope="col">Účet</th><th scope="col">Majitel</th><th scope="col">Zůstatek</th><th scope="col">K datu</th><th scope="col">Doklad</th></tr></thead><tbody>${rows}</tbody></table></div></details>`;
+}
+
+export type SavingsInPrimary = {
+  currency: string;
+  knownMinor: number;
+  accounts: number;
+  missingBalance: number;
+  missingRate: SavingsAccount[];
+};
+
+/** Zůstatky spořicích účtů v primární měně, každý kurzem ČNB ke dni svého výpisu; bez kurzu nebo výpisu neznámé. */
+export function savingsInPrimary(
+  accounts: SavingsAccount[],
+  primary: string,
+  rates: FxRate[],
+): SavingsInPrimary {
+  let known = 0n;
+  let missingBalance = 0;
+  const missingRate: SavingsAccount[] = [];
+  for (const a of accounts) {
+    if (a.balanceMinor === null || a.asOf === null) {
+      missingBalance++;
+      continue;
+    }
+    const c = convertMinor(BigInt(a.balanceMinor), a.currency, primary, a.asOf, rates);
+    if (c) known += c.amount;
+    else missingRate.push(a);
+  }
+  return {
+    currency: primary,
+    knownMinor: Number(known),
+    accounts: accounts.length,
+    missingBalance,
+    missingRate,
+  };
+}
+
+/**
+ * Souhrn výše investic: hodnota portfolia v primární měně plus spořicí účty. Jen součet dvou známých
+ * mezisoučtů; neúplnost kterékoli části se přizná, výnos ani vklady se tím nemění.
+ */
+export function investmentsTotalSection(
+  portfolio: { valueMinor: number | null; incomplete: boolean },
+  savings: SavingsInPrimary,
+): string {
+  if (!savings.accounts) return '';
+  const cur = savings.currency;
+  const knownSavings = savings.accounts - savings.missingBalance - savings.missingRate.length;
+  const incomplete =
+    portfolio.valueMinor === null || portfolio.incomplete || knownSavings < savings.accounts;
+  const total = (portfolio.valueMinor ?? 0) + savings.knownMinor;
+  const notes = [
+    `portfolio ${portfolio.valueMinor === null ? 'neznámé' : escape(money(portfolio.valueMinor, cur))}${portfolio.incomplete ? ' (známý mezisoučet)' : ''}`,
+    `spořicí účty ${escape(money(savings.knownMinor, cur))} (${knownSavings} z ${savings.accounts} účtů)`,
+    savings.missingBalance ? `${savings.missingBalance} účtů bez výpisu se zůstatkem` : '',
+    savings.missingRate.length
+      ? `bez kurzu ČNB: ${savings.missingRate.map((a) => `${escape(a.name)} (${escape(a.currency)})`).join(', ')}`
+      : '',
+    incomplete ? '<strong>neúplné – známý mezisoučet</strong>' : '',
+    'spořicí účty nevstupují do výnosu ani vkladů',
+  ].filter(Boolean);
+  return `<h3 class="iv-currency">Investice celkem včetně spořicích účtů</h3><div class="tiles iv-tiles"><div class="tile${incomplete ? ' tile-warn' : ''}"><div class="tile-label">Celkem (${escape(unit(cur))})</div><div class="hero">${escape(money(total, cur))}</div><div class="muted small">${notes.join('; ')}</div></div></div>`;
 }

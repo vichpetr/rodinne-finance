@@ -1061,6 +1061,14 @@ describe('přehled investic – D1 a stránka', () => {
     expect(html).toContain('1 bez výpisu (neznámý zůstatek, ne nula');
     expect(html).toContain('href="/t/t1/ucty/s1"');
     expect(html).not.toContain('Spořicí zrušený');
+    // Souhrn výše investic: portfolio 1 100 + spořicí účty 8 500,50, s přiznaným účtem bez výpisu.
+    expect(html).toContain('Investice celkem včetně spořicích účtů');
+    expect(html).toContain('9 600,50 Kč');
+    expect(html).toContain('spořicí účty 8 500,50 Kč (2 z 3 účtů)');
+    expect(html).toContain('neúplné – známý mezisoučet');
+    // S filtrem osoby se úspory celé rodiny k portfoliu nepřičítají.
+    const filtered = await page(`/t/t1/investice/prehled?${PERIOD}&osoba=p1`, owner);
+    expect(filtered.html).not.toContain('Investice celkem včetně spořicích účtů');
     // Host jen s investicemi bankovní zůstatky nevidí.
     const guest = await page(`/t/t1/investice/prehled?${PERIOD}`, await session('guest'));
     expect(guest.status).toBe(200);
