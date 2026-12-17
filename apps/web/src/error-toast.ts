@@ -17,7 +17,10 @@ function backTo(c: Context<AppEnv>, fallback: string): string {
   try {
     const url = new URL(referer);
     const own = new URL(c.req.url);
-    if (url.origin !== own.origin || url.pathname === own.pathname) return fallback;
+    if (url.origin !== own.origin) return fallback;
+    // Formulář často odesílá na adresu své stránky (303 ho vrátí jako GET); smyčku hrozí jen u načtení stránky.
+    const get = c.req.method === 'GET' || c.req.method === 'HEAD';
+    if (get && url.pathname === own.pathname) return fallback;
     return url.pathname + url.search;
   } catch {
     return fallback;

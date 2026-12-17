@@ -31,6 +31,11 @@ describe('chyby formulářových akcí jako hláška', () => {
     expect(res.headers.get('content-length')).toBeNull();
   });
 
+  it('formulář odeslaný na adresu své stránky se vrátí na ni', async () => {
+    const res = await post('/t/t1/konflikt', { referer: `${BASE}/t/t1/konflikt?x=1` });
+    expect(res.headers.get('location')).toBe('/t/t1/konflikt?x=1');
+  });
+
   it('cizí nebo chybějící Referer vede na úvod rodiny', async () => {
     expect(
       (await post('/t/t1/konflikt', { referer: 'https://jinde.test/t/t1/x' })).headers.get(
