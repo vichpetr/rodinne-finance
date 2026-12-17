@@ -114,6 +114,7 @@ const LABELS: Record<string, string> = {
   recurrence: 'Pravidelnost',
   recurrence_source: 'Původ pravidelnosti',
   recurrence_exempt: 'Výjimka z jednorázových plateb',
+  optional_cost: 'Mimo nutné náklady',
   name: 'Název',
   priority: 'Priorita',
   enabled: 'Zapnuto',

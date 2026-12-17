@@ -5,7 +5,8 @@ import { applyChanges, revertChangeSet } from '../src/changes';
 import { sha256Hex } from '../src/crypto';
 import { runRecurrenceDetection } from '../src/maintenance';
 import { listRecurringSeries } from '../src/mcp/read-recurrence';
-import { DETECTION_DESCRIPTION, detectRecurrence } from '../src/recurrence/run';
+import { addMonths } from '../src/reports';
+import { DETECTION_DESCRIPTION, detectRecurrence, pragueDate } from '../src/recurrence/run';
 import { classifyUnclassified } from '../src/rules';
 import { TenantScope } from '../src/tenancy';
 
@@ -333,7 +334,7 @@ describe('stránka Pravidelné platby', () => {
     ).run();
   });
 
-  it('ukáže řady se změnou částky a vlastníkovi i výjimky; host bez pohybů nemá přístup', async () => {
+  it('ukáže řadu s upozorněním a vlastníkovi i nastavení; host bez pohybů nemá přístup', async () => {
     await insertMoves('t1', [
       ...monthly('r', 6, -19900, 2026),
       { id: 'r100', date: '2026-07-05', amount: -24900 },
@@ -344,14 +345,16 @@ describe('stránka Pravidelné platby', () => {
     await detectRecurrence(scope(), { today: '2026-07-20' });
     const owner = await (await get('/t/t1/pravidelne-platby', 'owner')).text();
     expect(owner).toContain('Pronajímatel &#60;Vzor&#62;');
-    expect(owner).toContain('Nová částka');
-    expect(owner).toContain('−199 Kč → −249 Kč');
+    expect(owner).toContain('Nutné náklady');
+    expect(owner).toContain('poslední platba měla jinou částku');
+    expect(owner).toContain('Kategorie mimo nutné náklady');
     expect(owner).toContain('Výjimky z pravidla jednorázových plateb');
-    const member = await get('/t/t1/pravidelne-platby?stav=zmena', 'member');
+    const member = await get('/t/t1/pravidelne-platby', 'member');
     expect(member.status).toBe(200);
     const html = await member.text();
-    expect(html).toContain('Nová částka');
+    expect(html).toContain('Pronajímatel &#60;Vzor&#62;');
     expect(html).not.toContain('Uložit výjimky');
+    expect((await get('/t/t1/pravidelne-platby?mesic=1999-01', 'member')).status).toBe(400);
     expect((await get('/t/t1/pravidelne-platby', 'guest')).status).toBe(403);
     expect((await post('/t/t1/pravidelne-platby/prepocet', [], 'member')).status).toBe(403);
     const overview = await (await get('/t/t1/', 'owner')).text();
@@ -377,7 +380,7 @@ describe('stránka Pravidelné platby', () => {
         ['was', '0'],
         ['id', 'rent'],
         ['was', '0'],
-        ['exempt', 'food'],
+        ['on', 'food'],
       ],
       'owner',
     );
@@ -426,5 +429,183 @@ describe('stránka Pravidelné platby', () => {
       counterpartyAccount: LANDLORD,
       amountChanged: false,
     });
+  });
+});
+
+describe('měsíční náklady na stránce Pravidelné platby', () => {
+  const today = pragueDate();
+  const month = today.slice(0, 7);
+  const day = (offset: number, d = '05') => `${addMonths(month, offset)}-${d}`;
+
+  async function series(
+    id: string,
+    o: {
+      party: string | null;
+      name: string;
+      amount: number;
+      last: string;
+      recurrence?: string;
+      type?: string;
+      category?: string | null;
+      status?: string;
+      vs?: string | null;
+    },
+  ) {
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO transactions (id, tenant_id, account_id, dedup_key, booked_at, amount, counterparty_account,
+           counterparty_name, vs, type, category_id) VALUES (?1, 't1', 't1-a', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
+      ).bind(
+        `${id}-tx`,
+        o.last,
+        o.amount,
+        o.party,
+        o.name,
+        o.vs ?? null,
+        o.type ?? 'expense',
+        o.category ?? null,
+      ),
+      env.DB.prepare(
+        `INSERT INTO recurring_series (tenant_id, id, account_id, direction, currency, counterparty_key, counterparty_name,
+           counterparty_account, vs, recurrence, payments, first_booked_at, last_booked_at, next_expected_at,
+           typical_amount, last_amount, status, transaction_ids)
+         VALUES ('t1', ?1, 't1-a', 'out', 'CZK', ?2, ?3, ?4, ?5, ?6, 3, ?7, ?7, ?7, ?8, ?8, ?9, json_array(?10))`,
+      ).bind(
+        id,
+        `account:${o.party ?? id}`,
+        o.name,
+        o.party,
+        o.vs ?? null,
+        o.recurrence ?? 'monthly',
+        o.last,
+        o.amount,
+        o.status ?? 'active',
+        `${id}-tx`,
+      ),
+    ]);
+  }
+
+  beforeEach(async () => {
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO categories (id, tenant_id, name, kind, parent_id) VALUES ('home', 't1', 'Bydlení', 'expense', NULL),
+          ('svj', 't1', 'Správa', 'expense', 'home'), ('gifts', 't1', 'Dary', 'expense', NULL),
+          ('charity', 't1', 'Charita', 'expense', 'gifts'), ('inv', 't1', 'Fondy', 'investment', NULL)`,
+      ),
+      env.DB.prepare(
+        "INSERT INTO accounts (id, tenant_id, name, bank_code, number) VALUES ('t1-b', 't1', 'Spořicí', '0000', '000000-3333333333')",
+      ),
+    ]);
+    await series('rent', {
+      party: LANDLORD,
+      name: 'Správa domu',
+      amount: -1500000,
+      last: day(-1),
+      category: 'svj',
+    });
+    await series('gift', {
+      party: '000000-9999999999/0300',
+      name: 'Nadace Vzor',
+      amount: -50000,
+      last: day(-1, '08'),
+      category: 'charity',
+    });
+    await series('fund', {
+      party: '000000-8888888888/2010',
+      name: 'Fond Vzor',
+      amount: -300000,
+      last: day(-1, '10'),
+      type: 'investment',
+      category: 'inv',
+    });
+    await series('own', {
+      party: '000000-3333333333/0000',
+      name: 'Na spořicí',
+      amount: -1000000,
+      last: day(-1),
+    });
+    await series('card', { party: null, name: 'Obchod Vzor', amount: -99000, last: day(-1) });
+    await series('yearly', {
+      party: '000000-7777777777/0100',
+      name: 'Pojišťovna Vzor',
+      amount: -1200000,
+      last: day(-11, '15'),
+      recurrence: 'yearly',
+      category: 'svj',
+    });
+    await series('old', {
+      party: '000000-6666666666/0100',
+      name: 'Skončená Vzor',
+      amount: -70000,
+      last: day(-30),
+      status: 'ended',
+    });
+  });
+
+  it('sečte nutné náklady, spoření a dary; vlastní účet, kartu a skončené řady vynechá', async () => {
+    const html = await (await get('/t/t1/pravidelne-platby', 'member')).text();
+    expect(html).toContain('Správa domu');
+    expect(html).toContain('Nadace Vzor');
+    expect(html).toContain('Fond Vzor');
+    expect(html).not.toContain('Skončená Vzor');
+    // Bez označení kategorie jsou dary v nutných nákladech: 15 000 + 500 Kč.
+    expect(html).toContain('Nutné náklady: 15\u00a0500 Kč');
+    expect(html).toContain('Spoření a investice: 3\u00a0000 Kč');
+    expect(html).toContain('převod na vlastní účet');
+    expect(html).toContain('platba bez čísla protiúčtu (karta)');
+    // Roční platba je celou částkou až v měsíci, kdy odchází.
+    expect(html).not.toContain('Pojišťovna Vzor</td>');
+    const next = await (
+      await get(`/t/t1/pravidelne-platby?mesic=${addMonths(month, 1)}`, 'member')
+    ).text();
+    expect(next).toContain('Pojišťovna Vzor');
+    expect(next).toContain('Nutné náklady: 27\u00a0500 Kč');
+  });
+
+  it('vlastník označí kategorii mimo nutné náklady auditovanou sadou s podkategoriemi a vrátí ji', async () => {
+    expect(
+      (
+        await post(
+          '/t/t1/pravidelne-platby/mimo-nutne',
+          [
+            ['id', 'gifts'],
+            ['was', '0'],
+            ['id', 'home'],
+            ['was', '0'],
+            ['on', 'gifts'],
+          ],
+          'owner',
+        )
+      ).status,
+    ).toBe(303);
+    expect(
+      (
+        await post(
+          '/t/t1/pravidelne-platby/mimo-nutne',
+          [
+            ['id', 'gifts'],
+            ['was', '0'],
+          ],
+          'member',
+        )
+      ).status,
+    ).toBe(403);
+    const html = await (await get('/t/t1/pravidelne-platby', 'owner')).text();
+    expect(html).toContain('Nutné náklady: 15\u00a0000 Kč');
+    expect(html).toContain('Dary a další mimo nutné náklady: 500 Kč');
+    expect(html).toContain('Celkem odchází');
+    expect(html).toContain('18\u00a0500 Kč');
+    const set = await env.DB.prepare(
+      "SELECT id, source FROM change_sets WHERE description = 'Změna kategorií mimo nutné náklady'",
+    ).first<{ id: string; source: string }>();
+    expect(set!.source).toBe('ui');
+    expect(
+      (await post(`/t/t1/pravidelne-platby/mimo-nutne/${set!.id}/vratit`, [], 'owner')).status,
+    ).toBe(303);
+    expect(
+      await env.DB.prepare("SELECT optional_cost FROM categories WHERE id = 'gifts'").first(
+        'optional_cost',
+      ),
+    ).toBe(0);
   });
 });

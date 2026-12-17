@@ -200,6 +200,10 @@ Jak s tím pracovat:
 - Výjimky z pravidla jednorázových plateb jsou jen data (`categories.recurrence_exempt`, nastavuje vlastník), žádné
   názvy kategorií v kódu. `recurring_series` je odvozený read model bez auditu; nic z něj nejsou očekávané platby
   ani skutečné příjmy/výdaje. Kontrakt a rozhraní pro RFIN-32 v docs/recurrence.md.
+- Stránka Pravidelné platby jsou měsíční náklady: jen odchozí platby na cizí účty ve vybraném měsíci, čtvrtletní
+  a roční celou částkou v měsíci splatnosti (nic se nerozpočítává), předplatná jedním souhrnem, smlouvy a úvěry
+  z evidence. Karta, vlastní účty a řady pokryté evidencí se vynechají (žádné dvojí započtení). Skupiny podle typu
+  a `categories.optional_cost` (migrace 0043, jen vlastník auditovanou sadou, katalog ho nemění).
 
 ## Hotovost (RFIN-22, RFIN-65)
 

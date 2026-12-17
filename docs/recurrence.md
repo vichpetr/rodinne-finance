@@ -12,7 +12,7 @@ Kód: čistá logika `apps/web/src/recurrence/detect.ts` (bez přístupu k datů
 
 - Každou noc v cronu `30 1 * * *` po zálohách a párování vlastních převodů (`runRecurrenceDetection` v
   `maintenance.ts`). Archivované domácnosti vynechá; chyba jedné rodiny nezastaví ostatní.
-- Vlastník může spustit přepočet tlačítkem „Přepočítat teď“ na `/t/:tenantId/pravidelne-platby`.
+- Vlastník může spustit přepočet tlačítkem „Přepočítat teď“ v Nastavení na `/t/:tenantId/pravidelne-platby`.
 - Jeden běh změní nejvýš `MAX_CHANGES_PER_RUN` = 2000 pohybů na rodinu (ruční přepočet 1000) v sadách po
   `CHANGE_SET_SIZE` = 200; zbytek dorovnají další běhy. Pohyby čte po účtech po stránkách 5000 řádků (keyset
   `booked_at, id`). Opakovaný běh bez nových dat nezapíše nic (ani audit, ani řady).
@@ -72,7 +72,7 @@ Neúplné roky se neurčují.
 `categories.recurrence_exempt` (migrace 0025, výchozí 0) označuje kategorie, které se pravidlem jednorázových
 plateb neřídí (typicky potraviny, restaurace, hotovost, doprava, úklid) a dostanou místo `one_off` hodnotu
 `irregular`. V kódu nejsou žádné názvy kategorií: bez nastavení se nic nevyjímá. Nastavuje jen vlastník na
-`/t/:tenantId/pravidelne-platby` v sekci „Výjimky z pravidla jednorázových plateb“; uložení je auditovaná sada
+`/t/:tenantId/pravidelne-platby` v Nastavení, sekce „Výjimky z pravidla jednorázových plateb“; uložení je auditovaná sada
 `source: ui` s CAS na původní hodnotu, posledních pět změn lze vrátit. Projeví se dalším přepočtem. Katalog
 kategorií výjimku nemění ani neobnovuje (stejně jako `direction`); nová kategorie z katalogu ji nemá.
 
@@ -118,6 +118,39 @@ rozdělení podle VS), `recurrence` (monthly/quarterly/yearly), `payments`, `fir
 `id` je hash účtu a klíče řady (směr, měna, identita, VS, interval); je stabilní, dokud se tyto údaje nezmění. Pokud
 má stejná skupina víc řad téhož intervalu (přerušené předplatné), nejnovější má základní id a ostatní id s první
 platbou.
+
+## Stránka Pravidelné platby: měsíční náklady
+
+`/t/:tenantId/pravidelne-platby` (čtení s `transactions:read`) odpovídá na otázku, kolik v daném měsíci pravidelně
+odchází na cizí účty, tedy kolik je potřeba vydělat. Kód: čistý výpočet `recurrence/costs.ts` (testy
+`test/recurrence-costs.test.ts`), skládání zdrojů `recurrence/costs-read.ts`, stránka `recurrence/routes.ts`.
+
+- **Měsíc** `mesic=YYYY-MM`: 12 měsíců zpět až 11 dopředu od aktuálního (Europe/Prague), jinak HTTP 400. Výchozí je
+  aktuální měsíc; tabulka „Příštích 12 měsíců“ ukazuje součty po měsících.
+- **Nic se nerozpočítává**: čtvrtletní a roční platba je celou částkou v měsíci, kdy odchází (Petrovo rozhodnutí 17. 12. 2026). Součet se proto mezi měsíci liší.
+- **Řady** (`recurring_series`): jen `direction = 'out'`. V měsíci se započtou skutečné platby řady zaúčtované v něm
+  (stav zaplaceno, i u skončené řady); jinak u probíhající řady v aktuálním či budoucím měsíci další splatnost
+  posunem `shiftMonths` od poslední platby o celé intervaly s obvyklou částkou (očekává se; po datu „zatím
+  nezaplaceno“). Minulý měsíc bez platby je prázdný, nic se nedopočítává.
+- **Vynechané řady** (seznam s důvodem pod tabulkami): platba bez čísla protiúčtu (karta; provozní nákupy patří do
+  rozpočtu), převod na vlastní účet (`ownAccountIndex` nebo typ poslední platby vlastní převod), poslední platba
+  spárovaná jako úhrada předplatného, smlouvy či splátka úvěru, a řada se stejnou identitou (`counterparty_key`, VS
+  když ho evidence má) jako nezrušené předplatné rodiny nebo smlouva s platebními údaji. Takové platby se tak
+  nezapočtou dvakrát.
+- **Evidence**: předplatná jedním souhrnným řádkem po měnách (`subscriptionBudget` na kalendářní měsíc, bez ceny =
+  neznámé), splatnosti smluv (`dueDates`, `amountAt`, úhrada podle `contract_payments`) a splátky úvěrů
+  (`loanMonth` z RFIN-64, jen závazky). Každý zdroj jen s modulem čtenáře (předplatná ne pro hosta); chybějící modul
+  stránka přizná.
+- **Skupiny** podle typu a kategorie poslední platby řady: typ `investment` = Spoření a investice; kategorie
+  s `categories.optional_cost` (migrace 0043, dědí se na podkategorie, mez proti cyklu) = Dary a další mimo nutné
+  náklady; vše ostatní včetně evidence = Nutné náklady. Uvnitř skupiny se řádky seskupí podle kořene kategorie.
+  Dlaždice: Nutné náklady, Spoření a investice, Dary a mimo nutné, Celkem odchází.
+- Částky jsou kladné nejmenší jednotky, měny se nesčítají (zobrazí se „A Kč + B EUR“), neznámá částka se počítá
+  zvlášť, nikdy jako nula.
+- `optional_cost` nastavuje jen vlastník v Nastavení stránky auditovanou sadou `source: ui` s CAS (posledních pět
+  změn lze vrátit), stejně jako výjimky. Katalog kategorií ho nemění ani neobnovuje; žádné názvy kategorií v kódu.
+- Výkon: stránka čte jen `recurring_series` (desítky řádků) s poslední platbou přes `json_extract(…, '$[#-1]')`,
+  platby řad v okně výběru přes `json_each` a malé tabulky evidence; tabulku pohybů neprochází.
 
 ### Rozhraní pro RFIN-32 (předplatná)
 
