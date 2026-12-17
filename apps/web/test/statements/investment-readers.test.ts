@@ -346,6 +346,13 @@ describe('Fio obchodní účet', () => {
       L(1, 330, [13, 'Stav IN ke konci období']),
     );
     expect(() => parseStatement(withHoldings)).toThrow(/stavem investičních nástrojů/);
+    const withLongHoldings = [...fioTrading];
+    withLongHoldings.splice(
+      withLongHoldings.findIndex((l) => l.text === 'Výpis operací'),
+      0,
+      L(1, 330, [13, 'Stav investičních nástrojů ke konci období']),
+    );
+    expect(() => parseStatement(withLongHoldings)).toThrow(/stavem investičních nástrojů/);
     const twoCurrencies = [...fioTrading];
     twoCurrencies.splice(
       twoCurrencies.findIndex((l) => l.text === 'Souhrn za období'),

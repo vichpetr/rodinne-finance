@@ -25,7 +25,7 @@ export function parseFioTrading(lines: Line[]): ParsedStatement {
   if (!/Nedošlo k žádným operacím/.test(body[operations + 1]?.text ?? '')) {
     throw new StatementFormatError('Výpis Fio obchodního účtu s operacemi zatím neumím přečíst');
   }
-  if (body.some((l) => /^Stav (IN|investičních nástrojů)\b/.test(l.text))) {
+  if (body.some((l) => /^Stav (IN|investičních nástrojů)(\s|$)/.test(l.text))) {
     throw new StatementFormatError(
       'Výpis Fio obchodního účtu se stavem investičních nástrojů zatím neumím přečíst',
     );
