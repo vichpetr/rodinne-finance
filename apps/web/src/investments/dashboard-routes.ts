@@ -10,6 +10,7 @@ import { pragueDate } from '../recurrence/run';
 import { products, flows, plans, planComparisons } from './read';
 import { productCosts } from './costs';
 import { investmentReturns } from './returns';
+import { savingsAccounts, savingsSection } from './savings';
 import {
   composition,
   costSummary,
@@ -35,6 +36,7 @@ import { COVERAGE, STATES } from './routes';
 
 const DECIMAL_INPUT = /^\d{1,3}([.,]\d{1,6})?$/;
 const MAX_META_PAGES = 10;
+const SAVINGS_ASSET = 'savings';
 
 async function productMeta(tenant: TenantScope): Promise<ProductMeta[]> {
   const out: ProductMeta[] = [];
@@ -115,10 +117,19 @@ export function investmentDashboardRoutes() {
         ? rawWithholding.replace(',', '.')
         : undefined;
 
-    const [meta, counts] = await Promise.all([productMeta(tenant), flowCounts(tenant)]);
+    const [allMeta, counts] = await Promise.all([productMeta(tenant), flowCounts(tenant)]);
+    // Spoření z tabulek nahrazuje součet skutečných spořicích účtů (sekce Spořicí účty).
+    const meta = allMeta.filter((m) => m.assetType !== SAVINGS_ASSET);
     const metaById = new Map(meta.map((m) => [m.id, m]));
     if (filters.productId && !metaById.has(filters.productId)) return c.notFound();
-    const boundary = portfolioBoundary(meta, filters);
+    const boundary = portfolioBoundary(meta, filters, meta.length !== allMeta.length);
+    const savings =
+      !filters.productId && tenant.can('transactions', 'read')
+        ? savingsSection(
+            await savingsAccounts(tenant, filters.to),
+            (id) => `/t/${encodeURIComponent(tenant.tenantId)}/ucty/${encodeURIComponent(id)}`,
+          )
+        : '';
 
     let returns: Awaited<ReturnType<typeof investmentReturns>> | null = null;
     let limitError: string | null = null;
@@ -225,7 +236,7 @@ export function investmentDashboardRoutes() {
         await tenantPage(
           c,
           'Investice – přehled',
-          `<div class="investment-dashboard">${head}${intro}${filterForm}${callout('info', message)}</div>`,
+          `<div class="investment-dashboard">${head}${intro}${filterForm}${callout('info', message)}${savings}</div>`,
         ),
       );
     }
@@ -407,7 +418,7 @@ export function investmentDashboardRoutes() {
       await tenantPage(
         c,
         'Investice – přehled',
-        `<div class="investment-dashboard">${head}${intro}${filterForm}<p>${scope}. Období ${escape(formatDate(filters.from))} – ${escape(formatDate(filters.to))}; počáteční ocenění může být až 31 dní před začátkem. Úplnost historie plateb není ověřena.</p>${noFlowsNotice}${cards}<h2>Vývoj v čase</h2>${charts}${comparison}${compositionHtml}${detail}${annuitySection(returns.annuityScenario, rentForm, 'investice-prehled-renta')}</div>`,
+        `<div class="investment-dashboard">${head}${intro}${filterForm}<p>${scope}. Období ${escape(formatDate(filters.from))} – ${escape(formatDate(filters.to))}; počáteční ocenění může být až 31 dní před začátkem. Úplnost historie plateb není ověřena.</p>${noFlowsNotice}${cards}${savings}<h2>Vývoj v čase</h2>${charts}${comparison}${compositionHtml}${detail}${annuitySection(returns.annuityScenario, rentForm, 'investice-prehled-renta')}</div>`,
       ),
     );
   });

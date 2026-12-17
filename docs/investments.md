@@ -110,6 +110,7 @@ Podstránka `/t/:tenantId/investice/prehled` (odkaz nahoře na `/investice`; sam
 7. **Porovnání produktů** (hodnota a datum, vklady/výběry, přírůstek v měně produktu, XIRR % p.a., TWR nebo důvod, náklady a stav; výnosy se neprůměrují) a **složení** podle platformy, osoby, typu, měny a produktu z posledních produktových snímků (podíl jen v rámci měny; účetní snímek účtu ani pozice se nepřičítají).
 8. **Renta** je oddělený scénář (`annuityScenario`) s roční i měsíční částkou a výslovným „scénář, ne výnos“.
 9. Čte jen s modulem Investice; host dostane stejné investiční DTO bez bankovních údajů. Cizí produkt v `produkt` je 404.
+10. **Spořicí účty** (`investments/savings.ts`): produkty s typem `savings` (spoření převzaté z tabulek) se z přehledu vynechají a nahradí je jedna položka se součtem zůstatků otevřených bankovních účtů druhu `savings` z posledního výpisu do konce období (stejné ověření jako obálky a čisté jmění; starší než 45 dní se přizná). Účet bez výpisu je neznámý, ne nula (známý mezisoučet); měny zvlášť. Není součástí hodnoty portfolia ani výnosu. Bankovní údaj, proto jen s `transactions:read` a ne u přepnutí na jeden produkt.
 
 ## Import historie z Google Sheets (RFIN-42)
 
