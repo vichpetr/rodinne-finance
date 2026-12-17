@@ -6,7 +6,7 @@ import type { Bindings } from '../src/types';
 const ctx = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
 const isProtocol = (path: string) => path.startsWith('/mcp');
 
-function run(method: string, path: string, cookie?: string) {
+async function run(method: string, path: string, cookie?: string) {
   const constraints: unknown[] = [];
   const original = env.DB.withSession.bind(env.DB);
   vi.spyOn(env.DB, 'withSession').mockImplementation((c) => {
@@ -21,7 +21,8 @@ function run(method: string, path: string, cookie?: string) {
     method,
     headers: cookie ? { cookie } : {},
   });
-  return handler(request, env as Bindings, ctx).then((response) => ({ response, constraints }));
+  const response = await handler(request, env as Bindings, ctx);
+  return { response, constraints };
 }
 
 afterEach(() => vi.restoreAllMocks());
