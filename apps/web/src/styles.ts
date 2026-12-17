@@ -644,6 +644,11 @@ path.iv-line { fill: none; stroke-width: 2.25; stroke-linejoin: round; stroke-li
 .iv-line.iv-invested { stroke-dasharray: 7 4; }
 .iv-gain { stroke: var(--ok); fill: var(--ok); background: var(--ok); }
 .iv-cost { stroke: var(--error); fill: var(--error); background: var(--error); }
+rect.iv-bar { stroke: none; }
+.iv-other { fill: var(--muted); background: var(--muted); opacity: 0.45; }
+.legend i.iv-key.iv-other { opacity: 0.45; }
+line.iv-loss { stroke: var(--error); stroke-width: 2.5; }
+.iv-loss { background: var(--error); }
 .iv-plan { fill: var(--muted); background: var(--muted); }
 .iv-gap line { stroke: var(--muted); stroke-width: 2; stroke-dasharray: 3 3; }
 .legend i.iv-key.iv-gap { background: repeating-linear-gradient(90deg, var(--muted) 0 2px, transparent 2px 4px); }

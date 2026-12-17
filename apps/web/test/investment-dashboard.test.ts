@@ -6,8 +6,11 @@ import { decideApproved } from '../src/mcp/approved-changes';
 import { investmentReturns } from '../src/investments/returns';
 import {
   composition,
+  depositBars,
   flowsState,
+  monthGrid,
   portfolioBoundary,
+  primaryAggregate,
   portfolioTimeline,
   productTimeline,
   valueSummary,
@@ -425,6 +428,138 @@ describe('přehled investic – časová řada', () => {
     expect(held.rows.map((r) => r.valueMinor)).toEqual([130, 130, 130, 130, 130, 121]);
     const plain = portfolioTimeline([a, bond], undefined, flows);
     expect(plain.rows.some((r) => r.gap === 'missing_product_snapshot')).toBe(true);
+  });
+
+  it('sloupce vklady + přírůstek: známé vklady rozdělí, ostatní produkty šedě, výška = celek', () => {
+    const k = monthly('K', [
+      ['2025-01-31', 1000],
+      ['2025-02-28', 1100],
+      ['2025-03-31', 1300],
+    ]);
+    const o = monthly('O', [
+      ['2025-02-28', 500],
+      ['2025-03-31', 500],
+    ]);
+    const flow = {
+      date: '2025-02-10',
+      amountMinor: -100,
+      kind: 'contribution',
+      productId: 'K',
+      counterProductId: null,
+    };
+    const noFlows = { state: 'no_flows' as const, productIds: ['O'] };
+    const full = portfolioTimeline([k, o], knownAggregate([flow]), noFlows);
+    expect(full.flowsKnown).toBe(false);
+    const grid = monthGrid([k, o]);
+    const known = portfolioTimeline(
+      [k],
+      knownAggregate([flow]),
+      { state: 'known' },
+      new Set(),
+      grid,
+    );
+    const other = portfolioTimeline([o], undefined, noFlows, new Set(), grid);
+    expect(other.rows.map((r) => r.date)).toEqual(['2025-02-28', '2025-03-31']);
+    const bars = depositBars(full, known, other);
+    expect(
+      bars.map((b) => [b.valueMinor, b.investedMinor, b.knownValueMinor, b.otherMinor]),
+    ).toEqual([
+      [1000, 1000, 1000, 0],
+      [1600, 1100, 1100, 500],
+      [1800, 1100, 1300, 500],
+    ]);
+    // Bez dílčích řad je celá hodnota šedá, nic se nedopočítává.
+    expect(depositBars(full, null, full).map((b) => [b.investedMinor, b.otherMinor])).toEqual([
+      [null, 1000],
+      [null, 1600],
+      [null, 1800],
+    ]);
+    const html = timelineSection({
+      id: 't',
+      timeline: full,
+      heading: 'Portfolio',
+      unknownFlows: 'neznámé',
+      names: new Map(),
+      bars,
+      plans: [
+        { date: '2025-02-15', label: 'plán K' },
+        { date: '2026-01-15', label: 'mimo období' },
+      ],
+    });
+    expect(html).toContain('vklady a přírůstek');
+    expect(html.match(/class="iv-plan"/g)).toHaveLength(1);
+    expect(html).toContain('Plánovaný vklad');
+    expect(html).toContain('class="iv-bar iv-invested"');
+    expect(html).toContain('class="iv-bar iv-gain"');
+    expect(html).toContain('class="iv-bar iv-other"');
+    expect(html).toContain('Produkty bez známých vkladů');
+    expect(html).not.toContain('style=');
+  });
+
+  it('sloupce: dluhopis se známými vklady a řidšími snímky drží rozdělení i v měsících bez snímku', () => {
+    const bond = monthly('D', [
+      ['2025-01-15', 1000],
+      ['2025-04-15', 1000],
+    ]);
+    const o = monthly('O', [
+      ['2025-01-31', 500],
+      ['2025-02-28', 500],
+      ['2025-03-31', 500],
+      ['2025-04-30', 500],
+    ]);
+    const holds = new Set(['D']);
+    const noFlows = { state: 'no_flows' as const, productIds: ['O'] };
+    const full = portfolioTimeline([bond, o], knownAggregate(), noFlows, holds);
+    const grid = monthGrid([bond, o]);
+    const known = portfolioTimeline([bond], knownAggregate(), { state: 'known' }, holds, grid);
+    expect(known.rows.map((r) => [r.month, r.date])).toEqual([
+      ['2025-01', '2025-01-15'],
+      ['2025-02', '2025-01-15'],
+      ['2025-03', '2025-01-15'],
+      ['2025-04', '2025-04-15'],
+    ]);
+    const other = portfolioTimeline([o], undefined, noFlows, holds, grid);
+    const bars = depositBars(full, known, other);
+    expect(bars.map((b) => [b.investedMinor, b.knownValueMinor, b.otherMinor])).toEqual([
+      [1000, 1000, 500],
+      [1000, 1000, 500],
+      [1000, 1000, 500],
+      [1000, 1000, 500],
+    ]);
+  });
+
+  it('sloupce: po skončení produktu bez známých vkladů zůstane rozdělení přeživších', () => {
+    const k = monthly('K', [
+      ['2025-01-31', 1000],
+      ['2025-02-28', 1000],
+      ['2025-03-31', 1000],
+    ]);
+    const u = monthly('U', [['2025-01-31', 300]], { closedAt: '2025-01-31' });
+    const noFlows = { state: 'no_flows' as const, productIds: ['U'] };
+    const full = portfolioTimeline([k, u], knownAggregate(), noFlows);
+    const grid = monthGrid([k, u]);
+    const known = portfolioTimeline([k], knownAggregate(), { state: 'known' }, new Set(), grid);
+    const other = portfolioTimeline([u], undefined, noFlows, new Set(), grid);
+    expect(other.rows.map((r) => r.month)).toEqual(['2025-01']);
+    expect(
+      depositBars(full, known, other).map((b) => [b.valueMinor, b.investedMinor, b.otherMinor]),
+    ).toEqual([
+      [1300, 1000, 300],
+      [1000, 1000, 0],
+      [1000, 1000, 0],
+    ]);
+  });
+
+  it('agregát v primární měně: bez přepočtu je to agregát té měny, jinak neznámý', () => {
+    const czk = { currency: 'CZK', status: 'known' };
+    const eur = { currency: 'EUR', status: 'known' };
+    const p = (byCurrency: unknown[], combinedPrimary: unknown = null) =>
+      ({ byCurrency, combinedCzk: null, combinedPrimary }) as never;
+    expect(primaryAggregate(p([czk]), 'CZK')).toBe(czk);
+    expect(primaryAggregate(p([eur]), 'CZK')).toBeUndefined();
+    expect(primaryAggregate(p([czk, eur]), 'CZK')).toBeUndefined();
+    const combined = { currency: 'CZK', status: 'known' };
+    expect(primaryAggregate(p([czk, eur], combined), 'CZK')).toBe(combined);
   });
 
   it('souhrn hodnoty počítá otevřený dluhopis se starým snímkem stejně jako graf', () => {

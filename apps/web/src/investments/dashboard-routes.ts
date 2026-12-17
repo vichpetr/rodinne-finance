@@ -20,7 +20,10 @@ import {
 import {
   composition,
   costSummary,
+  depositBars,
   flowsState,
+  primaryAggregate,
+  monthGrid,
   portfolioBoundary,
   portfolioTimeline,
   primaryTimeline,
@@ -275,21 +278,52 @@ export function investmentDashboardRoutes() {
 
     // Primární měna domácnosti (RFIN-71): hodnoty každého snímku kurzem ČNB k jeho dni.
     const primaryCurrency = returns.primaryCurrency;
-    const primary =
+    const fxRates =
       currencies.length > 1 || currencies[0] !== primaryCurrency
-        ? toPrimary(
-            results,
-            primaryCurrency,
-            await loadFxRates(
-              tenant,
-              [...currencies, primaryCurrency],
-              results.flatMap((p) => [
-                ...(p.series?.points ?? []).map((pt) => pt.date),
-                ...(p.series?.flows ?? []).map((f) => f.date),
-              ]),
-            ),
+        ? await loadFxRates(
+            tenant,
+            [...currencies, primaryCurrency],
+            results.flatMap((p) => [
+              ...(p.series?.points ?? []).map((pt) => pt.date),
+              ...(p.series?.flows ?? []).map((f) => f.date),
+            ]),
           )
         : null;
+    const primary = fxRates ? toPrimary(results, primaryCurrency, fxRates) : null;
+
+    // Sloupce vklady + přírůstek: produkty se známými vklady (aspoň jedna platba a úplný výpočet RFIN-31)
+    // se počítají samostatným výpočtem jen nad nimi, aby převody k ostatním produktům byly hraniční toky.
+    const knownIds = results
+      .filter((p) => counts.get(p.productId) && p.status === 'known')
+      .map((p) => p.productId);
+    const mixed = !selectedProduct && knownIds.length > 0 && knownIds.length < results.length;
+    const knownReturns = mixed
+      ? await investmentReturns(tenant, {
+          productIds: knownIds,
+          from: filters.from,
+          to: filters.to,
+          includeSeries: true,
+        }).catch((error: unknown) => {
+          if (error instanceof ToolError) return null;
+          throw error;
+        })
+      : null;
+    const knownSet = new Set(knownIds);
+    const barsFor = (
+      full: ReturnType<typeof portfolioTimeline>,
+      group: typeof results,
+      known: (grid: Map<string, string>) => ReturnType<typeof portfolioTimeline> | null,
+      other: (
+        products: typeof results,
+        grid: Map<string, string>,
+      ) => ReturnType<typeof portfolioTimeline>,
+    ) => {
+      if (full.flowsKnown) return depositBars(full, full, null);
+      const grid = monthGrid(group);
+      if (!mixed || !knownReturns) return depositBars(full, null, other(group, grid));
+      const rest = group.filter((p) => !knownSet.has(p.productId));
+      return depositBars(full, known(grid), rest.length ? other(rest, grid) : null);
+    };
 
     // V primární měně je portfolio jeden celek: jeden graf, jedny karty, jedna tabulka.
     const primaryFlows = primary ? flowsState(results, counts) : null;
@@ -330,30 +364,78 @@ export function investmentDashboardRoutes() {
           names,
         })
       : primary
-        ? timelineSection({
-            id: 'iv-primary',
-            timeline: primaryTimeline(
+        ? (() => {
+            const timeline = primaryTimeline(
               primary,
               returns.portfolio.combinedPrimary ?? undefined,
               primaryFlows!,
               holdsValue,
-            ),
-            heading: `Portfolio celkem v ${unit(primaryCurrency)}`,
-            unknownFlows: flowsUnknownText(primaryFlows!, results.length),
-            plans: currencies.flatMap(planMarkers),
-            names,
-          })
+            );
+            const noFlows = { state: 'no_flows' as const, productIds: [] as string[] };
+            const view = (products: typeof results) => ({
+              ...primary,
+              products: primary.products.filter((p) =>
+                products.some((x) => x.productId === p.productId),
+              ),
+            });
+            const bars = barsFor(
+              timeline,
+              primary.products,
+              (grid) => {
+                const kp = toPrimary(knownReturns!.products, primaryCurrency, fxRates!);
+                return primaryTimeline(
+                  kp,
+                  primaryAggregate(knownReturns!.portfolio, primaryCurrency),
+                  flowsState(knownReturns!.products, counts),
+                  holdsValue,
+                  grid,
+                );
+              },
+              (products, grid) =>
+                primaryTimeline(view(products), undefined, noFlows, holdsValue, grid),
+            );
+            return timelineSection({
+              id: 'iv-primary',
+              timeline,
+              heading: `Portfolio celkem v ${unit(primaryCurrency)}`,
+              unknownFlows: flowsUnknownText(primaryFlows!, results.length),
+              plans: currencies.flatMap(planMarkers),
+              names,
+              bars,
+            });
+          })()
         : groups
-            .map((g, i) =>
-              timelineSection({
+            .map((g, i) => {
+              const timeline = portfolioTimeline(g.group, g.aggregate, g.flows, holdsValue);
+              const noFlows = { state: 'no_flows' as const, productIds: [] as string[] };
+              const bars = barsFor(
+                timeline,
+                g.group,
+                (grid) => {
+                  const kg = knownReturns!.products.filter((p) => p.currency === g.currency);
+                  return kg.length
+                    ? portfolioTimeline(
+                        kg,
+                        knownReturns!.portfolio.byCurrency.find((a) => a.currency === g.currency),
+                        flowsState(kg, counts),
+                        holdsValue,
+                        grid,
+                      )
+                    : null;
+                },
+                (products, grid) =>
+                  portfolioTimeline(products, undefined, noFlows, holdsValue, grid),
+              );
+              return timelineSection({
                 id: `iv-c${i}`,
-                timeline: portfolioTimeline(g.group, g.aggregate, g.flows, holdsValue),
+                timeline,
                 heading: `Portfolio v ${g.currency}`,
                 unknownFlows: flowsUnknownText(g.flows, g.group.length),
                 plans: planMarkers(g.currency),
                 names,
-              }),
-            )
+                bars,
+              });
+            })
             .join('');
     const noFlowsNotice = groups.some((g) => g.flows.state === 'no_flows')
       ? callout(
