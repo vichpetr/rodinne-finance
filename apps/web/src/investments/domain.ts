@@ -552,6 +552,114 @@ export async function proposeInvestment(
       virtual.set(`investment_flows:${op.flowId}`, null);
       continue;
     }
+    if (op.kind === 'remove_snapshot') {
+      const target = (await read('valuations', op.valuationId))!;
+      if (!expected.get(`valuations:${target.id}`)?.values) throw investmentError();
+      if (!target.product_id || target.statement_id)
+        throw new ToolError(
+          'Odstranit jde jen produktový snímek zadaný ručně, z tabulky nebo přes MCP; snímky z výpisů se mažou s výpisem.',
+        );
+      await product(target.product_id);
+      const bucket = await selected(target.product_id, target.as_of, target.currency);
+      const blockers = await scope.batch([
+        scope.prepare(
+          'SELECT id FROM valuations WHERE tenant_id=?1 AND product_id=?2 AND as_of=?3 AND currency=?4 AND id!=?5 LIMIT 51',
+          target.product_id,
+          target.as_of,
+          target.currency,
+          target.id,
+        ),
+        scope.prepare(
+          'SELECT (SELECT count(*) FROM investment_costs WHERE tenant_id=?1 AND valuation_id=?2)+(SELECT count(*) FROM valuation_holdings WHERE tenant_id=?1 AND valuation_id=?2) AS n',
+          target.id,
+        ),
+      ]);
+      const siblings = new Set(
+        (blockers[0]!.results as { id: string }[])
+          .map((r) => r.id)
+          .filter((id) => virtual.get(`valuations:${id}`) !== null),
+      );
+      for (const row of virtual.values())
+        if (
+          row &&
+          row.id !== target.id &&
+          row.product_id === target.product_id &&
+          row.as_of === target.as_of &&
+          row.currency === target.currency
+        )
+          siblings.add(String(row.id));
+      if (bucket.id === target.id && siblings.size)
+        throw new ToolError(
+          'Snímek je vybraný mezi více zdroji ke stejnému dni; nejdřív vyberte jiný (select_snapshot), pak ho odstraňte.',
+        );
+      if ((blockers[1]!.results[0] as { n: number }).n)
+        throw new ToolError(
+          'Na snímek odkazuje náklad nebo rozpis pozic; nejdřív odstraňte náklad (remove_cost).',
+        );
+      operations.push({ action: 'delete', entity: 'valuations', id: String(target.id) });
+      virtual.set(`valuations:${target.id}`, null);
+      if (bucket.id === target.id) selectedBuckets.set(bucket.key, null);
+      continue;
+    }
+    if (op.kind === 'remove_product') {
+      const p = (await read('investment_products', op.productId))!;
+      const flows = await scope
+        .prepare(
+          `SELECT 1 FROM investment_flows f, json_each(f.allocations) j WHERE f.tenant_id=?1
+            AND (json_extract(j.value,'$.productId')=?2 OR json_extract(j.value,'$.counterProductId')=?2) LIMIT 1`,
+          p.id,
+        )
+        .first();
+      const holds = (row: Row | null | undefined) =>
+        !!row &&
+        typeof row.allocations === 'string' &&
+        (JSON.parse(row.allocations) as Allocation[]).some(
+          (a) => a.productId === p.id || a.counterProductId === p.id,
+        );
+      if (
+        flows ||
+        [...virtual.entries()].some(([k, row]) => k.startsWith('investment_flows:') && holds(row))
+      )
+        throw new ToolError(
+          'Produkt má zaznamenané toky; ty jsou historie a produkt s nimi odstranit nejde. Uzavřete ho (closedAt).',
+        );
+      const stored = (
+        await scope.batch(
+          [
+            'valuations',
+            'investment_mapping_rules',
+            'investment_plans',
+            'investment_fee_rates',
+            'investment_costs',
+            'loans',
+          ].map((entity) =>
+            scope.prepare(
+              `SELECT '${entity}' AS entity, id FROM ${entity} WHERE tenant_id=?1 AND product_id=?2 LIMIT 101`,
+              p.id,
+            ),
+          ),
+        )
+      ).flatMap((r) => r.results as { entity: string; id: string }[]);
+      const remaining = new Set(
+        stored
+          .filter((r) => virtual.get(`${r.entity}:${r.id}`) !== null)
+          .map((r) => `${r.entity}:${r.id}`),
+      );
+      for (const [key, row] of virtual)
+        if (row && row.product_id === p.id && !key.startsWith('investment_products:'))
+          remaining.add(key);
+      if (remaining.size) {
+        const snapshots = [...remaining].filter((k) => k.startsWith('valuations:')).length;
+        throw new ToolError(
+          snapshots === remaining.size
+            ? `Produkt má ${snapshots} snímků; v téže sadě je nejdřív odstraňte (remove_snapshot), pak produkt.`
+            : 'Na produkt odkazuje mapování, plán, sazba, náklad nebo úvěr; nejdřív je odstraňte či přesměrujte.',
+        );
+      }
+      operations.push({ action: 'delete', entity: 'investment_products', id: String(p.id) });
+      virtual.set(`investment_products:${p.id}`, null);
+      continue;
+    }
     if (op.kind === 'set_product') {
       dates(op.closedAt);
       const person = (await read('persons', op.personId))!;
