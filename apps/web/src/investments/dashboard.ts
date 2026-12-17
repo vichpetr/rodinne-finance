@@ -36,9 +36,10 @@ export type DashboardFilters = {
 
 /**
  * Hranice portfolia z filtrů. Vybraný produkt má přednost (přepnutí grafu na produkt). Bez filtru zůstává
- * výchozí výběr `investmentReturns` (všechny produkty neuzavřené před začátkem období).
+ * výchozí výběr `investmentReturns` (všechny produkty neuzavřené před začátkem období). `explicit` vynutí
+ * výslovný seznam, když volající některé produkty z hranice vyřadil (spoření nahrazené spořicími účty).
  */
-export function portfolioBoundary(meta: ProductMeta[], f: DashboardFilters) {
+export function portfolioBoundary(meta: ProductMeta[], f: DashboardFilters, explicit = false) {
   if (f.productId) {
     const product = meta.find((m) => m.id === f.productId);
     return { selected: product ? [product] : [], productIds: product ? [product.id] : [] };
@@ -52,7 +53,7 @@ export function portfolioBoundary(meta: ProductMeta[], f: DashboardFilters) {
       (!f.assetType || m.assetType === f.assetType) &&
       (!f.currency || m.currency === f.currency),
   );
-  return { selected, productIds: filtered ? selected.map((m) => m.id) : undefined };
+  return { selected, productIds: filtered || explicit ? selected.map((m) => m.id) : undefined };
 }
 
 export type FlowsState =
