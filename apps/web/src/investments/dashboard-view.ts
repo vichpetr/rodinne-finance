@@ -221,6 +221,8 @@ export function depositBarChart(opts: {
   currency: string;
   bars: DepositBar[];
   breaks?: { date: string; label: string }[];
+  /** Plánované vklady (očekávání, ne platby): značka pod sloupcem jejich měsíce. */
+  markers?: { date: string; label: string }[];
   gapLabel: (gap: string) => string;
 }): string {
   const n = opts.bars.length;
@@ -311,6 +313,18 @@ export function depositBarChart(opts: {
       return `<g class="iv-break"><line x1="${xb}" x2="${xb}" y1="${top}" y2="${base}"/><title>${escape(`${formatDate(g.date)} · ${g.label}`)}</title></g>`;
     })
     .join('');
+  const byMonth = new Map<string, string[]>();
+  for (const mk of opts.markers ?? []) {
+    const key = mk.date.slice(0, 7);
+    if (!opts.bars.some((b) => b.date.slice(0, 7) === key)) continue;
+    byMonth.set(key, [...(byMonth.get(key) ?? []), `${formatDate(mk.date)} · ${mk.label}`]);
+  }
+  const markers = [...byMonth]
+    .map(([key, labels]) => {
+      const i = opts.bars.findIndex((b) => b.date.slice(0, 7) === key);
+      return `<path d="M${cx(i)},${base - 8} l-4,7 h8 z" class="iv-plan"><title>${escape(labels.join('; '))}</title></path>`;
+    })
+    .join('');
   const legend = [
     anyKnown
       ? '<span><i class="iv-key iv-invested"></i>Vklady (počáteční hodnota + čisté vklady)</span>'
@@ -322,8 +336,11 @@ export function depositBarChart(opts: {
       ? '<span><i class="iv-key iv-gap"></i>Chybí data (mezera)</span>'
       : '',
     breaks ? '<span><i class="iv-key iv-break"></i>Změna složení portfolia</span>' : '',
+    markers
+      ? '<span><i class="iv-key iv-plan"></i>Plánovaný vklad (očekávání, ne platba)</span>'
+      : '',
   ].join('');
-  return `<figure class="chart iv-chart"><figcaption>${escape(opts.title)}</figcaption><div class="legend iv-legend">${legend}</div><p class="muted iv-chart-hint">Graf lze posunout vodorovně.</p><div class="iv-chart-scroll" tabindex="0" role="region" aria-label="${escape(opts.title)} – posuvný graf"><svg viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="${opts.id}-t ${opts.id}-d"><title id="${opts.id}-t">${escape(opts.title)}</title><desc id="${opts.id}-d">${escape(opts.desc)}</desc><text x="${left - 6}" y="12" text-anchor="end" class="tick">${escape(unit(opts.currency))}</text>${grid.join('')}${xTicks}${breaks}${bars}</svg></div></figure>`;
+  return `<figure class="chart iv-chart"><figcaption>${escape(opts.title)}</figcaption><div class="legend iv-legend">${legend}</div><p class="muted iv-chart-hint">Graf lze posunout vodorovně.</p><div class="iv-chart-scroll" tabindex="0" role="region" aria-label="${escape(opts.title)} – posuvný graf"><svg viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="${opts.id}-t ${opts.id}-d"><title id="${opts.id}-t">${escape(opts.title)}</title><desc id="${opts.id}-d">${escape(opts.desc)}</desc><text x="${left - 6}" y="12" text-anchor="end" class="tick">${escape(unit(opts.currency))}</text>${grid.join('')}${xTicks}${breaks}${bars}${markers}</svg></div></figure>`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -388,6 +405,7 @@ export function timelineSection(opts: {
         currency: t.currency,
         bars: opts.bars,
         breaks,
+        ...(opts.plans?.length ? { markers: opts.plans } : {}),
         gapLabel: (g) => GAP_LABELS[g] ?? g,
       })
     : timeChart({

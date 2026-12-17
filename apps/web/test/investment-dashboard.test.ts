@@ -481,8 +481,14 @@ describe('přehled investic – časová řada', () => {
       unknownFlows: 'neznámé',
       names: new Map(),
       bars,
+      plans: [
+        { date: '2025-02-15', label: 'plán K' },
+        { date: '2026-01-15', label: 'mimo období' },
+      ],
     });
     expect(html).toContain('vklady a přírůstek');
+    expect(html.match(/class="iv-plan"/g)).toHaveLength(1);
+    expect(html).toContain('Plánovaný vklad');
     expect(html).toContain('class="iv-bar iv-invested"');
     expect(html).toContain('class="iv-bar iv-gain"');
     expect(html).toContain('class="iv-bar iv-other"');
