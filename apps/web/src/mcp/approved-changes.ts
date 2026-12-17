@@ -848,6 +848,10 @@ export async function decideApproved(
       throw new ToolError(
         'Sadu nelze provést: pohyb je mezitím započtený jinde (úhrada, splátka nebo investiční tok); jeden pohyb se celý nezapočte dvakrát. Nic se nezměnilo.',
       );
+    if (error instanceof Error && /investment product currency has history/.test(error.message))
+      throw new ToolError(
+        'Sadu nelze provést: měnu investičního produktu nejde změnit, protože už má snímky, toky nebo plány v původní měně. Nic se nezměnilo; sadu odmítněte, založte nový produkt v nové měně a starý uzavřete.',
+      );
     if (action !== 'reject' && isFlowSourceViolation(error))
       throw await flowSourceConflict(scope, id, action);
     if (

@@ -91,6 +91,10 @@ const fixed = (kind: ToastKind, text: string) => (): Omit<Toast, 'action'> => ({
 
 const MESSAGES = {
   saved: fixed('success', 'Uloženo.'),
+  request_error: (p: FlashPayload) => ({
+    kind: 'error' as const,
+    text: p.s ?? 'Akci se nepodařilo provést.',
+  }),
   confirm_required: fixed('error', 'Akci je potřeba výslovně potvrdit. Nic se nezměnilo.'),
   household_name_invalid: fixed('error', 'Název je povinný (nejvýš 100 znaků).'),
   primary_currency_invalid: fixed('error', 'Tuto měnu nelze nastavit, chybí pro ni kurz ČNB.'),

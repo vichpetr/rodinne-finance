@@ -1,3 +1,4 @@
+import { formError } from './helpers/flash';
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../src/app';
@@ -257,8 +258,7 @@ describe('IBAN a sloučení účtů', () => {
     ]);
     expect((await post('/t/t1/ucty/dup/sloucit', { target: 'a1' }, 'member')).status).toBe(403);
     const res = await post('/t/t1/ucty/dup/sloucit', { target: 'a1' });
-    expect(res.status).toBe(409);
-    expect(await res.text()).toContain('navázaná data: pohyby');
+    expect(formError(res)).toContain('navázaná data: pohyby');
     const page = await app.request(
       `${BASE}/t/t1/ucty/dup`,
       { headers: { cookie: await cookie('owner') } },

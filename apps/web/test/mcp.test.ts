@@ -1,3 +1,4 @@
+import { formError } from './helpers/flash';
 import { env, exports } from 'cloudflare:workers';
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
@@ -3023,8 +3024,7 @@ describe('approved MCP writes and owner SSR', () => {
       headers: { cookie, origin: BASE, 'content-type': 'application/x-www-form-urlencoded' },
       body: '',
     });
-    expect(ui.status).toBe(409);
-    expect(await ui.text()).toContain('určuje jen vlastník účtu');
+    expect(formError(ui)).toContain('určuje jen vlastník účtu');
     expect(
       (await call(tokens.access_token, 'reject_changes', { changeSetId: pending })).error,
     ).toBe(false);

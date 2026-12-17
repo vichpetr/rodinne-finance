@@ -1,3 +1,4 @@
+import { formError } from './helpers/flash';
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../src/app';
@@ -176,8 +177,7 @@ describe('transaction list and manual categorisation', () => {
   });
   it('rejects a new mismatching category in the form and in autosave', async () => {
     const formResponse = await form('/t/t1/pohyby/in1/kategorie', { category_id: 'food' });
-    expect(formResponse.status).toBe(400);
-    expect(await formResponse.text()).toMatch(/nesedí ke směru/);
+    expect(formError(formResponse)).toMatch(/nesedí ke směru/);
     const save = await autosave('in1', 'food');
     expect(save.status).toBe(400);
     expect((await save.json<{ error: string }>()).error).toMatch(/nesedí ke směru/);

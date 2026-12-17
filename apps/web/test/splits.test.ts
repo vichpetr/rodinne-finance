@@ -1,3 +1,4 @@
+import { formError } from './helpers/flash';
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../src/app';
@@ -263,8 +264,7 @@ describe('races and locks', () => {
   it('locks the parent category of a split transaction for every writer', async () => {
     await split('x1', [part('food', -40000), part('house', -20000)]);
     const res = await form('/t/t1/pohyby/x1/kategorie', { category_id: 'house' });
-    expect(res.status).toBe(409);
-    expect(await res.text()).toContain('rozdělený');
+    expect(formError(res)).toContain('rozdělený');
     await expect(
       applyChanges(owner(), { source: 'ui', userId: 'owner' }, [
         {

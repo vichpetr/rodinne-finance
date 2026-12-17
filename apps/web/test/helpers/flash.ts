@@ -21,3 +21,10 @@ export function flashCookie(res: Response): string {
   const header = res.headers.getSetCookie().find((c) => c.startsWith(NAME));
   return header ? header.split(';')[0]! : '';
 }
+
+/** Chyba formulářové akce: návrat (303) s chybovou hláškou místo holého textu; vrací text hlášky. */
+export function formError(res: Response): string | null {
+  if (res.status !== 303) return null;
+  const t = toastFrom(res);
+  return t?.kind === 'error' ? t.text : null;
+}

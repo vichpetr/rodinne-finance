@@ -1018,6 +1018,28 @@ describe('přehled investic – D1 a stránka', () => {
     expect(html).not.toContain('<strong>100,00 Kč</strong>');
   });
 
+  it('změna měny produktu s historií se odmítne srozumitelně, ne jako změněný kontext', async () => {
+    await apply([product('A'), snap('A', '2025-06-30', 100000)]);
+    await expect(apply([product('A', { currency: 'EUR' })])).rejects.toThrow(
+      /měnu investičního produktu nejde změnit/,
+    );
+  });
+
+  it('neplatné období: chyba v layoutu aplikace s hláškou, ne holý text', async () => {
+    const owner = await session('owner');
+    const res = await app.request(
+      'https://app.test/t/t1/investice/prehled?od=x',
+      { headers: { ...owner, referer: 'https://app.test/t/t1/investice' } },
+      env,
+    );
+    expect(res.status).toBe(400);
+    expect(res.headers.get('content-type')).toMatch(/text\/html/);
+    const html = await res.text();
+    expect(html).toContain('class="toast toast-error"');
+    expect(html).toContain('Neplatné období.');
+    expect(html).toContain('href="/t/t1/investice">Zpět');
+  });
+
   it('spořicí účty: jedna položka ze zůstatků výpisů, spoření z tabulek v portfoliu není', async () => {
     await env.DB.batch([
       env.DB.prepare(

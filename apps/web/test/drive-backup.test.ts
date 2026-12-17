@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { flashCookie, toastFrom } from './helpers/flash';
+import { flashCookie, toastFrom, formError } from './helpers/flash';
 import { app } from '../src/app';
 import { sha256Hex } from '../src/crypto';
 import { generateBackupKeyPair, type BackupKeyPair } from '../src/drive/backup-format';
@@ -613,7 +613,9 @@ describe('drive page and OAuth', () => {
     expect(html).toContain('Záloha na Disk není na serveru nastavená');
     expect(html).not.toContain('/zaloha/pripojit');
     expect(res.headers.get('content-security-policy')).toMatch(/form-action 'self'(;|$)/);
-    expect((await request('/t/t1/zaloha/pripojit', { method: 'POST', bindings })).status).toBe(503);
+    expect(
+      formError(await request('/t/t1/zaloha/pripojit', { method: 'POST', bindings })),
+    ).toContain('není na serveru nastavená');
   });
 
   it('lets the connect form redirect to the Google consent', async () => {

@@ -1,7 +1,7 @@
 import { RB_CSV } from './csv-fixtures';
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { flashOf, toastFrom } from '../helpers/flash';
+import { flashOf, toastFrom, formError } from '../helpers/flash';
 import { app } from '../../src/app';
 import { sha256Hex } from '../../src/crypto';
 import { importStatement } from '../../src/statements/import';
@@ -456,7 +456,7 @@ describe('email settings page', () => {
     expect(inbox!.short_local_part).toBeNull();
 
     expect((await post('/odesilatele', { pattern: '@Banka.cz' })).status).toBe(303);
-    expect((await post('/odesilatele', { pattern: 'nonsense' })).status).toBe(400);
+    expect(formError(await post('/odesilatele', { pattern: 'nonsense' }))).toContain('@banka.cz');
     expect((await post('/odesilatele/smazat', { pattern: 'jan@example.com' })).status).toBe(303);
     const senders = await env.DB.prepare('SELECT pattern FROM email_senders').all();
     expect(senders.results).toEqual([{ pattern: '@banka.cz' }]);
@@ -494,7 +494,9 @@ describe('email settings page', () => {
         },
         env,
       );
-    expect((await post('/hesla', { label: 'Banka', password: '' })).status).toBe(400);
+    expect(formError(await post('/hesla', { label: 'Banka', password: '' }))).toBe(
+      'Vyplň popis a heslo',
+    );
     const member = await post('/hesla', { label: 'X', password: 'y' }, await cookie('member'));
     expect(member.status).toBe(403);
 
@@ -734,7 +736,7 @@ describe('Air Bank payment alerts', () => {
       { method: 'POST', headers: { cookie: owner, origin: BASE } },
       env,
     );
-    expect(removed.status).toBe(400);
+    expect(formError(removed)).toBe('Odesílatel není povolený');
     expect((await env.DB.prepare('SELECT count(*) AS n FROM transactions').first())!.n).toBe(0);
   });
 
@@ -746,7 +748,7 @@ describe('Air Bank payment alerts', () => {
       { method: 'POST', headers: { cookie, origin: BASE } },
       env,
     );
-    expect(response.status).toBe(400);
+    expect(formError(response)).toBeTruthy();
     expect(
       (await env.DB.prepare("SELECT status FROM inbound_emails WHERE id = 'balance'").first())!
         .status,

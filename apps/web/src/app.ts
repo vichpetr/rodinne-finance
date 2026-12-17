@@ -46,6 +46,7 @@ import { UPLOAD_JS } from './upload-script';
 import { NAV_JS } from './nav-script';
 import { UI_JS } from './ui-script';
 import { wantsJson } from './flash';
+import { APP_ERROR_HEADER, errorToasts } from './error-toast';
 import { authRoutes, requireUser } from './auth';
 import { google, type IdentityProvider } from './google';
 import {
@@ -70,7 +71,7 @@ function errorResponse(c: Context<AppEnv>, busy: boolean, ray: string | null): R
   const message = busy
     ? 'Databáze je teď vytížená, požadavek se nestihl zpracovat. Zkuste to prosím za chvíli znovu.'
     : 'Něco se pokazilo a požadavek se nepodařilo dokončit. Zkuste to prosím znovu.';
-  const headers: Record<string, string> = { 'Cache-Control': 'no-store' };
+  const headers: Record<string, string> = { 'Cache-Control': 'no-store', [APP_ERROR_HEADER]: '1' };
   if (busy) headers['Retry-After'] = String(BUSY_RETRY_AFTER);
   if (wantsJson(c)) return c.json({ error: message, retryable: true }, status, headers);
   const method = c.req.method;
@@ -130,7 +131,8 @@ export function createApp(provider: IdentityProvider = google) {
         baseUri: ["'none'"],
         formAction: ["'self'"],
       },
-      referrerPolicy: 'no-referrer',
+      // Referer jen v rámci aplikace: chybová hláška formuláře se vrací na stránku, odkud přišel.
+      referrerPolicy: 'same-origin',
       strictTransportSecurity: 'max-age=63072000; includeSubDomains',
       permissionsPolicy: { camera: [], microphone: [], geolocation: [] },
     }),
@@ -197,6 +199,7 @@ export function createApp(provider: IdentityProvider = google) {
   app.route('/authorize', consentRoutes());
 
   app.use('*', requireUser);
+  app.use('*', errorToasts);
 
   app.get('/', async (c) => {
     const user = c.get('user');
