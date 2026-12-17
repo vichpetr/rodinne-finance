@@ -10,6 +10,7 @@ import {
   flowsState,
   monthGrid,
   portfolioBoundary,
+  primaryAggregate,
   portfolioTimeline,
   productTimeline,
   valueSummary,
@@ -541,6 +542,18 @@ describe('přehled investic – časová řada', () => {
       [1000, 1000, 0],
       [1000, 1000, 0],
     ]);
+  });
+
+  it('agregát v primární měně: bez přepočtu je to agregát té měny, jinak neznámý', () => {
+    const czk = { currency: 'CZK', status: 'known' };
+    const eur = { currency: 'EUR', status: 'known' };
+    const p = (byCurrency: unknown[], combinedPrimary: unknown = null) =>
+      ({ byCurrency, combinedCzk: null, combinedPrimary }) as never;
+    expect(primaryAggregate(p([czk]), 'CZK')).toBe(czk);
+    expect(primaryAggregate(p([eur]), 'CZK')).toBeUndefined();
+    expect(primaryAggregate(p([czk, eur]), 'CZK')).toBeUndefined();
+    const combined = { currency: 'CZK', status: 'known' };
+    expect(primaryAggregate(p([czk, eur], combined), 'CZK')).toBe(combined);
   });
 
   it('souhrn hodnoty počítá otevřený dluhopis se starým snímkem stejně jako graf', () => {

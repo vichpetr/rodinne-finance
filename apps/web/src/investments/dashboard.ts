@@ -476,6 +476,19 @@ export function portfolioTimeline(
   };
 }
 
+/**
+ * Agregát výběru v primární měně: `combinedPrimary`, nebo (když přepočet není potřeba, protože celý výběr je
+ * v primární měně) agregát této měny. Jinak neznámý.
+ */
+export function primaryAggregate(
+  portfolio: Returns['portfolio'],
+  primaryCurrency: string,
+): Returns['portfolio']['byCurrency'][number] | undefined {
+  if (portfolio.combinedPrimary) return portfolio.combinedPrimary;
+  const [only, ...rest] = portfolio.byCurrency;
+  return only && !rest.length && only.currency === primaryCurrency ? only : undefined;
+}
+
 /** Měsíce časové řady portfolia s nejnovějším snímkem měsíce (mřížka pro dílčí řady téhož výběru). */
 export function monthGrid(group: ProductResult[]): Map<string, string> {
   const grid = new Map<string, string>();

@@ -22,6 +22,7 @@ import {
   costSummary,
   depositBars,
   flowsState,
+  primaryAggregate,
   monthGrid,
   portfolioBoundary,
   portfolioTimeline,
@@ -384,7 +385,7 @@ export function investmentDashboardRoutes() {
                 const kp = toPrimary(knownReturns!.products, primaryCurrency, fxRates!);
                 return primaryTimeline(
                   kp,
-                  knownReturns!.portfolio.combinedPrimary ?? undefined,
+                  primaryAggregate(knownReturns!.portfolio, primaryCurrency),
                   flowsState(knownReturns!.products, counts),
                   holdsValue,
                   grid,
