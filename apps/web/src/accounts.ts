@@ -27,6 +27,7 @@ interface AccountRow {
   bank_code: string | null;
   number: string | null;
   iban: string | null;
+  contract_number: string | null;
   kind: string;
   currency: string;
   owner_person_id: string | null;
@@ -61,6 +62,7 @@ function readForm(
     number: orNull(text('number').replace(/\s/g, '')),
     bank_code: orNull(text('bank_code').replace(/\s/g, '').toUpperCase()),
     iban: orNull(normalizeIban(text('iban'))),
+    contract_number: orNull(text('contract_number').replace(/\s/g, '')),
     kind: text('kind'),
     currency: text('currency').toUpperCase() || 'CZK',
     owner_person_id: orNull(text('owner_person_id')),
@@ -78,6 +80,10 @@ function readForm(
     errors.push('Kód banky smí obsahovat jen číslice, písmena a pomlčku.');
   }
   if (values.number && !values.bank_code) errors.push('K číslu účtu chybí kód banky.');
+  if (values.contract_number && !/^[0-9A-Za-z-]{1,34}$/.test(values.contract_number)) {
+    errors.push('Číslo smlouvy smí obsahovat jen číslice, písmena a pomlčku.');
+  }
+  if (values.contract_number && !values.bank_code) errors.push('K číslu smlouvy chybí kód banky.');
   if (values.iban && !ibanIsValid(values.iban)) {
     errors.push('IBAN nemá správný tvar nebo kontrolní číslice.');
   } else if (values.iban) {
@@ -136,7 +142,10 @@ function accountForm(
         ${field('number', 'Číslo účtu nebo smlouvy', `placeholder="předčíslí-číslo" maxlength="34"${manual}`)}
         ${field('bank_code', 'Kód banky', `placeholder="0800" maxlength="12"${manual}`)}
       </div>
-      ${field('iban', 'IBAN', `maxlength="40"${manual}`)}
+      <div class="row">
+        ${field('iban', 'IBAN', `maxlength="40"${manual}`)}
+        ${field('contract_number', 'Číslo smlouvy', `maxlength="34"${manual}`)}
+      </div>
       <div class="row">
         <label>Druh<select name="kind">${Object.entries(ACCOUNT_KINDS)
           .map(([k, l]) => option(k, l, v.kind ?? 'current'))
@@ -151,7 +160,7 @@ function accountForm(
         ${field('closed_at', 'Zrušen', 'type="date"')}
       </div>
       <label class="check"><input type="checkbox" name="tracked"${v.tracked === 0 ? '' : ' checked'}> Sledovat v přehledech</label>
-      <p class="muted">Podle čísla účtu a kódu banky aplikace pozná, ke kterému účtu patří výpis.${autosave ? ' Ostatní změny se ukládají automaticky; číslo, kód banky, IBAN a měnu uložte tlačítkem.' : ''}</p>
+      <p class="muted">Podle čísla účtu a kódu banky aplikace pozná, ke kterému účtu patří výpis. Číslo smlouvy vyplňte u investičního účtu, jehož některé výpisy uvádějí jen číslo smlouvy (např. custody report RB).${autosave ? ' Ostatní změny se ukládají automaticky; číslo, kód banky, IBAN, číslo smlouvy a měnu uložte tlačítkem.' : ''}</p>
       <div class="actions">${button(submit, { icon: autosave ? 'save' : 'plus', ...(autosave ? { attrs: 'data-autosave-submit' } : {}) })}${autosave ? saveState() : ''}</div>
     </form>`
   );

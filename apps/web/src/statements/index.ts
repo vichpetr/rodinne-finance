@@ -68,7 +68,8 @@ const SIGNATURES: [BankId, RegExp][] = [
 ];
 
 const PORTU = /^WOOD Retail Investments a\.s\.,/;
-
+const ALLIANZ = /^Výroční dopis k investičnímu životnímu pojištění\b|^www\.allianz\.cz$/;
+/** Méně textu než na jednom řádku: PDF je sken (stránky jsou jen obrázky). */
 /**
  * Dokumenty poskytovatelů, ze kterých nejde věrně přečíst stav ani pohyby účtu; místo obecné
  * chyby dostanou nápovědu, co s nimi dělat.
@@ -78,6 +79,12 @@ function unsupportedMessage(lines: Line[]): string | null {
     return lines.some((l) => /^TRANSAKČNÍ( HISTORIE)?$/.test(l.text))
       ? 'Transakční historie Portu neobsahuje stav portfolia ani číslo účtu, proto se neimportuje. Hodnotu portfolia zadejte jako snímek, vklady a výběry jako investiční toky (Investice).'
       : 'Dokumenty Portu (WOOD Retail Investments) zatím neumím přečíst';
+  }
+  if (lines.some((l) => ALLIANZ.test(l.text))) {
+    return 'Výroční dopis Allianz k investičnímu životnímu pojištění není výpis účtu, proto se neimportuje. Hodnotu fondů k výročí zadejte jako snímek produktu a zaplacené pojistné podle dopisu (Investice).';
+  }
+  if (lines.every((l) => l.text.trim() === '')) {
+    return 'PDF neobsahuje text, je to naskenovaný obrázek. Aplikace čte jen textová PDF; stáhněte výpis znovu z bankovnictví, nebo hodnotu zadejte ručně.';
   }
   return null;
 }

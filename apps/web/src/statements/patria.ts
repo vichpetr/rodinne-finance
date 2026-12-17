@@ -15,6 +15,12 @@ const SECTION = /^Běžný účet v ([A-Z]{3})\b/;
 
 /** Sloupce tabulky pozic podle záhlaví (tři řádky, hodnoty zarovnané vpravo pod popiskem). */
 function positionColumns(header: Line[]): Column[] {
+  // Starší výpisy (do roku 2025) mají místo „Ocenění“ sloupce „Tržní cena“.
+  const value = header.some((l) => l.cells.some((c) => c.text.startsWith('Ocenění')))
+    ? 'Ocenění'
+    : 'Tržní cena';
+  const priceCell = header[1]?.cells.find((c) => c.text === value);
+  if (!priceCell) throw new StatementFormatError(`V záhlaví pozic chybí sloupec ${value}`);
   const at = (label: string, shift = 10) => {
     for (const line of header) {
       const cell = line.cells.find((c) => c.text.startsWith(label));
@@ -29,8 +35,8 @@ function positionColumns(header: Line[]): Column[] {
     { name: 'units', from: at('Počet kusů') },
     { name: 'blocked', from: at('Blokovaný') },
     { name: 'average', from: at('Prům') },
-    { name: 'price', from: header[1]!.cells.find((c) => c.text === 'Ocenění')!.x - 10 },
-    { name: 'value', from: at('Ocenění') },
+    { name: 'price', from: priceCell.x - 10 },
+    { name: 'value', from: at(value) },
     { name: 'unrealized', from: at('Nerealizovaný') },
     { name: 'realized', from: at('Realizovaný') },
   ].sort((a, b) => a.from - b.from);

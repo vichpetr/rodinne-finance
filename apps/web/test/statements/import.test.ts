@@ -15,7 +15,7 @@ import {
 import type { Line } from '../../src/statements/pdf';
 import { listMemberships, TenantScope } from '../../src/tenancy';
 import { airbank, amundi, conseq } from './fixtures';
-import { csobSecurities, patria } from './investment-fixtures';
+import { csobSecurities, patria, rbCustody, rbPortfolioPerformance } from './investment-fixtures';
 import { L, minimalPdf } from './helpers';
 import { RB_CSV } from './csv-fixtures';
 import { george, zonkyTax } from './xlsx-fixtures';
@@ -331,6 +331,37 @@ describe('importStatement', () => {
       number: '0012345678',
       bankCode: 'CSOBCP',
     });
+  });
+
+  it('finds the RB portfolio by its contract number and keeps value-only snapshots', async () => {
+    await env.DB.prepare(
+      "INSERT INTO accounts (id, tenant_id, name, number, bank_code, contract_number) VALUES ('rb', 't1', 'RB portfolio', '123456', 'RBPM', '7654321')",
+    ).run();
+    const scope = await scopeFor('owner');
+    const custody = await importStatement(
+      scope,
+      env.FILES,
+      { data: PDF, filename: 'custody.pdf', source: 'upload', userId: 'owner' },
+      fixture(rbCustody),
+    );
+    expect(custody.message).toBe('Hodnota portfolia k 30. 09. 2026: 10500.00 CZK');
+    expect(custody).toMatchObject({ status: 'imported' });
+    const performance = await importStatement(
+      scope,
+      env.FILES,
+      {
+        data: minimalPdf([{ x: 1, y: 1, text: 'performance' }]),
+        filename: 'performance.pdf',
+        source: 'upload',
+        userId: 'owner',
+      },
+      fixture(rbPortfolioPerformance),
+    );
+    expect(performance).toMatchObject({ status: 'imported' });
+    const rows = await env.DB.prepare(
+      "SELECT DISTINCT account_id FROM valuations WHERE tenant_id = 't1'",
+    ).all();
+    expect(rows.results).toEqual([{ account_id: 'rb' }]);
   });
 
   it('sends a portfolio whose funds do not add up to review', async () => {
