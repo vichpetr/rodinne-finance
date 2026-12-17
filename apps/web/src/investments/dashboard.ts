@@ -1,3 +1,4 @@
+import { convertMinor, type FxRate, type UsedRate } from '../currency';
 import { exactSum } from './domain';
 import type { investmentReturns, SeriesFlow, SeriesPoint } from './returns';
 
@@ -135,7 +136,7 @@ const costsOutside = (flows: SeriesFlow[]) => sumFlows(flows, (f) => f.kind === 
 const gainOf = (valueChange: number, flows: SeriesFlow[]) =>
   exactSum([valueChange, ...flows.map((f) => f.amountMinor)]);
 
-export type CostsUnavailable = 'no_costs' | 'amounts_incomplete' | 'other_currency';
+export type CostsUnavailable = 'no_costs' | 'amounts_incomplete' | 'other_currency' | 'converted';
 /**
  * Křivka nákladů je známá jen s doloženými částkami v měně produktu: pokrytí bez částek (např. náklad jen
  * v procentech, `amountsComplete: false`) ani náklad v jiné měně (kurz se neodhaduje) se nepočítá jako nula,
@@ -158,7 +159,12 @@ const costsKnownOf = (
           : null;
   return { known: reason === null, partial, reason };
 };
-const REASON_ORDER: CostsUnavailable[] = ['other_currency', 'amounts_incomplete', 'no_costs'];
+const REASON_ORDER: CostsUnavailable[] = [
+  'converted',
+  'other_currency',
+  'amounts_incomplete',
+  'no_costs',
+];
 const costsReasonOf = (states: { reason: CostsUnavailable | null }[]) =>
   REASON_ORDER.find((r) => states.some((s) => s.reason === r)) ?? null;
 const countedCosts = (p: ProductResult, until: string) =>
@@ -250,6 +256,8 @@ type Entry = {
   all: SeriesPoint[];
   /** Platné snímky. */
   points: SeriesPoint[];
+  /** Dny platných snímků pro obvyklý odstup; snímek jen bez kurzu do primární měny (RFIN-71) se počítá. */
+  cadence: SeriesPoint[];
 };
 const entriesOf = (group: ProductResult[]): Entry[] =>
   group
@@ -257,6 +265,7 @@ const entriesOf = (group: ProductResult[]): Entry[] =>
       p,
       all: p.series!.points,
       points: p.series!.points.filter((pt) => !pt.gap),
+      cadence: p.series!.points.filter((pt) => !pt.gap || pt.reason === 'missing_fx_rate'),
     }))
     .filter((x) => x.all.length);
 
@@ -269,7 +278,7 @@ function endedAt(e: Entry, needed: SeriesPoint, newest: string): boolean {
   if (needed !== e.all.at(-1) || needed.date >= newest) return false;
   const closed = e.p.closedAt !== null && e.p.closedAt <= newest && needed.date <= e.p.closedAt;
   if (closed) return needed.gap || needed.valueMinor !== 0;
-  return dayDiff(needed.date, newest) > staleLimit(e.points);
+  return dayDiff(needed.date, newest) > staleLimit(e.cadence);
 }
 
 /**
@@ -355,7 +364,7 @@ export function portfolioTimeline(
         values.set(p.productId, 0);
       } else if (closedBefore && needed.date < newest) {
         gap ??= 'closed_without_zero_snapshot';
-      } else if (dayDiff(needed.date, newest) <= staleLimit(e.points)) {
+      } else if (dayDiff(needed.date, newest) <= staleLimit(e.cadence)) {
         picks.set(p.productId, needed.date);
         values.set(p.productId, needed.valueMinor!);
       } else gap ??= 'missing_product_snapshot';
@@ -508,15 +517,23 @@ export type ValueSummary = {
  * Součet posledních známých hodnot po měnách jen za produkty, které neskončily; různá data se přiznají
  * (nejstarší a nejnovější), ukončené produkty se vypíšou zvlášť s posledním oceněním.
  */
-export function valueSummary(products: ProductResult[]): ValueSummary[] {
+/** Poslední den, ke kterému má některý z produktů bod (i sporný nebo nepřepočitatelný). */
+export const newestPointDate = (products: ProductResult[]) =>
+  entriesOf(products)
+    .map((e) => e.all.at(-1)!.date)
+    .sort()
+    .at(-1);
+
+/**
+ * `referenceDate` určí, ke kterému dni se posuzuje skončení produktu, když `products` jsou jen část výběru
+ * (např. bez produktů, jejichž poslední snímek nejde přepočítat do primární měny).
+ */
+export function valueSummary(products: ProductResult[], referenceDate?: string): ValueSummary[] {
   const currencies = [...new Set(products.map((p) => p.currency))].sort();
   return currencies.map((currency) => {
     const group = products.filter((p) => p.currency === currency);
     const entries = entriesOf(group);
-    const newest = entries
-      .map((e) => e.all.at(-1)!.date)
-      .sort()
-      .at(-1);
+    const newest = referenceDate ?? newestPointDate(group);
     const isEnded = (p: ProductResult) => {
       const e = entries.find((x) => x.p.productId === p.productId);
       return !!e && newest !== undefined && endedAt(e, e.all.at(-1)!, newest);
@@ -663,4 +680,74 @@ export function composition(
         b.valueMinor - a.valueMinor ||
         a.label.localeCompare(b.label, 'cs'),
     );
+}
+
+export type PrimaryView = {
+  currency: string;
+  /** Kopie produktů s hodnotami snímků v primární měně (bez toků a nákladů, ty zůstávají v měně produktu). */
+  products: ProductResult[];
+  /** Produkty, jejichž poslední platný snímek nejde k jeho dni přepočítat: v souhrnu a podílech chybí. */
+  missing: { productId: string; currency: string; date: string }[];
+  rates: UsedRate[];
+};
+
+/**
+ * Přepočet snímků do primární měny domácnosti (RFIN-71): každý snímek kurzem ČNB ke svému dni
+ * (`convertMinor`). Snímek bez kurzu je mezera `missing_fx_rate` (neznámá hodnota, nikdy nula ani starší
+ * přepočtený snímek). Toky a náklady se nepřepočítávají, převedené produkty proto nemají známé vklady,
+ * výnos ani náklady; výnos v primární měně je jen `combinedPrimary` z RFIN-31.
+ */
+export function toPrimary(
+  products: ProductResult[],
+  primary: string,
+  rates: FxRate[],
+): PrimaryView {
+  const used = new Map<string, UsedRate>();
+  const missing: PrimaryView['missing'] = [];
+  const converted = products.map((p): ProductResult => {
+    const points = (p.series?.points ?? []).map((pt): SeriesPoint => {
+      if (pt.gap) return pt;
+      const c = convertMinor(BigInt(pt.valueMinor), p.currency, primary, pt.date, rates);
+      if (!c) return { date: pt.date, valueMinor: null, gap: true, reason: 'missing_fx_rate' };
+      for (const r of c.rates) used.set(`${r.currency}|${r.rateDate}`, r);
+      return { ...pt, valueMinor: Number(c.amount) };
+    });
+    const last = latestValue(p);
+    if (last && points.find((pt) => pt.date === last.date)?.gap)
+      missing.push({ productId: p.productId, currency: p.currency, date: last.date });
+    if (!p.series) return { ...p, currency: primary };
+    return {
+      ...p,
+      currency: primary,
+      series: {
+        ...p.series,
+        points,
+        flowsComplete: false,
+        flows: [],
+        costs: { window: null, actual: [], estimates: [], coverage: null, countedActual: [] },
+      },
+    };
+  });
+  return {
+    currency: primary,
+    products: converted,
+    missing,
+    rates: [...used.values()].sort(
+      (a, b) => a.currency.localeCompare(b.currency) || a.rateDate.localeCompare(b.rateDate),
+    ),
+  };
+}
+
+/** Hodnoty a podíly v primární měně jen z produktů, jejichž poslední snímek jde přepočítat. */
+export const primaryValued = (view: PrimaryView) =>
+  view.products.filter((p) => !view.missing.some((m) => m.productId === p.productId));
+
+/** Časová řada portfolia v primární měně: jen hodnota (toky a náklady zůstávají v měně produktů). */
+export function primaryTimeline(view: PrimaryView): Timeline {
+  return {
+    ...portfolioTimeline(view.products, undefined, { state: 'incomplete', reasons: [] }),
+    currency: view.currency,
+    costsKnown: false,
+    costsUnavailable: 'converted',
+  };
 }

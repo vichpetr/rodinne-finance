@@ -34,6 +34,8 @@ const opt = (v: unknown) => str(v) || null;
 const base = (scope: TenantScope) => `/t/${encodeURIComponent(scope.tenantId)}/jmeni`;
 const changeUrl = (scope: TenantScope, id: string) =>
   `/t/${encodeURIComponent(scope.tenantId)}/zmeny/${encodeURIComponent(id)}`;
+/** „Kč“ u koruny, jinak kód měny (primární měna domácnosti, RFIN-71). */
+const unitName = (currency: string) => (currency === 'CZK' ? 'Kč' : currency);
 const money = (amount: number | bigint | null, currency: string) =>
   amount === null ? 'neznámé' : escape(investmentMoney(Number(amount), currency));
 
@@ -376,7 +378,7 @@ export function netWorthRoutes() {
               `<tr><td>${escape(t.currency)}</td><td class="num">${money(t.assetsMinor, t.currency)}</td><td class="num">${money(t.liabilitiesMinor, t.currency)}</td><td class="num"><strong>${money(t.netMinor, t.currency)}</strong></td><td>${t.complete ? 'úplné' : '<span class="error-text">známý mezisoučet</span>'}</td></tr>`,
           )
           .join('')}</tbody></table></div>` +
-        `<p>V Kč kurzem ČNB k ${escape(formatDate(date))}: <strong>${money(view.czk.netMinor, 'CZK')}</strong>${view.czk.complete ? '' : ' <span class="error-text">(jen známý mezisoučet)</span>'}${view.czk.rates.length ? ` <span class="muted">· kurzy: ${view.czk.rates.map((r) => `${escape(r.currency)} ${escape(String(r.czkPerUnit).replace('.', ','))} Kč (${escape(formatDate(r.rateDate))})`).join(', ')}</span>` : ''}${view.czk.missingRates.length ? ` <span class="error-text">· bez kurzu k datu: ${escape(view.czk.missingRates.join(', '))}</span>` : ''}</p>`
+        `<p>V ${escape(unitName(view.primary.currency))} kurzem ČNB k ${escape(formatDate(date))}: <strong>${money(view.primary.netMinor, view.primary.currency)}</strong>${view.primary.complete ? '' : ' <span class="error-text">(jen známý mezisoučet)</span>'}${view.primary.rates.length ? ` <span class="muted">· kurzy: ${view.primary.rates.map((r) => `${escape(r.currency)} ${escape(String(r.czkPerUnit).replace('.', ','))} Kč (${escape(formatDate(r.rateDate))})`).join(', ')}</span>` : ''}${view.primary.missingRates.length ? ` <span class="error-text">· bez kurzu k datu: ${escape(view.primary.missingRates.join(', '))}</span>` : ''}</p>`
       : '<p class="muted">Zatím není co sečíst.</p>';
     const completeness = view.complete
       ? callout('info', '<p>Všechny položky mají k datu doloženou hodnotu.</p>')
@@ -385,10 +387,10 @@ export function netWorthRoutes() {
           `<p>Neúplné: ${view.missingItems} položek bez doloženého údaje k datu${view.conflictItems ? `, ${view.conflictItems} s nerozhodnutými rozdílnými zdroji` : ''}. Neznámé hodnoty se nepočítají jako nula; součty jsou známý mezisoučet.</p>`,
         );
     const series = seriesDates(today, 12).map((d) => ({ d, nw: netWorthAt(data, d) }));
-    const seriesTable = `<div class="table-wrap"><table><thead><tr><th>Ke dni</th><th class="num">Čisté jmění po měnách</th><th class="num">V Kč</th><th>Úplnost</th></tr></thead><tbody>${series
+    const seriesTable = `<div class="table-wrap"><table><thead><tr><th>Ke dni</th><th class="num">Čisté jmění po měnách</th><th class="num">V ${escape(unitName(view.primary.currency))}</th><th>Úplnost</th></tr></thead><tbody>${series
       .map(
         ({ d, nw }) =>
-          `<tr><td><a href="${base(scope)}?k=${d}">${escape(formatDate(d))}</a></td><td class="num">${nw.currencies.map((t) => money(t.net, t.currency)).join('<br>') || '–'}</td><td class="num">${money(nw.czk.net, 'CZK')}</td><td>${nw.complete && nw.czk.complete ? 'úplné' : `<span class="error-text">neúplné (${nw.missing + nw.conflicts})</span>`}</td></tr>`,
+          `<tr><td><a href="${base(scope)}?k=${d}">${escape(formatDate(d))}</a></td><td class="num">${nw.currencies.map((t) => money(t.net, t.currency)).join('<br>') || '–'}</td><td class="num">${money(nw.primary.net, nw.primary.currency)}</td><td>${nw.complete && nw.primary.complete ? 'úplné' : `<span class="error-text">neúplné (${nw.missing + nw.conflicts})</span>`}</td></tr>`,
       )
       .join('')}</tbody></table></div>`;
     const assets = view.items.filter((i) => i.class !== 'liability');

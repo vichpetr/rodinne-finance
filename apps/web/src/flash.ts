@@ -93,6 +93,15 @@ const MESSAGES = {
   saved: fixed('success', 'Uloženo.'),
   confirm_required: fixed('error', 'Akci je potřeba výslovně potvrdit. Nic se nezměnilo.'),
   household_name_invalid: fixed('error', 'Název je povinný (nejvýš 100 znaků).'),
+  primary_currency_invalid: fixed('error', 'Tuto měnu nelze nastavit, chybí pro ni kurz ČNB.'),
+  primary_currency_conflict: fixed(
+    'error',
+    'Měnu mezitím změnil někdo jiný nebo už nejste vlastník. Nic se nezměnilo.',
+  ),
+  primary_currency_saved: fixed(
+    'success',
+    'Primární měna je uložená. Souhrny investic a čistého jmění se přepočítají kurzem ČNB.',
+  ),
   person_name_invalid: fixed('error', 'Jméno je povinné (nejvýš 100 znaků).'),
   person_login_foreign: fixed(
     'error',

@@ -286,7 +286,8 @@ Jak s tím pracovat:
 - Čisté jmění k datu bere jen doložené údaje k tomu dni: zůstatek posledního výpisu, vybraný produktový snímek RFIN-30,
   potvrzené ocenění a doloženou jistinu. Chybějící je neznámé (nikdy nula ani dnešní hodnota), výsledek je pak známý
   mezisoučet. Úvěrové a investiční účty, produkty evidované jako pohledávka a účetní ocenění účtu s produkty se
-  nezapočítají dvakrát; obálky vůbec. Měny se sčítají zvlášť, Kč jen kurzem ČNB k datu.
+  nezapočítají dvakrát; obálky vůbec. Měny se sčítají zvlášť, souhrn v Kč a v primární měně domácnosti jen kurzem
+  ČNB k datu (RFIN-71).
 - Celá splátka není snížení jistiny; rozpis jen doložený a celý. Dopočtený kalendář je neověřený, nic nezapisuje
   a nepřepisuje doloženou jistinu. Jeden pohyb je splátkou nejvýš jednou a nesmí být zároveň úhradou předplatného,
   platbou účastníka ani investičním tokem (UNIQUE + triggery v obou směrech; nový zapisovatel je nesmí obcházet).
@@ -326,10 +327,22 @@ Jak s tím pracovat:
 - Investiční host nevidí bankovní názvy/detail, protistrany, VS ani mapovací pravidla; bankovní kontext vyžaduje transactions:read. Source odkazy jsou text bez automatického fetch. Nativní canonical decimal a staré localized holdings jsou odlišné kontrakty a oba podléhají globálnímu maskování.
 - Hromadné párování (`propose_investment_matches`, RFIN-68, `investments/bulk.ts`) jen generuje běžné sady `proposeInvestment` z jednoznačných shod `set_mapping`; nikdy je samo neschvaluje, nehádá FX ani pojistný rozpis. Čistý přírůstek (`investment_performance`) je hodnota posledního snímku minus zaznamenané ověřené platby; bez toků je neznámý, nikdy rovný hodnotě, a není to výnos (XIRR/TWR v RFIN-31).
 - Náklady produktů (RFIN-41, migrace 0038, `investments/costs.ts`): sazby (`investment_fee_rates`) a nákladové položky/souhrny (`investment_costs`) jen schválenými sadami `mcp_investments_v1`. Neznámá sazba či náklad je `unknown`/NULL, nikdy nula. Změna sazby je nový řádek s `validFrom`, přepis hodnoty jen výslovnou opravou; přednost výpis > smlouva > KID > sazebník. Souhrn za období (i `valuations.costs` s obdobím výpisu) je autoritativní a položky v něm jsou jen rozpis; překryv bez vnoření je rozpor mimo součty. Skutečný náklad nahradí odhad ve výpočtu, odhad zůstává. Náklad stržený v portfoliu nebo v NAV se od hodnoty znovu neodečítá. Nový souhrn nákladů musí jít přes `summarizeCosts`.
-- Výnos za období (RFIN-31, `investments/returns.ts`, `investment_returns`) je čistý read model: jen ověřené úplné toky mezi skutečnými daty ocenění, jinak `incomplete` s důvodem (nikdy 0 %); XIRR je `ok` jen s dokázanou jednoznačností kořene (Descartes nebo Norström v obou směrech času), jinak stav, TWR jen s oceněním ke dni každého toku jistiny. Před poplatky jen přičtením doložených skutečných nákladů RFIN-41 (náklad navázaný na tok ne podruhé; náklad mimo portfolio s neznámou částkou = `incomplete`), odhady zvlášť; přesun uvnitř výběru se v agregátu vynechá, Kč jen kurzem ČNB k datu. Renta je scénář, ne výnos.
+- Výnos za období (RFIN-31, `investments/returns.ts`, `investment_returns`) je čistý read model: jen ověřené úplné toky mezi skutečnými daty ocenění, jinak `incomplete` s důvodem (nikdy 0 %); XIRR je `ok` jen s dokázanou jednoznačností kořene (Descartes nebo Norström v obou směrech času), jinak stav, TWR jen s oceněním ke dni každého toku jistiny. Před poplatky jen přičtením doložených skutečných nákladů RFIN-41 (náklad navázaný na tok ne podruhé; náklad mimo portfolio s neznámou částkou = `incomplete`), odhady zvlášť; přesun uvnitř výběru se v agregátu vynechá, Kč i primární měna domácnosti (`combinedPrimary`) jen kurzem ČNB k datu. Renta je scénář, ne výnos.
 - Přehled s grafy (RFIN-43, `/investice/prehled`, `investments/dashboard*.ts`) jen skládá výstup `investmentReturns` (`includeSeries`) a `summarizeCosts`; vlastní výpočet výnosu ani nákladů nepřidávat. Body grafu jen ve dnech skutečných snímků, chybějící = mezera; produkt bez zaznamenaných toků má vklady i výnos neznámé, ne nulu. Spoření (`asset_type` savings) v přehledu nahrazuje součet zůstatků spořicích bankovních účtů z posledních výpisů (`investments/savings.ts`, jen s `transactions:read`), mimo hodnotu portfolia.
 - Import historie z Google Sheets (RFIN-42, `investments/history-import.ts`): normalizovaný JSON přes MCP (`preview_investment_history_import` čtení, `propose_investment_history_import` vlastník), žádné OAuth ke Googlu. Produkt jen podle ID, potvrzeného aliasu nebo mapy `aliases` schválené se sadou, nikdy podle pořadí; datum jen přesné ISO; chyby vzorců, pomlčka a prázdné nejsou nula. Stejná hodnota produkt+den+měna (i v čekajícím návrhu) je duplicita, jiná konflikt; zápis jen běžnými sadami `record_snapshot` (sheets, unverified). Kontrolní součty se vysvětlují, nedorovnávají.
 - Produktové a účetní snímky jsou ve stejné tabulce, ale mají XOR scope; nesčítají se s podkladovými pozicemi. Změna hodnoty není výnos. Kvalita zaznamenaných událostí nikdy nepotvrzuje úplnost historie.
+
+## Primární měna domácnosti (RFIN-71)
+
+- `tenants.primary_currency` (migrace 0041, výchozí CZK, bez backfillu) mění jen aktuální vlastník na stránce
+  Domácnost s auditem; nabízí se jen CZK a měny s kurzem ČNB (`primaryCurrencies()` v `currency.ts`). Přechod reálných
+  produktů na jejich měnu je práce s daty (MCP), ne kód ani migrace.
+- Investiční produkty a snímky zůstávají ve své měně. Souhrny, podíly a graf portfolia (RFIN-43), čisté jmění
+  (RFIN-37) a `combinedPrimary` výnosu se přepočítávají do primární měny jediným `convertMinor` kurzem ČNB k datu
+  snímku/výpočtu (mimo CZK křížově přes Kč, poslední kurz nejvýš 10 dní starý, zaokrouhlení jednou na konci). Bez
+  kurzu je hodnota neznámá a souhrn známý mezisoučet s výčtem, nikdy nula. Toky a náklady se v primární měně
+  neskládají. Bankovní ledger (`amount_czk`), rozpočet a Pohyby zůstávají v Kč. Pole `czk`/`combinedCzk` v MCP
+  zůstávají, primární měna je v nových polích `primaryCurrency`/`primary*`/`combinedPrimary`.
 
 ## Katalog kategorií
 

@@ -10,6 +10,7 @@ import { pragueDate } from '../recurrence/run';
 import { products, flows, plans, planComparisons } from './read';
 import { productCosts } from './costs';
 import { investmentReturns } from './returns';
+import { loadFxRates } from '../currency';
 import { savingsAccounts, savingsSection } from './savings';
 import {
   composition,
@@ -17,7 +18,11 @@ import {
   flowsState,
   portfolioBoundary,
   portfolioTimeline,
+  primaryTimeline,
+  primaryValued,
+  newestPointDate,
   productTimeline,
+  toPrimary,
   valueSummary,
   type DashboardFilters,
   type ProductMeta,
@@ -225,7 +230,7 @@ export function investmentDashboardRoutes() {
     });
 
     const intro = `<p class="iv-nav">${linkButton('Evidence, toky a plány', `${base}?od=${encodeURIComponent(filters.from)}&do=${encodeURIComponent(filters.to)}${filters.productId ? `&produkt=${encodeURIComponent(filters.productId)}` : ''}`, { variant: 'secondary' })}</p>`;
-    const head = `<h1>Investice – přehled ${infoTip('investice-prehled', 'Grafy a karty jen skládají výsledky výpočtu výnosu (RFIN-31) a nákladů (RFIN-41). Body grafu jsou skutečné snímky, čáry je jen spojují. Vklady a výnos jsou známé jen z ověřených zaznamenaných plateb; bez nich se neukazují (nejsou nula). Měny se nesčítají.', 'Jak přehled číst')}</h1>`;
+    const head = `<h1>Investice – přehled ${infoTip('investice-prehled', 'Grafy a karty jen skládají výsledky výpočtu výnosu (RFIN-31) a nákladů (RFIN-41). Body grafu jsou skutečné snímky, čáry je jen spojují. Vklady a výnos jsou známé jen z ověřených zaznamenaných plateb; bez nich se neukazují (nejsou nula). Hodnoty v primární měně domácnosti jsou přepočtené kurzem ČNB ke dni každého snímku; bez kurzu jsou neznámé, ne nula.', 'Jak přehled číst')}</h1>`;
     if (!meta.length || !boundary.selected.length || !returns) {
       const message = limitError
         ? `Přehled teď nelze spočítat: ${escape(limitError)}`
@@ -252,6 +257,21 @@ export function investmentDashboardRoutes() {
         flows: flowsState(group, counts),
       };
     });
+
+    // Primární měna domácnosti (RFIN-71): hodnoty každého snímku kurzem ČNB k jeho dni.
+    const primaryCurrency = returns.primaryCurrency;
+    const primary =
+      currencies.length > 1 || currencies[0] !== primaryCurrency
+        ? toPrimary(
+            results,
+            primaryCurrency,
+            await loadFxRates(
+              tenant,
+              [...currencies, primaryCurrency],
+              results.flatMap((p) => (p.series?.points ?? []).map((pt) => pt.date)),
+            ),
+          )
+        : null;
 
     // Plány: značky očekávaných vkladů (ne platby).
     const planRows = (
@@ -288,7 +308,17 @@ export function investmentDashboardRoutes() {
           plans: planMarkers(selectedProduct.currency),
           names,
         })
-      : groups
+      : (primary
+          ? timelineSection({
+              id: 'iv-primary',
+              timeline: primaryTimeline(primary),
+              heading: `Portfolio celkem v ${primaryCurrency === 'CZK' ? 'Kč' : primaryCurrency}`,
+              unknownFlows:
+                'v primární měně se nepřepočítávají, jsou u portfolia v měně produktů níže',
+              names,
+            })
+          : '') +
+        groups
           .map((g, i) =>
             timelineSection({
               id: `iv-c${i}`,
@@ -315,7 +345,13 @@ export function investmentDashboardRoutes() {
         flows: g.flows,
         products: g.group.length,
       })),
-      combinedCzk: returns.portfolio.combinedCzk,
+      combined: returns.portfolio.combinedPrimary,
+      primary: primary
+        ? {
+            view: primary,
+            summary: valueSummary(primaryValued(primary), newestPointDate(primary.products))[0],
+          }
+        : undefined,
       costs: costSummary(results),
       names,
       single: !!selectedProduct,
@@ -385,14 +421,16 @@ export function investmentDashboardRoutes() {
 
     const comparison = selectedProduct
       ? ''
-      : `<details class="iv-table"><summary><h2>Porovnání produktů v tabulce</h2></summary>${comparisonTable(results, counts, productLink)}</details>`;
+      : `<details class="iv-table"><summary><h2>Porovnání produktů v tabulce</h2></summary>${comparisonTable(results, counts, productLink, primary ?? undefined)}</details>`;
     const compositionHtml = selectedProduct
       ? ''
       : `<h2>Složení</h2>${compositionSection(
           (['platform', 'person', 'assetType', 'currency', 'product'] as const).map((d) => [
             d,
-            composition(results, metaById, d),
+            composition(primary ? primaryValued(primary) : results, metaById, d),
           ]),
+          primary ?? undefined,
+          names,
         )}`;
     const rentForm = `<form class="inline filters" method="get" action="${escape(self)}">${Object.entries(
       {

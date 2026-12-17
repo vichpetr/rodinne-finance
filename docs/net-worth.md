@@ -56,6 +56,15 @@ s důvodem. Starý údaj: banka a investice nad 45 dní, majetek a jistina nad 4
 den nejvýš 10 dní před datem, stejně jako přepočet pohybů); přepočet respektuje nejmenší jednotky měny. Chybí-li
 kurz, měna se do Kč nepřepočte a Kč je známý mezisoučet se seznamem měn bez kurzu.
 
+**Primární měna domácnosti (RFIN-71):** stejný souhrn se počítá i v `tenants.primary_currency` (výchozí CZK)
+sdíleným `convertMinor` (`apps/web/src/networth/compute.ts`, re-export v `apps/web/src/currency.ts`): jiná měna než
+CZK křížově přes Kč za jednotku obou měn kurzem ČNB k datu výpočtu, chybí-li kurz kterékoli nohy, měna se vyjmenuje
+v `missingRates` a součet je známý mezisoučet. Zaokrouhluje se jednou na konci na nejmenší jednotky primární měny
+(`Math.round`, polovina nahoru; do Kč přesně jako dosud). Stránka ukazuje „V &lt;měna&gt; kurzem ČNB k datu“ a sloupec
+historie v primární měně. MCP `get_net_worth` vrací navíc `primaryCurrency` a `primary` (stejná pole jako `czk`),
+`get_net_worth_history` u bodu `primaryCurrency`, `primaryNetMinor`, `primaryComplete`; pole `czk*` zůstávají.
+U CZK domácnosti je `primary` shodné s `czk`.
+
 **Vývoj:** konce posledních 12 ukončených měsíců a dnešek (MCP 1–36). Každý bod se počítá samostatně jen z údajů
 doložených k tomu dni.
 

@@ -257,6 +257,10 @@ na filtrovanou stránku.
   spravuje vlastník na stránce Domácnost / Členové a přístupy.
 - **Audit**: každá změna je řádek `audit_log` dotčené rodiny (`source = 'ui'`, `user_id` správce, entita `tenants`
   nebo `memberships`, před/po) – stejně jako přejmenování a přístupy na stránce Domácnost, bez sady změn.
+- **Primární měna domácnosti** (RFIN-71) se nastavuje na stránce Domácnost (`POST /t/:id/domacnost/mena`) jen
+  vlastníkem: výběr z CZK a měn, jejichž kurz ČNB ukládá cron (`primaryCurrencies()`, bez HRK). Zápis má v jedné
+  dávce guard na aktuálního vlastníka a původní hodnotu; audit `tenants` (před/po) vznikne jen se skutečnou změnou,
+  bez sady změn a undo (jako přejmenování). Ostatní role měnu jen vidí.
 - **Archivace** nastaví `tenants.archived_at`, nic nemaže. Archivovaná domácnost se nenabízí v přepínači ani výběru
   (`/?vyber=1`), uložená výchozí domácnost na ni se ignoruje (sloupec zůstává, po obnovení platí znovu) a
   `/t/:id/…` vrací všem 404 (`listMemberships` ji vynechá, takže i `requireTenant`, souhlas MCP a výchozí domácnost).

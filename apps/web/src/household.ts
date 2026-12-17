@@ -1,5 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { applyChanges } from './changes';
+import { primaryCurrencies, readPrimaryCurrency } from './currency';
 import { formResult, type FlashKey } from './flash';
 import { escape, tenantPage } from './layout';
 import { button, confirmAction, infoTip, saveState } from './ui';
@@ -86,13 +87,14 @@ export function householdRoutes() {
     tenant.require('transactions', 'read');
     const base = `/t/${encodeURIComponent(tenant.tenantId)}/domacnost`;
     const isOwner = tenant.membership.role === 'owner';
-    const [persons, memberRows] = await Promise.all([
+    const [persons, memberRows, primaryCurrency] = await Promise.all([
       tenant
         .prepare(
           'SELECT id, name, user_id, active FROM persons WHERE tenant_id = ?1 ORDER BY active DESC, name',
         )
         .all<PersonRow>(),
       members(tenant),
+      readPrimaryCurrency(tenant),
     ]);
     const emailOf = (userId: string | null) =>
       memberRows.find((m) => m.user_id === userId)?.email ?? '';
@@ -110,6 +112,22 @@ export function householdRoutes() {
            <label>Název <input name="name" value="${escape(tenant.membership.tenantName)}" required maxlength="100"></label>
            ${button('Přejmenovat', { icon: 'save', attrs: 'data-autosave-submit' })}${saveState()}</form>`
       : `<p>${escape(tenant.membership.tenantName)}</p>`;
+
+    const currencyHelp = infoTip(
+      'primarni-mena',
+      'Investice a snímky zůstávají ve své měně. Souhrny, podíly, grafy portfolia a čisté jmění se přepočítají do primární měny kurzem ČNB ke dni snímku nebo výpočtu; bez kurzu je hodnota neznámá, ne nula. Bankovní pohyby a rozpočet zůstávají v Kč.',
+      'Nápověda k primární měně',
+    );
+    const currencySection = isOwner
+      ? `<form class="inline" method="post" action="${base}/mena">
+           <label>Primární měna <select name="primary_currency">${primaryCurrencies()
+             .map(
+               (code) =>
+                 `<option value="${code}"${code === primaryCurrency ? ' selected' : ''}>${code}</option>`,
+             )
+             .join('')}</select></label>
+           ${button('Uložit měnu', { icon: 'save' })}${currencyHelp}</form>`
+      : `<p>Primární měna: ${escape(primaryCurrency)} ${currencyHelp}</p>`;
 
     const personRows = persons.results
       .map((p) =>
@@ -180,7 +198,7 @@ export function householdRoutes() {
         c,
         'Domácnost',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
-          `<h1>Domácnost</h1><div class="card">${nameSection}</div>` +
+          `<h1>Domácnost</h1><div class="card">${nameSection}${currencySection}</div>` +
           `<h2>Osoby ${infoTip('osoby', 'Osoby jsou členové domácnosti, ke kterým patří účty a výdaje (i děti bez přihlášení).', 'Nápověda k osobám')}</h2>${personsSection}<h2>Uživatelé s přístupem</h2>${membersSection}` +
           (isOwner
             ? '<p class="muted">Úpravy existujících osob a přístupů se ukládají automaticky.</p>'
@@ -219,6 +237,38 @@ export function householdRoutes() {
       ]);
     }
     return result(c, 'saved');
+  });
+
+  app.post('/mena', async (c) => {
+    const tenant = c.get('tenant');
+    const currency = text(await c.req.parseBody(), 'primary_currency');
+    if (!primaryCurrencies().includes(currency)) return result(c, 'primary_currency_invalid');
+    const current = await readPrimaryCurrency(tenant);
+    if (currency === current) return result(c, 'primary_currency_saved');
+    const userId = c.get('user').id;
+    // Zapíše jen aktuální vlastník a jen z načteného stavu; audit vznikne jen se skutečnou změnou.
+    const [update] = await tenant.batch([
+      tenant.prepare(
+        `UPDATE tenants SET primary_currency = ?2
+         WHERE id = (SELECT ?1 AS tenant_id) AND primary_currency = ?3
+           AND EXISTS (SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id
+                       WHERE m.tenant_id = ?1 AND m.user_id = ?4 AND m.role = 'owner' AND u.disabled = 0)`,
+        currency,
+        current,
+        userId,
+      ),
+      tenant.prepare(
+        `INSERT INTO audit_log (tenant_id, user_id, source, entity, entity_id, action, before, after)
+         SELECT ?1, ?2, 'ui', 'tenants', ?1, 'update', ?3, ?4 WHERE changes() = 1`,
+        userId,
+        JSON.stringify({ primary_currency: current }),
+        JSON.stringify({ primary_currency: currency }),
+      ),
+    ]);
+    return result(
+      c,
+      update?.meta.changes === 1 ? 'primary_currency_saved' : 'primary_currency_conflict',
+    );
   });
 
   app.post('/osoby', async (c) => {

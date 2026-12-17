@@ -1,5 +1,6 @@
 import { splitShare } from '../budget/compute';
 import { isOpenConflict, SNAPSHOT_CONFLICT_COLUMNS } from '../investments/read';
+import { loadFxRates, readPrimaryCurrency } from '../currency';
 import { safeMinor } from '../reports';
 import type { TenantScope } from '../tenancy';
 import {
@@ -7,7 +8,6 @@ import {
   dayDiff,
   EXCLUSION_TEXT,
   loanSchedule,
-  MAX_RATE_AGE_DAYS,
   netWorthAt,
   rateOn,
   seriesDates,
@@ -15,7 +15,6 @@ import {
   type AccountValuation,
   type AssetInput,
   type AssetValue,
-  type FxRate,
   type Item,
   type LoanBalance,
   type LoanInput,
@@ -147,37 +146,25 @@ export async function loadNetWorthData(scope: TenantScope, dates: string[]): Pro
   money(data.assetValues, ['value']);
   money(data.balances, ['principal']);
   money(data.payments, ['amount', 'principal', 'interest', 'fees']);
-  const currencies = new Set(
+  const primaryCurrency = await readPrimaryCurrency(scope);
+  const rates = await loadFxRates(
+    scope,
     [
       ...data.accounts.map((r) => r.currency),
       ...data.productValuations.map((r) => r.currency),
       ...data.accountValuations.map((r) => r.currency),
       ...data.assets.map((r) => r.currency),
       ...data.loans.map((r) => r.currency),
-    ].filter((c) => c !== 'CZK'),
+      primaryCurrency,
+    ],
+    dates,
   );
-  const sorted = [...dates].sort();
-  const rates =
-    currencies.size && sorted.length
-      ? // Kurzy ČNB jsou veřejná data bez tenant_id; podmínka na rodinu jen splní kontrakt TenantScope.
-        ((
-          await scope
-            .prepare(
-              `SELECT currency, rate_date, czk_per_unit FROM fx_rates
-               WHERE currency IN (SELECT value FROM json_each(?2)) AND rate_date >= ?3 AND rate_date <= ?4
-                 AND EXISTS (SELECT 1 FROM memberships WHERE tenant_id = ?1)`,
-              JSON.stringify([...currencies]),
-              addDays(sorted[0]!, -MAX_RATE_AGE_DAYS),
-              sorted.at(-1)!,
-            )
-            .all<FxRate>()
-        ).results as FxRate[])
-      : [];
   const names = (rows: D1Result | undefined) =>
     new Map((rows!.results as { id: string; name: string }[]).map((r) => [r.id, r.name]));
   return {
     ...data,
     rates,
+    primaryCurrency,
     names: { persons: names(persons), properties: names(properties), documents: names(documents) },
   };
 }
@@ -297,6 +284,17 @@ export function netWorthView(scope: TenantScope, nw: NetWorth) {
       rates: nw.czk.rates,
       missingRates: nw.czk.missingRates,
     },
+    primaryCurrency: nw.primary.currency,
+    primary: {
+      currency: nw.primary.currency,
+      assetsMinor: num(nw.primary.assets),
+      liabilitiesMinor: num(nw.primary.liabilities),
+      netMinor: num(nw.primary.net),
+      complete: nw.primary.complete,
+      knownSubtotal: !nw.primary.complete,
+      rates: nw.primary.rates,
+      missingRates: nw.primary.missingRates,
+    },
     items,
     excluded: nw.excluded
       .filter((e) => (e.class === 'bank' ? bank : e.class === 'investment' ? invest : true))
@@ -327,6 +325,9 @@ export async function netWorthSeries(scope: TenantScope, today: string, months: 
       })),
       czkNetMinor: num(nw.czk.net),
       czkComplete: nw.czk.complete,
+      primaryCurrency: nw.primary.currency,
+      primaryNetMinor: num(nw.primary.net),
+      primaryComplete: nw.primary.complete,
     };
   });
 }

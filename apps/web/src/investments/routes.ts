@@ -250,13 +250,13 @@ export function investmentRoutes() {
             ),
           )}${[
             ...returns.portfolio.byCurrency,
-            ...(returns.portfolio.combinedCzk
-              ? [{ ...returns.portfolio.combinedCzk, combined: true }]
+            ...(returns.portfolio.combinedPrimary
+              ? [{ ...returns.portfolio.combinedPrimary, combined: true }]
               : []),
           ]
             .map(
               (g) =>
-                `<p><strong>Portfolio ${'combined' in g ? 'přepočtené na Kč kurzem ČNB' : escape(g.currency)}</strong> (${g.productIds.length} produktů): ${
+                `<p><strong>Portfolio ${'combined' in g ? `přepočtené na ${g.currency === 'CZK' ? 'Kč' : escape(g.currency)} kurzem ČNB` : escape(g.currency)}</strong> (${g.productIds.length} produktů): ${
                   g.status === 'known'
                     ? `přírůstek po poplatcích ${escape(formatMinorAmount(g.afterFees.gainMinor!, g.currency))}, XIRR ${xirrText(g.afterFees.xirr)}, TWR ${twrText(g.afterFees.twr)}${g.beforeFees.gainMinor !== null ? `; před poplatky ${escape(formatMinorAmount(g.beforeFees.gainMinor, g.currency))}${g.beforeFees.reconstruction === 'partial' ? ' (částečná rekonstrukce)' : ''}` : ''}${g.valuationsSimultaneous ? '' : '. Ocenění produktů nejsou ze stejných dnů.'}`
                     : `neúplná data – ${reasonText(g.reasons)}`
