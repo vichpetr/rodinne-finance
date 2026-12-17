@@ -38,7 +38,7 @@ Refundace zůstává podepsaná a původní typy převodů, investic a mimořád
 
 ## Výjimka z pravidla jednorázových plateb (RFIN-21)
 
-`categories.recurrence_exempt` nastavuje vlastník na stránce Pravidelné platby (auditovaná sada `ui`, CAS, undo).
+`categories.recurrence_exempt` nastavuje vlastník na stránce Pravidelné platby (auditovaná sada `ui`, CAS, undo). Stejně tak `categories.optional_cost` (kategorie mimo nutné náklady, migrace 0043); katalog ani jedno nemění ani neobnovuje.
 Katalog ji stejně jako `direction` přenáší beze změny, neporovnává ji při inverse a neobnovuje; nová kategorie z
 katalogu ji nemá. Význam v docs/recurrence.md.
 

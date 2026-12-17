@@ -132,7 +132,16 @@ const ENTITIES: Record<
   },
   categories: {
     module: 'transactions',
-    columns: ['parent_id', 'name', 'kind', 'sort', 'archived', 'direction', 'recurrence_exempt'],
+    columns: [
+      'parent_id',
+      'name',
+      'kind',
+      'sort',
+      'archived',
+      'direction',
+      'recurrence_exempt',
+      'optional_cost',
+    ],
   },
   rules: {
     module: 'transactions',

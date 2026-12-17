@@ -123,7 +123,7 @@ export function czkTotal(map: Map<string, bigint>, rates: FxRate[], date: string
   return out;
 }
 
-function loanMonth(
+export function loanMonth(
   loans: BudgetLoan[],
   payments: BudgetLoanPayment[],
   rates: FxRate[],
