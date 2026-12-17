@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { toastFrom } from './helpers/flash';
+import { toastFrom, formError } from './helpers/flash';
 import { app } from '../src/app';
 import { sha256Hex } from '../src/crypto';
 
@@ -159,8 +159,7 @@ describe('pohyby', () => {
       },
       env,
     );
-    expect(res.status).toBe(400);
-    expect(await res.text()).toContain('určuje ji vlastník účtu');
+    expect(formError(res)).toContain('určuje ji vlastník účtu');
     expect(
       await env.DB.prepare(
         "SELECT category_id, person_id FROM transactions WHERE id = 'x1'",
@@ -203,7 +202,7 @@ describe('pohyby', () => {
   });
 
   it('odmítne cizí kategorii, cizí pohyb a změnu od člena', async () => {
-    expect((await setCategory('x1', 'foreign')).status).toBe(400);
+    expect(formError(await setCategory('x1', 'foreign'))).toBeTruthy();
     expect((await setCategory('y1', 'food')).status).toBe(404);
     expect((await setCategory('x1', 'food', 'member')).status).toBe(403);
     const { html } = await list('', 'member');

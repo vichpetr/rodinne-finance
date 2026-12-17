@@ -431,7 +431,7 @@ details.confirm[open] { display: block; }
 .toasts { display: flex; flex-direction: column; gap: 8px; margin: 12px 16px 0; }
 .toasts:empty { display: none; }
 @media (scripting: enabled) {
-  .toasts { position: fixed; right: 16px; bottom: 16px; margin: 0; width: min(420px, calc(100vw - 32px)); max-height: 60vh; overflow-y: auto; z-index: 60; }
+  .toasts { position: fixed; right: 16px; top: 16px; margin: 0; width: min(420px, calc(100vw - 32px)); max-height: 60vh; overflow-y: auto; z-index: 60; }
   .toast { box-shadow: 0 8px 24px #0003; }
 }
 .toast, .callout { display: flex; gap: 10px; align-items: flex-start; border: 1px solid; border-radius: 10px; padding: 11px 14px; overflow-wrap: anywhere; }

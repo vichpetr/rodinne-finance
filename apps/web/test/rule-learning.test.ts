@@ -1,3 +1,4 @@
+import { formError } from './helpers/flash';
 import { archiveLegacyCategory } from './helpers/legacy-categories';
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -359,8 +360,7 @@ describe('person is derived from the account owner', () => {
       { method: 'POST', headers: { cookie: await cookie(), origin: BASE } },
       env,
     );
-    expect(res.status).toBe(409);
-    expect(await res.text()).toContain('vlastník účtu');
+    expect(formError(res)).toContain('vlastník účtu');
     expect(await count('rules')).toBe(0);
     await decideSuggestion(scope, 'legacy-person', 'owner', false);
     expect((await suggestions())[0]).toMatchObject({ status: 'rejected' });
@@ -486,10 +486,10 @@ describe('suggestion decisions and UI', () => {
         env,
       );
     expect((await post(member)).status).toBe(403);
-    expect((await post(owner, 't2')).status).toBe(409);
+    expect(formError(await post(owner, 't2'))).toBeTruthy();
     expect((await post(owner, 't1', 'https://attacker.example')).status).toBe(403);
     expect((await post(owner)).status).toBe(303);
-    expect((await post(owner)).status).toBe(409);
+    expect(formError(await post(owner))).toBeTruthy();
     const guest = await cookie('guest');
     for (const path of ['/pravidla/navrhy', '/ke-schvaleni', '/ke-schvaleni?zalozka=historie'])
       expect(

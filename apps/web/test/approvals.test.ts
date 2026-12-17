@@ -1,3 +1,4 @@
+import { formError } from './helpers/flash';
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../src/app';
@@ -360,8 +361,8 @@ describe('rozhodnutí ze stránky Ke schválení', () => {
     expect(typed.headers.get('location')).toBe('/t/t1/ke-schvaleni?zalozka=historie');
 
     expect(
-      (await post(`/t/t2/zmeny/${applied}/vratit`, { zpet: 'historie' }, session)).status,
-    ).not.toBe(303);
+      formError(await post(`/t/t2/zmeny/${applied}/vratit`, { zpet: 'historie' }, session)),
+    ).toBeTruthy();
     const member = await cookie('member');
     expect((await post(`/t/t1/zmeny/${applied}/vratit`, { zpet: 'historie' }, member)).status).toBe(
       403,
@@ -480,7 +481,7 @@ describe('hromadné rozhodnutí sad', () => {
     expect(await shown(empty, session)).toContain('Nevybrali jste žádnou sadu změn.');
     const unconfirmed = await bulk({ akce: 'schvalit', potvrzeno: '' }, [pending], session);
     expect(await shown(unconfirmed, session)).toContain('Akci je potřeba výslovně potvrdit.');
-    expect((await bulk({ akce: 'smazat' }, [pending], session)).status).toBe(400);
+    expect(formError(await bulk({ akce: 'smazat' }, [pending], session))).toBe('Neznámá akce');
     expect(await statusOf(pending)).toBe('proposed');
   });
 
@@ -530,6 +531,6 @@ describe('opakované odeslání jedné sady', () => {
     const again = await post(`/t/t1/zmeny/${pending}/odmitnout`, {}, session);
     expect(again.status).toBe(303);
     expect(flashOf(again)).toContain('change_already_rejected');
-    expect((await post(`/t/t1/zmeny/${pending}/potvrdit`, {}, session)).status).toBe(409);
+    expect(formError(await post(`/t/t1/zmeny/${pending}/potvrdit`, {}, session))).toBeTruthy();
   });
 });
