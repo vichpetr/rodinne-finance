@@ -258,11 +258,14 @@ type Entry = {
   points: SeriesPoint[];
   /** Dny platných snímků pro obvyklý odstup; snímek jen bez kurzu do primární měny (RFIN-71) se počítá. */
   cadence: SeriesPoint[];
+  /** Hodnota platí do dalšího snímku (jmenovitá hodnota dluhopisu se mění jen splátkou jistiny). */
+  holds: boolean;
 };
-const entriesOf = (group: ProductResult[]): Entry[] =>
+const entriesOf = (group: ProductResult[], holdsValue: ReadonlySet<string> = new Set()): Entry[] =>
   group
     .map((p) => ({
       p,
+      holds: holdsValue.has(p.productId),
       all: p.series!.points,
       points: p.series!.points.filter((pt) => !pt.gap),
       cadence: p.series!.points.filter((pt) => !pt.gap || pt.reason === 'missing_fx_rate'),
@@ -278,7 +281,7 @@ function endedAt(e: Entry, needed: SeriesPoint, newest: string): boolean {
   if (needed !== e.all.at(-1) || needed.date >= newest) return false;
   const closed = e.p.closedAt !== null && e.p.closedAt <= newest && needed.date <= e.p.closedAt;
   if (closed) return needed.gap || needed.valueMinor !== 0;
-  return dayDiff(needed.date, newest) > staleLimit(e.cadence);
+  return !e.holds && dayDiff(needed.date, newest) > staleLimit(e.cadence);
 }
 
 /**
@@ -301,9 +304,10 @@ export function portfolioTimeline(
   group: ProductResult[],
   aggregate: Returns['portfolio']['byCurrency'][number] | undefined,
   flows: FlowsState,
+  holdsValue: ReadonlySet<string> = new Set(),
 ): Timeline {
   const currency = group[0]?.currency ?? aggregate?.currency ?? 'CZK';
-  const entries = entriesOf(group);
+  const entries = entriesOf(group, holdsValue);
   const boundaryFlows =
     aggregate && 'seriesFlows' in aggregate ? (aggregate.seriesFlows ?? null) : null;
   const flowsKnown =
@@ -368,7 +372,7 @@ export function portfolioTimeline(
         values.set(p.productId, 0);
       } else if (closedBefore && needed.date < newest) {
         gap ??= 'closed_without_zero_snapshot';
-      } else if (dayDiff(needed.date, newest) <= staleLimit(e.cadence)) {
+      } else if (e.holds || dayDiff(needed.date, newest) <= staleLimit(e.cadence)) {
         picks.set(p.productId, needed.date);
         values.set(p.productId, needed.valueMinor!);
       } else gap ??= 'missing_product_snapshot';
@@ -763,9 +767,10 @@ export function primaryTimeline(
   view: PrimaryView,
   aggregate?: Returns['portfolio']['byCurrency'][number],
   flows: FlowsState = { state: 'incomplete', reasons: [] },
+  holdsValue: ReadonlySet<string> = new Set(),
 ): Timeline {
   return {
-    ...portfolioTimeline(view.products, aggregate, flows),
+    ...portfolioTimeline(view.products, aggregate, flows, holdsValue),
     currency: view.currency,
     costsKnown: false,
     costsUnavailable: 'converted',

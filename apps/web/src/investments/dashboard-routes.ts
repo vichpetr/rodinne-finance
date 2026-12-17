@@ -186,6 +186,7 @@ export function investmentDashboardRoutes() {
     };
     const productLink = (id: string) => keep({ produkt: id });
     const names = new Map(meta.map((m) => [m.id, m.name]));
+    const holdsValue = new Set(meta.filter((m) => m.assetType === 'bond').map((m) => m.id));
     const selectedProduct = filters.productId ? metaById.get(filters.productId)! : null;
 
     const filterForm = filterPanel({
@@ -335,6 +336,7 @@ export function investmentDashboardRoutes() {
               primary,
               returns.portfolio.combinedPrimary ?? undefined,
               primaryFlows!,
+              holdsValue,
             ),
             heading: `Portfolio celkem v ${unit(primaryCurrency)}`,
             unknownFlows: flowsUnknownText(primaryFlows!, results.length),
@@ -345,7 +347,7 @@ export function investmentDashboardRoutes() {
             .map((g, i) =>
               timelineSection({
                 id: `iv-c${i}`,
-                timeline: portfolioTimeline(g.group, g.aggregate, g.flows),
+                timeline: portfolioTimeline(g.group, g.aggregate, g.flows, holdsValue),
                 heading: `Portfolio v ${g.currency}`,
                 unknownFlows: flowsUnknownText(g.flows, g.group.length),
                 plans: planMarkers(g.currency),
