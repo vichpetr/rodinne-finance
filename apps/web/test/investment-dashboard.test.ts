@@ -1018,6 +1018,55 @@ describe('přehled investic – D1 a stránka', () => {
     expect(html).not.toContain('<strong>100,00 Kč</strong>');
   });
 
+  it('spořicí účty: jedna položka ze zůstatků výpisů, spoření z tabulek v portfoliu není', async () => {
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO accounts(id,tenant_id,name,number,bank_code,kind,currency,owner_person_id,closed_at) VALUES
+          ('s1','t1','Spořicí jedna','000000-4444444444','9904','savings','CZK','p1',NULL),
+          ('s2','t1','Spořicí dvě','000000-5555555555','9905','savings','CZK','p2',NULL),
+          ('s3','t1','Spořicí bez výpisu','000000-6666666666','9906','savings','CZK','p1',NULL),
+          ('s4','t1','Spořicí zrušený','000000-7777777777','9907','savings','CZK','p1','2025-01-31')`,
+      ),
+      ...[
+        ['st1', 's1', '2025-11-30', 500000],
+        ['st2', 's1', '2025-12-31', 600000],
+        ['st3', 's2', '2025-12-31', 250050],
+        ['st4', 's2', '2026-01-31', 999999],
+        ['st5', 's4', '2024-12-31', 777700],
+      ].map(([id, account, to, closing]) =>
+        env.DB.prepare(
+          `INSERT INTO statements (id, tenant_id, account_id, r2_key, sha256, source, period_from, period_to,
+            opening_balance, closing_balance, status, balance_difference, processed_at)
+           VALUES (?1, 't1', ?2, ?1, ?1, 'upload', ?3, ?3, ?4, ?4, 'imported', 0, ?3)`,
+        ).bind(id, account, to, closing),
+      ),
+    ]);
+    await apply([
+      product('A'),
+      product('S', { assetType: 'savings' }),
+      snap('A', '2024-12-31', 100000),
+      snap('A', '2025-12-31', 110000),
+      snap('S', '2024-12-31', 9900000),
+      snap('S', '2025-12-31', 9900000),
+    ]);
+    const { html } = await page(`/t/t1/investice/prehled?${PERIOD}`, owner);
+    expect(html).toContain('Portfolio v CZK (1 produkt)');
+    expect(html).toContain('1 100,00 Kč');
+    expect(html).not.toContain('99 000,00 Kč');
+    expect(html).not.toContain('Fond S');
+    // 6 000 + 2 500,50 k 31. 12. 2025; výpis po konci období ani zrušený účet se nepočítá.
+    expect(html).toContain('<h2>Spořicí účty</h2>');
+    expect(html).toContain('8 500,50 Kč');
+    expect(html).toContain('2 z 3 účtů');
+    expect(html).toContain('1 bez výpisu (neznámý zůstatek, ne nula');
+    expect(html).toContain('href="/t/t1/ucty/s1"');
+    expect(html).not.toContain('Spořicí zrušený');
+    // Host jen s investicemi bankovní zůstatky nevidí.
+    const guest = await page(`/t/t1/investice/prehled?${PERIOD}`, await session('guest'));
+    expect(guest.status).toBe(200);
+    expect(guest.html).not.toContain('Spořicí účty');
+  });
+
   it('zastaralé a chybějící ocenění, neúplné náklady', async () => {
     await apply([
       product('A'),
