@@ -17,11 +17,13 @@ import {
   tableLines,
 } from './common';
 import type { Line } from './pdf';
+import { isRbPortfolioDocument, parseRbPortfolio } from './rb-portfolio';
 import type { ParsedStatement, ParsedTransaction } from './types';
 
 const DATE = '(\\d{1,2}\\.\\s*\\d{1,2}\\.\\s*\\d{4})';
 
 export function parseRb(lines: Line[]): ParsedStatement {
+  if (isRbPortfolioDocument(lines)) return parseRbPortfolio(lines);
   const account = firstMatch(lines, /^Číslo účtu:\s*([\d-]+\/\d{4})\s*([A-Z]{3})?/);
   const accountNumber = parseAccount(account?.[1]);
   if (!accountNumber) throw new StatementFormatError('Chybí číslo účtu');

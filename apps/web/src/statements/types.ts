@@ -11,7 +11,9 @@ export type BankId =
   | 'mintos'
   | 'moneta'
   | 'partners'
+  | 'patria'
   | 'rb'
+  | 'rentea'
   | 'revolut';
 
 export interface ParsedTransaction {

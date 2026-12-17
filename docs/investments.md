@@ -14,6 +14,16 @@ Peněžní částky jsou bezpečné celé nejmenší jednotky uvedené měny. Ba
 
 Staré localized holdings texty se neinterpretují a nemění. Globální bank/PAN maskování zůstává aktivní i v přesných desetinných textech MCP. Výstup má `decimalTextDisplayOnly` a jednotlivé příznaky `decimalTextRedacted`; z redigovaného DTO se nesmí počítat ani jej použít jako náhradu původního záznamu. Autoritativní výpočty používají data z DB. Webový vlastník vidí původní escapované hodnoty.
 
+## Investiční výpisy v PDF
+
+Výpisy investičních společností se nahrávají stejně jako bankovní (`/vypisy`, e-mail rodiny). Čtečky v `apps/web/src/statements/` bez LLM z nich zapíšou jen účetní snímek účtu (`valuations` se `source='statement'` + `valuation_holdings`, jeden snímek na měnu, nic se nepřepočítává). Čtečky z RFIN-70 pohyby ani investiční toky nevytvářejí (J&T čte peněžní pohyby portfolia) a produktový snímek nevzniká automaticky (ten zůstává `record_snapshot` přes schválenou sadu). Hodnota se ověří proti součtu pozic a hotovosti, jinak výpis čeká Ke kontrole. Účet se páruje podle čísla a kódu v podobě `<identifikátor>/<KÓD>`:
+
+- Conseq (`/CONSEQ`), Amundi (`/AMUNDI`), Mintos (`/MINTOS`), J&T portfolio (`/JTBANK`), Revolut Trading – stávající.
+- Rentea (`<číslo smlouvy>/RENTEA`, RFIN-70): roční výpis DPS; stav osobního penzijního účtu ke konci období, účastnické fondy s počtem a hodnotou penzijních jednotek, peněžní podúčet, úplata (`costs`). Příspěvky účastníka a státu se nečtou.
+- Patria (`<číslo evidenčního účtu>/PATRIA`): stav evidenčního účtu k provoznímu dni; každý běžný účet (měna) je samostatný snímek se zůstatkem a pozicemi („Ocenění celkem“). Samotný výpis transakcí bez stavu se odmítne, vypořádané transakce se nečtou.
+- ČSOB výpis z účtu cenných papírů (`<id>/CSOBCP`): stav portfolia k datu po měnách cenných papírů, pozice ze složení portfolia. Výpis číslo účtu netiskne; identifikátor je desetimístné číslo společné oběma čárovým kódům výpisu (hvězdičkový kód končí datem tisku), jinak se výpis odmítne.
+- RB Portfolio Management (`<číslo portfoliového účtu>/RBPM`): jen „Výpis z majetkového účtu vlastníka“ (stav k „Údaje ke dni“ v měně „Údaje v měně“). Výkonnost, výpis transakcí a custody report (jiný identifikátor smlouvy, hrozilo by dvojí započtení) se odmítnou s nápovědou; výpis s hotovostními účty zatím také.
+
 ## Navrhované operace
 
 Každý vstup je uzavřený objekt s `reason` a 1–20 operacemi. Nejvýš 100 alokací celkem, 60 výslovných a 80 celkových referencí, nejvýš 40 rozbalených operací; větší import se dělí na samostatně kontrolované sady. Původní limit 500 klasifikací a učení se nemění. Nepřijímá se SQL, tabulka, tenant, autor, auditní source ani policy. Politiku `mcp_investments_v1`, modul a registry entit volí server. `origin` níže je uživatelem deklarovaná kategorie podkladu; auditní původ celé sady zůstává `mcp`.

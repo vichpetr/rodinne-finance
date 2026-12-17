@@ -53,7 +53,9 @@ export const BANKS: Record<string, string> = {
   mintos: 'Mintos',
   moneta: 'Moneta',
   partners: 'Partners',
+  patria: 'Patria',
   rb: 'Raiffeisenbank',
+  rentea: 'Rentea',
   revolut: 'Revolut',
 };
 
