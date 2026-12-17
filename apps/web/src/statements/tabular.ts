@@ -191,6 +191,18 @@ function amount(value: Cell): number {
   return result;
 }
 
+/**
+ * Daňové podklady Zonky (Investor i Rentiér) mají jen roční součty investic, poplatků a výnosů po
+ * participacích, bez čísla účtu, stavu portfolia a datovaných pohybů; nic z nich nejde věrně
+ * zapsat jako pohyb ani snímek účtu.
+ */
+function zonkyTaxReport(rows: Cell[][]): string | null {
+  const head = rows.slice(0, 20).flatMap((r) => r.map((v) => String(v ?? '')));
+  if (!head.some((v) => v.trim() === 'Podklady pro daňové přiznání')) return null;
+  if (!head.some((v) => /\bZonky\b/.test(v))) return null;
+  return 'Daňový podklad Zonky obsahuje jen roční součty po participacích bez stavu portfolia, čísla účtu a datovaných pohybů, proto se neimportuje. Hodnotu portfolia zadejte jako snímek a roční poplatky jako náklad za období (Investice).';
+}
+
 export function parseTabularStatement(data: Uint8Array, filename: string): ParsedStatement {
   let rows: Cell[][];
   let formulaTotals = false;
@@ -222,6 +234,9 @@ export function parseTabularStatement(data: Uint8Array, filename: string): Parse
     }
     rows = rows.filter((row) => row.some((value) => value !== null && value !== ''));
   } else rows = parseCsv(decodeCsv(data));
+
+  const zonky = zonkyTaxReport(rows);
+  if (zonky) throw new StatementFormatError(zonky);
 
   const headerAt = rows.findIndex((r) =>
     r.some((v) =>
