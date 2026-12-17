@@ -388,6 +388,8 @@ export function portfolioTimeline(
       for (const x of ended) exited.add(x.productId);
       exits.push({ month, products: ended });
     }
+    // Na cizí mřížce skupina, jejíž všechny produkty už skončily, k měsíci nepřispívá (není to mezera).
+    if (grid && !gap && !picks.size) continue;
     if (gap || !picks.size) {
       rows.push({ ...emptyRow(`${month}-01`, gap ?? 'missing_product_snapshot'), month });
       continue;

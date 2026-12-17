@@ -521,6 +521,28 @@ describe('přehled investic – časová řada', () => {
     ]);
   });
 
+  it('sloupce: po skončení produktu bez známých vkladů zůstane rozdělení přeživších', () => {
+    const k = monthly('K', [
+      ['2025-01-31', 1000],
+      ['2025-02-28', 1000],
+      ['2025-03-31', 1000],
+    ]);
+    const u = monthly('U', [['2025-01-31', 300]], { closedAt: '2025-01-31' });
+    const noFlows = { state: 'no_flows' as const, productIds: ['U'] };
+    const full = portfolioTimeline([k, u], knownAggregate(), noFlows);
+    const grid = monthGrid([k, u]);
+    const known = portfolioTimeline([k], knownAggregate(), { state: 'known' }, new Set(), grid);
+    const other = portfolioTimeline([u], undefined, noFlows, new Set(), grid);
+    expect(other.rows.map((r) => r.month)).toEqual(['2025-01']);
+    expect(
+      depositBars(full, known, other).map((b) => [b.valueMinor, b.investedMinor, b.otherMinor]),
+    ).toEqual([
+      [1300, 1000, 300],
+      [1000, 1000, 0],
+      [1000, 1000, 0],
+    ]);
+  });
+
   it('souhrn hodnoty počítá otevřený dluhopis se starým snímkem stejně jako graf', () => {
     const fund = monthly('A', [
       ['2025-01-31', 100],
