@@ -427,6 +427,21 @@ describe('přehled investic – časová řada', () => {
     expect(plain.rows.some((r) => r.gap === 'missing_product_snapshot')).toBe(true);
   });
 
+  it('souhrn hodnoty počítá otevřený dluhopis se starým snímkem stejně jako graf', () => {
+    const fund = monthly('A', [
+      ['2025-01-31', 100],
+      ['2025-02-28', 100],
+      ['2025-03-31', 100],
+      ['2025-04-30', 100],
+    ]);
+    const bond = monthly('D', [['2025-01-15', 30]]);
+    const [held] = valueSummary([fund, bond], undefined, new Set(['D']));
+    expect(held!.valueMinor).toBe(130);
+    expect(held!.ended).toEqual([]);
+    const [plain] = valueSummary([fund, bond]);
+    expect(plain!.valueMinor).toBe(100);
+  });
+
   it('sporný první snímek je mezera, ne vynechaný produkt ani bod bez data', () => {
     const only = monthly('A', [
       ['2025-01-31', null],

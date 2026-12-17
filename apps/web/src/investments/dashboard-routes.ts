@@ -362,9 +362,9 @@ export function investmentDashboardRoutes() {
         )
       : '';
 
-    const values = valueSummary(results);
+    const values = valueSummary(results, undefined, holdsValue);
     const primarySummary = primary
-      ? valueSummary(primaryValued(primary), newestPointDate(primary.products))[0]
+      ? valueSummary(primaryValued(primary), newestPointDate(primary.products), holdsValue)[0]
       : undefined;
     let total = '';
     if (wholeFamily && savingsList.length) {

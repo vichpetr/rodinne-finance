@@ -536,11 +536,15 @@ export const newestPointDate = (products: ProductResult[]) =>
  * `referenceDate` určí, ke kterému dni se posuzuje skončení produktu, když `products` jsou jen část výběru
  * (např. bez produktů, jejichž poslední snímek nejde přepočítat do primární měny).
  */
-export function valueSummary(products: ProductResult[], referenceDate?: string): ValueSummary[] {
+export function valueSummary(
+  products: ProductResult[],
+  referenceDate?: string,
+  holdsValue: ReadonlySet<string> = new Set(),
+): ValueSummary[] {
   const currencies = [...new Set(products.map((p) => p.currency))].sort();
   return currencies.map((currency) => {
     const group = products.filter((p) => p.currency === currency);
-    const entries = entriesOf(group);
+    const entries = entriesOf(group, holdsValue);
     const newest = referenceDate ?? newestPointDate(group);
     const isEnded = (p: ProductResult) => {
       const e = entries.find((x) => x.p.productId === p.productId);
