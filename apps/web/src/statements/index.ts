@@ -67,6 +67,21 @@ const SIGNATURES: [BankId, RegExp][] = [
   ['fio', /Pohyby na účtu \d[\d-]*\/2010\b|Fio banka, a\.s\./],
 ];
 
+const PORTU = /^WOOD Retail Investments a\.s\.,/;
+
+/**
+ * Dokumenty poskytovatelů, ze kterých nejde věrně přečíst stav ani pohyby účtu; místo obecné
+ * chyby dostanou nápovědu, co s nimi dělat.
+ */
+function unsupportedMessage(lines: Line[]): string | null {
+  if (lines.some((l) => PORTU.test(l.text))) {
+    return lines.some((l) => /^TRANSAKČNÍ( HISTORIE)?$/.test(l.text))
+      ? 'Transakční historie Portu neobsahuje stav portfolia ani číslo účtu, proto se neimportuje. Hodnotu portfolia zadejte jako snímek, vklady a výběry jako investiční toky (Investice).'
+      : 'Dokumenty Portu (WOOD Retail Investments) zatím neumím přečíst';
+  }
+  return null;
+}
+
 /** The bank whose identification appears most often (footers repeat on every page). */
 export function detectBank(lines: Line[]): BankId | null {
   let best: BankId | null = null;
@@ -82,7 +97,11 @@ export function detectBank(lines: Line[]): BankId | null {
 }
 
 export function parseStatement(lines: Line[], bank = detectBank(lines)): ParsedStatement {
-  if (!bank) throw new StatementFormatError('Nepodařilo se poznat banku výpisu');
+  if (!bank) {
+    throw new StatementFormatError(
+      unsupportedMessage(lines) ?? 'Nepodařilo se poznat banku výpisu',
+    );
+  }
   const statement = PARSERS[bank](lines);
   if (
     statement.transactions.length === 0 &&

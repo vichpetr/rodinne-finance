@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { george } from './xlsx-fixtures';
+import { george, zonkyTax } from './xlsx-fixtures';
 import { parseCsv, parseTabularStatement, statementFormat } from '../../src/statements/tabular';
 
 const bytes = (s: string) => new TextEncoder().encode(s);
@@ -220,5 +220,11 @@ describe('CSV/XLSX exports', () => {
     }
     expect(statementFormat(bytes('not PDF'), 'vypis.pdf')).toBeNull();
     expect(statementFormat(bytes('<html>'), 'vypis.xlsx')).toBeNull();
+  });
+
+  it('rejects the Zonky tax report with a hint', () => {
+    expect(() => parseTabularStatement(zonkyTax(), 'zonky.xlsx')).toThrow(
+      /Daňový podklad Zonky .* proto se neimportuje/,
+    );
   });
 });

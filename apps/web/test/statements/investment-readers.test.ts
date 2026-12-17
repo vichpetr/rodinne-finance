@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { detectBank, parseStatement } from '../../src/statements';
+import { parseAccount } from '../../src/statements/common';
 import type { Line } from '../../src/statements/pdf';
 import * as bankFixtures from './fixtures';
 import { L } from './helpers';
 import {
   csobSecurities,
+  fioTrading,
   patria,
+  portuHistory,
   rbCustody,
   rbPortfolio,
   rbPortfolioPerformance,
@@ -290,5 +293,72 @@ describe('RB Portfolio Management', () => {
 
   it('keeps reading ordinary RB account statements', () => {
     expect(parseStatement(bankFixtures.rb).bank).toBe('rb');
+  });
+});
+
+describe('Portu', () => {
+  it('rejects the transaction history with a hint', () => {
+    expect(detectBank(portuHistory)).toBeNull();
+    expect(() => parseStatement(portuHistory)).toThrow(
+      /Transakční historie Portu neobsahuje stav portfolia/,
+    );
+  });
+
+  it('rejects other Portu documents as unsupported', () => {
+    const other = portuHistory.filter((l) => !/^TRANSAKČNÍ|^HISTORIE/.test(l.text));
+    expect(() => parseStatement(other)).toThrow(/Dokumenty Portu .* zatím neumím přečíst/);
+  });
+
+  it('keeps a bank statement with a payment to the provider at its bank', () => {
+    const payment = L(1, 300, [60, 'WOOD Retail Investments a.s., platba'], [300, '-1 000,00']);
+    expect(detectBank([...bankFixtures.partners, payment])).toBe('partners');
+  });
+});
+
+describe('Fio obchodní účet', () => {
+  it('reads the cash state of a statement without operations', () => {
+    expect(detectBank(fioTrading)).toBe('fio');
+    expect(parseStatement(fioTrading)).toMatchObject({
+      bank: 'fio',
+      official: true,
+      accountNumber: parseAccount('000000-1234567890/2010'),
+      currency: 'CZK',
+      statementNo: '3/2026',
+      periodFrom: '2026-07-01',
+      periodTo: '2026-09-30',
+      openingBalance: 1234,
+      closingBalance: 1234,
+      transactions: [],
+    });
+  });
+
+  it('refuses operations, holdings and more currencies', () => {
+    const withOps = replaceLine(
+      fioTrading,
+      '=====',
+      L(1, 306, [13, '15.8.2026'], [80, 'Nákup'], [400, '-100,00']),
+    );
+    expect(() => parseStatement(withOps)).toThrow(/s operacemi/);
+    const withHoldings = [...fioTrading];
+    withHoldings.splice(
+      withHoldings.findIndex((l) => l.text === 'Výpis operací'),
+      0,
+      L(1, 330, [13, 'Stav IN ke konci období']),
+    );
+    expect(() => parseStatement(withHoldings)).toThrow(/stavem investičních nástrojů/);
+    const withLongHoldings = [...fioTrading];
+    withLongHoldings.splice(
+      withLongHoldings.findIndex((l) => l.text === 'Výpis operací'),
+      0,
+      L(1, 330, [13, 'Stav investičních nástrojů ke konci období']),
+    );
+    expect(() => parseStatement(withLongHoldings)).toThrow(/stavem investičních nástrojů/);
+    const twoCurrencies = [...fioTrading];
+    twoCurrencies.splice(
+      twoCurrencies.findIndex((l) => l.text === 'Souhrn za období'),
+      0,
+      L(1, 450, [24, 'EUR'], [178, '1,00'], [319, '1,00']),
+    );
+    expect(() => parseStatement(twoCurrencies)).toThrow(/více měnách/);
   });
 });

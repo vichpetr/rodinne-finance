@@ -18,7 +18,7 @@ import { airbank, amundi, conseq } from './fixtures';
 import { csobSecurities, patria } from './investment-fixtures';
 import { L, minimalPdf } from './helpers';
 import { RB_CSV } from './csv-fixtures';
-import { george } from './xlsx-fixtures';
+import { george, zonkyTax } from './xlsx-fixtures';
 
 const BASE = 'https://finance.example';
 const PDF = minimalPdf([{ x: 10, y: 10, text: 'synthetic' }]);
@@ -104,6 +104,20 @@ describe('importStatement', () => {
     expect(new Uint8Array(await object!.arrayBuffer())).toEqual(data);
     expect(await env.DB.prepare('SELECT amount FROM transactions').first()).toEqual({
       amount: -123,
+    });
+  });
+
+  it('keeps the Zonky tax report as failed with the hint and nothing imported', async () => {
+    const result = await importStatement(await scopeFor('owner'), env.FILES, {
+      data: zonkyTax(),
+      filename: 'zonky.xlsx',
+      source: 'upload',
+      userId: 'owner',
+    });
+    expect(result).toMatchObject({ status: 'failed', imported: 0 });
+    expect(result.message).toMatch(/Daňový podklad Zonky/);
+    expect(await env.DB.prepare('SELECT count(*) AS n FROM transactions').first()).toEqual({
+      n: 0,
     });
   });
 

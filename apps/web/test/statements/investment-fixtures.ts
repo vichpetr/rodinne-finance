@@ -435,3 +435,66 @@ export const rbCustody = [
   L(1, 397.6, [504, '14 005,25 CZK']),
   L(1, 21.9, [48, 'Raiffeisenbank a.s., Hvězdova 1716/2b, 140 78 Praha 4, IČO 49240901.']),
 ];
+
+const portuFooter = (page: number) => [
+  L(page, 57.3, [
+    164,
+    'WOOD Retail Investments a.s., Jihlavská 1558/21, Michle, 140 00 Praha 4, Česká republika;',
+  ]),
+  L(page, 48.7, [107, 'IČ: 17818834; DIČ: CZ17818834 (syntetická patička)']),
+];
+
+/** Transakční historie Portu: jen seznamy vkladů, obchodů a poplatků, žádný stav portfolia. */
+export const portuHistory = [
+  L(1, 764.2, [42, 'jan.testovaci@example.com']),
+  L(1, 704.3, [42, 'TRANSAKČNÍ']),
+  L(1, 677.2, [42, 'HISTORIE']),
+  L(1, 646.6, [42, 'Od začátku']),
+  L(1, 557.8, [39, 'Testovací portfolio']),
+  L(1, 524.4, [39, 'Vklady']),
+  L(1, 495.0, [46, 'Datum'], [175, 'Popis'], [519, 'Hodnota']),
+  L(1, 470.2, [46, '15.03.2026'], [175, 'Vklad z bankovního účtu'], [503, '500,00 CZK']),
+  L(1, 446.0, [46, 'Celkem'], [503, '500,00 CZK']),
+  L(1, 420.0, [39, 'Výběry']),
+  L(1, 410.0, [39, 'Žádné záznamy']),
+  ...portuFooter(1),
+];
+
+/** Čtvrtletní výpis Fio obchodního účtu bez operací (jen peněžní stav). */
+export const fioTrading = [
+  L(1, 812.0, [10, 'Číslo účtu:'], [102, '000000-1234567890/2010']),
+  L(1, 800.0, [10, 'Spisová značka:'], [102, '3/2026']),
+  L(1, 731.0, [334, 'Testovací, Jan']),
+  L(1, 696.0, [14, 'Výpis z účtu']),
+  L(1, 655.0, [17, 'Typ účtu:'], [184, 'OÚ - Obchodní účet']),
+  L(1, 627.0, [17, 'Datum a čas výpisu:'], [202, '1.10.2026 10:00']),
+  L(1, 613.0, [17, 'Výpis za období:'], [179, '1.7.2026 – 30.9.2026']),
+  L(1, 488.0, [11, 'Stav peněžních prostředků']),
+  L(
+    1,
+    476.0,
+    [22, 'Měna'],
+    [141, 'Počáteční stav'],
+    [287, 'Konečný stav'],
+    [382, 'ČNB'],
+    [511, 'Konečný stav v CZK'],
+  ),
+  L(
+    1,
+    463.0,
+    [24, 'CZK'],
+    [178, '12,34'],
+    [319, '12,34'],
+    [354, '1 CZK 1,00000 CZK'],
+    [567, '12,34'],
+  ),
+  L(1, 434.0, [11, 'Souhrn za období']),
+  L(1, 422.0, [21, 'Měna'], [92, 'Nákupy'], [163, 'Prodeje'], [231, 'Poplatky']),
+  L(1, 400.0, [23, 'CZK'], [104, '0,00'], [175, '0,00'], [247, '0,00']),
+  L(1, 318.0, [13, 'Výpis operací']),
+  L(1, 306.0, [222, '===== Nedošlo k žádným operacím =====']),
+  L(1, 60.0, [11, 'Fio banka, a.s., IČ 61858374, Na Florenci 2139/2, Nové Město, 11000 Praha 1']),
+  L(2, 700.0, [11, 'Vysvětlivky pojmů']),
+  L(2, 680.0, [11, '•   Stav IN ke konci období – Hodnota: poslední kurz (vysvětlivka)']),
+  L(2, 60.0, [11, 'Fio banka, a.s., IČ 61858374, Na Florenci 2139/2, Nové Město, 11000 Praha 1']),
+];

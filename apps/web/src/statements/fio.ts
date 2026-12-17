@@ -14,11 +14,13 @@ import {
   StatementFormatError,
   tableLines,
 } from './common';
+import { isFioTradingStatement, parseFioTrading } from './fio-trading';
 import type { Line } from './pdf';
 import type { ParsedStatement, ParsedTransaction } from './types';
 
 /** Fio "Pohyby na účtu" printed from internet banking (not an official statement). */
 export function parseFio(lines: Line[]): ParsedStatement {
+  if (isFioTradingStatement(lines)) return parseFioTrading(lines);
   const accountNumber = parseAccount(firstMatch(lines, /Pohyby na účtu\s+([\d-]+\/\d{4})/)?.[1]);
   if (!accountNumber) throw new StatementFormatError('Chybí číslo účtu');
   const period = firstMatch(lines, /Období:\s*(\d{2}\.\d{2}\.\d{4})\s*-\s*(\d{2}\.\d{2}\.\d{4})/);

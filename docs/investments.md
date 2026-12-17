@@ -23,6 +23,8 @@ Výpisy investičních společností se nahrávají stejně jako bankovní (`/vy
 - Patria (`<číslo evidenčního účtu>/PATRIA`): stav evidenčního účtu k provoznímu dni; každý běžný účet (měna) je samostatný snímek se zůstatkem a pozicemi („Ocenění celkem“). Samotný výpis transakcí bez stavu se odmítne, vypořádané transakce se nečtou.
 - ČSOB výpis z účtu cenných papírů (`<id>/CSOBCP`): stav portfolia k datu po měnách cenných papírů, pozice ze složení portfolia. Výpis číslo účtu netiskne; identifikátor je desetimístné číslo společné oběma čárovým kódům výpisu (hvězdičkový kód končí datem tisku), jinak se výpis odmítne.
 - RB Portfolio Management (`<číslo portfoliového účtu>/RBPM`): jen „Výpis z majetkového účtu vlastníka“ (stav k „Údaje ke dni“ v měně „Údaje v měně“). Výkonnost, výpis transakcí a custody report (jiný identifikátor smlouvy, hrozilo by dvojí započtení) se odmítnou s nápovědou; výpis s hotovostními účty zatím také.
+- Fio obchodní účet (číslo účtu `/2010`, RFIN-70): jen peněžní stav jedné měny (počáteční a konečný) z výpisu bez operací; výpis s operacemi, stavem investičních nástrojů nebo více měnami se zatím odmítne. Cenné papíry se nečtou.
+- Odmítají se s nápovědou (nic z nich nejde věrně zapsat): transakční historie Portu (WOOD Retail Investments; jen vklady, obchody a poplatky po portfoliích, bez stavu portfolia i čísla účtu) a daňové podklady Zonky v XLSX (Investor i Rentiér; jen roční součty po participacích bez stavu portfolia, čísla účtu a datovaných pohybů). Hodnotu takového portfolia zadejte snímkem, vklady/výběry jako investiční toky a roční poplatky jako náklad za období přes schválenou sadu.
 
 ## Navrhované operace
 

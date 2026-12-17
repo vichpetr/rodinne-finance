@@ -34,3 +34,22 @@ export function george(rows: unknown[][], formulaTotals = false): Uint8Array {
   }
   return new Uint8Array(write(book, { type: 'array', bookType: 'xlsx' }));
 }
+
+/** Daňový podklad Zonky (syntetický): souhrn nahoře, participace s ročními součty, vzorce. */
+export function zonkyTax(): Uint8Array {
+  const book = utils.book_new();
+  const sheet = utils.aoa_to_sheet([
+    [null, null, 'Podklady pro daňové přiznání'],
+    [],
+    [null, null, null, 'Do 31.12.2025', 2026, 'Celkem'],
+    [null, null, 'Výdaje'],
+    [],
+    [null, 'Upozornění: Air Bank a.s., provozovatel Zonky, neposkytuje daňové poradenství.'],
+    [],
+    [null, null, 'Detailní přehled jednotlivých participací'],
+    ['ID investice', 'Smlouva', 'Název', 'Datum', 'Investice do 31.12.2025', 'Investice 2026'],
+    [1, '000000001', 'Testovací půjčka', '1.2.2025', -200, 0],
+  ]);
+  utils.book_append_sheet(book, sheet, 'Zonky - 2026');
+  return new Uint8Array(write(book, { type: 'array', bookType: 'xlsx' }));
+}
