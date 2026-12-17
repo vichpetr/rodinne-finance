@@ -103,6 +103,10 @@ Jak s tím pracovat:
   odmítá i jednoduché požadavky („DB is overloaded“, aplikace odpoví 503 se Zkusit znovu). `json_each(?)` spojuj
   s tabulkou přes `CROSS JOIN` (jinak plánovač projde celou tabulku), korelovaný poddotaz počítej až po stránkování
   a drahý pohled `investment_bank_legs` jen za levnou `BANK_POSSIBLE_SQL`. Pomalé dotazy ukáže D1 Insights.
+- Čtení stránek jde přes D1 Sessions API z repliky (`apps/web/src/read-replica.ts`, na databázi zapnutá read replication):
+  GET/HEAD mimo MCP/OAuth začínají `first-unconstrained`, po vlastním zápisu záložkou z cookie `d1b`; ostatní metody
+  a MCP/OAuth začínají `first-primary`. Kontrola, která musí vidět aktuální stav, nepatří do GET. Crony a příjem
+  e-mailu čtou primár přímo. Bez zapnuté replikace jde všechno na primár, kód je tedy bezpečný i před zapnutím.
 
 ## Project profile
 
