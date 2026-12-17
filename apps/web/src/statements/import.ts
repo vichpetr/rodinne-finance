@@ -144,6 +144,8 @@ export async function importStatement(
     problem = `${MISMATCH_PREFIX} (rozdíl ${differenceText(balance.difference!, parsed.currency)})`;
   } else {
     for (const v of parsed.valuations ?? []) {
+      // Snímek jen s celkovou hodnotou (bez fondů a hotovosti) nemá s čím porovnat.
+      if (v.holdings.length === 0 && v.cash === null) continue;
       const diff = v.value - v.holdings.reduce((sum, h) => sum + h.value, v.cash ?? 0);
       if (diff !== 0) {
         problem = `Fondy a hotovost nesedí s hodnotou portfolia (rozdíl ${(diff / 100).toFixed(2)} ${v.currency})`;
@@ -691,15 +693,20 @@ export async function importAlert(
 async function findAccount(scope: TenantScope, accountNumber: string): Promise<AccountRow | null> {
   const rows = await scope
     .prepare(
-      'SELECT id, number, bank_code FROM accounts WHERE tenant_id = ?1 AND number IS NOT NULL',
+      'SELECT id, number, bank_code, contract_number FROM accounts WHERE tenant_id = ?1 AND (number IS NOT NULL OR contract_number IS NOT NULL)',
     )
-    .all<AccountRow>();
+    .all<AccountRow & { contract_number: string | null }>();
   return (
     rows.results.find(
       (a) =>
-        parseAccount(`${a.number}/${a.bank_code}`) === accountNumber ||
-        `${a.number}/${a.bank_code}` === accountNumber,
-    ) ?? null
+        a.number !== null &&
+        (parseAccount(`${a.number}/${a.bank_code}`) === accountNumber ||
+          `${a.number}/${a.bank_code}` === accountNumber),
+    ) ??
+    rows.results.find(
+      (a) => a.contract_number !== null && `${a.contract_number}/${a.bank_code}` === accountNumber,
+    ) ??
+    null
   );
 }
 

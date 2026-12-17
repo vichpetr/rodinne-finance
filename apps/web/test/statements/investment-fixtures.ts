@@ -414,26 +414,131 @@ export const rbPortfolio = [
   rbFooter,
 ];
 
+/** Výkonnost portfolia RB: objem ke konci let a YTD ke konci období. */
 export const rbPortfolioPerformance = [
   ...rbHeader('Výkonnost portfolia', [['Údaje v měně:', 'CZK']]),
+  L(1, 421.7, [28, 'Výkonnost v období:'], [194, 'od 07.06.2024 do 10.12.2026']),
   L(1, 372.4, [26, 'Tabulka výkonnosti']),
+  L(
+    1,
+    359.7,
+    [94, 'Rok'],
+    [273, 'Portfolio'],
+    [490, 'Benchmark'],
+    [634, 'Portfolio/Composite Objem ke konci období'],
+  ),
+  L(1, 294.7, [90, '2024'], [350, '5,92'], [576, '0,00'], [695, '12 000,50']),
+  L(1, 281.7, [90, '2025'], [202, '-3,99'], [350, '1,70'], [576, '0,00'], [695, '11 500,00']),
+  L(1, 268.7, [94, 'YTD'], [206, '8,38'], [350, '10,22'], [576, '0,00'], [698, '14 005,25']),
+  L(1, 255.7, [90, 'MoM'], [206, '3,07'], [428, '0,00']),
   rbFooter,
 ];
 
+/** Výpis transakcí RB za období bez jediné transakce (jen záhlaví tabulky). */
 export const rbPortfolioTransactions = [
   ...rbHeader('Výpis transakcí', [
     ['Údaje v:', 'měně investičního nástroje, pokud není uvedeno jinak'],
   ]),
+  L(
+    1,
+    421.7,
+    [26, 'Údaje za období:'],
+    [238, 'od'],
+    [254, '1.12.2026'],
+    [310, 'do'],
+    [330, '10.12.2026'],
+  ),
+  L(
+    1,
+    394.8,
+    [30, 'pořadí'],
+    [61, 'datum/čas'],
+    [126, 'účetní'],
+    [156, 'operace'],
+    [191, 'název/trh'],
+    [344, 'ISIN'],
+    [388, 'měna'],
+  ),
+  L(1, 47.6, [23, 'Reportované hodnoty jsou zaokrouhleny']),
   rbFooter,
 ];
 
+const custodyHead = (contract: string, day: string) => [
+  L(1, 728.1, [35, 'Číslo výpisu']),
+  L(1, 721.4, [231, '1000001']),
+  L(1, 671.0, [35, 'Datum pozice']),
+  L(1, 664.6, [225, day], [358, 'Testovací ulice 1']),
+  L(1, 613.8, [35, 'Identifikace smlouvy']),
+  L(1, 607.4, [237, contract]),
+  L(1, 601.0, [35, 'Contract No']),
+];
+
+/** Custody report RB (novější rozložení): jeden fond se zalomeným názvem. */
 export const rbCustody = [
   L(1, 804.6, [214, 'VÝPIS Z MAJETKOVÉHO ÚČTU / PORTFOLIO']),
   L(1, 787.2, [378, 'ACCOUNT STATEMENT']),
-  L(1, 664.6, [225, '30. 9. 2026']),
+  ...custodyHead('7654321', '30. 9. 2026'),
+  L(1, 521.0, [35, 'PORTFOLIO POD SPRÁVOU / PORTFOLIO UNDER MANAGEMENT']),
+  L(1, 496.6, [112, 'Název'], [169, 'Počet kusů'], [245, 'Měna'], [503, 'Objem v měně']),
+  L(1, 483.0, [57, 'ISIN']),
+  L(1, 451.2, [106, 'Testovací']),
+  L(1, 445.4, [176, '10,5000']),
+  L(
+    1,
+    439.5,
+    [38, 'LU0000000001'],
+    [104, 'Dluhopisový'],
+    [249, 'USD'],
+    [308, '50,0000 USD'],
+    [388, '525,00 USD'],
+    [454, '20,0000'],
+    [509, '10 500,00 CZK'],
+  ),
+  L(1, 433.7, [176, '10,5000']),
+  L(1, 427.8, [115, 'fond']),
   L(1, 402.1, [38, 'Celkový objem portfolia v měně portfolia']),
-  L(1, 397.6, [504, '14 005,25 CZK']),
+  L(1, 397.6, [504, '10 500,00 CZK']),
+  L(1, 393.0, [38, 'Total Amount of Portfolio in Portfolio Currency']),
   L(1, 21.9, [48, 'Raiffeisenbank a.s., Hvězdova 1716/2b, 140 78 Praha 4, IČO 49240901.']),
+];
+
+/** Starší custody report RB: nadpis na dvou řádcích, tisíce oddělené tečkou, dva fondy. */
+export const rbCustodyOld = [
+  L(1, 796, [320, 'VÝPIS Z MAJETKOVÉHO ÚČTU /']),
+  L(1, 778, [320, 'PORTFOLIO ACCOUNT STATEMENT']),
+  ...custodyHead('7654321', '30.12.2022'),
+  L(1, 482, [44, 'PORTFOLIO POD SPRÁVOU /'], [210, 'PORTFOLIO UNDER MANAGEMENT']),
+  L(1, 449, [126, 'Název instrumentu'], [221, 'Units'], [264, 'instrumentu']),
+  L(1, 420, [229, '20,6900']),
+  L(
+    1,
+    413,
+    [54, 'LU0000000002'],
+    [135, 'Testovací svět'],
+    [276, 'CZK'],
+    [330, '1.665,0000 CZK'],
+    [394, '34.448,85 CZK'],
+    [455, '1,0000'],
+    [499, '34.448,85 CZK'],
+  ),
+  L(1, 406, [229, '20,6900']),
+  L(1, 392, [229, '77,2600']),
+  L(1, 389, [129, 'Testovací globální']),
+  L(
+    1,
+    385,
+    [54, 'LU0000000003'],
+    [276, 'USD'],
+    [341, '13,9300 USD'],
+    [398, '1.076,23 USD'],
+    [455, '22,616'],
+    [499, '24.340,02 CZK'],
+  ),
+  L(1, 380, [128, 'Multi-Asset fond']),
+  L(1, 378, [229, '77,2600']),
+  L(1, 301, [45, 'Celkový objem portfolia v měně portfolia']),
+  L(1, 297, [495, '58.788,87 CZK']),
+  L(1, 37, [52, 'Raiffeisenbank a.s.'], [137, 'se sídlem Praha 4, Hvězdova 1716/2b, PSČ 140 78']),
 ];
 
 const portuFooter = (page: number) => [
@@ -497,4 +602,108 @@ export const fioTrading = [
   L(2, 700.0, [11, 'Vysvětlivky pojmů']),
   L(2, 680.0, [11, '•   Stav IN ke konci období – Hodnota: poslední kurz (vysvětlivka)']),
   L(2, 60.0, [11, 'Fio banka, a.s., IČ 61858374, Na Florenci 2139/2, Nové Město, 11000 Praha 1']),
+];
+
+const fioOperation = (
+  y: number,
+  when: string,
+  name: string,
+  isin: string | null,
+  volume: string,
+  kind: string,
+  id: string,
+  note: string | null,
+) => [
+  L(
+    1,
+    y,
+    [13, when],
+    [104, name],
+    ...(isin ? ([[285, isin]] as [number, string][]) : []),
+    [477, '0,00'],
+    [549, volume],
+  ),
+  L(1, y - 12, [104, kind], [459, '1,5']),
+  L(1, y - 24, [13, id], ...(note ? ([[104, note]] as [number, string][]) : []), [477, '0,00']),
+  L(1, y - 36, [467, '0,00 %']),
+];
+
+/** Výpis Fio obchodního účtu s operacemi (vklad a nákup fondu) a stavem fondu ke konci období. */
+export const fioTradingOperations = [
+  ...fioTrading.filter((l) => l.page === 1 && l.y > 477),
+  L(1, 476.0, [22, 'Měna'], [141, 'Počáteční stav'], [287, 'Konečný stav'], [382, 'ČNB']),
+  L(1, 463.0, [24, 'CZK'], [178, '0,00'], [319, '0,00'], [354, '1 CZK 1,00000 CZK'], [567, '0,00']),
+  L(1, 434.0, [11, 'Souhrn za období']),
+  L(1, 370.0, [11, 'Stav IN ke konci období']),
+  L(1, 360.0, [11, 'Způsob uložení IN - Zákaznický účet obchodníka']),
+  L(
+    1,
+    348.0,
+    [37, 'Název Investičního nástroje'],
+    [190, 'ISIN'],
+    [263, 'Počet'],
+    [328, 'Hodnota'],
+    [363, 'Měna'],
+    [440, 'Ohodnocení'],
+    [515, 'Ohodnocení v CZK'],
+  ),
+  L(
+    1,
+    334.0,
+    [41, 'TESTOVACÍ FOND CZK'],
+    [171, 'CZ0000000009'],
+    [264, '3 000'],
+    [334, '1,5000'],
+    [365, 'CZK'],
+    [452, '4 500,00'],
+    [552, '4 500,00'],
+  ),
+  L(1, 286.0, [13, 'Výpis operací v CZK']),
+  L(1, 274.0, [13, 'Datum a čas'], [104, 'Název IN nebo kód měny'], [285, 'ISIN']),
+  L(1, 262.0, [13, 'Trh'], [104, 'Operace'], [432, 'Jednotková cena']),
+  L(1, 250.0, [13, 'ID operace'], [104, 'Upřesnění'], [425, 'Poplatky a náklady']),
+  L(1, 238.0, [455, 'Podíl PNO']),
+  ...fioOperation(
+    224,
+    '31.8.2026 15:14',
+    'TESTOVACÍ FOND CZK',
+    'CZ0000000009',
+    '-4 999,50',
+    'Nákup',
+    '40000000001',
+    null,
+  ),
+  ...fioOperation(
+    174,
+    '31.8.2026 15:14',
+    'CZK',
+    null,
+    '4 999,50',
+    'Převod z účtu - Fio banka 000000-1234',
+    '40000000002',
+    'VS:, KS:, SS:, ZPP:',
+  ),
+  L(1, 108.0, [13, 'Informace o pravidelné komunikaci se zákazníkem']),
+  L(1, 60.0, [11, 'Fio banka, a.s., IČ 61858374, Na Florenci 2139/2, Nové Město, 11000 Praha 1']),
+  ...fioTrading.filter((l) => l.page === 2),
+];
+
+/** Podklady ČSOB pro daňové přiznání: jen prodeje a přiřazené nákupy, žádný stav portfolia. */
+export const csobTaxReport = [
+  L(1, 795, [38, 'Výpis z účtu cenných papírů']),
+  L(1, 767, [47, 'Název účtu:'], [145, 'Testovací Jan']),
+  L(1, 576, [47, 'PODKLADY PRO DAŇOVÉ PŘIZNÁNÍ ZA ROK 2023']),
+  L(1, 445, [51, 'Příjmy z prodeje cenných papírů']),
+  L(1, 34, [
+    40,
+    'Československá obchodní banka, a. s., Radlická 333/150, 150 57 Praha 5; IČ: 00001350',
+  ]),
+];
+
+/** Výroční dopis k investičnímu životnímu pojištění (Allianz). */
+export const allianzLetter = [
+  L(2, 780, [68, 'Výroční dopis k investičnímu životnímu pojištění Testovací ŽIVOT']),
+  L(2, 760, [68, 'Pojistná smlouva: 0000000001']),
+  L(2, 400, [68, 'Současná hodnota fondů (31. 12. 2025)']),
+  L(2, 42, [261, 'www.allianz.cz']),
 ];

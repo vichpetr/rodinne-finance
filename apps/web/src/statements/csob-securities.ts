@@ -4,6 +4,8 @@ import type { ParsedHolding, ParsedStatement, ParsedValuation } from './types';
 
 const DATE = String.raw`(\d{1,2}\.\s*\d{1,2}\.\s*\d{4})`;
 const ISIN = /^[A-Z]{2}[A-Z0-9]{9}\d$/;
+/** Fondy ČSOB mají ve starších výpisech místo ISIN dvanáctimístný kód ČSOB. */
+const CSOB_CODE = /^\d{12}$/;
 export const CSOB_SECURITIES_TITLE = 'Výpis z účtu cenných papírů';
 
 const cellIn = (line: Line | undefined, from: number, to: number) =>
@@ -31,6 +33,12 @@ function accountId(lines: Line[]): string {
  */
 export function parseCsobSecurities(lines: Line[]): ParsedStatement {
   const state = firstMatch(lines, new RegExp(`^STAV VAŠEHO PORTFOLIA K ${DATE}$`));
+  const taxYear = firstMatch(lines, /^PODKLADY PRO DAŇOVÉ PŘIZNÁNÍ ZA ROK (\d{4})$/)?.[1];
+  if (!state && taxYear) {
+    throw new StatementFormatError(
+      `Podklady ČSOB pro daňové přiznání za rok ${taxYear} obsahují jen prodeje a k nim přiřazené nákupy, ne stav portfolia, proto se neimportují. Nahrajte čtvrtletní výpis se stavem portfolia.`,
+    );
+  }
   if (!state) throw new StatementFormatError('Výpis ČSOB bez stavu portfolia neumím přečíst');
   const asOf = parseDate(state[1]!);
   const accountNumber = `${accountId(lines)}/CSOBCP`;
@@ -61,18 +69,22 @@ export function parseCsobSecurities(lines: Line[]): ParsedStatement {
     const currencyX = header.cells.find((c) => c.text === 'Měna')?.x ?? 0;
     for (const [i, line] of lines.entries()) {
       const next = lines[i + 1];
-      const isin = next?.cells[0]?.text.trim() ?? '';
+      // Za kódem může ve stejné buňce stát produktové skóre („770000001170      6“).
+      const code = next?.cells[0]?.text.trim().split(/\s+/)[0] ?? '';
       const currency = cellIn(line, currencyX - 10, currencyX + 20);
-      if (!ISIN.test(isin) || !currency || !/^[A-Z]{3}$/.test(currency)) continue;
+      if (!(ISIN.test(code) || CSOB_CODE.test(code)) || !currency || !/^[A-Z]{3}$/.test(currency))
+        continue;
+      const isin = ISIN.test(code) ? code : null;
       const valuation = byCurrency.get(currency);
       if (!valuation) throw new StatementFormatError(`Pozice v měně ${currency} chybí ve stavu`);
+      const label = isin ?? `kód ČSOB ${code}`;
       const holding: ParsedHolding = {
         name: line.cells[0]!.text.trim(),
         isin,
-        units: cellIn(next, currencyX - 20, currencyX + 40)?.replace(/\s/g, '') ?? null,
+        units: cellIn(next, currencyX - 30, currencyX + 40)?.replace(/\s/g, '') ?? null,
         price: cellIn(next, currencyX + 40, value.x - 40)?.replace(/\s|[A-Z]$/g, '') || null,
         priceDate: null,
-        value: money(cellIn(line, value.x - 10, czk ? czk.x - 10 : Infinity), `objem ${isin}`),
+        value: money(cellIn(line, value.x - 10, czk ? czk.x - 10 : Infinity), `objem ${label}`),
       };
       valuation.holdings.push(holding);
     }

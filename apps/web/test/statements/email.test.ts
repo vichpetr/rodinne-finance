@@ -1073,7 +1073,7 @@ describe('current email attachment results', () => {
       'jan@example.com',
       mime({ from: 'jan@example.com', subject: 'Test attachment', pdf }),
     );
-    await receiveEmail(msg, env, async () => []);
+    await receiveEmail(msg, env, async () => [L(1, 700, [40, 'Neznámý dokument'])]);
   }
 
   it('shows the current imported statement after retry while retaining the original receipt result', async () => {

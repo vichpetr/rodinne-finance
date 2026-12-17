@@ -122,6 +122,7 @@ const ENTITIES: Record<
       'bank_code',
       'number',
       'iban',
+      'contract_number',
       'kind',
       'currency',
       'owner_person_id',

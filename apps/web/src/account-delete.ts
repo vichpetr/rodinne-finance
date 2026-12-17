@@ -99,6 +99,7 @@ export const SNAPSHOT_COLUMNS: Record<string, readonly string[]> = {
     'opened_at',
     'closed_at',
     'created_at',
+    'contract_number',
   ],
   statements: [
     'id',

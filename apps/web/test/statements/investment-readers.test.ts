@@ -5,11 +5,15 @@ import type { Line } from '../../src/statements/pdf';
 import * as bankFixtures from './fixtures';
 import { L } from './helpers';
 import {
+  allianzLetter,
   csobSecurities,
+  csobTaxReport,
   fioTrading,
+  fioTradingOperations,
   patria,
   portuHistory,
   rbCustody,
+  rbCustodyOld,
   rbPortfolio,
   rbPortfolioPerformance,
   rbPortfolioTransactions,
@@ -282,13 +286,70 @@ describe('RB Portfolio Management', () => {
     expect(() => parseStatement(withCash)).toThrow(/s hotovostními účty/);
   });
 
-  it.each([
-    ['performance', rbPortfolioPerformance, /Výkonnost portfolia/],
-    ['transactions', rbPortfolioTransactions, /Výpis transakcí/],
-    ['custody report', rbCustody, /custody report/],
-  ])('rejects the %s document with a hint', (_, lines, what) => {
-    expect(() => parseStatement(lines)).toThrow(what);
-    expect(() => parseStatement(lines)).toThrow(/nahrajte „Výpis z majetkového účtu vlastníka“/);
+  it('reads year-end and period-end values from the performance report', () => {
+    const st = parseStatement(rbPortfolioPerformance);
+    expect(st).toMatchObject({
+      accountNumber: '123456/RBPM',
+      periodFrom: '2024-06-07',
+      periodTo: '2026-12-10',
+    });
+    expect(st.valuations?.map((v) => [v.asOf, v.value, v.holdings.length, v.cash])).toEqual([
+      ['2024-12-31', 1200050, 0, null],
+      ['2025-12-31', 1150000, 0, null],
+      ['2026-12-10', 1400525, 0, null],
+    ]);
+  });
+
+  it('says an empty transaction report has nothing to import', () => {
+    expect(() => parseStatement(rbPortfolioTransactions)).toThrow(/žádnou transakci/);
+    const withRow = [
+      ...rbPortfolioTransactions.slice(0, -2),
+      L(1, 380, [30, '1'], [61, '2.12.2026 10:00'], [156, 'Nákup']),
+      ...rbPortfolioTransactions.slice(-2),
+    ];
+    expect(() => parseStatement(withRow)).toThrow(/s transakcemi zatím neumím/);
+  });
+
+  it('reads the custody report under the contract number', () => {
+    const st = parseStatement(rbCustody);
+    expect(st).toMatchObject({
+      bank: 'rb',
+      accountNumber: '7654321/RBPM',
+      currency: 'CZK',
+      statementNo: '1000001',
+      periodTo: '2026-09-30',
+    });
+    expect(st.valuations).toEqual([
+      {
+        asOf: '2026-09-30',
+        currency: 'CZK',
+        value: 1050000,
+        cash: null,
+        costs: null,
+        holdings: [
+          {
+            name: 'Testovací Dluhopisový fond',
+            isin: 'LU0000000001',
+            units: '10,5000',
+            price: '50,0000',
+            priceDate: null,
+            value: 1050000,
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('reads the older custody report with dot thousands', () => {
+    const st = parseStatement(rbCustodyOld);
+    expect(st.accountNumber).toBe('7654321/RBPM');
+    expect(st.valuations?.[0]).toMatchObject({ asOf: '2022-12-30', value: 5878887 });
+    expect(
+      st.valuations?.[0]?.holdings.map((h) => [h.name, h.isin, h.units, h.price, h.value]),
+    ).toEqual([
+      ['Testovací svět', 'LU0000000002', '20,6900', '1665,0000', 3444885],
+      ['Testovací globální Multi-Asset fond', 'LU0000000003', '77,2600', '13,9300', 2434002],
+    ]);
   });
 
   it('keeps reading ordinary RB account statements', () => {
@@ -332,27 +393,63 @@ describe('Fio obchodní účet', () => {
     });
   });
 
-  it('refuses operations, holdings and more currencies', () => {
-    const withOps = replaceLine(
-      fioTrading,
-      '=====',
-      L(1, 306, [13, '15.8.2026'], [80, 'Nákup'], [400, '-100,00']),
-    );
-    expect(() => parseStatement(withOps)).toThrow(/s operacemi/);
-    const withHoldings = [...fioTrading];
-    withHoldings.splice(
-      withHoldings.findIndex((l) => l.text === 'Výpis operací'),
-      0,
-      L(1, 330, [13, 'Stav IN ke konci období']),
-    );
-    expect(() => parseStatement(withHoldings)).toThrow(/stavem investičních nástrojů/);
-    const withLongHoldings = [...fioTrading];
-    withLongHoldings.splice(
-      withLongHoldings.findIndex((l) => l.text === 'Výpis operací'),
-      0,
-      L(1, 330, [13, 'Stav investičních nástrojů ke konci období']),
-    );
-    expect(() => parseStatement(withLongHoldings)).toThrow(/stavem investičních nástrojů/);
+  it('reads operations and holdings of the trading account', () => {
+    const st = parseStatement(fioTradingOperations);
+    expect(st).toMatchObject({
+      accountNumber: parseAccount('000000-1234567890/2010'),
+      openingBalance: 0,
+      closingBalance: 0,
+    });
+    expect(st.summary).toBeUndefined();
+    expect(
+      st.transactions.map((t) => [
+        t.bookedAt,
+        t.amount,
+        t.kind,
+        t.message,
+        t.counterpartyAccount,
+        t.bankTxId,
+      ]),
+    ).toEqual([
+      [
+        '2026-08-31',
+        -499950,
+        'Nákup',
+        'Nákup – TESTOVACÍ FOND CZK – CZ0000000009',
+        null,
+        '40000000001',
+      ],
+      [
+        '2026-08-31',
+        499950,
+        'Převod z účtu - Fio banka 000000-1234',
+        'Převod z účtu - Fio banka 000000-1234',
+        '000000-1234/2010',
+        '40000000002',
+      ],
+    ]);
+    expect(st.valuations).toEqual([
+      {
+        asOf: '2026-09-30',
+        currency: 'CZK',
+        value: 450000,
+        cash: 0,
+        costs: null,
+        holdings: [
+          {
+            name: 'TESTOVACÍ FOND CZK',
+            isin: 'CZ0000000009',
+            units: '3000',
+            price: '1,5000',
+            priceDate: '2026-10-01',
+            value: 450000,
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('refuses more currencies', () => {
     const twoCurrencies = [...fioTrading];
     twoCurrencies.splice(
       twoCurrencies.findIndex((l) => l.text === 'Souhrn za období'),
@@ -360,5 +457,55 @@ describe('Fio obchodní účet', () => {
       L(1, 450, [24, 'EUR'], [178, '1,00'], [319, '1,00']),
     );
     expect(() => parseStatement(twoCurrencies)).toThrow(/více měnách/);
+  });
+});
+
+describe('Documents that are not account statements', () => {
+  it('explains the ČSOB tax report', () => {
+    expect(() => parseStatement(csobTaxReport)).toThrow(/daňové přiznání za rok 2023/);
+  });
+
+  it('explains the Allianz annual letter', () => {
+    expect(detectBank(allianzLetter)).toBeNull();
+    expect(() => parseStatement(allianzLetter)).toThrow(/Výroční dopis Allianz/);
+  });
+
+  it('explains a scanned PDF without text', () => {
+    expect(() => parseStatement([])).toThrow(/naskenovaný obrázek/);
+  });
+});
+
+describe('ČSOB fund codes', () => {
+  it('reads older statements with ČSOB codes and the score in one cell', () => {
+    const lines = csobSecurities.map((l) =>
+      l.cells[0]?.text === 'BE0000000001'
+        ? L(
+            l.page,
+            l.y,
+            [50, '770000000001                    6'],
+            ...l.cells.slice(2).map((c) => [c.x, c.text] as [number, string]),
+          )
+        : l,
+    );
+    const holding = parseStatement(lines).valuations?.[0]?.holdings[0];
+    expect(holding).toMatchObject({ name: 'Testovací fond akciový', isin: null, value: 250050 });
+  });
+});
+
+describe('Patria older statements', () => {
+  it('reads the market value column', () => {
+    const older = patria.map((l) =>
+      l.cells.some((c) => c.text === 'Ocenění')
+        ? L(
+            l.page,
+            l.y,
+            ...l.cells.map(
+              (c) => [c.x, c.text === 'Ocenění' ? 'Tržní cena' : c.text] as [number, string],
+            ),
+          )
+        : l,
+    );
+    expect(parseStatement(older).valuations?.[0]?.value).toBe(1660025);
+    expect(parseStatement(older).valuations?.[0]?.holdings[0]?.price).toBe('1000');
   });
 });
