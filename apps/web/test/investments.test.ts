@@ -1137,8 +1137,11 @@ describe('odstranění snímku a duplicitního produktu', () => {
       /select_snapshot/,
     );
     await apply([{ kind: 'remove_snapshot', valuationId: other.id }]);
-    await apply([{ kind: 'remove_snapshot', valuationId: chosen.id }]);
-    expect(await count('valuations')).toBe(0);
+    // Zdroj přidaný až po návrhu odstranění: schválení se odmítne, výběr nezůstane prázdný.
+    const stale = await proposal([{ kind: 'remove_snapshot', valuationId: chosen.id }]);
+    await apply([snapshot('Zdroj C', 100000)]);
+    await expect(decideApproved(scope(), stale, 'owner', 'apply')).rejects.toThrow();
+    expect(await count('valuations')).toBe(2);
   });
 
   it('účetní snímek z výpisu neodstraní', async () => {
