@@ -1,7 +1,8 @@
 import { formError } from './helpers/flash';
 import { env } from 'cloudflare:workers';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/app';
+import { BULK_TIME_BUDGET_MS } from '../src/approval-routes';
 import { applyProposed } from '../src/changes';
 import { sha256Hex } from '../src/crypto';
 import { proposeApproved } from '../src/mcp/approved-changes';
@@ -431,6 +432,25 @@ describe('hromadné rozhodnutí sad', () => {
     const html = await shown(res, session);
     expect(html).toContain('Potvrzeno a provedeno sad: 2.');
     expect(html).toContain('toast-success');
+  });
+
+  it('po vyčerpání časového rozpočtu nechá zbylé sady ke schválení', async () => {
+    const second = await propose('t1', 'Druhý návrh Alfa', 'x3', 'food');
+    const session = await cookie('owner');
+    let clock = 0;
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => (clock += BULK_TIME_BUDGET_MS));
+    try {
+      const res = await bulk({ akce: 'schvalit' }, [pending, second], session);
+      now.mockRestore();
+      expect(await statusOf(pending)).toBe('applied');
+      expect(await statusOf(second)).toBe('proposed');
+      const html = await shown(res, session);
+      expect(html).toContain('Potvrzeno a provedeno sad: 1.');
+      expect(html).toContain('Zbylé sady (1) zůstaly ke schválení');
+      expect(html).toContain('toast-warning');
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('sada se změněným kontextem selže a ostatní projdou', async () => {

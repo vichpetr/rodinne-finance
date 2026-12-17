@@ -81,8 +81,12 @@ function bulkDecision(p: FlashPayload, done: string): Omit<Toast, 'action'> {
     parts.push(
       `Nestihlo se zpracovat ${n('nestihlo')}, databáze je teď přetížená. Zůstaly ke schválení, zkuste je za chvíli znovu.`,
     );
+  if (n('odlozeno'))
+    parts.push(
+      `Zbylé sady (${n('odlozeno')}) zůstaly ke schválení, aby hromadné rozhodnutí nepřetížilo databázi. Potvrďte je znovu.`,
+    );
   return {
-    kind: n('chyb') || n('nestihlo') ? 'error' : 'success',
+    kind: n('chyb') || n('nestihlo') ? 'error' : n('odlozeno') ? 'warning' : 'success',
     text: parts.join(' '),
   };
 }
