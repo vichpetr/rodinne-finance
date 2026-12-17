@@ -975,19 +975,31 @@ describe('přehled investic – D1 a stránka', () => {
       cumulativeGainMinor: czk.afterFees.gainMinor,
     });
     expect(czk.afterFees.gainMinor).toBe(6000);
+    const noRate = await page(`/t/t1/investice/prehled?${PERIOD}`, owner);
+    // Bez kurzu ČNB pro EUR není součet ani přírůstek v Kč známý (ne nula).
+    expect(noRate.html).toContain('neúplná data – chybí kurz ČNB');
+    expect(noRate.html).toContain('v Kč neznámé (chybí kurz)');
+
+    // Syntetické kurzy ČNB (Kč za euro).
+    await env.DB.prepare(
+      `INSERT INTO fx_rates (currency, rate_date, czk_per_unit) VALUES
+        ('EUR', '2024-12-31', 25), ('EUR', '2025-05-05', 25), ('EUR', '2025-12-31', 24)`,
+    ).run();
     const all = await page(`/t/t1/investice/prehled?${PERIOD}`, owner);
     expect(all.status).toBe(200);
-    expect(all.html).toContain('Portfolio v CZK (2 produkty)');
-    expect(all.html).toContain('Portfolio v EUR (1 produkt)');
-    // Přírůstek CZK: 157000 − 150000 − vklad 1000 = 6000; přesun mezi A a B se vynechá.
-    expect(all.html).toContain('60,00 Kč');
+    // Víc měn: jeden celek v primární měně (Kč), žádné bloky ani grafy po měnách.
+    expect(all.html).toContain('Celkem v Kč (primární měna domácnosti, 3 produkty)');
+    expect(all.html).toContain('Portfolio celkem v Kč');
+    expect(all.html).not.toContain('Portfolio v CZK');
+    expect(all.html).not.toContain('Portfolio v EUR');
+    // 157000 + 1100 × 24 − (150000 + 1000 × 25) − vklady (1000 + 100 × 25) = 4900; přesun A→B se vynechá.
+    expect(all.html).toContain('<div class="hero">49,00 Kč</div>');
+    expect(all.html).toContain('<div class="hero">1 834,00 Kč</div>');
     expect(all.html).not.toContain('převody z/do produktů mimo výběr');
     expect(all.html).toContain('role="img"');
     expect(all.html).toContain('Data grafu v tabulce');
-    // Měny se nesčítají: bez kurzu ČNB není součet v Kč.
-    expect(all.html).toContain('Celkem přepočteno na Kč kurzem ČNB');
-    expect(all.html).toContain('neúplná data – chybí kurz ČNB');
     expect(all.html).toContain('XIRR');
+    expect(all.html).toContain('264,00 Kč<br><span class="muted">11,00 EUR</span>');
 
     const onlyA = await page(`/t/t1/investice/prehled?${PERIOD}&osoba=p1`, owner);
     expect(onlyA.html).toContain('Portfolio v CZK (1 produkt)');
@@ -1219,13 +1231,13 @@ describe('přehled investic – D1 a stránka', () => {
     ]);
     // USD k 31. 12. 2025 chybí: hodnota v EUR je jen známý mezisoučet, ne nula ani starší snímek.
     const partial = await page(`/t/t1/investice/prehled?${PERIOD}`, owner);
-    expect(partial.html).toContain('Celkem v EUR (primární měna domácnosti)');
+    expect(partial.html).toContain('Celkem v EUR (primární měna domácnosti, 2 produkty)');
     expect(partial.html).toContain('200,00 EUR');
     expect(partial.html).toContain('neúplné – známý mezisoučet');
     expect(partial.html).toContain('Fond U (USD k 31. 12. 2025)');
     expect(partial.html).toContain('chybí kurz ČNB k datu snímku');
-    expect(partial.html).toContain('Portfolio v CZK (1 produkt)');
-    expect(partial.html).toContain('Portfolio v USD (1 produkt)');
+    expect(partial.html).not.toContain('Portfolio v CZK');
+    expect(partial.html).not.toContain('Portfolio v USD');
 
     await env.DB.prepare(
       "INSERT INTO fx_rates (currency, rate_date, czk_per_unit) VALUES ('USD', '2025-12-31', 20)",
@@ -1237,9 +1249,9 @@ describe('přehled investic – D1 a stránka', () => {
     expect(full.html).toContain('Portfolio celkem v EUR');
     // Graf v EUR: 31. 12. 2024 = 2500 Kč / 25 + 100 USD × 22,5 / 25 = 190 EUR
     expect(full.html).toContain('190,00 EUR');
-    expect(full.html).toContain('= 100,00 EUR');
+    expect(full.html).toContain('100,00 EUR<br><span class="muted">120,00 USD</span>');
     expect(full.html).toContain('Podíl (v EUR)');
-    expect(full.html).toContain('Celkem přepočteno na EUR kurzem ČNB');
+    expect(full.html).toContain('<strong>300,00 EUR</strong>');
     const returns = await investmentReturns(scope(), {
       from: '2025-01-01',
       to: '2025-12-31',

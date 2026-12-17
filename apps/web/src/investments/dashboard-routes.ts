@@ -41,6 +41,7 @@ import {
   money,
   productCount,
   timelineSection,
+  unit,
 } from './dashboard-view';
 import { COVERAGE, STATES } from './routes';
 
@@ -281,10 +282,16 @@ export function investmentDashboardRoutes() {
             await loadFxRates(
               tenant,
               [...currencies, primaryCurrency],
-              results.flatMap((p) => (p.series?.points ?? []).map((pt) => pt.date)),
+              results.flatMap((p) => [
+                ...(p.series?.points ?? []).map((pt) => pt.date),
+                ...(p.series?.flows ?? []).map((f) => f.date),
+              ]),
             ),
           )
         : null;
+
+    // V primární měně je portfolio jeden celek: jeden graf, jedny karty, jedna tabulka.
+    const primaryFlows = primary ? flowsState(results, counts) : null;
 
     // Plány: značky očekávaných vkladů (ne platby).
     const planRows = (
@@ -321,28 +328,31 @@ export function investmentDashboardRoutes() {
           plans: planMarkers(selectedProduct.currency),
           names,
         })
-      : (primary
-          ? timelineSection({
-              id: 'iv-primary',
-              timeline: primaryTimeline(primary),
-              heading: `Portfolio celkem v ${primaryCurrency === 'CZK' ? 'Kč' : primaryCurrency}`,
-              unknownFlows:
-                'v primární měně se nepřepočítávají, jsou u portfolia v měně produktů níže',
-              names,
-            })
-          : '') +
-        groups
-          .map((g, i) =>
-            timelineSection({
-              id: `iv-c${i}`,
-              timeline: portfolioTimeline(g.group, g.aggregate, g.flows),
-              heading: `Portfolio v ${g.currency}`,
-              unknownFlows: flowsUnknownText(g.flows, g.group.length),
-              plans: planMarkers(g.currency),
-              names,
-            }),
-          )
-          .join('');
+      : primary
+        ? timelineSection({
+            id: 'iv-primary',
+            timeline: primaryTimeline(
+              primary,
+              returns.portfolio.combinedPrimary ?? undefined,
+              primaryFlows!,
+            ),
+            heading: `Portfolio celkem v ${unit(primaryCurrency)}`,
+            unknownFlows: flowsUnknownText(primaryFlows!, results.length),
+            plans: currencies.flatMap(planMarkers),
+            names,
+          })
+        : groups
+            .map((g, i) =>
+              timelineSection({
+                id: `iv-c${i}`,
+                timeline: portfolioTimeline(g.group, g.aggregate, g.flows),
+                heading: `Portfolio v ${g.currency}`,
+                unknownFlows: flowsUnknownText(g.flows, g.group.length),
+                plans: planMarkers(g.currency),
+                names,
+              }),
+            )
+            .join('');
     const noFlowsNotice = groups.some((g) => g.flows.state === 'no_flows')
       ? callout(
           'info',
@@ -373,20 +383,23 @@ export function investmentDashboardRoutes() {
       );
     }
     const cards = cardsSection({
-      values,
-      groups: groups.map((g) => ({
-        currency: g.currency,
-        aggregate: g.aggregate,
-        flows: g.flows,
-        products: g.group.length,
-      })),
-      combined: returns.portfolio.combinedPrimary,
-      primary: primary
-        ? {
-            view: primary,
-            summary: primarySummary,
-          }
-        : undefined,
+      values: primary ? (primarySummary ? [primarySummary] : []) : values,
+      groups: primary
+        ? [
+            {
+              currency: primaryCurrency,
+              aggregate: returns.portfolio.combinedPrimary ?? undefined,
+              flows: primaryFlows!,
+              products: results.length,
+            },
+          ]
+        : groups.map((g) => ({
+            currency: g.currency,
+            aggregate: g.aggregate,
+            flows: g.flows,
+            products: g.group.length,
+          })),
+      primary: primary ? { view: primary, summary: primarySummary } : undefined,
       costs: costSummary(results),
       names,
       single: !!selectedProduct,
@@ -456,7 +469,7 @@ export function investmentDashboardRoutes() {
 
     const comparison = selectedProduct
       ? ''
-      : `<details class="iv-table"><summary><h2>Porovnání produktů v tabulce</h2></summary>${comparisonTable(results, counts, productLink, primary ?? undefined)}</details>`;
+      : `<details class="iv-table"><summary><h2>Porovnání produktů v tabulce</h2></summary>${comparisonTable(results, counts, productLink, primary ?? undefined, primary ? { value: primarySummary, incomplete: !!(primary.missing.length || primarySummary?.withoutValuation.length) } : values.length === 1 ? { value: values[0], incomplete: !!values[0]!.withoutValuation.length } : undefined)}</details>`;
     const compositionHtml = selectedProduct
       ? ''
       : `<h2>Složení</h2>${compositionSection(
