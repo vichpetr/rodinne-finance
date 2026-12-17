@@ -305,6 +305,7 @@ export function portfolioTimeline(
   aggregate: Returns['portfolio']['byCurrency'][number] | undefined,
   flows: FlowsState,
   holdsValue: ReadonlySet<string> = new Set(),
+  grid?: ReadonlyMap<string, string>,
 ): Timeline {
   const currency = group[0]?.currency ?? aggregate?.currency ?? 'CZK';
   const entries = entriesOf(group, holdsValue);
@@ -317,9 +318,9 @@ export function portfolioTimeline(
     group.every((p) => p.series?.flowsComplete !== false);
   const costStates = group.map(costsKnownOf);
   const costsKnown = group.length > 0 && costStates.every((c) => c.known);
-  const months = [
-    ...new Set(entries.flatMap((x) => x.all.map((pt) => pt.date.slice(0, 7)))),
-  ].sort();
+  const months = grid
+    ? [...grid.keys()].sort()
+    : [...new Set(entries.flatMap((x) => x.all.map((pt) => pt.date.slice(0, 7))))].sort();
   const firstValid = (productId: string) =>
     entries.find((x) => x.p.productId === productId)!.points[0]!;
   const rows: TimelineRow[] = [];
@@ -343,11 +344,15 @@ export function portfolioTimeline(
     const values = new Map<string, number>();
     const ended: { productId: string; lastDate: string }[] = [];
     let gap: string | null = null;
-    const newest = entries
-      .flatMap((x) => x.all.filter((pt) => pt.date.slice(0, 7) === month))
-      .map((pt) => pt.date)
-      .sort()
-      .at(-1)!;
+    const newest =
+      grid?.get(month) ??
+      entries
+        .flatMap((x) => x.all.filter((pt) => pt.date.slice(0, 7) === month))
+        .map((pt) => pt.date)
+        .sort()
+        .at(-1)!;
+    // Na cizí mřížce měsíc, kdy žádný produkt skupiny ještě nezačal, nemá řádek (skupina k němu nepřispívá).
+    if (grid && entries.every((e) => e.all[0]!.date.slice(0, 7) > month)) continue;
     for (const e of entries) {
       const { p, all } = e;
       if (all[0]!.date.slice(0, 7) > month) continue;
@@ -464,6 +469,74 @@ export function portfolioTimeline(
       .map((p) => p.productId),
     exits,
   };
+}
+
+/** Měsíce časové řady portfolia s nejnovějším snímkem měsíce (mřížka pro dílčí řady téhož výběru). */
+export function monthGrid(group: ProductResult[]): Map<string, string> {
+  const grid = new Map<string, string>();
+  for (const e of entriesOf(group))
+    for (const pt of e.all) {
+      const m = pt.date.slice(0, 7);
+      if ((grid.get(m) ?? '') < pt.date) grid.set(m, pt.date);
+    }
+  return grid;
+}
+
+export type DepositBar = {
+  date: string;
+  /** Celková hodnota portfolia v bodě; null = mezera. */
+  valueMinor: number | null;
+  gap: string | null;
+  /** Produkty se známými vklady: počáteční hodnota úseku + čisté vklady a jejich hodnota. */
+  investedMinor: number | null;
+  knownValueMinor: number | null;
+  /** Kumulovaný přírůstek produktů se známými vklady včetně výplat a po nákladech (RFIN-31). */
+  gainMinor: number | null;
+  /** Hodnota produktů, u nichž vklady známé nejsou (nebo nejsou dostupné v bodě). */
+  otherMinor: number;
+};
+
+/**
+ * Sloupce „vklady + přírůstek“: celek bere body z řady celého výběru, rozdělení z řad produktů se známými
+ * vklady (`known`) a ostatních (`other`) na téže mřížce měsíců. Chybí-li dílčí řádek, skupina v měsíci ještě
+ * nezačala (0). Nesedí-li součet dílčích hodnot s celkem nebo není rozdělení v bodě dostupné, je celá hodnota
+ * šedá: nic se nedopočítává.
+ */
+export function depositBars(
+  full: Timeline,
+  known: Timeline | null,
+  other: Timeline | null,
+): DepositBar[] {
+  const byMonth = (t: Timeline | null) =>
+    new Map((t?.rows ?? []).map((r) => [r.date.slice(0, 7), r] as const));
+  const k = byMonth(known),
+    o = byMonth(other);
+  return full.rows.map((r) => {
+    const month = r.date.slice(0, 7);
+    const base = {
+      date: r.date,
+      valueMinor: r.valueMinor,
+      gap: r.gap,
+      investedMinor: null,
+      knownValueMinor: null,
+      gainMinor: null,
+      otherMinor: r.valueMinor ?? 0,
+    };
+    if (r.valueMinor === null) return base;
+    const kr = k.get(month),
+      or = o.get(month);
+    const otherValue = or ? or.valueMinor : 0;
+    if (!kr || kr.valueMinor === null || kr.investedMinor === null || otherValue === null)
+      return base;
+    if (exactSum([kr.valueMinor, otherValue]) !== r.valueMinor) return base;
+    return {
+      ...base,
+      investedMinor: kr.investedMinor,
+      knownValueMinor: kr.valueMinor,
+      gainMinor: kr.cumulativeGainMinor,
+      otherMinor: otherValue,
+    };
+  });
 }
 
 /**
@@ -772,9 +845,10 @@ export function primaryTimeline(
   aggregate?: Returns['portfolio']['byCurrency'][number],
   flows: FlowsState = { state: 'incomplete', reasons: [] },
   holdsValue: ReadonlySet<string> = new Set(),
+  grid?: ReadonlyMap<string, string>,
 ): Timeline {
   return {
-    ...portfolioTimeline(view.products, aggregate, flows, holdsValue),
+    ...portfolioTimeline(view.products, aggregate, flows, holdsValue, grid),
     currency: view.currency,
     costsKnown: false,
     costsUnavailable: 'converted',

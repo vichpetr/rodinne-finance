@@ -4,6 +4,7 @@ import { investmentMoney, minorDigits } from './money';
 import type {
   CompositionGroup,
   CostSummary,
+  DepositBar,
   FlowsState,
   PrimaryView,
   ProductResult,
@@ -208,6 +209,123 @@ export function timeChart(opts: {
   return `<figure class="chart iv-chart"><figcaption>${escape(opts.title)}</figcaption><div class="legend iv-legend">${legend}</div><p class="muted iv-chart-hint">Graf lze posunout vodorovně.</p><div class="iv-chart-scroll" tabindex="0" role="region" aria-label="${escape(opts.title)} – posuvný graf"><svg viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="${opts.id}-t ${opts.id}-d"><title id="${opts.id}-t">${escape(opts.title)}</title><desc id="${opts.id}-d">${escape(opts.desc)}</desc><text x="${left - 6}" y="12" text-anchor="end" class="tick">${escape(unit(opts.currency))}</text>${grid.join('')}${xTicks}${gaps}${breaks}${lines}${markers}</svg></div></figure>`;
 }
 
+/**
+ * Sloupcový graf portfolia po měsících: vklady (počáteční hodnota úseku + čisté vklady) a přírůstek hodnoty
+ * produktů se známými vklady, nad nimi šedě hodnota ostatních produktů. Výška sloupce = hodnota portfolia.
+ * Mezera je jen značka, ne nulový sloupec.
+ */
+export function depositBarChart(opts: {
+  id: string;
+  title: string;
+  desc: string;
+  currency: string;
+  bars: DepositBar[];
+  breaks?: { date: string; label: string }[];
+  gapLabel: (gap: string) => string;
+}): string {
+  const n = opts.bars.length;
+  const left = 64,
+    right = 16,
+    top = 22,
+    bottom = 36,
+    H = 300;
+  const W = Math.max(720, left + right + n * 16);
+  const plotW = W - left - right,
+    plotH = H - top - bottom;
+  const slot = plotW / Math.max(n, 1);
+  const bw = r1(Math.max(2, Math.min(28, slot * 0.72)));
+  const cx = (i: number) => r1(left + slot * (i + 0.5));
+  const tops = opts.bars.flatMap((b) =>
+    b.valueMinor === null ? [] : [b.valueMinor, Math.max(b.investedMinor ?? 0, 0) + b.otherMinor],
+  );
+  let lo = Math.min(0, ...opts.bars.map((b) => b.valueMinor ?? 0)),
+    hi = Math.max(0, ...tops);
+  if (lo === hi) hi = lo + 1;
+  const step = niceStep(hi - lo);
+  lo = Math.floor(lo / step) * step;
+  hi = Math.ceil(hi / step) * step;
+  const y = (v: number) => r1(top + plotH - ((v - lo) / (hi - lo)) * plotH);
+  const grid: string[] = [];
+  for (let v = lo; v <= hi + step / 2; v += step)
+    grid.push(
+      `<line x1="${left}" x2="${W - right}" y1="${y(v)}" y2="${y(v)}" class="grid${Math.abs(v) < step / 2 ? ' zero' : ''}"/><text x="${left - 6}" y="${y(v) + 4}" text-anchor="end" class="tick">${escape(axisMoney(Math.abs(v) < step / 2 ? 0 : v, opts.currency))}</text>`,
+    );
+  const every = Math.max(1, Math.ceil(n / 8));
+  const xTicks = opts.bars
+    .map((b, i) =>
+      i % every === 0
+        ? `<text x="${cx(i)}" y="${H - 14}" text-anchor="middle" class="tick">${escape(formatMonth(b.date.slice(0, 7)))}</text>`
+        : '',
+    )
+    .join('');
+  const m = (v: number) => money(v, opts.currency);
+  const rect = (i: number, from: number, to: number, cls: string) =>
+    to === from
+      ? ''
+      : `<rect x="${r1(cx(i) - bw / 2)}" y="${Math.min(y(from), y(to))}" width="${bw}" height="${r1(Math.abs(y(from) - y(to)))}" class="iv-bar ${cls}"/>`;
+  let anyKnown = false,
+    anyOther = false,
+    anyLoss = false;
+  const base = top + plotH;
+  const bars = opts.bars
+    .map((b, i) => {
+      const month = formatMonth(b.date.slice(0, 7));
+      if (b.valueMinor === null || b.gap)
+        return `<g class="iv-gap"><line x1="${cx(i)}" x2="${cx(i)}" y1="${base - 18}" y2="${base}"/><title>${escape(`${month} · ${opts.gapLabel(b.gap ?? 'missing_product_snapshot')}`)}</title></g>`;
+      const parts: string[] = [];
+      const lines = [`${formatDate(b.date)} · hodnota ${m(b.valueMinor)}`];
+      let stack = 0;
+      if (b.investedMinor !== null && b.knownValueMinor !== null) {
+        anyKnown = true;
+        const kv = b.knownValueMinor;
+        const dep = Math.min(Math.max(b.investedMinor, 0), Math.max(kv, 0));
+        parts.push(rect(i, 0, dep, 'iv-invested'));
+        if (kv > dep) parts.push(rect(i, dep, kv, 'iv-gain'));
+        if (b.investedMinor > kv) {
+          anyLoss = true;
+          parts.push(
+            `<line x1="${r1(cx(i) - bw / 2)}" x2="${r1(cx(i) + bw / 2)}" y1="${y(b.investedMinor)}" y2="${y(b.investedMinor)}" class="iv-loss"/>`,
+          );
+        }
+        stack = kv;
+        lines.push(
+          `vklady ${m(b.investedMinor)}`,
+          `${kv >= b.investedMinor ? 'přírůstek' : 'ztráta'} hodnoty ${m(kv - b.investedMinor)}`,
+        );
+        if (b.gainMinor !== null && b.gainMinor !== kv - b.investedMinor)
+          lines.push(`přírůstek včetně výplat a nákladů ${m(b.gainMinor)}`);
+      }
+      if (b.otherMinor) {
+        anyOther = true;
+        parts.push(rect(i, stack, stack + b.otherMinor, 'iv-other'));
+        lines.push(`produkty bez známých vkladů ${m(b.otherMinor)}`);
+      }
+      return `<g>${parts.join('')}<title>${escape(lines.join(' · '))}</title></g>`;
+    })
+    .join('');
+  const breaks = (opts.breaks ?? [])
+    .map((g) => {
+      const i = opts.bars.findIndex((b) => b.date === g.date);
+      if (i < 0) return '';
+      const xb = r1(cx(i) - slot / 2);
+      return `<g class="iv-break"><line x1="${xb}" x2="${xb}" y1="${top}" y2="${base}"/><title>${escape(`${formatDate(g.date)} · ${g.label}`)}</title></g>`;
+    })
+    .join('');
+  const legend = [
+    anyKnown
+      ? '<span><i class="iv-key iv-invested"></i>Vklady (počáteční hodnota + čisté vklady)</span>'
+      : '',
+    anyKnown ? '<span><i class="iv-key iv-gain"></i>Přírůstek hodnoty</span>' : '',
+    anyLoss ? '<span><i class="iv-key iv-loss"></i>Vklady nad hodnotou (ztráta)</span>' : '',
+    anyOther ? '<span><i class="iv-key iv-other"></i>Produkty bez známých vkladů</span>' : '',
+    opts.bars.some((b) => b.valueMinor === null)
+      ? '<span><i class="iv-key iv-gap"></i>Chybí data (mezera)</span>'
+      : '',
+    breaks ? '<span><i class="iv-key iv-break"></i>Změna složení portfolia</span>' : '',
+  ].join('');
+  return `<figure class="chart iv-chart"><figcaption>${escape(opts.title)}</figcaption><div class="legend iv-legend">${legend}</div><p class="muted iv-chart-hint">Graf lze posunout vodorovně.</p><div class="iv-chart-scroll" tabindex="0" role="region" aria-label="${escape(opts.title)} – posuvný graf"><svg viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="${opts.id}-t ${opts.id}-d"><title id="${opts.id}-t">${escape(opts.title)}</title><desc id="${opts.id}-d">${escape(opts.desc)}</desc><text x="${left - 6}" y="12" text-anchor="end" class="tick">${escape(unit(opts.currency))}</text>${grid.join('')}${xTicks}${breaks}${bars}</svg></div></figure>`;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Sekce stránky
 
@@ -223,6 +341,8 @@ export function timelineSection(opts: {
   unknownFlows: string;
   plans?: { date: string; label: string }[];
   names: ReadonlyMap<string, string>;
+  /** Portfolio: místo čar hodnoty sloupce vklady + přírůstek (`depositBars`). */
+  bars?: DepositBar[];
 }): string {
   const { timeline: t, id } = opts;
   const valued = t.rows.filter((r) => r.valueMinor !== null);
@@ -258,31 +378,43 @@ export function timelineSection(opts: {
       ...(r.segmentStart ? [{ date: r.date, value: null }] : []),
       point(r, v(r)),
     ]);
-  const valueChart = timeChart({
-    id: `${id}-v`,
-    title: `${opts.heading}: hodnota a vložené prostředky (${unit(t.currency)})`,
-    desc: `Hodnota ze skutečných snímků${t.flowsKnown ? ' a počáteční hodnota plus kumulované čisté vklady z ověřených plateb' : '; vložené prostředky nejsou známé'}. ${valued.length} bodů od ${formatDate(valued[0]!.date)} do ${formatDate(valued.at(-1)!.date)}.`,
-    currency: t.currency,
-    series: [
-      {
-        name: 'Hodnota (snímky)',
-        cls: 'iv-value',
-        points: line((r) => r.valueMinor),
-      },
-      ...(t.flowsKnown
-        ? [
-            {
-              name: 'Počáteční hodnota + čisté vklady',
-              cls: 'iv-invested',
-              points: line((r) => r.investedMinor),
-            },
-          ]
-        : []),
-    ],
-    ...(opts.plans?.length ? { markers: opts.plans } : {}),
-    gaps,
-    breaks,
-  });
+  const barsKnown = opts.bars?.some((b) => b.investedMinor !== null) ?? false;
+  const barsOther = opts.bars?.some((b) => b.valueMinor !== null && b.otherMinor) ?? false;
+  const valueChart = opts.bars
+    ? depositBarChart({
+        id: `${id}-v`,
+        title: `${opts.heading}: vklady a přírůstek (${unit(t.currency)})`,
+        desc: `Sloupec po měsících = hodnota portfolia ze skutečných snímků. ${barsKnown ? 'U produktů se spárovanými ověřenými platbami je rozdělená na vklady (počáteční hodnota + čisté vklady) a přírůstek hodnoty. ' : ''}${barsOther ? 'Šedě hodnota produktů, jejichž vklady známé nejsou. ' : ''}${valued.length} bodů od ${formatDate(valued[0]!.date)} do ${formatDate(valued.at(-1)!.date)}.`,
+        currency: t.currency,
+        bars: opts.bars,
+        breaks,
+        gapLabel: (g) => GAP_LABELS[g] ?? g,
+      })
+    : timeChart({
+        id: `${id}-v`,
+        title: `${opts.heading}: hodnota a vložené prostředky (${unit(t.currency)})`,
+        desc: `Hodnota ze skutečných snímků${t.flowsKnown ? ' a počáteční hodnota plus kumulované čisté vklady z ověřených plateb' : '; vložené prostředky nejsou známé'}. ${valued.length} bodů od ${formatDate(valued[0]!.date)} do ${formatDate(valued.at(-1)!.date)}.`,
+        currency: t.currency,
+        series: [
+          {
+            name: 'Hodnota (snímky)',
+            cls: 'iv-value',
+            points: line((r) => r.valueMinor),
+          },
+          ...(t.flowsKnown
+            ? [
+                {
+                  name: 'Počáteční hodnota + čisté vklady',
+                  cls: 'iv-invested',
+                  points: line((r) => r.investedMinor),
+                },
+              ]
+            : []),
+        ],
+        ...(opts.plans?.length ? { markers: opts.plans } : {}),
+        gaps,
+        breaks,
+      });
   const gainSeries = [
     ...(t.flowsKnown
       ? [
@@ -323,7 +455,9 @@ export function timelineSection(opts: {
       ? 'V některých bodech leží snímky produktů na opačných stranách interního převodu mezi nimi; vloženo a přírůstek tam nejsou dostupné (hodnota ano).'
       : '',
     !t.flowsKnown
-      ? `Vložené prostředky a přírůstek: ${escape(opts.unknownFlows)}. Graf ukazuje jen hodnotu; změna hodnoty není výnos.`
+      ? barsKnown
+        ? `Vklady a přírůstek celého portfolia: ${escape(opts.unknownFlows)}. Sloupce je proto rozdělují jen u produktů se spárovanými ověřenými platbami, hodnota ostatních je šedá (není to přírůstek ani vklad).`
+        : `Vložené prostředky a přírůstek: ${escape(opts.unknownFlows)}. Graf ukazuje jen hodnotu; změna hodnoty není výnos.`
       : '',
     !t.costsKnown
       ? `Náklady: ${

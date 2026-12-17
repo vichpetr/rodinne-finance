@@ -6,7 +6,9 @@ import { decideApproved } from '../src/mcp/approved-changes';
 import { investmentReturns } from '../src/investments/returns';
 import {
   composition,
+  depositBars,
   flowsState,
+  monthGrid,
   portfolioBoundary,
   portfolioTimeline,
   productTimeline,
@@ -425,6 +427,66 @@ describe('přehled investic – časová řada', () => {
     expect(held.rows.map((r) => r.valueMinor)).toEqual([130, 130, 130, 130, 130, 121]);
     const plain = portfolioTimeline([a, bond], undefined, flows);
     expect(plain.rows.some((r) => r.gap === 'missing_product_snapshot')).toBe(true);
+  });
+
+  it('sloupce vklady + přírůstek: známé vklady rozdělí, ostatní produkty šedě, výška = celek', () => {
+    const k = monthly('K', [
+      ['2025-01-31', 1000],
+      ['2025-02-28', 1100],
+      ['2025-03-31', 1300],
+    ]);
+    const o = monthly('O', [
+      ['2025-02-28', 500],
+      ['2025-03-31', 500],
+    ]);
+    const flow = {
+      date: '2025-02-10',
+      amountMinor: -100,
+      kind: 'contribution',
+      productId: 'K',
+      counterProductId: null,
+    };
+    const noFlows = { state: 'no_flows' as const, productIds: ['O'] };
+    const full = portfolioTimeline([k, o], knownAggregate([flow]), noFlows);
+    expect(full.flowsKnown).toBe(false);
+    const grid = monthGrid([k, o]);
+    const known = portfolioTimeline(
+      [k],
+      knownAggregate([flow]),
+      { state: 'known' },
+      new Set(),
+      grid,
+    );
+    const other = portfolioTimeline([o], undefined, noFlows, new Set(), grid);
+    expect(other.rows.map((r) => r.date)).toEqual(['2025-02-28', '2025-03-31']);
+    const bars = depositBars(full, known, other);
+    expect(
+      bars.map((b) => [b.valueMinor, b.investedMinor, b.knownValueMinor, b.otherMinor]),
+    ).toEqual([
+      [1000, 1000, 1000, 0],
+      [1600, 1100, 1100, 500],
+      [1800, 1100, 1300, 500],
+    ]);
+    // Bez dílčích řad je celá hodnota šedá, nic se nedopočítává.
+    expect(depositBars(full, null, full).map((b) => [b.investedMinor, b.otherMinor])).toEqual([
+      [null, 1000],
+      [null, 1600],
+      [null, 1800],
+    ]);
+    const html = timelineSection({
+      id: 't',
+      timeline: full,
+      heading: 'Portfolio',
+      unknownFlows: 'neznámé',
+      names: new Map(),
+      bars,
+    });
+    expect(html).toContain('vklady a přírůstek');
+    expect(html).toContain('class="iv-bar iv-invested"');
+    expect(html).toContain('class="iv-bar iv-gain"');
+    expect(html).toContain('class="iv-bar iv-other"');
+    expect(html).toContain('Produkty bez známých vkladů');
+    expect(html).not.toContain('style=');
   });
 
   it('souhrn hodnoty počítá otevřený dluhopis se starým snímkem stejně jako graf', () => {
