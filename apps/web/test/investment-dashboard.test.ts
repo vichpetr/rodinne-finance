@@ -489,6 +489,38 @@ describe('přehled investic – časová řada', () => {
     expect(html).not.toContain('style=');
   });
 
+  it('sloupce: dluhopis se známými vklady a řidšími snímky drží rozdělení i v měsících bez snímku', () => {
+    const bond = monthly('D', [
+      ['2025-01-15', 1000],
+      ['2025-04-15', 1000],
+    ]);
+    const o = monthly('O', [
+      ['2025-01-31', 500],
+      ['2025-02-28', 500],
+      ['2025-03-31', 500],
+      ['2025-04-30', 500],
+    ]);
+    const holds = new Set(['D']);
+    const noFlows = { state: 'no_flows' as const, productIds: ['O'] };
+    const full = portfolioTimeline([bond, o], knownAggregate(), noFlows, holds);
+    const grid = monthGrid([bond, o]);
+    const known = portfolioTimeline([bond], knownAggregate(), { state: 'known' }, holds, grid);
+    expect(known.rows.map((r) => [r.month, r.date])).toEqual([
+      ['2025-01', '2025-01-15'],
+      ['2025-02', '2025-01-15'],
+      ['2025-03', '2025-01-15'],
+      ['2025-04', '2025-04-15'],
+    ]);
+    const other = portfolioTimeline([o], undefined, noFlows, holds, grid);
+    const bars = depositBars(full, known, other);
+    expect(bars.map((b) => [b.investedMinor, b.knownValueMinor, b.otherMinor])).toEqual([
+      [1000, 1000, 500],
+      [1000, 1000, 500],
+      [1000, 1000, 500],
+      [1000, 1000, 500],
+    ]);
+  });
+
   it('souhrn hodnoty počítá otevřený dluhopis se starým snímkem stejně jako graf', () => {
     const fund = monthly('A', [
       ['2025-01-31', 100],

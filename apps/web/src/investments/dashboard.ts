@@ -80,6 +80,8 @@ export function flowsState(
 export type TimelineRow = {
   /** Den snímku; u portfolia nejnovější snímek v měsíci. */
   date: string;
+  /** Portfolio: měsíc bodu (u dílčí řady na cizí mřížce může být `date` z dřívějšího měsíce). */
+  month?: string;
   valueMinor: number | null;
   gap: string | null;
   /** Hodnota je známá, ale vloženo a přírůstek bodu ne (např. snímky na opačných stranách interního převodu). */
@@ -387,7 +389,7 @@ export function portfolioTimeline(
       exits.push({ month, products: ended });
     }
     if (gap || !picks.size) {
-      rows.push(emptyRow(`${month}-01`, gap ?? 'missing_product_snapshot'));
+      rows.push({ ...emptyRow(`${month}-01`, gap ?? 'missing_product_snapshot'), month });
       continue;
     }
     const dates = [...new Set(picks.values())].sort();
@@ -443,6 +445,7 @@ export function portfolioTimeline(
     }
     rows.push({
       date,
+      month,
       valueMinor: total,
       gap: null,
       flowsUnavailable: flowsKnown && !flowsOk ? 'internal_transfer_split' : null,
@@ -508,11 +511,11 @@ export function depositBars(
   other: Timeline | null,
 ): DepositBar[] {
   const byMonth = (t: Timeline | null) =>
-    new Map((t?.rows ?? []).map((r) => [r.date.slice(0, 7), r] as const));
+    new Map((t?.rows ?? []).map((r) => [r.month ?? r.date.slice(0, 7), r] as const));
   const k = byMonth(known),
     o = byMonth(other);
   return full.rows.map((r) => {
-    const month = r.date.slice(0, 7);
+    const month = r.month ?? r.date.slice(0, 7);
     const base = {
       date: r.date,
       valueMinor: r.valueMinor,
