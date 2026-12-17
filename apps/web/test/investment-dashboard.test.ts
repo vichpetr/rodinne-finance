@@ -405,6 +405,43 @@ describe('přehled investic – časová řada', () => {
     expect(valueSummary([a, b])[0]!.ended).toEqual([]);
   });
 
+  it('dluhopis drží jmenovitou hodnotu do dalšího snímku; bez toho je mezera', () => {
+    const a = monthly('A', [
+      ['2025-01-31', 100],
+      ['2025-02-28', 100],
+      ['2025-03-31', 100],
+      ['2025-04-30', 100],
+      ['2025-05-30', 100],
+      ['2025-06-30', 100],
+    ]);
+    const bond = monthly('D', [
+      ['2025-01-15', 30],
+      ['2025-01-25', 30],
+      ['2025-06-20', 21],
+    ]);
+    const flows = { state: 'no_flows' as const, productIds: [] as string[] };
+    const held = portfolioTimeline([a, bond], undefined, flows, new Set(['D']));
+    expect(held.rows.map((r) => r.gap)).toEqual([null, null, null, null, null, null]);
+    expect(held.rows.map((r) => r.valueMinor)).toEqual([130, 130, 130, 130, 130, 121]);
+    const plain = portfolioTimeline([a, bond], undefined, flows);
+    expect(plain.rows.some((r) => r.gap === 'missing_product_snapshot')).toBe(true);
+  });
+
+  it('souhrn hodnoty počítá otevřený dluhopis se starým snímkem stejně jako graf', () => {
+    const fund = monthly('A', [
+      ['2025-01-31', 100],
+      ['2025-02-28', 100],
+      ['2025-03-31', 100],
+      ['2025-04-30', 100],
+    ]);
+    const bond = monthly('D', [['2025-01-15', 30]]);
+    const [held] = valueSummary([fund, bond], undefined, new Set(['D']));
+    expect(held!.valueMinor).toBe(130);
+    expect(held!.ended).toEqual([]);
+    const [plain] = valueSummary([fund, bond]);
+    expect(plain!.valueMinor).toBe(100);
+  });
+
   it('sporný první snímek je mezera, ne vynechaný produkt ani bod bez data', () => {
     const only = monthly('A', [
       ['2025-01-31', null],
