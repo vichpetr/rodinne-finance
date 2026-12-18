@@ -198,6 +198,9 @@ Jak s tím pracovat:
 - Rozpad z položek dokladu (RFIN-78, `splits/document.ts`): kategorie položek volí vlastník, spropitné/doprava/
   poplatky/zálohy na obaly do vlastních kategorií, sleva poměrně podle zboží (celé jednotky, největší zbytky);
   součet položek musí přesně sedět na pohyb. Výstup jsou běžné části se stejnou validací a schválením.
+- Automatický návrh podle šablony (RFIN-81, migrace 0049, `splits/auto.ts`): pravidlo šablony (protiúčet, VS) jen
+  v D1; noční údržba vytvoří pro každou sedící nerozdělenou platbu posledních 60 dní jeden návrh ke schválení, nikdy
+  ho sama neuloží, nejednoznačnou shodu vynechá a pohyb z `split_rule_proposals` už znovu nenavrhne.
 
 ## Pravidelné platby (RFIN-21)
 

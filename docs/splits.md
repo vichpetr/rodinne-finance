@@ -82,6 +82,19 @@ spropitnému, dopravě, poplatkům a zálohám na obaly), přes MCP `split_trans
 - Výsledek jsou konkrétní části, které projdou stejnou validací a zápisem jako ruční rozpad (UI je jen předvyplní,
   uloží se potvrzením; MCP návrh se zapíše až schválením). Doklad přes MCP potřebuje i modul Doklady.
 
+## Automatický návrh podle šablony (RFIN-81)
+
+- Šablona může mít pravidlo (migrace 0049): `match_account` (protiúčet v tvaru `normAccount`) a/nebo `match_vs`
+  (VS bez úvodních nul). Nastavuje ho vlastník ve formuláři šablony stejnou sadou s auditem a undo jako zbytek
+  šablony; hodnoty jsou jen v D1, nikdy v kódu.
+- Noční údržba (`runTemplateSplits`, `splits/auto.ts`) a tlačítko „Navrhnout rozdělení plateb teď“ projdou platby
+  za posledních 60 dní bez rozdělení, v měně a platnosti šablony, kde sedí všechny vyplněné podmínky. Pohyb, na který
+  sedí víc šablon, se nenavrhne. Každý pohyb dostane vlastní neměnný návrh `split_transaction` v politice
+  `mcp_classification_v1` (sada `ui` bez autora), který vlastník schválí nebo zamítne v Ke schválení; nic se
+  nezapíše bez schválení. Nejvýš 20 návrhů na rodinu a běh.
+- `split_rule_proposals` je provozní záznam „návrh už vznikl“ (claim před návrhem, při chybě se uvolní): pohyb se
+  podruhé nenavrhne ani po zamítnutí. Pohyb, který teď rozdělit nejde (např. bez typu), se zkusí další noc.
+
 ## Čtení
 
 - `LEDGER_SQL` rozbalí platně rozdělený pohyb na části (kategorie a částka části; Kč dělí `amount_czk` pohybu
@@ -97,8 +110,6 @@ spropitnému, dopravě, poplatkům a zálohám na obaly), přes MCP `split_trans
 
 ## Follow-up
 
-- Pravidlo, které automaticky použije šablonu: vyžaduje novou akci pravidel, UI, MCP schéma i vztah k učení,
-  proto zatím ne.
 - Katalogová normalizace (`docs/categories.md`) části nepřemapuje; vyřazení kategorie použité v části nebo
   šabloně se odmítne, dokud ji vlastník v rozdělení nenahradí.
 - Zápis šablon přes MCP.

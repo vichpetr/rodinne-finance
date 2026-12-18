@@ -1,3 +1,5 @@
+import { normAccount } from '../rules';
+import { proposeTemplateSplits } from './auto';
 import { Hono, type Context } from 'hono';
 import { revertChangeSet } from '../changes';
 import { claimFlash, formResult, toastOf, type Toast } from '../flash';
@@ -408,7 +410,15 @@ async function templateForm(
   c: Context<AppEnv>,
   template: Template | null,
   lines: TemplateLineRow[],
-  input: { name: string; currency: string; from: string; to: string; rows: TemplateRow[] },
+  input: {
+    name: string;
+    currency: string;
+    from: string;
+    to: string;
+    account?: string;
+    vs?: string;
+    rows: TemplateRow[];
+  },
   notice = '',
   status: 200 | 400 | 409 = 200,
 ) {
@@ -441,6 +451,9 @@ async function templateForm(
     `<label>Měna <input name="mena" value="${escape(input.currency)}" maxlength="3" size="4" required></label>` +
     `<label>Platí od <input type="date" name="od" value="${escape(input.from)}"></label>` +
     `<label>Platí do <input type="date" name="do" value="${escape(input.to)}"></label>` +
+    `<fieldset><legend>Automatický návrh (nepovinné)</legend><p class="muted">Když vyplníte protiúčet nebo variabilní symbol, noční údržba u nových plateb v měně a období šablony bez rozdělení navrhne rozpad podle šablony. Návrh čeká na vaše schválení v Ke schválení; zamítnutý se znovu nenavrhuje. Vyplněné podmínky musí sedět obě.</p>` +
+    `<label>Protiúčet <input name="protiucet" value="${escape(input.account ?? '')}" maxlength="40" placeholder="číslo účtu/kód banky" autocomplete="off"></label>` +
+    `<label>Variabilní symbol <input name="vs" value="${escape(input.vs ?? '')}" maxlength="10" inputmode="numeric" autocomplete="off"></label></fieldset>` +
     `<div class="table-wrap"><table><thead><tr><th>Kategorie</th><th>Způsob</th><th>Částka / %</th><th>Poznámka</th></tr></thead><tbody>${rows}</tbody></table></div>` +
     `<div class="actions">${input.rows.length < MAX_PARTS ? '<button type="submit" class="secondary" name="akce" value="radky">Přidat řádky</button>' : ''}${button('Uložit šablonu', { icon: 'save', attrs: 'name="akce" value="ulozit"' })}</div></form>`;
   return c.html(await tenantPage(c, 'Šablona rozdělení', body), status);
@@ -473,6 +486,8 @@ function parseTemplate(form: Record<string, unknown>, rows: TemplateRow[]): Temp
     currency: str(form.mena).trim().toUpperCase(),
     validFrom: str(form.od).trim() || null,
     validTo: str(form.do).trim() || null,
+    matchAccount: normAccount(str(form.protiucet)) || null,
+    matchVs: str(form.vs).trim().replace(/^0+/, '') || null,
     lines,
   };
 }
@@ -482,6 +497,8 @@ const formInput = (form: Record<string, unknown>) => ({
   currency: str(form.mena),
   from: str(form.od),
   to: str(form.do),
+  account: str(form.protiucet),
+  vs: str(form.vs),
   rows: readRows(form, ['kategorie', 'rezim', 'hodnota', 'poznamka']).map((r) => ({
     category: r.kategorie!,
     mode: r.rezim!,
@@ -501,6 +518,8 @@ const storedInput = (template: Template, lines: TemplateLineRow[]) => ({
   currency: template.currency,
   from: template.valid_from ?? '',
   to: template.valid_to ?? '',
+  account: template.match_account ?? '',
+  vs: template.match_vs ?? '',
   rows: [
     ...lines.map((l) => ({
       category: l.category_id,
@@ -547,7 +566,10 @@ export function splitTemplateRoutes() {
         'Šablony rozdělení',
         `<p><a href="${escape(pohyby(scope))}">← Pohyby</a></p><h1>Šablony rozdělení</h1>` +
           `<p class="muted">Šablona předvyplní rozdělení pohybu pevnými částkami, procenty a zbytkem. Poměr vždy zadává vlastník, aplikace ho neodhaduje. Uložená rozdělení pohybů se úpravou šablony nemění.</p>` +
-          `<p>${linkButton('Nová šablona', `${templatesBase(scope)}/nova`, { icon: 'plus' })}</p>${table}`,
+          `<p>${linkButton('Nová šablona', `${templatesBase(scope)}/nova`, { icon: 'plus' })}</p>${table}` +
+          (templates.some((t) => !t.archived && (t.match_account || t.match_vs))
+            ? `<form method="post" action="${escape(`${templatesBase(scope)}/navrhnout`)}"><p class="muted">Šablony s protiúčtem nebo VS navrhují rozpad nových plateb každou noc. Návrh můžete vytvořit i hned; čeká na schválení.</p>${button('Navrhnout rozdělení plateb teď', { variant: 'secondary', icon: 'plus' })}</form>`
+            : ''),
         { toasts: templateToasts(c) },
       ),
     );
@@ -559,6 +581,8 @@ export function splitTemplateRoutes() {
       currency: 'CZK',
       from: '',
       to: '',
+      account: '',
+      vs: '',
       rows: [blankTemplateRow(), blankTemplateRow(), blankTemplateRow('remainder')],
     }),
   );
@@ -610,6 +634,13 @@ export function splitTemplateRoutes() {
     }
   };
   app.post('/', (c) => save(c, null));
+
+  app.post('/navrhnout', async (c) => {
+    const scope = c.get('tenant');
+    if (scope.membership.role !== 'owner') return c.text('Návrhy spouští jen vlastník.', 403);
+    await proposeTemplateSplits(scope, new Date().toISOString().slice(0, 10));
+    return c.redirect(`/t/${encodeURIComponent(scope.tenantId)}/ke-schvaleni`, 303);
+  });
 
   app.post('/sady/:id/vratit', async (c) => {
     const scope = c.get('tenant');

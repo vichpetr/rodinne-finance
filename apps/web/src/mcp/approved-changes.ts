@@ -122,7 +122,7 @@ async function readTargets(scope: TenantScope, input: ProposalInput) {
 }
 export async function proposeApproved(
   scope: TenantScope,
-  userId: string,
+  userId: string | null,
   input: unknown,
   source: 'mcp' | 'ui' = 'mcp',
 ): Promise<string> {

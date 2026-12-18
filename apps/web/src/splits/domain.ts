@@ -300,6 +300,8 @@ export type Template = {
   valid_from: string | null;
   valid_to: string | null;
   archived: number;
+  match_account: string | null;
+  match_vs: string | null;
 };
 export type TemplateLineRow = TemplateLine & {
   id: string;
@@ -313,6 +315,8 @@ export type TemplateInput = {
   currency: string;
   validFrom: string | null;
   validTo: string | null;
+  matchAccount?: string | null;
+  matchVs?: string | null;
   lines: (TemplateLine & { categoryId: string; note: string | null })[];
 };
 
@@ -320,7 +324,7 @@ export async function listTemplates(scope: TenantScope): Promise<Template[]> {
   return (
     await scope
       .prepare(
-        `SELECT id, name, currency, valid_from, valid_to, archived FROM split_templates
+        `SELECT id, name, currency, valid_from, valid_to, archived, match_account, match_vs FROM split_templates
          WHERE tenant_id = ?1 ORDER BY archived, name, id`,
       )
       .all<Template>()
@@ -333,7 +337,7 @@ export async function loadTemplate(
 ): Promise<{ template: Template; lines: TemplateLineRow[] } | null> {
   const [template, lines] = await scope.batch([
     scope.prepare(
-      'SELECT id, name, currency, valid_from, valid_to, archived FROM split_templates WHERE tenant_id = ?1 AND id = ?2',
+      'SELECT id, name, currency, valid_from, valid_to, archived, match_account, match_vs FROM split_templates WHERE tenant_id = ?1 AND id = ?2',
       id,
     ),
     scope.prepare(
@@ -389,6 +393,10 @@ async function checkTemplate(scope: TenantScope, input: TemplateInput, historic:
       throw new SplitError('Platnost musí být platné datum.');
   if (input.validFrom && input.validTo && input.validFrom > input.validTo)
     throw new SplitError('Začátek platnosti musí být před koncem.');
+  if (input.matchVs != null && !/^[1-9]\d{0,9}$/.test(input.matchVs))
+    throw new SplitError('Variabilní symbol pravidla může mít jen 1–10 číslic.');
+  if (input.matchAccount != null && !/^(\d{1,6}-)?\d{2,10}\/\d{4}$/.test(input.matchAccount))
+    throw new SplitError('Protiúčet pravidla zapište jako číslo účtu s kódem banky (číslo/kód).');
   checkTemplateLines(input.lines);
   const found = await categories(
     scope,
@@ -444,6 +452,8 @@ export async function createTemplate(
           currency: input.currency,
           valid_from: input.validFrom,
           valid_to: input.validTo,
+          match_account: input.matchAccount ?? null,
+          match_vs: input.matchVs ?? null,
         },
       },
       ...lineOps(id, input),
@@ -482,6 +492,8 @@ export async function updateTemplate(
           currency: input.currency,
           valid_from: input.validFrom,
           valid_to: input.validTo,
+          match_account: input.matchAccount ?? null,
+          match_vs: input.matchVs ?? null,
         },
       },
       ...lines.map((l): Operation => ({
@@ -503,6 +515,8 @@ export async function updateTemplate(
           valid_from: template.valid_from,
           valid_to: template.valid_to,
           archived: template.archived,
+          match_account: template.match_account,
+          match_vs: template.match_vs,
         },
       }),
     ],
@@ -548,6 +562,8 @@ export function templateFingerprint(template: Template, lines: TemplateLineRow[]
     template.valid_from,
     template.valid_to,
     template.archived,
+    template.match_account,
+    template.match_vs,
     lines.map((l) => [l.position, l.category_id, l.mode, l.amount, l.percent_bp, l.note]),
   ]);
 }
