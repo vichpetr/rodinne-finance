@@ -1,3 +1,4 @@
+import { documentParts } from '../splits/document';
 import { CATALOG_POLICY } from '../catalog/policy';
 import { proposeCatalogUndo } from '../catalog/undo';
 import { DOCUMENT_POLICY } from '../document-policy';
@@ -401,13 +402,25 @@ async function proposedSplit(
     const tx = await loadSplitTx(scope, op.transactionId);
     if (!tx) throw bad();
     const current = (await partsOf(scope, [tx.id])).get(tx.id) ?? [];
-    const input = op.templateId
-      ? await templateParts(scope, tx, op.templateId)
-      : (op.parts ?? []).map((p) => ({
-          categoryId: p.categoryId,
-          amount: minor(p.amountMinor)!,
-          note: cleanNote(p.note),
-        }));
+    const from = op.fromDocument;
+    const input = from
+      ? await documentParts(scope, tx, {
+          documentId: from.documentId,
+          itemCategories: new Map(from.items.map((i) => [i.position, i.categoryId])),
+          kindCategories: {
+            ...(from.tipCategoryId ? { tip: from.tipCategoryId } : {}),
+            ...(from.deliveryCategoryId ? { delivery: from.deliveryCategoryId } : {}),
+            ...(from.feeCategoryId ? { fee: from.feeCategoryId } : {}),
+            ...(from.depositCategoryId ? { deposit: from.depositCategoryId } : {}),
+          },
+        })
+      : op.templateId
+        ? await templateParts(scope, tx, op.templateId)
+        : (op.parts ?? []).map((p) => ({
+            categoryId: p.categoryId,
+            amount: minor(p.amountMinor)!,
+            note: cleanNote(p.note),
+          }));
     const planned = await planSplit(scope, tx, current, input);
     if (!planned)
       throw new ToolError(`Rozdělení pohybu ${op.transactionId} je beze změny; návrh nic nemění.`);

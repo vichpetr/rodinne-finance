@@ -34,6 +34,13 @@ import {
   type TemplateInput,
   type TemplateLineRow,
 } from './domain';
+import {
+  documentParts,
+  EXTRA_KINDS,
+  EXTRA_LABELS,
+  linkedDocumentItems,
+  type ExtraKind,
+} from './document';
 import { formatPercent, kindFitsType, MAX_NOTE, MAX_PARTS, parsePercent } from './template';
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -88,6 +95,51 @@ async function splitCategories(scope: TenantScope, tx: SplitTx) {
   };
 }
 
+async function documentSection(
+  scope: TenantScope,
+  tx: SplitTx,
+  current: Part[],
+  action: string,
+  options: CategoryOption[],
+  fits: (o: CategoryOption) => boolean,
+  form: Record<string, unknown> = {},
+): Promise<string> {
+  if (!scope.can('documents', 'read')) return '';
+  const docs = await linkedDocumentItems(scope, tx.id);
+  return docs
+    .map((doc) => {
+      const pick = (key: string) => (str(form.doklad) === doc.id ? str(form[key]) : '');
+      const extras = EXTRA_KINDS.filter((k) => doc.items.some((i) => i.kind === k));
+      const rows = doc.items
+        .map(
+          (i) =>
+            `<tr><td>${i.position}</td><td class="document-text">${escape(i.name)}</td><td class="num">${escape(formatAmount(i.total, i.currency))}</td><td>${
+              i.kind === 'item'
+                ? categorySelect(`dkat_${i.position}`, options, pick(`dkat_${i.position}`), fits)
+                : i.kind === 'discount'
+                  ? 'sleva, rozpočítá se poměrně'
+                  : escape(EXTRA_LABELS[i.kind as ExtraKind] ?? i.kind)
+            }</td></tr>`,
+        )
+        .join('');
+      return (
+        `<form method="post" action="${escape(action)}" class="card stack"><h2>Rozdělit podle položek dokladu</h2>` +
+        `<p class="document-text">${escape(doc.name)}</p>` +
+        `<input type="hidden" name="zaklad" value="${escape(splitFingerprint(tx, current))}"><input type="hidden" name="doklad" value="${escape(doc.id)}"><input type="hidden" name="radku" value="0">` +
+        `<p class="muted">Vyberte kategorii každé položky. Sleva se rozpočítá poměrně podle zboží, spropitné, doprava, poplatky a zálohy na obaly dostanou vlastní kategorii. Části se jen předvyplní, uložíte je až níže.</p>` +
+        `<div class="table-wrap"><table><thead><tr><th>#</th><th>Položka</th><th>Částka</th><th>Kategorie</th></tr></thead><tbody>${rows}</tbody></table></div>` +
+        extras
+          .map(
+            (k) =>
+              `<label>${escape(EXTRA_LABELS[k])} ${categorySelect(`dextra_${k}`, options, pick(`dextra_${k}`), fits)}</label>`,
+          )
+          .join('') +
+        `<div class="actions"><button type="submit" class="secondary" name="akce" value="doklad">Spočítat části z dokladu</button></div></form>`
+      );
+    })
+    .join('');
+}
+
 async function editorPage(
   c: Context<AppEnv>,
   tx: SplitTx,
@@ -95,6 +147,7 @@ async function editorPage(
   rows: RowState[],
   notice = '',
   status: 200 | 400 | 409 = 200,
+  form: Record<string, unknown> = {},
 ) {
   const scope = c.get('tenant');
   const action = `${pohyby(scope)}/${encodeURIComponent(tx.id)}/rozdeleni`;
@@ -141,7 +194,8 @@ async function editorPage(
     `<p class="muted" data-split-remaining>Zbývá rozdělit: ${escape(formatAmount(remaining, tx.currency))}</p>` +
     `<div class="actions">${rows.length < MAX_PARTS ? '<button type="submit" class="secondary" name="akce" value="radky">Přidat řádky</button>' : ''}${templatePicker}</div>` +
     `<div class="actions">${button('Uložit rozdělení', { icon: 'save', attrs: 'name="akce" value="ulozit"' })}${current.length ? button('Zrušit rozdělení', { variant: 'reject', attrs: 'name="akce" value="zrusit"' }) : ''}</div></form>` +
-    `<p class="muted"><a href="${escape(templatesBase(scope))}">Šablony rozdělení</a></p>`;
+    `<p class="muted"><a href="${escape(templatesBase(scope))}">Šablony rozdělení</a></p>` +
+    (await documentSection(scope, tx, current, action, options, fits, form));
   return c.html(await tenantPage(c, 'Rozdělení pohybu', body), status);
 }
 
@@ -235,6 +289,46 @@ export function splitRoutes() {
         );
       } catch (e) {
         if (e instanceof SplitError) return error(e.message);
+        throw e;
+      }
+    }
+    if (akce === 'doklad') {
+      const extraCategories: Partial<Record<ExtraKind, string>> = {};
+      for (const k of EXTRA_KINDS)
+        if (str(form[`dextra_${k}`])) extraCategories[k] = str(form[`dextra_${k}`]);
+      const itemCategories = new Map<number, string>();
+      for (const [key, value] of Object.entries(form))
+        if (/^dkat_\d{1,3}$/.test(key) && str(value))
+          itemCategories.set(Number(key.slice(5)), str(value));
+      try {
+        const parts = await documentParts(scope, tx, {
+          documentId: str(form.doklad),
+          itemCategories,
+          kindCategories: extraCategories,
+        });
+        return editorPage(
+          c,
+          tx,
+          current,
+          padded(partRows(parts), parts.length),
+          callout(
+            'info',
+            '<p>Části jsou spočtené z položek dokladu a zatím nejsou uložené. Zkontrolujte je a uložte.</p>',
+          ),
+          200,
+          form,
+        );
+      } catch (e) {
+        if (e instanceof SplitError)
+          return editorPage(
+            c,
+            tx,
+            current,
+            padded(partRows(current)),
+            callout('error', `<p>${escape(e.message)}</p>`, true),
+            400,
+            form,
+          );
         throw e;
       }
     }
