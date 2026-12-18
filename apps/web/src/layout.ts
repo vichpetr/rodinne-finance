@@ -119,8 +119,14 @@ const NAV: { label: string; items: NavItem[] }[] = [
         match: '/investice',
         show: (t) => t.can('investments', 'read'),
       },
-      // Předplatná jsou záložka stránky Rozpočet; samostatně jen pro čtenáře bez pohybů.
-      { label: 'Rozpočet', icon: 'budget', href: '/rozpocet', also: ['/predplatna'], show: txRead },
+      // Pravidelné platby a Předplatná jsou záložky stránky Rozpočet; předplatná samostatně jen pro čtenáře bez pohybů.
+      {
+        label: 'Rozpočet',
+        icon: 'budget',
+        href: '/rozpocet',
+        also: ['/pravidelne-platby', '/predplatna'],
+        show: txRead,
+      },
       {
         label: 'Předplatná',
         icon: 'subs',
@@ -157,7 +163,6 @@ const NAV: { label: string; items: NavItem[] }[] = [
       { label: 'Ke kontrole', icon: 'review', href: '/ke-kontrole', show: txRead },
       { label: 'Kategorie', icon: 'cat', href: '/kategorie', show: owner },
       { label: 'Pravidla', icon: 'rules', href: '/pravidla', show: txRead },
-      { label: 'Pravidelné platby', icon: 'refresh', href: '/pravidelne-platby', show: txRead },
       { label: 'Doklady', icon: 'docs', href: '/doklady', show: (t) => t.can('documents', 'read') },
       {
         label: 'Výpisy',

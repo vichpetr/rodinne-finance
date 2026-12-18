@@ -8,9 +8,10 @@ domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají je
   kontrolu přístupu její routy (role, moduly hosta), takže menu nikdy nevede na 403. Položka bez stránky
   (`href` chybí) je neaktivní „připravujeme“. Předplatná host s modulem vidí jen ta, kde je účastníkem (RFIN-33). Aktivní položka je nejdelší shoda prefixu cesty
   (`also` přidává další prefixy, např. detail sady `/zmeny/:id` patří pod Ke schválení) mezi viditelnými položkami.
-- **Rozpočet a Předplatná** jsou jedna položka menu Rozpočet; `/rozpocet` a `/predplatna` zůstávají samostatné
-  routy a čtenář s oběma moduly je přepíná záložkami nahoře (`budgetTabs`, `budget/tabs.ts`). Kdo smí jen
-  předplatná (host bez pohybů), má v menu samostatnou položku Předplatná a záložky nevidí.
+- **Rozpočet, Pravidelné platby a Předplatná** jsou jedna položka menu Rozpočet; `/rozpocet`, `/pravidelne-platby`
+  a `/predplatna` zůstávají samostatné routy a čtenář je přepíná záložkami nahoře (`budgetTabs`, `budget/tabs.ts`,
+  jen záložky, které smí, a jen když jsou aspoň dvě). Kdo smí jen předplatná (host bez pohybů), má v menu
+  samostatnou položku Předplatná a záložky nevidí.
 - **Odznaky** počítá jeden dotaz přes `TenantScope.prepare`, jen při `transactions:read`: pohyby bez kategorie,
   výpisy ve stavu `failed`; vlastníkovi navíc čekající sady změn (`proposed` s politikou z `CHANGE_POLICIES`)
   - čekající návrhy pravidel a e-maily od nepovoleného odesílatele za posledních 30 dní. Odznak Ke schválení (v menu
