@@ -115,7 +115,7 @@ Seznam a detail párování (`list_document_matches`, `get_document_match`) vid�
   když všechny položky v Kč mají sazbu i částku DPH.
 - Čtení jen vlastník (`requireTaxReader`) a jen doklady s aktivní vazbou, podle DUZP, období nejvýš rok a 1000 dokladů.
   Stránka `/doklady/dph` (souhrn podle směru, režimu a sazby, DPH k odpočtu = daň × podíl zaokrouhlená na haléř),
-  CSV pro účetního (středník, desetinná čárka, BOM, ochrana proti vzorcům) a ZIP originálů (store, nejvýš 100 MiB,
+  CSV pro účetního (středník, desetinná čárka, BOM, ochrana proti vzorcům) a ZIP originálů (store, nejvýš 64 MiB,
   každý originál ověřený velikostí a SHA-256). MCP `get_vat_report` nevrací DIČ (u fyzické osoby z něj jde poznat
   rodné číslo), jen `vatIdPresent`; sdílené MCP maskování nahradí `counterparty_vat_id`/`counterpartyVatId` textem
   „skryto“ i v náhledech sad. Peněžní sloupce CSV zůstávají čísly i záporné (dobropis).

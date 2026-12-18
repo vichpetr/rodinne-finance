@@ -19,7 +19,8 @@ export const TAX_LINE_COLUMNS = 'id,tax_id,position,rate,base,vat';
 export const KH_THRESHOLD_MINOR = 1_000_000;
 /** Nejvýš tolik dokladů v jednom podkladu; víc = zúžit období. */
 export const MAX_REPORT_DOCUMENTS = 1000;
-export const MAX_ZIP_BYTES = 100 * 1024 * 1024;
+/** Výsledek drží Worker celý v paměti (limit 128 MiB) vedle jednoho originálu a režie. */
+export const MAX_ZIP_BYTES = 64 * 1024 * 1024;
 
 export const DIRECTION_LABELS: Record<TaxDirection, string> = {
   received: 'přijaté plnění',
@@ -326,52 +327,74 @@ export function crc32(bytes: Uint8Array): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-/** ZIP bez komprese (metoda store, UTF-8 názvy); originály PDF/JPEG/PNG už komprimované jsou. */
-export function zip(files: { name: string; data: Uint8Array }[]): Uint8Array {
-  const enc = new TextEncoder(),
-    parts: Uint8Array[] = [],
-    central: Uint8Array[] = [];
-  let offset = 0;
-  for (const f of files) {
-    const name = enc.encode(f.name),
-      crc = crc32(f.data);
-    const local = new DataView(new ArrayBuffer(30));
+/**
+ * ZIP bez komprese (metoda store, UTF-8 názvy); originály PDF/JPEG/PNG už komprimované jsou. Výstup se alokuje
+ * jednou podle známých velikostí a data každého souboru se do něj zapíšou hned, takže v paměti je kromě výsledku
+ * vždy jen jeden originál.
+ */
+class ZipWriter {
+  private readonly enc = new TextEncoder();
+  private readonly central: Uint8Array[] = [];
+  private readonly out: Uint8Array;
+  private at = 0;
+  private count = 0;
+
+  constructor(entries: { name: string; size: number }[]) {
+    let total = 22;
+    for (const e of entries) total += 76 + 2 * this.enc.encode(e.name).length + e.size;
+    this.out = new Uint8Array(total);
+  }
+
+  add(fileName: string, data: Uint8Array) {
+    const name = this.enc.encode(fileName),
+      crc = crc32(data),
+      offset = this.at;
+    const local = new DataView(this.out.buffer, this.at, 30);
     local.setUint32(0, 0x04034b50, true);
     local.setUint16(4, 20, true);
     local.setUint16(6, 0x0800, true);
     local.setUint32(14, crc, true);
-    local.setUint32(18, f.data.length, true);
-    local.setUint32(22, f.data.length, true);
+    local.setUint32(18, data.length, true);
+    local.setUint32(22, data.length, true);
     local.setUint16(26, name.length, true);
-    parts.push(new Uint8Array(local.buffer), name, f.data);
+    this.out.set(name, this.at + 30);
+    this.out.set(data, this.at + 30 + name.length);
+    this.at += 30 + name.length + data.length;
     const dir = new DataView(new ArrayBuffer(46));
     dir.setUint32(0, 0x02014b50, true);
     dir.setUint16(4, 20, true);
     dir.setUint16(6, 20, true);
     dir.setUint16(8, 0x0800, true);
     dir.setUint32(16, crc, true);
-    dir.setUint32(20, f.data.length, true);
-    dir.setUint32(24, f.data.length, true);
+    dir.setUint32(20, data.length, true);
+    dir.setUint32(24, data.length, true);
     dir.setUint16(28, name.length, true);
     dir.setUint32(42, offset, true);
-    central.push(new Uint8Array(dir.buffer), name);
-    offset += 30 + name.length + f.data.length;
+    this.central.push(new Uint8Array(dir.buffer), name);
+    this.count++;
   }
-  const size = central.reduce((s, p) => s + p.length, 0);
-  const end = new DataView(new ArrayBuffer(22));
-  end.setUint32(0, 0x06054b50, true);
-  end.setUint16(8, files.length, true);
-  end.setUint16(10, files.length, true);
-  end.setUint32(12, size, true);
-  end.setUint32(16, offset, true);
-  const all = [...parts, ...central, new Uint8Array(end.buffer)];
-  const out = new Uint8Array(all.reduce((s, p) => s + p.length, 0));
-  let at = 0;
-  for (const p of all) {
-    out.set(p, at);
-    at += p.length;
+
+  finish(): Uint8Array {
+    const start = this.at;
+    for (const p of this.central) {
+      this.out.set(p, this.at);
+      this.at += p.length;
+    }
+    const end = new DataView(this.out.buffer, this.at, 22);
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(8, this.count, true);
+    end.setUint16(10, this.count, true);
+    end.setUint32(12, this.at - start, true);
+    end.setUint32(16, start, true);
+    this.at += 22;
+    return this.out.subarray(0, this.at);
   }
-  return out;
+}
+
+export function zip(files: { name: string; data: Uint8Array }[]): Uint8Array {
+  const writer = new ZipWriter(files.map((f) => ({ name: f.name, size: f.data.length })));
+  for (const f of files) writer.add(f.name, f.data);
+  return writer.finish();
 }
 
 /** Originály dokladů podkladu; každý se ověří velikostí a SHA-256 jako při zálohování. */
@@ -383,8 +406,12 @@ export async function vatZip(
   const names = zipNames(docs);
   const unique = [...new Map(docs.map((d) => [d.documentId, d])).values()];
   if (unique.reduce((s, d) => s + d.size, 0) > MAX_ZIP_BYTES)
-    throw new ToolError('Originály za období přesahují 100 MiB; zkraťte období.');
-  const files: { name: string; data: Uint8Array }[] = [];
+    throw new ToolError(
+      `Originály za období přesahují ${MAX_ZIP_BYTES / 1024 / 1024} MiB; zkraťte období.`,
+    );
+  const writer = new ZipWriter(
+    unique.map((d) => ({ name: names.get(d.documentId)!, size: d.size })),
+  );
   for (const d of unique) {
     const obj = await bucket.get(objectKey(scope, d.sha256));
     if (!obj || obj.size !== d.size)
@@ -393,7 +420,7 @@ export async function vatZip(
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
     if ([...digest].map((b) => b.toString(16).padStart(2, '0')).join('') !== d.sha256)
       throw new ToolError('Originál neodpovídá uloženému otisku; export se zastavil.');
-    files.push({ name: names.get(d.documentId)!, data });
+    writer.add(names.get(d.documentId)!, data);
   }
-  return zip(files);
+  return writer.finish();
 }
