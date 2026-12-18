@@ -11,7 +11,7 @@ export async function listDocuments(scope: TenantScope, args: DocumentList = {})
   const { limit, offset } = pagination(args);
   const rows = await scope
     .prepare(
-      `SELECT l.id AS linkId,d.id AS documentId,d.name,d.size,d.mime,d.sha256,(SELECT count(*) FROM document_items i WHERE i.tenant_id=d.tenant_id AND i.document_id=d.id) AS itemCount ${scope.can('transactions', 'read') ? ',l.transaction_id AS transactionId' : ''} FROM document_links l JOIN documents d ON d.tenant_id=l.tenant_id AND d.id=l.document_id WHERE l.tenant_id=?1 AND l.active=1 AND (?4 IS NULL OR l.transaction_id=?4) AND (?5 IS NULL OR instr(lower(d.name),lower(?5))>0) ORDER BY d.name,l.id LIMIT ?2 OFFSET ?3`,
+      `SELECT p.*,(SELECT count(*) FROM document_items i WHERE i.tenant_id=?1 AND i.document_id=p.documentId) AS itemCount FROM (SELECT l.id AS linkId,d.id AS documentId,d.name,d.size,d.mime,d.sha256 ${scope.can('transactions', 'read') ? ',l.transaction_id AS transactionId' : ''} FROM document_links l JOIN documents d ON d.tenant_id=l.tenant_id AND d.id=l.document_id WHERE l.tenant_id=?1 AND l.active=1 AND (?4 IS NULL OR l.transaction_id=?4) AND (?5 IS NULL OR instr(lower(d.name),lower(?5))>0) ORDER BY d.name,l.id LIMIT ?2 OFFSET ?3) p ORDER BY p.name,p.linkId`,
       limit + 1,
       offset,
       args.transactionId ?? null,
