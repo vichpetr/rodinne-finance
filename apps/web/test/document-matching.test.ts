@@ -831,7 +831,11 @@ describe('email document intake', () => {
       seen.push(data.length);
       return '';
     };
-    const active = minimalPdf([{ x: 10, y: 10, text: 'Synthetic /JavaScript action' }]);
+    const active = new TextEncoder().encode(
+      new TextDecoder()
+        .decode(minimalPdf([{ x: 10, y: 10, text: 'Synthetic text' }]))
+        .replace('/Type /Catalog', '/Type /Catalog /OpenAction << /S /JavaScript /JS (x) >>'),
+    );
     await mail([{ name: 'doklad.pdf', type: 'application/pdf', data: active }], {
       subject: 'Doklad',
       text,
