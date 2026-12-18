@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { deleteAccount } from '../src/account-delete';
 import { app } from '../src/app';
 import { sha256Hex } from '../src/crypto';
 import { decideApproved } from '../src/mcp/approved-changes';
@@ -49,6 +50,7 @@ beforeEach(async () => {
       'change_sets',
       'rule_suggestions',
       'transactions',
+      'statement_expectations',
       'categories',
       'accounts',
       'memberships',
@@ -147,6 +149,46 @@ describe('automatic template splits', () => {
       proposed: [],
       skipped: 1,
     });
+  });
+
+  it('finds matching payments behind many non-matching ones', async () => {
+    await createTemplate(owner(), 'owner', TEMPLATE);
+    const filler = Array.from({ length: 520 }, (_, i) =>
+      env.DB.prepare(
+        `INSERT INTO transactions(id,tenant_id,account_id,dedup_key,booked_at,amount,category_id,type,counterparty_account,vs)
+         VALUES(?1,'t1','a1',?1,'2026-01-01',-100,'misc','expense','000000-2222222222/0100','7')`,
+      ).bind(`f${String(i).padStart(4, '0')}`),
+    );
+    await env.DB.batch(filler);
+    expect((await proposeTemplateSplits(owner(), '2026-01-31')).proposed).toHaveLength(1);
+  });
+
+  it('deletes proposal records with the audited account deletion', async () => {
+    await createTemplate(owner(), 'owner', TEMPLATE);
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO accounts(id,tenant_id,name) VALUES('a2','t1','Druhý test')"),
+      env.DB.prepare(
+        `INSERT INTO transactions(id,tenant_id,account_id,dedup_key,booked_at,amount,category_id,type,counterparty_account,vs)
+         VALUES('y1','t1','a2','y1','2026-01-07',-100000,'misc','expense','000000-1111111111/0100','42')`,
+      ),
+    ]);
+    await proposeTemplateSplits(owner(), '2026-01-31');
+    expect(
+      await env.DB.prepare(
+        "SELECT count(*) AS n FROM split_rule_proposals WHERE transaction_id='y1'",
+      ).first('n'),
+    ).toBe(1);
+    expect((await deleteAccount(owner(), env.FILES, 'owner', 'a2')).status).toBe('deleted');
+    expect(
+      await env.DB.prepare(
+        "SELECT count(*) AS n FROM split_rule_proposals WHERE transaction_id='y1'",
+      ).first('n'),
+    ).toBe(0);
+    expect(
+      await env.DB.prepare(
+        "SELECT count(*) AS n FROM audit_log WHERE entity='split_rule_proposals' AND entity_id='y1'",
+      ).first('n'),
+    ).toBe(1);
   });
 
   it('rejects an invalid rule and saves a rule from the template form', async () => {
