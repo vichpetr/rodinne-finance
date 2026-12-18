@@ -190,7 +190,11 @@ ${options ? `<section class="card"><h2>Doplnit daňové údaje</h2><form method=
       )
         for (const r of items.results) {
           const rate = TAX_RATES.find((t) => Number(t) === Number(r.rate))!;
-          lines.set(rate, { base: r.total - (r.vat ?? 0), vat: r.vat ?? 0 });
+          const old = lines.get(rate) ?? { base: 0, vat: 0 };
+          lines.set(rate, {
+            base: old.base + r.total - (r.vat ?? 0),
+            vat: old.vat + (r.vat ?? 0),
+          });
         }
     }
     const selected = <T extends string>(v: T, current: T | undefined) =>
