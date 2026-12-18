@@ -231,7 +231,12 @@ const money = (minor: number) => {
   const abs = Math.abs(minor);
   return `${sign}${Math.floor(abs / 100)},${String(abs % 100).padStart(2, '0')}`;
 };
-const cell = (value: string | number | null) => {
+/** Peněžní hodnota z `money()` je důvěryhodné číslo; ochrana proti vzorcům jen u textu od uživatele. */
+class Num {
+  constructor(readonly text: string) {}
+}
+const cell = (value: string | number | Num | null) => {
+  if (value instanceof Num) return value.text;
   let s = value === null ? '' : String(value);
   if (/^[=+\-@\t\r]/.test(s) && typeof value === 'string') s = `'${s}`;
   return /[";\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
@@ -291,10 +296,10 @@ export function vatCsv(docs: TaxDocument[]): string {
         d.counterpartyVatId,
         d.documentNumber,
         l.rate === '0' ? 'bez daně' : `${l.rate} %`,
-        money(l.base),
-        money(l.vat),
+        new Num(money(l.base)),
+        new Num(money(l.vat)),
         d.businessShare,
-        l.deductible === null ? null : money(l.deductible),
+        l.deductible === null ? null : new Num(money(l.deductible)),
         names.get(d.documentId) ?? null,
         d.issues.join(', ') || null,
         d.note,

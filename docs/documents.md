@@ -92,7 +92,9 @@ Seznam a detail párování (`list_document_matches`, `get_document_match`) vid�
   převzetí `starts_on`, poslední den `ends_on` (vždy po začátku), druh `statutory`/`extended`/`document` a poznámka.
 - Zápis jen schválenou sadou `mcp_documents_v1`: `set_document_warranty` (nová nebo úprava podle `warrantyId`, konec
   datem, nebo počtem měsíců, ne obojím) a `remove_document_warranty`; audit a undo ve stejné dávce, vazba na položku
-  nese snímek položky. UI formulář na `/doklady/zaruky` i MCP vytvářejí jen návrh.
+  nese snímek položky. UI formulář na `/doklady/zaruky` (hledání dokladu podle názvu) i MCP vytvářejí jen návrh.
+- Náhrada položek (`set_document_items`) musí na pořadí záruky vázané na položku ponechat položku se stejným názvem,
+  jinak se odmítne; záruka se tak nikdy tiše nepřesune na jinou věc.
 - U druhu `statutory` bez konce se navrhne 24 měsíců od převzetí (§ 2165 odst. 1 OZ: vadu lze vytknout do dvou let
   od převzetí; u použité věci lze smluvně zkrátit až na rok, § 2168). Je to podklad k potvrzení, ne právní posouzení;
   prodloužená záruka a záruka podle dokladu konec nikdy neodhadují.
@@ -115,7 +117,8 @@ Seznam a detail párování (`list_document_matches`, `get_document_match`) vid�
   Stránka `/doklady/dph` (souhrn podle směru, režimu a sazby, DPH k odpočtu = daň × podíl zaokrouhlená na haléř),
   CSV pro účetního (středník, desetinná čárka, BOM, ochrana proti vzorcům) a ZIP originálů (store, nejvýš 100 MiB,
   každý originál ověřený velikostí a SHA-256). MCP `get_vat_report` nevrací DIČ (u fyzické osoby z něj jde poznat
-  rodné číslo), jen `vatIdPresent`.
+  rodné číslo), jen `vatIdPresent`; sdílené MCP maskování nahradí `counterparty_vat_id`/`counterpartyVatId` textem
+  „skryto“ i v náhledech sad. Peněžní sloupce CSV zůstávají čísly i záporné (dobropis).
 - Oddíl kontrolního hlášení (A.4/A.5, B.2/B.3) je orientační jen pro tuzemský režim podle hranice 10 000 Kč včetně daně
   z pokynů Finanční správy k tiskopisu (zákon hranici neuvádí); ostatní režimy posoudí účetní. Upozornění: chybějící
   evidenční číslo, DIČ u B.2/A.4 a jiných režimů, daň odchylná od sazby o víc než 1 Kč. Není to přiznání, KH ani XML pro EPO.

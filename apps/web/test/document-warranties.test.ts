@@ -226,4 +226,43 @@ describe('document warranties', () => {
     expect(preview).toContain('Záruka');
     expect(preview).toContain('2028-03-01');
   });
+
+  it('keeps an item warranty attached to the same item when items are replaced', async () => {
+    await decideApproved(
+      owner(),
+      await propose({
+        name: 'Syntetické mléko',
+        itemPosition: 1,
+        startsOn: '2026-01-01',
+        basis: 'statutory',
+      }),
+      'owner',
+      'apply',
+    );
+    const items = (names: string[]) =>
+      proposeDocuments(owner(), actor, {
+        reason: 'Položky',
+        operations: [
+          {
+            kind: 'set_document_items',
+            documentId: 'd1',
+            currency: 'CZK',
+            items: names.map((name) => ({ name, totalMinor: 100 })),
+          },
+        ],
+      });
+    await expect(items(['Syntetické mýdlo', 'Syntetické mléko'])).rejects.toThrow(/položku 1/);
+    await expect(items(['Syntetické mléko', 'Syntetické mýdlo'])).resolves.toBeTruthy();
+  });
+
+  it('finds documents for a new warranty by name', async () => {
+    const hit = await (
+      await app.request(`${BASE}/t/t1/doklady/zaruky?doklad=účtenka`, { headers: { cookie } }, env)
+    ).text();
+    expect(hit).toContain('<option value="d1">');
+    const miss = await (
+      await app.request(`${BASE}/t/t1/doklady/zaruky?doklad=nic`, { headers: { cookie } }, env)
+    ).text();
+    expect(miss).toContain('Hledání nenašlo');
+  });
 });
