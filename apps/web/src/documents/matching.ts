@@ -13,7 +13,7 @@ import { opaqueId } from '../mcp/write-validation';
 import { addDays } from '../review/coverage';
 import { TenantAccessError, type TenantScope } from '../tenancy';
 import { normalizeVs, type DocumentFacts, type PaymentKind } from './facts';
-import { detect, hash } from './files';
+import { detect, extension, hash } from './files';
 import { originalResponse } from './read';
 import {
   accessGuard,
@@ -397,7 +397,7 @@ function cleanName(name: string | null, mime: string): string {
   const base = Array.from((name ?? '').replace(/[\p{Cc}\p{Cf}\\/]/gu, '_').trim())
     .slice(0, 200)
     .join('');
-  return base || (mime === 'application/pdf' ? 'doklad.pdf' : 'doklad.png');
+  return base || `doklad${extension(mime)}`;
 }
 
 /**

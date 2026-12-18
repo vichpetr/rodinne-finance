@@ -4,7 +4,7 @@ export const FILE_LIMIT = 10 * 1024 * 1024;
 export const PART_SIZE = 256 * 1024;
 const invalid = () =>
   new ToolError(
-    'Podporujeme pouze PDF bez anotací, formulářů, příloh a aktivních prvků (nejvýše 100 stran) a PNG do 4 milionů pixelů, nejvýše 10 MiB. Soubor není platný nebo obsahuje nepovolený obsah.',
+    'Podporujeme pouze PDF bez anotací, formulářů, příloh a aktivních prvků (nejvýše 100 stran), PNG do 4 milionů pixelů a fotky JPEG do 50 milionů pixelů, nejvýše 10 MiB. Soubor není platný nebo obsahuje nepovolený obsah.',
   );
 export async function hash(bytes: Uint8Array): Promise<string> {
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) =>
@@ -22,8 +22,12 @@ export function filename(value: string): string {
     throw new ToolError('Neplatný název souboru (1–200 znaků, bez cest a řídicích znaků).');
   return value;
 }
+export type DocumentMime = 'application/pdf' | 'image/png' | 'image/jpeg';
+export function extension(mime: string): '.pdf' | '.png' | '.jpg' {
+  return mime === 'application/pdf' ? '.pdf' : mime === 'image/jpeg' ? '.jpg' : '.png';
+}
 export function disposition(name: string, mime: string): string {
-  const ext = mime === 'application/pdf' ? '.pdf' : '.png';
+  const ext = extension(mime);
   const safe =
     Array.from(
       name
@@ -126,8 +130,82 @@ async function png(bytes: Uint8Array): Promise<void> {
   }
   if (total !== expected) throw invalid();
 }
-export async function detect(bytes: Uint8Array): Promise<'application/pdf' | 'image/png'> {
+const ACTIVE_MARKUP = /<\s*\/?(?:html|script|svg|iframe)\b/i;
+/**
+ * Fotka z telefonu: baseline nebo progresivní JPEG, 8 bitů, 1/3/4 složky. Metadata (APPn, COM) projdou
+ * jen bez značek HTML/SVG. Za koncem obrázku smí být jen další celé JPEG obrázky (MPF, např. HDR mapa
+ * z iPhonu), nic jiného (ZIP, video, HTML).
+ */
+function jpeg(bytes: Uint8Array, start: number, depth: number): number {
+  const at = (i: number) => {
+    if (i >= bytes.length) throw invalid();
+    return bytes[i]!;
+  };
+  if (at(start) !== 0xff || at(start + 1) !== 0xd8) throw invalid();
+  let offset = start + 2,
+    frame = false,
+    scan = false;
+  for (;;) {
+    if (at(offset) !== 0xff) throw invalid();
+    while (at(offset) === 0xff) offset++;
+    const marker = at(offset++);
+    if (marker === 0xd9) {
+      if (!frame || !scan) throw invalid();
+      break;
+    }
+    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) throw invalid();
+    const len = (at(offset) << 8) | at(offset + 1);
+    if (len < 2 || offset + len > bytes.length) throw invalid();
+    const body = bytes.subarray(offset + 2, offset + len);
+    offset += len;
+    if ((marker >= 0xe0 && marker <= 0xef) || marker === 0xfe) {
+      if (ACTIVE_MARKUP.test(new TextDecoder('latin1').decode(body))) throw invalid();
+    } else if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+      if (frame || body.length < 6) throw invalid();
+      const height = (body[1]! << 8) | body[2]!,
+        width = (body[3]! << 8) | body[4]!,
+        components = body[5]!;
+      if (
+        body[0] !== 8 ||
+        !width ||
+        !height ||
+        width * height > 50_000_000 ||
+        ![1, 3, 4].includes(components) ||
+        body.length !== 6 + 3 * components
+      )
+        throw invalid();
+      frame = true;
+    } else if (marker === 0xda) {
+      if (!frame || body.length < 6) throw invalid();
+      scan = true;
+      for (;;) {
+        if (at(offset) !== 0xff) {
+          offset++;
+          continue;
+        }
+        const next = at(offset + 1);
+        if (next === 0x00 || (next >= 0xd0 && next <= 0xd7)) offset += 2;
+        else if (next === 0xff) offset++;
+        else break;
+      }
+    } else if (![0xc4, 0xdb, 0xdd].includes(marker)) throw invalid();
+  }
+  if (offset < bytes.length) {
+    if (depth >= 3) throw invalid();
+    return jpeg(bytes, offset, depth + 1);
+  }
+  return offset;
+}
+export async function detect(bytes: Uint8Array): Promise<DocumentMime> {
   if (!bytes.length || bytes.length > FILE_LIMIT) throw invalid();
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    try {
+      jpeg(bytes, 0, 0);
+      return 'image/jpeg';
+    } catch {
+      throw invalid();
+    }
+  }
   if (
     bytes.length >= 8 &&
     bytes.slice(0, 8).every((b, i) => b === [137, 80, 78, 71, 13, 10, 26, 10][i])
@@ -143,7 +221,7 @@ export async function detect(bytes: Uint8Array): Promise<'application/pdf' | 'im
   if (
     !/^%PDF-1\.[0-7][\r\n]/.test(text) ||
     !/%%EOF\s*$/.test(text) ||
-    /<\s*\/?(?:html|script|svg|iframe)\b/i.test(text) ||
+    ACTIVE_MARKUP.test(text) ||
     /\/(?:JavaScript|JS|Launch|EmbeddedFiles?|EF|Filespec|Annots?|AP|AcroForm|OpenAction|AA|XFA|RichMedia|Encrypt|ObjStm|XRef)\b/.test(
       text,
     ) ||
