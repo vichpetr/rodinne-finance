@@ -257,16 +257,18 @@ describe('levé menu', () => {
     for (const href of hrefs) expect((await get(href, 'owner')).status, href).toBe(200);
   });
 
-  it('Rozpočet a Předplatná jsou jedna položka menu se dvěma záložkami', async () => {
+  it('Rozpočet, Pravidelné platby a Předplatná jsou jedna položka menu se záložkami', async () => {
     for (const [path, tab] of [
       ['/t/t1/rozpocet', 'Rozpočet'],
+      ['/t/t1/pravidelne-platby', 'Pravidelné platby'],
       ['/t/t1/predplatna', 'Předplatná'],
     ] as const) {
       const html = await (await get(path, 'owner')).text();
       expect(sidebar(html)).toMatch(
         /<a class="nav-item active" href="\/t\/t1\/rozpocet" aria-current="page"/,
       );
-      expect(html).toContain('<nav class="cat-tabs page-tabs" aria-label="Rozpočet a předplatná">');
+      expect(html).toContain('<nav class="cat-tabs page-tabs" aria-label="Rozpočet">');
+      expect(sidebar(html)).not.toContain('Pravidelné platby');
       expect(html).toContain(
         `<a class="cat-tab active" href="${path}" aria-current="page">${tab}</a>`,
       );
