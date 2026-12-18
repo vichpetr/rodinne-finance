@@ -86,6 +86,15 @@ Vlastník v `/t/:tenantId/doklady/parovani` (skupina „Doklady k párování“
 
 Seznam a detail párování (`list_document_matches`, `get_document_match`) vidí jen aktuální vlastník s transactions read; host ani documents-only host neuvidí staging ani kandidáty. MCP výstupy procházejí globálním maskováním.
 
+## Položky dokladu (RFIN-77)
+
+`document_items` (migrace 0046) drží položky schváleného dokladu: pořadí 1–400, název, množství a jednotku (text, desetinná tečka), částku **včetně DPH** v nejmenších jednotkách měny dokladu (sleva záporná), sazbu DPH (text, např. `21`) a částku DPH, druh (`item`, `discount`, `tip`, `delivery`, `fee`, `deposit`) a původ (`isdoc`, `ui`, `mcp`). Neznámá sazba či DPH je NULL, nikdy nula. Kategorie položky tu není; přiřazuje ji až rozpad pohybu (RFIN-78), aby katalog kategorií nezískal další vazbu.
+
+- **ISDOC:** při příjmu e-mailu se řádky `InvoiceLine` (popis, `InvoicedQuantity` s `unitCode`, `LineExtensionAmountTaxInclusive`, `LineExtensionTaxAmount`, `ClassifiedTaxCategory/Percent`) uloží jen s platnými údaji dokladu do neměnného `document_intakes.items` (JSON, trigger brání změně). Chybí-li některému řádku název nebo částka s DPH, nebo je jich víc než 400, neuloží se nic: neúplný rozpis by vypadal jako úplný. Cizí měna se neodvozuje stejně jako u součtů.
+- **Převzetí:** automatická vazba i potvrzené párování (`confirm_document_match`) vloží položky příjmu se zdrojem `isdoc` ve stejné sadě, ale jen když doklad ještě žádné položky nemá. Undo sady je smaže.
+- **Ruční a MCP zápis:** operace `set_document_items {documentId,currency,items[]}` v `propose_document_changes` nahradí celý seznam (smazání starých + vložení nových, prázdný seznam položky odebere) jen u schváleného dokladu. Starý stav hlídají snapshoty položek a UNIQUE pořadí, takže souběžný návrh nad jiným stavem se při schválení odmítne. Sada nad 500 změn se odmítne.
+- **Čtení:** `get_document_items {documentId}` a stránka `/t/:tenantId/doklady/polozky/:id` s modulem Doklady (i documents-only host) ukazují položky aktivně vázaného dokladu a součet po měnách; seznam dokladů má počet položek. Detail párování ukáže položky z ISDOC ještě před vazbou. Součet položek se s částkou pohybu neporovnává ani nedorovnává; to je práce rozpadu (RFIN-78).
+
 ### Google Disk (follow-up)
 
 Připojení Disku z RFIN-9 má jen scope `drive.file` (soubory vytvořené aplikací), takže faktury uložené uživatelem na Disku server číst nemůže a nový široký scope nepřidáváme. Podporovaná cesta je MCP: klient s vlastním přístupem ke Disku přečte fakturu, nahraje ji přes `start/upload/finalize_document_upload` a údaje (VS, částka, měna, datum) zadá `register_document_facts` (původ `mcp`), vazbu pak vlastník potvrdí. Přímý import z Disku by vyžadoval provozní aktivaci: Google Picker v UI (API klíč a povolené Picker API v Google Cloud projektu, JS v prohlížeči, stále `drive.file` jen pro vybrané soubory), nebo citlivý scope `drive.readonly` s ověřením aplikace u Googlu. Ani jedno není součástí RFIN-36.

@@ -10,7 +10,7 @@ import {
   registerFacts,
   type FactsInput,
 } from './matching';
-import { createGrant, listDocuments, missingDocuments } from './read';
+import { createGrant, documentItems, listDocuments, missingDocuments } from './read';
 import { finalizeUpload, putPart, startUpload, uploadStatus } from './upload';
 const sha = { type: 'string', pattern: '^[a-f0-9]{64}$' };
 const files = (ctx: ToolContext) => {
@@ -89,7 +89,7 @@ const status = write<{ uploadId: string }>(
 const proposal: AnyFamilyTool = {
   ...write(
     'propose_document_changes',
-    'Navrhne 1–20 vazeb ověřeného nahrávání na pohyb, odebrání vazby, explicitních očekávání dokladu, potvrzení kandidáta párování (confirm_document_match) nebo jeho odmítnutí (dismiss_document_match). Obchodní metadata/vazby se změní až po výslovném potvrzení konkrétního před/po přes apply_changes nebo vlastnické UI. Unlink nikdy nemaže originál; undo neobnoví staré přístupové odkazy.',
+    'Navrhne 1–20 vazeb ověřeného nahrávání na pohyb, odebrání vazby, explicitních očekávání dokladu, potvrzení kandidáta párování (confirm_document_match), jeho odmítnutí (dismiss_document_match) nebo položky schváleného dokladu (set_document_items: celý seznam nahradí dosavadní, nejvýš 400, částka s DPH v nejmenších jednotkách, sleva záporná, neznámé DPH vynechat, nikdy 0). Potvrzení párování dokladu s ISDOC převezme i jeho položky. Obchodní metadata/vazby se změní až po výslovném potvrzení konkrétního před/po přes apply_changes nebo vlastnické UI. Unlink nikdy nemaže originál; undo neobnoví staré přístupové odkazy.',
     {},
     [],
     async (args, ctx) => {
@@ -168,6 +168,14 @@ export const DOCUMENT_TOOLS: readonly AnyFamilyTool[] = [
       search: { type: 'string', minLength: 1, maxLength: 100 },
     },
     (a, c) => listDocuments(c.tenant, a),
+  ),
+  readTool<{ documentId: string }>(
+    'get_document_items',
+    'Položky schváleného dokladu (účtenka, faktura) v pořadí: název, množství, částka s DPH v nejmenších jednotkách (sleva záporná), sazba a částka DPH (null = neznámá, ne nula), druh (item, discount, tip, delivery, fee, deposit) a původ (isdoc, ui, mcp), plus součty po měnách. Položky nastaví nebo přepíše propose_document_changes operací set_document_items, rozhoduje výslovné schválení.',
+    'documents',
+    { documentId: idSchema },
+    (a, c) => documentItems(c.tenant, a.documentId),
+    ['documentId'],
   ),
   readTool<PageInput & { from?: string; to?: string; accountId?: string; missingOnly?: boolean }>(
     'list_missing_documents',

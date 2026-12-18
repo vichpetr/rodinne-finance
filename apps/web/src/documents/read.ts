@@ -11,7 +11,7 @@ export async function listDocuments(scope: TenantScope, args: DocumentList = {})
   const { limit, offset } = pagination(args);
   const rows = await scope
     .prepare(
-      `SELECT l.id AS linkId,d.id AS documentId,d.name,d.size,d.mime,d.sha256 ${scope.can('transactions', 'read') ? ',l.transaction_id AS transactionId' : ''} FROM document_links l JOIN documents d ON d.tenant_id=l.tenant_id AND d.id=l.document_id WHERE l.tenant_id=?1 AND l.active=1 AND (?4 IS NULL OR l.transaction_id=?4) AND (?5 IS NULL OR instr(lower(d.name),lower(?5))>0) ORDER BY d.name,l.id LIMIT ?2 OFFSET ?3`,
+      `SELECT l.id AS linkId,d.id AS documentId,d.name,d.size,d.mime,d.sha256,(SELECT count(*) FROM document_items i WHERE i.tenant_id=d.tenant_id AND i.document_id=d.id) AS itemCount ${scope.can('transactions', 'read') ? ',l.transaction_id AS transactionId' : ''} FROM document_links l JOIN documents d ON d.tenant_id=l.tenant_id AND d.id=l.document_id WHERE l.tenant_id=?1 AND l.active=1 AND (?4 IS NULL OR l.transaction_id=?4) AND (?5 IS NULL OR instr(lower(d.name),lower(?5))>0) ORDER BY d.name,l.id LIMIT ?2 OFFSET ?3`,
       limit + 1,
       offset,
       args.transactionId ?? null,
@@ -19,6 +19,45 @@ export async function listDocuments(scope: TenantScope, args: DocumentList = {})
     )
     .all();
   return paged(rows.results, args);
+}
+export type DocumentItem = {
+  id: string;
+  position: number;
+  name: string;
+  quantity: string | null;
+  unit: string | null;
+  totalMinor: number;
+  currency: string;
+  vatRate: string | null;
+  vatAmountMinor: number | null;
+  kind: string;
+  source: string;
+};
+/** Položky schváleného dokladu v pořadí; neznámá sazba či DPH je null, nikdy nula. */
+export async function documentItems(scope: TenantScope, documentId: string) {
+  scope.require('documents', 'read');
+  const doc = await scope
+    .prepare(
+      `SELECT d.id,d.name FROM documents d WHERE d.tenant_id=?1 AND d.id=?2 AND EXISTS(SELECT 1 FROM document_links l WHERE l.tenant_id=d.tenant_id AND l.document_id=d.id AND l.active=1)`,
+      documentId,
+    )
+    .first<{ id: string; name: string }>();
+  if (!doc) throw new ToolError('Doklad není dostupný.');
+  const rows = await scope
+    .prepare(
+      `SELECT id,position,name,quantity,unit,total AS totalMinor,currency,vat_rate AS vatRate,vat_amount AS vatAmountMinor,kind,source FROM document_items WHERE tenant_id=?1 AND document_id=?2 ORDER BY position`,
+      documentId,
+    )
+    .all<DocumentItem>();
+  const totals = new Map<string, number>();
+  for (const r of rows.results)
+    totals.set(r.currency, (totals.get(r.currency) ?? 0) + r.totalMinor);
+  return {
+    documentId: doc.id,
+    name: doc.name,
+    items: rows.results,
+    totals: [...totals].map(([currency, totalMinor]) => ({ currency, totalMinor })),
+  };
 }
 export async function missingDocuments(
   scope: TenantScope,

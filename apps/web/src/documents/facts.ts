@@ -13,6 +13,8 @@ export type DocumentFacts = {
   vs: string | null;
   kind: PaymentKind;
   issue: string | null;
+  /** Položky z ISDOC; null = rozpis není nebo není úplný. */
+  items?: DocumentItemInput[] | null;
 };
 
 export const NO_FACTS = (issue: string): DocumentFacts => ({
@@ -130,6 +132,7 @@ export function parseIsdoc(xml: string, ref: string): DocumentFacts {
   return {
     source: 'isdoc',
     ref,
+    items: parseIsdocItems(xml),
     amount: Math.abs(amount!),
     currency: local!,
     date: date!,
@@ -185,3 +188,73 @@ export function parseSpd(content: string, ref = 'SPD v textu PDF'): DocumentFact
 
 export const complete = (f: DocumentFacts) =>
   f.amount !== null && f.currency !== null && f.date !== null && f.issue === null;
+
+export type ItemKind = 'item' | 'discount' | 'tip' | 'delivery' | 'fee' | 'deposit';
+/** Položka dokladu: částka včetně DPH v nejmenších jednotkách, sleva záporná; neznámé DPH je null. */
+export type DocumentItemInput = {
+  name: string;
+  quantity: string | null;
+  unit: string | null;
+  total: number;
+  vatRate: string | null;
+  vatAmount: number | null;
+  kind: ItemKind;
+};
+export const MAX_ITEMS = 400;
+
+function decimalText(raw: string | null): string | null {
+  if (raw === null) return null;
+  const value = raw.trim();
+  if (!/^\d{1,12}(?:\.\d{1,6})?$/.test(value)) return null;
+  return value.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+}
+
+/**
+ * Řádky faktury ISDOC (InvoiceLine) jako položky. Vrací null, když chybí nebo když některý řádek nejde přečíst
+ * celý (název, částka s DPH): neúplný rozpis by vypadal jako úplný. Cizí měna se neodvozuje (jako u součtů).
+ */
+export function parseIsdocItems(xml: string): DocumentItemInput[] | null {
+  if (/<!DOCTYPE|<!ENTITY/i.test(xml)) return null;
+  const body = xml.replace(/<!--[\s\S]*?-->/g, '');
+  if (!isIsdoc(body)) return null;
+  const foreign = text(body, 'ForeignCurrencyCode');
+  if (foreign && foreign !== text(body, 'LocalCurrencyCode')) return null;
+  const lines = block(body, 'InvoiceLines');
+  if (lines === null) return null;
+  const found = [
+    ...lines.matchAll(
+      new RegExp(
+        `<${tag('InvoiceLine')}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag('InvoiceLine')}\\s*>`,
+        'g',
+      ),
+    ),
+  ].map((m) => m[1]!);
+  if (!found.length || found.length > MAX_ITEMS) return null;
+  const items: DocumentItemInput[] = [];
+  for (const line of found) {
+    const item = block(line, 'Item');
+    const name = (item !== null ? text(item, 'Description') : null)
+      ?.replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 200);
+    const inclusive = text(line, 'LineExtensionAmountTaxInclusive');
+    const total = inclusive !== null ? decimalToMinor(inclusive) : null;
+    if (!name || total === null) return null;
+    const tax = text(line, 'LineExtensionTaxAmount');
+    const category = block(line, 'ClassifiedTaxCategory');
+    const rate = category !== null ? decimalText(text(category, 'Percent')) : null;
+    const percent = rate !== null && rate.length <= 6 && Number(rate) <= 100 ? rate : null;
+    const unit = startTags(line, 'InvoicedQuantity')[0]?.get('unitCode') ?? null;
+    items.push({
+      name,
+      quantity: decimalText(text(line, 'InvoicedQuantity')),
+      unit: unit && unit.length <= 20 ? unit : null,
+      total,
+      vatRate: percent,
+      vatAmount: tax !== null ? decimalToMinor(tax) : null,
+      kind: total < 0 ? 'discount' : 'item',
+    });
+  }
+  return items;
+}

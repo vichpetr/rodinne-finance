@@ -3,7 +3,14 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../src/app';
 import { sha256Hex } from '../src/crypto';
 import { proposeDocuments } from '../src/documents/domain';
-import { decimalToMinor, normalizeVs, parseIsdoc, parseSpd } from '../src/documents/facts';
+import {
+  decimalToMinor,
+  normalizeVs,
+  parseIsdoc,
+  parseIsdocItems,
+  parseSpd,
+} from '../src/documents/facts';
+import { documentItems } from '../src/documents/read';
 import { hash, PART_SIZE } from '../src/documents/files';
 import {
   decide,
@@ -56,6 +63,7 @@ function isdoc(o: {
   deposits?: string;
   foreign?: string;
   payments?: number;
+  lines?: string;
 }): Uint8Array {
   const payment = `<Payment partialPayment="false"><PaidAmount>${o.amount ?? '1210.00'}</PaidAmount><PaymentMeansCode>42</PaymentMeansCode><Details><PaymentDueDate>2026-03-15</PaymentDueDate><ID>000000-4444444444</ID><BankCode>0000</BankCode>${o.vs !== undefined ? `<VariableSymbol>${o.vs}</VariableSymbol>` : ''}</Details></Payment>`;
   return new TextEncoder().encode(
@@ -66,6 +74,7 @@ function isdoc(o: {
   <IssueDate>${o.date ?? '2026-03-01'}</IssueDate>
   <LocalCurrencyCode>${o.currency ?? 'CZK'}</LocalCurrencyCode>
   ${o.foreign ? `<ForeignCurrencyCode>${o.foreign}</ForeignCurrencyCode>` : ''}
+  ${o.lines !== undefined ? `<InvoiceLines>${o.lines}</InvoiceLines>` : ''}
   <LegalMonetaryTotal>
     <TaxInclusiveAmount>${o.amount ?? '1210.00'}</TaxInclusiveAmount>
     <AlreadyClaimedTaxInclusiveAmount>0</AlreadyClaimedTaxInclusiveAmount>
@@ -76,6 +85,17 @@ function isdoc(o: {
 </Invoice>`,
   );
 }
+
+const line = (
+  name: string | null,
+  total: string | null,
+  o: { qty?: string; unit?: string; rate?: string; tax?: string } = {},
+) =>
+  `<InvoiceLine><ID>${++serial}</ID>${o.qty ? `<InvoicedQuantity unitCode="${o.unit ?? 'ks'}">${o.qty}</InvoicedQuantity>` : ''}${total !== null ? `<LineExtensionAmountTaxInclusive>${total}</LineExtensionAmountTaxInclusive>` : ''}${o.tax ? `<LineExtensionTaxAmount>${o.tax}</LineExtensionTaxAmount>` : ''}${o.rate ? `<ClassifiedTaxCategory><Percent>${o.rate}</Percent><VATCalculationMethod>0</VATCalculationMethod></ClassifiedTaxCategory>` : ''}${name !== null ? `<Item><Description>${name}</Description></Item>` : ''}</InvoiceLine>`;
+const LINES =
+  line('Syntetické zboží', '1000.00', { qty: '2.000', rate: '21', tax: '173.55' }) +
+  line('Doprava', '300.00') +
+  line('Sleva', '-90.00', { rate: '21' });
 
 type Part = { name: string; type: string; data: Uint8Array; inline?: boolean };
 function mime(from: string, subject: string, parts: Part[]): string {
@@ -183,6 +203,7 @@ async function verifiedUpload(
 beforeEach(async () => {
   for (const t of [
     'document_grants',
+    'document_items',
     'document_links',
     'document_expectations',
     'document_intakes',
@@ -309,6 +330,197 @@ describe('document facts', () => {
     expect(isDocumentEmail('RE: Doklad k platbě', [])).toBe(true);
     expect(isDocumentEmail('Výpis z účtu', [])).toBe(false);
     expect(isDocumentEmail('Fakturační adresa', [])).toBe(false);
+  });
+});
+
+describe('document items', () => {
+  it('reads ISDOC lines with unknown VAT as null and refuses an incomplete breakdown', () => {
+    const xml = (lines: string) => new TextDecoder().decode(isdoc({ lines }));
+    expect(parseIsdocItems(xml(LINES))).toEqual([
+      {
+        name: 'Syntetické zboží',
+        quantity: '2',
+        unit: 'ks',
+        total: 100000,
+        vatRate: '21',
+        vatAmount: 17355,
+        kind: 'item',
+      },
+      {
+        name: 'Doprava',
+        quantity: null,
+        unit: null,
+        total: 30000,
+        vatRate: null,
+        vatAmount: null,
+        kind: 'item',
+      },
+      {
+        name: 'Sleva',
+        quantity: null,
+        unit: null,
+        total: -9000,
+        vatRate: '21',
+        vatAmount: null,
+        kind: 'discount',
+      },
+    ]);
+    expect(parseIsdocItems(xml(LINES + line('Bez částky', null)))).toBeNull();
+    expect(parseIsdocItems(xml(LINES + line(null, '1.00')))).toBeNull();
+    expect(parseIsdocItems(xml(''))).toBeNull();
+    expect(parseIsdocItems(new TextDecoder().decode(isdoc({})))).toBeNull();
+    expect(
+      parseIsdocItems(xml(line('Divná sazba', '1.00', { rate: '150' })))![0]!.vatRate,
+    ).toBeNull();
+    expect(parseIsdoc(xml(LINES), 'r').items).toHaveLength(3);
+  });
+
+  it('copies ISDOC items with the automatic link and removes them on undo', async () => {
+    await tx('tx1', -121000);
+    await mail(invoice({ lines: LINES }));
+    const [i] = await intakes();
+    expect(i!.status).toBe('linked');
+    expect(JSON.parse(String(i!.items))).toHaveLength(3);
+    await expect(sql("UPDATE document_intakes SET items='[]'")).rejects.toThrow();
+    const items = await documentItems(scope('guest', 't1', ['documents']), String(i!.document_id));
+    expect(items.items.map((x) => [x.position, x.totalMinor, x.source, x.currency])).toEqual([
+      [1, 100000, 'isdoc', 'CZK'],
+      [2, 30000, 'isdoc', 'CZK'],
+      [3, -9000, 'isdoc', 'CZK'],
+    ]);
+    expect(items.totals).toEqual([{ currency: 'CZK', totalMinor: 121000 }]);
+    expect(await count('audit_log', "entity='document_items'")).toBe(3);
+    await revertAutoLink(scope(), 'owner', String(i!.id));
+    expect(await count('document_items')).toBe(0);
+    await expect(documentItems(scope(), String(i!.document_id))).rejects.toThrow();
+  });
+
+  it('copies items on a confirmed match and lets the owner replace them through an approved set', async () => {
+    await tx('tx1', -121000);
+    await tx('tx2', -121000);
+    await mail(invoice({ lines: LINES }));
+    const [i] = await intakes();
+    expect(i!.status).toBe('review');
+    expect(await intakeDetail(scope(), String(i!.id))).toMatchObject({
+      items: [{ total: 100000 }, {}, {}],
+    });
+    const owner = { userId: 'owner' };
+    const confirm = await proposeDocuments(scope(), owner, {
+      reason: 'Potvrzení',
+      operations: [
+        { kind: 'confirm_document_match', intakeId: String(i!.id), transactionId: 'tx2' },
+      ],
+    });
+    await decideApproved(scope(), confirm, 'owner', 'apply');
+    const doc = String(i!.document_id);
+    expect(await count('document_items', "source='isdoc'")).toBe(3);
+    const replace = await proposeDocuments(scope(), owner, {
+      reason: 'Rozpis účtenky',
+      operations: [
+        {
+          kind: 'set_document_items',
+          documentId: doc,
+          currency: 'CZK',
+          items: [
+            { name: 'Potraviny', totalMinor: 80000, vatRate: '12' },
+            { name: 'Drogerie', totalMinor: 41000, kind: 'item' },
+          ],
+        },
+      ],
+    });
+    expect(await count('document_items', "source='isdoc'")).toBe(3);
+    await decideApproved(scope(), replace, 'owner', 'apply');
+    const after = await documentItems(scope(), doc);
+    expect(
+      after.items.map((x) => [x.name, x.totalMinor, x.vatRate, x.vatAmountMinor, x.source]),
+    ).toEqual([
+      ['Potraviny', 80000, '12', null, 'mcp'],
+      ['Drogerie', 41000, null, null, 'mcp'],
+    ]);
+    // Souběžný návrh nad starým stavem položek po schválení neprojde.
+    const stale = await proposeDocuments(scope(), owner, {
+      reason: 'Druhý rozpis',
+      operations: [
+        {
+          kind: 'set_document_items',
+          documentId: doc,
+          currency: 'CZK',
+          items: [{ name: 'X', totalMinor: 1 }],
+        },
+      ],
+    });
+    const third = await proposeDocuments(scope(), owner, {
+      reason: 'Třetí rozpis',
+      operations: [{ kind: 'set_document_items', documentId: doc, currency: 'CZK', items: [] }],
+    });
+    await decideApproved(scope(), third, 'owner', 'apply');
+    expect(await count('document_items')).toBe(0);
+    await expect(decideApproved(scope(), stale, 'owner', 'apply')).rejects.toThrow();
+    await decideApproved(scope(), third, 'owner', 'revert');
+    await decideApproved(scope(), replace, 'owner', 'revert');
+    expect(await count('document_items', "source='isdoc'")).toBe(3);
+    await expect(
+      proposeDocuments(scope(), owner, {
+        reason: 'Cizí doklad',
+        operations: [
+          {
+            kind: 'set_document_items',
+            documentId: 'doc-neni',
+            currency: 'CZK',
+            items: [{ name: 'X', totalMinor: 1 }],
+          },
+        ],
+      }),
+    ).rejects.toThrow();
+    await expect(
+      proposeDocuments(scope(), owner, {
+        reason: 'Nulové DPH',
+        operations: [
+          {
+            kind: 'set_document_items',
+            documentId: doc,
+            currency: 'CZK',
+            items: [{ name: 'X', totalMinor: 1, vatRate: '150' }],
+          },
+        ],
+      }),
+    ).rejects.toThrow();
+    await expect(
+      proposeDocuments(
+        scope('guest', 't1', ['documents']),
+        { userId: 'guest' },
+        {
+          reason: 'Host',
+          operations: [{ kind: 'set_document_items', documentId: doc, currency: 'CZK', items: [] }],
+        },
+      ),
+    ).rejects.toThrow();
+  });
+
+  it('shows items to a documents reader and on the intake page', async () => {
+    await tx('tx1', -121000);
+    await mail(invoice({ lines: LINES }));
+    const [i] = await intakes();
+    const tool = DOCUMENT_TOOLS.find((t) => t.name === 'get_document_items')!;
+    expect(tool).toBeDefined();
+    const token = crypto.randomUUID();
+    await sql(
+      "INSERT INTO sessions(id,user_id,expires_at) VALUES(?1,'guest','2999-01-01')",
+      await sha256Hex(token),
+    );
+    const target = { ...env, APP_LIMITER: { limit: async () => ({ success: true }) } };
+    const get = (path: string) =>
+      app.request(
+        `${BASE}/t/t1/doklady${path}`,
+        { headers: { cookie: `__Host-session=${token}` } },
+        target,
+      );
+    const list = await (await get('')).text();
+    expect(list).toContain('3 položek');
+    const page = await (await get(`/polozky/${i!.document_id}`)).text();
+    expect(page).toContain('Syntetické zboží');
+    expect(page).toContain('neuvedeno');
+    expect(page).toContain('Součet položek');
   });
 });
 
