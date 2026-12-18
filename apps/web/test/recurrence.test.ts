@@ -281,6 +281,11 @@ describe('detekce pravidelných plateb v D1', () => {
       ).all<{ n: number }>()
     ).results.map((r) => r.n);
     expect(sizes).toEqual([100, 200, 200]);
+    const split = await env.DB.prepare(
+      `SELECT (SELECT min(booked_at) FROM transactions WHERE recurrence IS NOT NULL) AS marked,
+              (SELECT max(booked_at) FROM transactions WHERE recurrence IS NULL) AS unmarked`,
+    ).first<{ marked: string; unmarked: string }>();
+    expect(split!.marked >= split!.unmarked).toBe(true);
     let pending = first.pending;
     for (let i = 0; i < 3 && pending; i++)
       pending = (await detectRecurrence(scope(), { today: TODAY, maxChanges: 500, pageSize: 300 }))

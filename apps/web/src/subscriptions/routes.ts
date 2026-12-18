@@ -6,6 +6,7 @@ import { calendarDate } from '../mcp/read-common';
 import { shiftMonths } from '../recurrence/detect';
 import { pragueDate } from '../recurrence/run';
 import { INTERVAL_LABELS } from '../recurrence/routes';
+import { budgetTabs } from '../budget/tabs';
 import { TenantAccessError, type TenantScope } from '../tenancy';
 import type { AppEnv } from '../types';
 import { button, callout, confirmAction, confirmed, infoTip, linkButton } from '../ui';
@@ -348,7 +349,7 @@ async function guestList(c: Context<AppEnv>, access: SubscriptionAccess, today: 
     await tenantPage(
       c,
       'Předplatná',
-      `<h1>Předplatná</h1><p class="muted">Vidíte jen předplatná, kterých jste účastníkem, a jen své vlastní vyúčtování.</p><div class="actions">${linkButton('Vyúčtování', `${b}/vyuctovani`, { variant: 'secondary', icon: 'finance' })}</div>${
+      `${budgetTabs(c.get('tenant'), 'predplatna')}<h1>Předplatná</h1><p class="muted">Vidíte jen předplatná, kterých jste účastníkem, a jen své vlastní vyúčtování.</p><div class="actions">${linkButton('Vyúčtování', `${b}/vyuctovani`, { variant: 'secondary', icon: 'finance' })}</div>${
         rows
           ? `<div class="table-wrap" role="region" tabindex="0" aria-label="Předplatná"><table><thead><tr><th>Služba</th><th>Frekvence</th><th class="num">Aktuální cena</th><th>Váš podíl</th><th>Plátce</th><th>Zůstatek</th></tr></thead><tbody>${rows}</tbody></table></div>`
           : '<p class="muted">Nejste účastníkem žádného předplatného této domácnosti.</p>'
@@ -498,7 +499,7 @@ export function subscriptionRoutes() {
       await tenantPage(
         c,
         'Předplatná',
-        `<h1>Předplatná ${infoTip('predplatna', `<p>Očekávaná platba se počítá z frekvence, platnosti a cenové historie; není to zaplacený pohyb. Přerušené a ukončené předplatné další platby neočekává. Úhrada je vždy skutečný pohyb, který vlastník výslovně potvrdí; jedna platba se započte jen jednou. Párování hledá odchozí platbu z platícího účtu se stejnou protistranou, měnou a splatností ±${DAY_TOLERANCE.monthly} (měsíčně), ±${DAY_TOLERANCE.quarterly} (čtvrtletně) nebo ±${DAY_TOLERANCE.yearly} (ročně) dní. Více možných plateb nabídne ke kontrole, nikdy nepřiřadí samo.</p>`, 'Jak předplatná fungují')}</h1>` +
+        `${budgetTabs(scope, 'predplatna')}<h1>Předplatná ${infoTip('predplatna', `<p>Očekávaná platba se počítá z frekvence, platnosti a cenové historie; není to zaplacený pohyb. Přerušené a ukončené předplatné další platby neočekává. Úhrada je vždy skutečný pohyb, který vlastník výslovně potvrdí; jedna platba se započte jen jednou. Párování hledá odchozí platbu z platícího účtu se stejnou protistranou, měnou a splatností ±${DAY_TOLERANCE.monthly} (měsíčně), ±${DAY_TOLERANCE.quarterly} (čtvrtletně) nebo ±${DAY_TOLERANCE.yearly} (ročně) dní. Více možných plateb nabídne ke kontrole, nikdy nepřiřadí samo.</p>`, 'Jak předplatná fungují')}</h1>` +
           `<p class="muted">Evidence služeb, cen, plátců a účastníků. Změny se ukládají jako návrhy, které vlastník potvrdí na stránce náhledu a může je vrátit.</p>` +
           actions +
           table +
