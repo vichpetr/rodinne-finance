@@ -163,7 +163,7 @@ export async function detectRecurrence(
     .prepare('SELECT id FROM accounts WHERE tenant_id = ?1 ORDER BY id')
     .all<{ id: string }>();
 
-  const ops: { op: Operation; expected: Snapshot }[] = [];
+  const ops: { op: Operation; expected: Snapshot; bookedAt: string }[] = [];
   const series: SeriesRow[] = [];
   let examined = 0;
   let conflicts = 0;
@@ -206,6 +206,7 @@ export async function detectRecurrence(
           id: row.id,
           values: { recurrence: row.recurrence, recurrence_source: row.recurrence_source },
         },
+        bookedAt: row.booked_at,
       });
     }
     for (const s of found) {
@@ -220,6 +221,8 @@ export async function detectRecurrence(
 
   const changeSetIds: string[] = [];
   let changed = 0;
+  // Nejnovější pohyby první: při velkém doplnění historie se aktuální platby označí hned první noc.
+  ops.sort((a, b) => (a.bookedAt < b.bookedAt ? 1 : a.bookedAt > b.bookedAt ? -1 : 0));
   const writable = ops.slice(0, maxChanges);
   for (let i = 0; i < writable.length; i += CHANGE_SET_SIZE) {
     const chunk = writable.slice(i, i + CHANGE_SET_SIZE);

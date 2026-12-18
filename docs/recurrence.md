@@ -14,7 +14,8 @@ Kód: čistá logika `apps/web/src/recurrence/detect.ts` (bez přístupu k datů
   `maintenance.ts`). Archivované domácnosti vynechá; chyba jedné rodiny nezastaví ostatní.
 - Vlastník může spustit přepočet tlačítkem „Přepočítat teď“ v Nastavení na `/t/:tenantId/pravidelne-platby`.
 - Jeden běh změní nejvýš `MAX_CHANGES_PER_RUN` = 2000 pohybů na rodinu (ruční přepočet 1000) v sadách po
-  `CHANGE_SET_SIZE` = 200; zbytek dorovnají další běhy. Pohyby čte po účtech po stránkách 5000 řádků (keyset
+  `CHANGE_SET_SIZE` = 200, nejnovější pohyby první (aktuální platby se označí hned, historie postupně); zbytek
+  dorovnají další běhy. Pohyby čte po účtech po stránkách 5000 řádků (keyset
   `booked_at, id`). Opakovaný běh bez nových dat nezapíše nic (ani audit, ani řady).
 
 ## Seskupení
