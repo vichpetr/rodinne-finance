@@ -3,6 +3,7 @@ import { TenantScope } from '../tenancy';
 import type { Bindings } from '../types';
 import { encryptBackup, fromBase64, toBase64 } from './backup-format';
 import { exportTenant, MAX_BACKUP_BYTES } from './export';
+import { copyOriginals, type OriginalsResult } from './originals';
 import {
   defaultFetcher,
   DriveAuthError,
@@ -20,7 +21,7 @@ export const INTERVAL_DAYS = 7;
 
 export type DriveEnv = Pick<
   Bindings,
-  'DB' | 'DRIVE_TOKEN_KEY' | 'GOOGLE_CLIENT_ID' | 'GOOGLE_CLIENT_SECRET'
+  'DB' | 'FILES' | 'DRIVE_TOKEN_KEY' | 'GOOGLE_CLIENT_ID' | 'GOOGLE_CLIENT_SECRET'
 >;
 
 export type DriveState = {
@@ -115,7 +116,13 @@ function filePattern(tenantId: string): RegExp {
 }
 
 export type RunResult =
-  | { ok: true; fileName: string; size: number; pruned: number }
+  | {
+      ok: true;
+      fileName: string;
+      size: number;
+      pruned: number;
+      originals: OriginalsResult | null;
+    }
   | { ok: false; error: string; disconnected: boolean };
 
 /** Ověří, že Disk připojil uživatel, který je pořád aktivním vlastníkem rodiny. */
@@ -205,7 +212,21 @@ export async function runDriveBackup(
     } catch (error) {
       console.warn('drive prune failed', scope.tenantId, describe(error));
     }
-    return { ok: true, fileName, size: file.byteLength, pruned };
+    // Originály dokladů až po uložené záloze dat; jejich chyba zálohu nezneplatní, dožene se příště.
+    let originals: OriginalsResult | null = null;
+    try {
+      originals = await copyOriginals(
+        scope,
+        env.FILES,
+        fetcher,
+        accessToken,
+        { folderId, publicKey: state.public_key, fingerprint: state.key_fingerprint },
+        now,
+      );
+    } catch (error) {
+      console.warn('drive originals failed', scope.tenantId, describe(error));
+    }
+    return { ok: true, fileName, size: file.byteLength, pruned, originals };
   } catch (error) {
     const disconnected = error instanceof DriveAuthError;
     const message = error instanceof DriveError ? error.message : 'Neočekávaná chyba při záloze.';

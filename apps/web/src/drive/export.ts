@@ -13,6 +13,7 @@ const SKIP = new Set([
   'd1_migrations',
   'pdf_passwords',
   'drive_backups',
+  'drive_document_copies',
   'document_grants',
   'transaction_save_receipts',
   'category_catalog_rows',

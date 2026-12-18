@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Dešifruje zálohu rodiny z Google Disku (.rfbak) soukromým klíčem z aplikace.
+// Dešifruje zálohu rodiny z Google Disku (.rfbak) nebo originál dokladu (.rfdoc) soukromým klíčem z aplikace.
 // Použití: node scripts/decrypt-backup.mjs <soubor.rfbak> <privatni-klic.json> > zaloha.ndjson
-// Počty řádků z hlavičky (manifest) jdou na stderr, NDJSON na stdout.
+//          node scripts/decrypt-backup.mjs <soubor.rfdoc> <privatni-klic.json> > doklad.pdf
+// Počty řádků z hlavičky (manifest) jdou na stderr, NDJSON na stdout; u dokladu bajty originálu s ověřeným SHA-256.
 import { readFile } from 'node:fs/promises';
 import { webcrypto } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -50,7 +51,7 @@ export async function fingerprintOfPrivateKey(keyText) {
   return Buffer.from(digest.subarray(0, 8)).toString('hex');
 }
 
-/** Vrací hlavičku a dešifrovaný, rozbalený NDJSON text. */
+/** Vrací hlavičku a dešifrovaný obsah: rozbalený NDJSON text, u dokladu bajty originálu. */
 export async function decryptBackup(bytes, keyText) {
   const { header, headerBytes, ciphertext } = parseBackup(bytes);
   const fingerprint = await fingerprintOfPrivateKey(keyText);
@@ -85,6 +86,14 @@ export async function decryptBackup(bytes, keyText) {
   } catch {
     throw new Error('Dešifrování selhalo: soubor je poškozený nebo klíč nesedí.');
   }
+  if (header.content === 'document') {
+    const data = new Uint8Array(gz);
+    const digest = Buffer.from(await subtle.digest('SHA-256', data)).toString('hex');
+    if (digest !== header.sha256) {
+      throw new Error(`SHA-256 dokladu nesedí: ${digest}, hlavička ${header.sha256}.`);
+    }
+    return { header, document: data };
+  }
   const ndjson = gunzipSync(new Uint8Array(gz)).toString('utf8');
   return { header, ndjson };
 }
@@ -113,10 +122,17 @@ async function main([file, keyFile]) {
     );
     process.exit(2);
   }
-  const { header, ndjson } = await decryptBackup(
+  const { header, ndjson, document } = await decryptBackup(
     new Uint8Array(await readFile(file)),
     await readFile(keyFile, 'utf8'),
   );
+  if (document) {
+    process.stdout.write(document);
+    console.error(
+      `Rodina ${header.tenant}, doklad ${header.mime}, SHA-256 ${header.sha256} ověřen.`,
+    );
+    return;
+  }
   const { mismatches } = verifyCounts(header, ndjson);
   process.stdout.write(ndjson);
   console.error(`Rodina ${header.tenant}, záloha z ${header.created_at}`);
