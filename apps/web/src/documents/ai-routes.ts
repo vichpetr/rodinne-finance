@@ -71,7 +71,7 @@ export function readStatus(
 export function aiSettings(base: string, configured: boolean, enabled: boolean): string {
   if (!configured)
     return '<section class="card"><h2>Čtení dokladů přes AI</h2><p class="muted">Není zapnuté na serveru (chybí klíč ke službě AI).</p></section>';
-  return `<section class="card"><h2>Čtení dokladů přes AI</h2><p>${enabled ? 'Zapnuto.' : 'Vypnuto.'} Originály nahraných dokladů se posílají ke čtení službě Anthropic (Claude). Přečtené údaje jen předvyplní formuláře; párování, položky ani daňové údaje nevzniknou bez vašeho potvrzení.</p><form method="post" action="${base}/ai/nastaveni"><input type="hidden" name="enabled" value="${enabled ? '0' : '1'}">${button(enabled ? 'Vypnout čtení přes AI' : 'Zapnout čtení přes AI', { variant: 'secondary' })}</form></section>`;
+  return `<section class="card"><h2>Čtení dokladů přes AI</h2><p>${enabled ? 'Zapnuto.' : 'Vypnuto.'} Originály nahraných dokladů se posílají ke čtení modelu Claude přes službu OpenRouter. Přečtené údaje jen předvyplní formuláře; párování, položky ani daňové údaje nevzniknou bez vašeho potvrzení.</p><form method="post" action="${base}/ai/nastaveni"><input type="hidden" name="enabled" value="${enabled ? '0' : '1'}">${button(enabled ? 'Vypnout čtení přes AI' : 'Zapnout čtení přes AI', { variant: 'secondary' })}</form></section>`;
 }
 
 const form = async (c: { req: { raw: Request } }) =>

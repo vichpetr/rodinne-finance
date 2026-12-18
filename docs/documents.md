@@ -126,19 +126,22 @@ Seznam a detail párování (`list_document_matches`, `get_document_match`) vid�
 
 ## Čtení dokladů přes AI (RFIN-82)
 
-- **Zapnutí:** provozovatel uloží API klíč Anthropicu jako secret Workeru `DOCUMENT_AI_KEY`
-  (`wrangler secret put DOCUMENT_AI_KEY`). Předplatné Claude (Pro/Max) přístup k API nezahrnuje, klíč se platí
-  zvlášť v Claude Console. Volitelně `DOCUMENT_AI_MODEL` (výchozí `claude-opus-5-5`) a `DOCUMENT_AI_BASE_URL`
-  s adresou Cloudflare AI Gateway pro Anthropic (jen https). Bez klíče je čtení vypnuté a stránka to řekne.
+- **Zapnutí:** provozovatel uloží API klíč OpenRouteru jako secret Workeru `DOCUMENT_AI_KEY`
+  (`wrangler secret put DOCUMENT_AI_KEY`); čerpá se z kreditu účtu OpenRouter. Volitelně `DOCUMENT_AI_MODEL`
+  (výchozí `anthropic/claude-opus-5.5`) a `DOCUMENT_AI_BASE_URL` (výchozí `https://openrouter.ai/api/v1`, jiná adresa
+  kompatibilní s OpenRouterem, např. Cloudflare AI Gateway; jen https). Bez klíče je čtení vypnuté a stránka to řekne.
 - **Souhlas rodiny:** `tenants.document_ai` (migrace 0050) zapíná jen aktuální vlastník na stránce Doklady,
   s auditem v `audit_log`. Bez souhlasu se originál nikam neposílá.
 - **Fronta:** `document_ai_reads` (jeden řádek na originál podle SHA-256) je odvozený read model bez auditu.
   Nahrání v UI a doklad z e-mailu bez doložených údajů se zařadí; hodinový cron přečte nejvýš 3 originály,
   vlastník může tlačítkem přečíst hned. Lease 10 minut, nejvýš 3 pokusy; odmítnutí, neplatný klíč nebo
   fotka nad 5 MB končí `failed` a jde zařadit znovu.
-- **Volání:** oficiální SDK `@anthropic-ai/sdk`, PDF jako `document`, PNG/JPEG jako `image` (base64),
-  structured outputs (`output_config.format` JSON schema), server-side fallback při odmítnutí
-  (`server-side-fallback-2026-07-01`, `fallbacks: "default"`). Obsah dokladu je pro model jen data.
+- **Volání:** `POST /chat/completions` OpenRouteru (`fetch`, bez SDK), PDF jako část `file` (data URL, zpracování
+  podle výchozího parseru OpenRouteru), PNG/JPEG jako `image_url`, strukturovaný výstup `response_format` JSON
+  schema se `strict`, `provider.require_parameters` (jen poskytovatelé se strukturovaným výstupem)
+  a `provider.data_collection: "deny"`. `finish_reason` `content_filter` je odmítnutí, chyby 401/402/403/404 jsou
+  trvalé (neplatný klíč, došlý kredit, limit útraty, nedostupný model), 429/5xx se opakují. Obsah dokladu je pro
+  model jen data.
 - **Výstup je nedůvěryhodný:** `normalizeRead` propustí jen platná data (datum, měna ISO, částky přes
   `decimalToMinor`, VS přes `normalizeVs`, DIČ), jinak null s varováním; nic se nedopočítává. Položky se
   nabídnou jen celé; jejich součet proti celkové částce se jen ukáže.

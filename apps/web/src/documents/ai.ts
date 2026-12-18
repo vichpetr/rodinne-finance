@@ -1,7 +1,3 @@
-import type {
-  BetaMessage,
-  MessageCreateParamsNonStreaming,
-} from '@anthropic-ai/sdk/resources/beta/messages/messages';
 import { errorSummary } from '../log';
 import { calendarDate } from '../mcp/read-common';
 import { ToolError } from '../mcp/tools';
@@ -12,8 +8,10 @@ import { detect } from './files';
 import { documentMemory, hasDocumentMemory } from './memory';
 import { objectKey } from './upload';
 
-export type AiConfig = { apiKey: string; model: string; baseURL?: string };
-export const DEFAULT_MODEL = 'claude-opus-5-5';
+export type AiConfig = { apiKey: string; model: string; baseURL: string };
+/** Claude přes OpenRouter (účet rodiny/provozovatele); jiný model jen proměnnou DOCUMENT_AI_MODEL. */
+export const DEFAULT_MODEL = 'anthropic/claude-opus-5.5';
+export const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
 /** Limit API na jeden obrázek; PDF do 10 MiB projde celé. */
 const IMAGE_LIMIT = 5 * 1024 * 1024;
 const MAX_ATTEMPTS = 3;
@@ -23,14 +21,17 @@ const RATES = ['21', '12', '0'] as const;
 
 type Env = Pick<Bindings, 'DOCUMENT_AI_KEY' | 'DOCUMENT_AI_MODEL' | 'DOCUMENT_AI_BASE_URL'>;
 
-/** Bez klíče je čtení vypnuté. Adresa brány (Cloudflare AI Gateway) jen https, nikdy z požadavku. */
+/**
+ * Bez klíče (OpenRouter API key) je čtení vypnuté. Jiná adresa API kompatibilní s OpenRouterem (např. Cloudflare
+ * AI Gateway) jen https a jen z konfigurace, nikdy z požadavku.
+ */
 export function aiConfig(env: Env): AiConfig | null {
   const apiKey = env.DOCUMENT_AI_KEY?.trim();
   if (!apiKey) return null;
   const model = env.DOCUMENT_AI_MODEL?.trim() || DEFAULT_MODEL;
-  const base = env.DOCUMENT_AI_BASE_URL?.trim();
-  if (base && !/^https:\/\/[^\s/]+\/\S*$/.test(base)) return null;
-  return { apiKey, model, ...(base ? { baseURL: base } : {}) };
+  const base = env.DOCUMENT_AI_BASE_URL?.trim() || DEFAULT_BASE_URL;
+  if (!/^https:\/\/[^\s/]+\/\S*$/.test(base)) return null;
+  return { apiKey, model, baseURL: base.replace(/\/+$/, '') };
 }
 
 export type AiItem = {
@@ -127,21 +128,57 @@ Opisuj jen to, co na dokladu skutečně je a je čitelné. Co chybí nebo je ne�
 Položky: každý řádek s cenou včetně DPH, slevy, zálohy na obaly, dopravu, poplatky a spropitné jako samostatné řádky s odpovídajícím kind; sleva je záporná. Když řádky nejdou spolehlivě přečíst, vrať prázdný seznam.
 vatLines jen z rekapitulace DPH na dokladu (sazba, základ, daň); bez rekapitulace prázdný seznam.`;
 
-export type ModelCall = (
-  params: MessageCreateParamsNonStreaming,
-) => Promise<Pick<BetaMessage, 'content' | 'stop_reason' | 'model'>>;
+type Part =
+  | { type: 'text'; text: string }
+  | { type: 'file'; file: { filename: string; file_data: string } }
+  | { type: 'image_url'; image_url: { url: string } };
+/** Tělo požadavku `POST /chat/completions` OpenRouteru. */
+export type ChatRequest = {
+  model: string;
+  max_tokens: number;
+  messages: ({ role: 'system'; content: string } | { role: 'user'; content: Part[] })[];
+  response_format: {
+    type: 'json_schema';
+    json_schema: { name: string; strict: true; schema: typeof SCHEMA };
+  };
+  provider: { require_parameters: true; data_collection: 'deny' };
+};
+export type ModelReply = { content: string | null; finishReason: string | null; model: string };
+export type ModelCall = (body: ChatRequest) => Promise<ModelReply>;
 
-// SDK se načítá až při skutečném volání: Worker ho nepotřebuje pro žádnou jinou cestu.
-function sdkCall(config: AiConfig): ModelCall {
-  return async (params) => {
-    const { default: Anthropic } = await import('@anthropic-ai/sdk');
-    const client = new Anthropic({
-      apiKey: config.apiKey,
-      ...(config.baseURL ? { baseURL: config.baseURL } : {}),
-      maxRetries: 1,
-      timeout: 180_000,
+/** Chyba API se stavovým kódem; text odpovědi se neukládá ani neloguje. */
+export class ApiError extends Error {
+  constructor(readonly status: number) {
+    super(`AI API ${status}`);
+  }
+}
+
+function openRouterCall(config: AiConfig): ModelCall {
+  return async (body) => {
+    const res = await fetch(`${config.baseURL}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${config.apiKey}`,
+        'content-type': 'application/json',
+        'X-Title': 'Rodinne finance',
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(180_000),
     });
-    return client.beta.messages.create(params);
+    if (!res.ok) throw new ApiError(res.status);
+    const json = (await res.json()) as {
+      model?: unknown;
+      error?: { code?: unknown };
+      choices?: { finish_reason?: unknown; message?: { content?: unknown } }[];
+    };
+    // OpenRouter může vrátit chybu i se stavem 200 (např. přerušení u poskytovatele).
+    if (json.error) throw new ApiError(typeof json.error.code === 'number' ? json.error.code : 502);
+    const choice = json.choices?.[0];
+    return {
+      content: typeof choice?.message?.content === 'string' ? choice.message.content : null,
+      finishReason: typeof choice?.finish_reason === 'string' ? choice.finish_reason : null,
+      model: typeof json.model === 'string' ? json.model : body.model,
+    };
   };
 }
 
@@ -156,22 +193,28 @@ export function requestParams(
   model: string,
   mime: 'application/pdf' | 'image/png' | 'image/jpeg',
   data: string,
-): MessageCreateParamsNonStreaming {
+): ChatRequest {
   return {
     model,
     max_tokens: 16000,
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default',
-    output_config: { effort: 'medium', format: { type: 'json_schema', schema: SCHEMA } },
-    system: SYSTEM,
+    response_format: {
+      type: 'json_schema',
+      json_schema: { name: 'doklad', strict: true, schema: SCHEMA },
+    },
+    // Jen poskytovatelé, kteří umí strukturovaný výstup a neukládají data pro trénink.
+    provider: { require_parameters: true, data_collection: 'deny' },
     messages: [
+      { role: 'system', content: SYSTEM },
       {
         role: 'user',
         content: [
-          mime === 'application/pdf'
-            ? { type: 'document', source: { type: 'base64', media_type: mime, data } }
-            : { type: 'image', source: { type: 'base64', media_type: mime, data } },
           { type: 'text', text: 'Přečti údaje tohoto dokladu.' },
+          mime === 'application/pdf'
+            ? {
+                type: 'file',
+                file: { filename: 'doklad.pdf', file_data: `data:${mime};base64,${data}` },
+              }
+            : { type: 'image_url', image_url: { url: `data:${mime};base64,${data}` } },
         ],
       },
     ],
@@ -382,13 +425,14 @@ class ReadFailure extends Error {
 
 function failure(error: unknown): ReadFailure {
   if (error instanceof ReadFailure) return error;
-  // Chyby SDK (APIError a potomci) nesou HTTP status; spojení bez odpovědi status nemá.
-  const raw = error instanceof Error ? (error as Error & { status?: unknown }).status : undefined;
-  const status = typeof raw === 'number' ? raw : null;
-  if (status === 429 || status === 529)
+  const status = error instanceof ApiError ? error.status : null;
+  if (status === 429 || status === 502 || status === 503)
     return new ReadFailure('Služba je přetížená, zkusí se znovu.', false);
-  if (status === 401 || status === 403)
-    return new ReadFailure('Klíč ke službě AI není platný.', true);
+  if (status === 401) return new ReadFailure('Klíč ke službě AI není platný.', true);
+  if (status === 402) return new ReadFailure('Na účtu OpenRouter došel kredit.', true);
+  if (status === 403)
+    return new ReadFailure('Klíč ke službě AI je zakázaný nebo vyčerpal limit útraty.', true);
+  if (status === 404) return new ReadFailure('Zvolený model není dostupný.', true);
   if (status === 400 || status === 413 || status === 422)
     return new ReadFailure('Služba AI doklad odmítla zpracovat.', true);
   if (status !== null)
@@ -405,7 +449,7 @@ export async function processRead(
   bucket: R2Bucket,
   config: AiConfig,
   sha: string,
-  call: ModelCall = sdkCall(config),
+  call: ModelCall = openRouterCall(config),
   ticket?: symbol,
 ): Promise<ReadRow['status'] | null> {
   if (!hasDocumentMemory(ticket))
@@ -431,14 +475,13 @@ export async function processRead(
     if (mime !== 'application/pdf' && bytes.length > IMAGE_LIMIT)
       throw new ReadFailure('Fotka je pro čtení příliš velká (nad 5 MB).', true);
     const response = await call(requestParams(config.model, mime, base64(bytes)));
-    if (response.stop_reason === 'refusal')
+    if (response.finishReason === 'content_filter')
       throw new ReadFailure('Služba AI doklad odmítla zpracovat.', true);
-    if (response.stop_reason !== 'end_turn')
+    if (response.finishReason !== 'stop')
       throw new ReadFailure('Odpověď služby AI není úplná.', false);
-    const block = response.content.find((b) => b.type === 'text');
     let raw: unknown;
     try {
-      raw = JSON.parse(block && block.type === 'text' ? block.text : '');
+      raw = JSON.parse(response.content ?? '');
     } catch {
       throw new ReadFailure('Odpověď služby AI nemá očekávaný tvar.', false);
     }
