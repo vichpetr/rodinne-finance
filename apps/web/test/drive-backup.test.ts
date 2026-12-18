@@ -602,9 +602,9 @@ describe('drive page and OAuth', () => {
       403,
     );
     expect((await request('/t/t2/zaloha', { user: 'owner' })).status).toBe(404);
-    const home = await (await request('/t/t1/')).text();
-    expect(home).toContain('/t/t1/zaloha');
-    expect(await (await request('/t/t1/', { user: 'member' })).text()).not.toContain(
+    const settings = await (await request('/t/t1/domacnost')).text();
+    expect(settings).toContain('/t/t1/zaloha');
+    expect(await (await request('/t/t1/domacnost', { user: 'member' })).text()).not.toContain(
       '/t/t1/zaloha',
     );
   });

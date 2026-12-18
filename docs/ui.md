@@ -1,20 +1,26 @@
-# Rozložení a společné prvky UI (RFIN-21, RFIN-29, RFIN-55, RFIN-56, RFIN-57, RFIN-58, RFIN-59, RFIN-60, RFIN-37, RFIN-38, RFIN-67)
+# Rozložení a společné prvky UI (RFIN-83, RFIN-21, RFIN-29, RFIN-55, RFIN-56, RFIN-57, RFIN-58, RFIN-59, RFIN-60, RFIN-37, RFIN-38, RFIN-67)
 
 Stránky pod `/t/:tenantId/` vykresluje `tenantPage` (`apps/web/src/layout.ts`): horní lišta s přepínačem
 domácnosti, levé menu, drobečková navigace „Domácnost / Skupina / Stránka“ a obsah. Přihlášení, výběr
 domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají jednodušší `page` bez menu.
 
-- **Menu** (`NAV` v `layout.ts`) má skupiny Přehledy, Transakce a Domácnost. Viditelnost položky kopíruje
-  kontrolu přístupu její routy (role, moduly hosta), takže menu nikdy nevede na 403. Položka bez stránky
-  (`href` chybí) je neaktivní „připravujeme“. Předplatná host s modulem vidí jen ta, kde je účastníkem (RFIN-33). Aktivní položka je nejdelší shoda prefixu cesty
-  (`also` přidává další prefixy, např. detail sady `/zmeny/:id` patří pod Ke schválení) mezi viditelnými položkami.
-- **Rozpočet, Pravidelné platby a Předplatná** jsou jedna položka menu Rozpočet; `/rozpocet`, `/pravidelne-platby`
-  a `/predplatna` zůstávají samostatné routy a čtenář je přepíná záložkami nahoře (`budgetTabs`, `budget/tabs.ts`,
-  jen záložky, které smí, a jen když jsou aspoň dvě). Kdo smí jen předplatná (host bez pohybů), má v menu
-  samostatnou položku Předplatná a záložky nevidí.
+- **Menu** (`NAV` v `layout.ts`, RFIN-83) má skupiny Přehled (Přehled, Ke kontrole, Ke schválení), Peníze (Pohyby,
+  Účty a výpisy, Doklady), Plán (Rozpočet, Obálky, Smlouvy a pojistky), Majetek (Investice, Čisté jmění) a Výstupy
+  (Reporty = `/prehledy`, Měsíční souhrn, Podklad k DPH, Opatrovnictví); dole pod čarou je Nastavení. Viditelnost
+  položky i záložky kopíruje kontrolu přístupu její routy (role, moduly hosta), takže menu nikdy nevede na 403.
+  Předplatná host s modulem vidí jen ta, kde je účastníkem (RFIN-33). Aktivní položka je nejdelší shoda prefixu cesty
+  (`also` přidává další prefixy, např. detail sady `/zmeny/:id` patří pod Ke schválení) mezi viditelnými položkami
+  a jejich viditelnými záložkami.
+- **Záložky** (`tabs` položky menu): samostatné routy zobrazené jako jedna stránka. Layout nad obsah vykreslí lištu
+  záložek, jen když čtenář smí aspoň dvě; položka bez vlastní stránky vede na první záložku, kterou smí. Účty a výpisy
+  = `/ucty`, `/vypisy`, `/emaily`; Rozpočet = `/rozpocet`, `/pravidelne-platby`, `/predplatna`; Nastavení =
+  `/kategorie`, `/pravidla`, `/tagy`, `/pohyby/sablony-rozdeleni`, `/domacnost`, `/pripojeni`, `/zaloha`. Adresy se
+  nezměnily. Kdo smí jen předplatná (host bez pohybů), má v menu samostatnou položku Předplatná. Drobečky ukazují
+  „Domácnost / Skupina / Položka / Záložka“.
 - **Odznaky** počítá jeden dotaz přes `TenantScope.prepare`, jen při `transactions:read`: pohyby bez kategorie,
   výpisy ve stavu `failed`; vlastníkovi navíc čekající sady změn (`proposed` s politikou z `CHANGE_POLICIES`)
-  - čekající návrhy pravidel a e-maily od nepovoleného odesílatele za posledních 30 dní. Odznak Ke schválení (v menu
+  - čekající návrhy pravidel a e-maily od nepovoleného odesílatele za posledních 30 dní. Účty a výpisy ukazují součet
+    chybných výpisů a blokovaných e-mailů, záložky Výpisy a E-maily každý zvlášť. Odznak Ke schválení (v menu
     i ikona v horní liště) tak počítá jen položky, o kterých může rozhodnout přihlášený uživatel.
 - **Sbalení na ikony**: cookie `rf_menu=collapsed` nastavuje skript `/assets/nav.js`; server ji čte, takže se
   stránka vykreslí správně i bez JS. Bez cookie je menu rozbalené. Na úzké obrazovce (≤ 900 px) je menu
@@ -24,7 +30,8 @@ domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají je
   `POST /vychozi-domacnost` (CSRF přes kontrolu Origin, jen domácnost, kde je uživatel členem). Je to nastavení
   uživatele, ne data rodiny, proto se neaudituje (stejně jako jméno a poslední přihlášení).
 - Barva avataru domácnosti je odvozená z jejího id (8 tříd `av-N`), protože CSP nepovoluje inline styly.
-- Světlý i tmavý režim přes `prefers-color-scheme` a CSS proměnné v `styles.ts`.
+- Světlý i tmavý režim přes `prefers-color-scheme` a CSS proměnné v `styles.ts`. Vzhled podle návrhu 12/2026
+  (neutrální plocha, tenké rámečky, písmo 13 px, tmavé hlavní tlačítko) je blok „RFIN-83“ na konci stylů.
 - **Data** se zobrazují jako `DD. MM. YYYY` (`formatDate` v `layout.ts`), samotný měsíc jako `MM/YYYY`, okamžik jako
   `HH:MM DD. MM. YYYY` v pražském čase (`formatDateTime`). Uložená data, API, MCP, hodnoty formulářových polí a
   datové sloupce CSV zůstávají v ISO. Nový text s datem musí jít přes tyto funkce.

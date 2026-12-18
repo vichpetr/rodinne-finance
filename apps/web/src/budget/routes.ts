@@ -8,7 +8,6 @@ import { periodLabel, periodPresets } from '../period';
 import { money } from '../recurrence/routes';
 import { propertyLinks } from '../networth/read';
 import { pragueDate } from '../recurrence/run';
-import { budgetTabs } from './tabs';
 import { addMonths, lastDay, monthsBetween, safeMinor } from '../reports';
 import {
   loadPrices,
@@ -597,7 +596,7 @@ export function budgetRoutes() {
         ? `<details class="card"><summary>Přidat pronajímanou nemovitost</summary><form method="post" action="${base(scope)}/nemovitosti" class="stack"><input type="hidden" name="pozadavek" value="${crypto.randomUUID()}"><label>Název <input name="nazev" maxlength="${MAX_NAME}" required placeholder="Pronajímaná nemovitost"></label><label>Poznámka <input name="poznamka" maxlength="${MAX_NOTE}"></label><div class="actions">${button('Přidat', { icon: 'plus' })}</div></form></details>`
         : '';
       body =
-        `<div class="budget reports"><p><a href="/t/${encodeURIComponent(scope.tenantId)}/prehledy?${escape(query(p))}">← Přehledy</a></p>${budgetTabs(scope, 'rozpocet')}` +
+        `<div class="budget reports"><p><a href="/t/${encodeURIComponent(scope.tenantId)}/prehledy?${escape(query(p))}">← Přehledy</a></p>` +
         `<h1>Rozpočet ${infoTip('rozpocet', HELP, 'Jak rozpočet počítá')}</h1>${filters(base(scope), p, lists, Boolean(c.req.query('od') || c.req.query('do') || p.filter.account || p.filter.person), today)}` +
         notices.join('') +
         (await loanSection(scope, today)) +

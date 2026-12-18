@@ -1,4 +1,3 @@
-import { budgetTabs } from '../budget/tabs';
 import { Hono } from 'hono';
 import { applyChanges, ChangeError, revertChangeSet } from '../changes';
 import { formResult } from '../flash';
@@ -200,7 +199,7 @@ export function recurrenceRoutes() {
       await tenantPage(
         c,
         'Pravidelné platby',
-        `${budgetTabs(scope, 'pravidelne-platby')}<h1>Pravidelné platby ${infoTip('pravidelnost-meze', LIMITS, 'Co se počítá a jak')}</h1>` +
+        `<h1>Pravidelné platby ${infoTip('pravidelnost-meze', LIMITS, 'Co se počítá a jak')}</h1>` +
           `<p class="muted">Co v měsíci pravidelně odchází na cizí účty, tedy kolik je potřeba vydělat na pokrytí nákladů. Čtvrtletní a roční platby jsou celou částkou v měsíci, kdy odcházejí.</p>` +
           select +
           `<h2 class="visually-hidden">${escape(monthName)}</h2>` +

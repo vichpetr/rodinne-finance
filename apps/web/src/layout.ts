@@ -87,12 +87,21 @@ export type Badges = {
   pendingChanges: number;
   pendingRules: number;
   blocked: number;
+  /** Výpisy s chybou a e-maily od nepovoleného odesílatele (položka Účty a výpisy). */
+  statementIssues: number;
+};
+
+type NavTab = {
+  label: string;
+  href: string;
+  show: (t: TenantScope) => boolean;
+  badge?: { key: keyof Badges; label: string };
 };
 
 type NavItem = {
   label: string;
   icon: IconName;
-  /** Cesta za /t/:tenantId; bez ní je položka zatím neaktivní („připravujeme“). */
+  /** Cesta za /t/:tenantId; u položky se záložkami bez vlastní stránky je to první viditelná záložka. */
   href?: string;
   /** Prefix, podle kterého je položka aktivní; výchozí je href. */
   match?: string;
@@ -100,90 +109,24 @@ type NavItem = {
   also?: string[];
   show: (t: TenantScope) => boolean;
   badge?: { key: keyof Badges; label: string };
+  /** Samostatné routy zobrazené jako záložky jedné stránky; lišta se ukáže, jen když jsou vidět aspoň dvě. */
+  tabs?: NavTab[];
 };
 
 const owner = (t: TenantScope) => t.membership.role === 'owner';
 const txRead = (t: TenantScope) => t.can('transactions', 'read');
+const txWrite = (t: TenantScope) => t.can('transactions', 'write');
 
-/** Viditelnost kopíruje kontroly přístupu jednotlivých rout, aby menu nikdy nevedlo na 403. */
+/**
+ * Viditelnost položek i záložek kopíruje kontroly přístupu jednotlivých rout, aby menu nikdy nevedlo na 403.
+ * Poslední skupina (Nastavení) se kreslí dole pod čarou.
+ */
 const NAV: { label: string; items: NavItem[] }[] = [
   {
-    label: 'Přehledy',
+    label: 'Přehled',
     items: [
-      { label: 'Domácnost', icon: 'home', href: '/', show: txRead },
-      { label: 'Finance', icon: 'finance', href: '/prehledy', show: txRead },
-      {
-        label: 'Investice',
-        icon: 'invest',
-        href: '/investice/prehled',
-        match: '/investice',
-        show: (t) => t.can('investments', 'read'),
-      },
-      // Pravidelné platby a Předplatná jsou záložky stránky Rozpočet; předplatná samostatně jen pro čtenáře bez pohybů.
-      {
-        label: 'Rozpočet',
-        icon: 'budget',
-        href: '/rozpocet',
-        also: ['/pravidelne-platby', '/predplatna'],
-        show: txRead,
-      },
-      {
-        label: 'Předplatná',
-        icon: 'subs',
-        href: '/predplatna',
-        show: (t) => !txRead(t) && t.can('subscriptions', 'read'),
-      },
-      { label: 'Obálky', icon: 'envelope', href: '/obalky', show: txRead },
-      {
-        label: 'Čisté jmění',
-        icon: 'scale',
-        href: '/jmeni',
-        show: (t) => t.can('networth', 'read'),
-      },
-      {
-        label: 'Smlouvy a pojistky',
-        icon: 'contract',
-        href: '/smlouvy',
-        show: (t) => t.can('contracts', 'read'),
-      },
-      { label: 'Měsíční souhrn', icon: 'send', href: '/souhrn', show: txRead },
-      { label: 'Opatrovnictví', icon: 'shield', href: '/opatrovnictvi', show: owner },
-    ],
-  },
-  {
-    label: 'Transakce',
-    items: [
-      {
-        label: 'Pohyby',
-        icon: 'tx',
-        href: '/pohyby',
-        show: txRead,
-        badge: { key: 'unclassified', label: 'bez kategorie' },
-      },
+      { label: 'Přehled', icon: 'home', href: '/', show: txRead },
       { label: 'Ke kontrole', icon: 'review', href: '/ke-kontrole', show: txRead },
-      { label: 'Kategorie', icon: 'cat', href: '/kategorie', show: owner },
-      { label: 'Pravidla', icon: 'rules', href: '/pravidla', show: txRead },
-      { label: 'Doklady', icon: 'docs', href: '/doklady', show: (t) => t.can('documents', 'read') },
-      {
-        label: 'Výpisy',
-        icon: 'statements',
-        href: '/vypisy',
-        show: txRead,
-        badge: { key: 'failed', label: 's chybou' },
-      },
-      {
-        label: 'E-maily',
-        icon: 'emails',
-        href: '/emaily',
-        show: (t) => t.can('transactions', 'write'),
-        badge: { key: 'blocked', label: 'čeká na povolení odesílatele' },
-      },
-      { label: 'Účty', icon: 'accounts', href: '/ucty', show: txRead },
-    ],
-  },
-  {
-    label: 'Domácnost',
-    items: [
       {
         label: 'Ke schválení',
         icon: 'inbox',
@@ -192,9 +135,115 @@ const NAV: { label: string; items: NavItem[] }[] = [
         show: txRead,
         badge: { key: 'pending', label: 'čeká na schválení' },
       },
-      { label: 'Členové a přístupy', icon: 'members', href: '/domacnost', show: txRead },
-      { label: 'Připojené aplikace', icon: 'apps', href: '/pripojeni', show: () => true },
-      { label: 'Záloha na Google Disk', icon: 'backup', href: '/zaloha', show: owner },
+    ],
+  },
+  {
+    label: 'Peníze',
+    items: [
+      {
+        label: 'Pohyby',
+        icon: 'tx',
+        href: '/pohyby',
+        show: txRead,
+        badge: { key: 'unclassified', label: 'bez kategorie' },
+      },
+      {
+        label: 'Účty a výpisy',
+        icon: 'accounts',
+        show: txRead,
+        badge: { key: 'statementIssues', label: 'k vyřešení' },
+        tabs: [
+          { label: 'Účty', href: '/ucty', show: txRead },
+          {
+            label: 'Výpisy',
+            href: '/vypisy',
+            show: txRead,
+            badge: { key: 'failed', label: 's chybou' },
+          },
+          {
+            label: 'E-maily',
+            href: '/emaily',
+            show: txWrite,
+            badge: { key: 'blocked', label: 'čeká na povolení odesílatele' },
+          },
+        ],
+      },
+      { label: 'Doklady', icon: 'docs', href: '/doklady', show: (t) => t.can('documents', 'read') },
+    ],
+  },
+  {
+    label: 'Plán',
+    items: [
+      {
+        label: 'Rozpočet',
+        icon: 'budget',
+        show: txRead,
+        tabs: [
+          { label: 'Rozpočet', href: '/rozpocet', show: txRead },
+          { label: 'Pravidelné platby', href: '/pravidelne-platby', show: txRead },
+          { label: 'Předplatná', href: '/predplatna', show: (t) => t.can('subscriptions', 'read') },
+        ],
+      },
+      // Kdo smí jen předplatná (host bez pohybů), má je jako samostatnou položku.
+      {
+        label: 'Předplatná',
+        icon: 'subs',
+        href: '/predplatna',
+        show: (t) => !txRead(t) && t.can('subscriptions', 'read'),
+      },
+      { label: 'Obálky', icon: 'envelope', href: '/obalky', show: txRead },
+      {
+        label: 'Smlouvy a pojistky',
+        icon: 'contract',
+        href: '/smlouvy',
+        show: (t) => t.can('contracts', 'read'),
+      },
+    ],
+  },
+  {
+    label: 'Majetek',
+    items: [
+      {
+        label: 'Investice',
+        icon: 'invest',
+        href: '/investice/prehled',
+        match: '/investice',
+        show: (t) => t.can('investments', 'read'),
+      },
+      {
+        label: 'Čisté jmění',
+        icon: 'scale',
+        href: '/jmeni',
+        show: (t) => t.can('networth', 'read'),
+      },
+    ],
+  },
+  {
+    label: 'Výstupy',
+    items: [
+      { label: 'Reporty', icon: 'finance', href: '/prehledy', show: txRead },
+      { label: 'Měsíční souhrn', icon: 'send', href: '/souhrn', show: txRead },
+      { label: 'Podklad k DPH', icon: 'statements', href: '/doklady/dph', show: owner },
+      { label: 'Opatrovnictví', icon: 'shield', href: '/opatrovnictvi', show: owner },
+    ],
+  },
+  {
+    label: 'Nastavení',
+    items: [
+      {
+        label: 'Nastavení',
+        icon: 'sliders',
+        show: () => true,
+        tabs: [
+          { label: 'Kategorie', href: '/kategorie', show: owner },
+          { label: 'Pravidla', href: '/pravidla', show: txRead },
+          { label: 'Tagy', href: '/tagy', show: txWrite },
+          { label: 'Šablony rozdělení', href: '/pohyby/sablony-rozdeleni', show: txWrite },
+          { label: 'Členové a přístupy', href: '/domacnost', show: txRead },
+          { label: 'Připojené aplikace', href: '/pripojeni', show: () => true },
+          { label: 'Záloha na Google Disk', href: '/zaloha', show: owner },
+        ],
+      },
     ],
   },
 ];
@@ -206,20 +255,34 @@ function tenantSubpath(path: string): string {
   return '/' + path.split('/').slice(3).join('/');
 }
 
-function activeItem(rest: string, tenant: TenantScope): NavItem | undefined {
-  let best: NavItem | undefined;
+const visibleTabs = (item: NavItem, t: TenantScope) => (item.tabs ?? []).filter((x) => x.show(t));
+
+/** Cíl položky menu: vlastní stránka, jinak první záložka, kterou uživatel smí otevřít. */
+const itemHref = (item: NavItem, t: TenantScope) => item.href ?? visibleTabs(item, t)[0]?.href;
+
+const prefixHit = (rest: string, prefix: string) =>
+  prefix === '/' ? rest === '/' : rest === prefix || rest.startsWith(`${prefix}/`);
+
+type Active = { item: NavItem; group: string; tab: NavTab | undefined };
+
+function activeItem(rest: string, tenant: TenantScope): Active | undefined {
+  let best: Active | undefined;
   let bestLength = -1;
   for (const group of NAV)
     for (const item of group.items) {
-      if (!item.show(tenant)) continue;
-      for (const prefix of [item.match ?? item.href, ...(item.also ?? [])]) {
-        if (!prefix) continue;
-        const hit =
-          prefix === '/' ? rest === '/' : rest === prefix || rest.startsWith(`${prefix}/`);
-        if (hit && prefix.length > bestLength) {
-          best = item;
-          bestLength = prefix.length;
-        }
+      if (!item.show(tenant) || !itemHref(item, tenant)) continue;
+      const own = [item.match ?? item.href, ...(item.also ?? [])].map((p) => ({
+        p,
+        tab: undefined,
+      }));
+      const tabs = visibleTabs(item, tenant).map((tab) => ({ p: tab.href, tab }));
+      for (const { p, tab } of [...own, ...tabs] as {
+        p: string | undefined;
+        tab: NavTab | undefined;
+      }[]) {
+        if (!p || !prefixHit(rest, p) || p.length <= bestLength) continue;
+        best = { item, group: group.label, tab };
+        bestLength = p.length;
       }
     }
   return best;
@@ -270,8 +333,14 @@ export async function loadBadges(tenant: TenantScope): Promise<Badges | null> {
       isOwner,
       JSON.stringify(Object.keys(CHANGE_POLICIES)),
     )
-    .first<Omit<Badges, 'pending'>>();
-  return row ? { ...row, pending: row.pendingChanges + row.pendingRules } : null;
+    .first<Omit<Badges, 'pending' | 'statementIssues'>>();
+  return row
+    ? {
+        ...row,
+        pending: row.pendingChanges + row.pendingRules,
+        statementIssues: row.failed + row.blocked,
+      }
+    : null;
 }
 
 /** Bezpečný návrat po uložení výchozí domácnosti: jen cesta uvnitř téže domácnosti. */
@@ -329,26 +398,42 @@ export async function tenantPage(
   const toasts = [...(opts.toasts ?? [])];
   if (flash.payload && !flash.claimed) toasts.push(toastOf(flash.payload));
 
-  let crumbGroup = '';
-  const groups = NAV.map((group) => {
-    const items = group.items.filter((item) => item.show(tenant));
-    if (!items.length) return '';
-    const links = items
-      .map((item) => {
-        const label = `<span class="nav-label">${escape(item.label)}</span>`;
-        if (!item.href)
-          return `<li><span class="nav-item disabled" aria-disabled="true" title="${escape(item.label)} – připravujeme">${icon(item.icon)}${label}<span class="nav-soon">připravujeme</span></span></li>`;
-        const count = item.badge ? (badges?.[item.badge.key] ?? 0) : 0;
-        const badge = count
-          ? `<span class="nav-badge"><span class="sr-only">: </span>${count.toLocaleString('cs-CZ')}<span class="sr-only"> ${escape(item.badge!.label)}</span></span>`
-          : '';
-        const current = item === active;
-        if (current) crumbGroup = group.label;
-        return `<li><a class="nav-item${current ? ' active' : ''}" href="${base}${item.href}"${current ? ' aria-current="page"' : ''} title="${escape(item.label)}">${icon(item.icon)}${label}${badge}</a></li>`;
-      })
-      .join('');
-    return `<details class="nav-group" open><summary>${escape(group.label)}${icon('chevron', 12)}</summary><ul>${links}</ul></details>`;
-  }).join('');
+  const badgeHtml = (b: { key: keyof Badges; label: string } | undefined, cls = 'nav-badge') => {
+    const count = b ? (badges?.[b.key] ?? 0) : 0;
+    return count
+      ? `<span class="${cls}"><span class="sr-only">: </span>${count.toLocaleString('cs-CZ')}<span class="sr-only"> ${escape(b!.label)}</span></span>`
+      : '';
+  };
+  const navLink = (item: NavItem) => {
+    const href = itemHref(item, tenant)!;
+    const label = `<span class="nav-label">${escape(item.label)}</span>`;
+    const current = item === active?.item;
+    return `<li><a class="nav-item${current ? ' active' : ''}" href="${base}${href}"${current ? ' aria-current="page"' : ''} title="${escape(item.label)}">${icon(item.icon)}${label}${badgeHtml(item.badge)}</a></li>`;
+  };
+  const visibleGroups = NAV.map((group) => ({
+    label: group.label,
+    items: group.items.filter((item) => item.show(tenant) && itemHref(item, tenant)),
+  })).filter((g) => g.items.length);
+  const settings = visibleGroups.at(-1)?.label === 'Nastavení' ? visibleGroups.pop() : undefined;
+  const groups =
+    visibleGroups
+      .map(
+        (group) =>
+          `<details class="nav-group" open><summary>${escape(group.label)}${icon('chevron', 12)}</summary><ul>${group.items.map(navLink).join('')}</ul></details>`,
+      )
+      .join('') +
+    (settings ? `<ul class="nav-footer">${settings.items.map(navLink).join('')}</ul>` : '');
+
+  const tabs = active ? visibleTabs(active.item, tenant) : [];
+  const tabBar =
+    tabs.length > 1
+      ? `<nav class="cat-tabs page-tabs" aria-label="${escape(active!.item.label)}">${tabs
+          .map((tab) => {
+            const current = tab === active!.tab;
+            return `<a class="cat-tab${current ? ' active' : ''}" href="${base}${tab.href}"${current ? ' aria-current="page"' : ''}>${escape(tab.label)}${badgeHtml(tab.badge, 'nav-badge tab-badge')}</a>`;
+          })
+          .join('')}</nav>`
+      : '';
 
   const pending = badges?.pending ?? 0;
   const inbox = txRead(tenant)
@@ -359,15 +444,21 @@ export async function tenantPage(
     ? `<a href="${base}/">${escape(tenant.membership.tenantName)}</a>`
     : escape(tenant.membership.tenantName);
   const crumbs = [home];
-  if (active && crumbGroup) {
-    crumbs.push(escape(crumbGroup));
+  let last = '';
+  if (active) {
+    const item = active.item;
+    const page = active.tab ?? { label: item.label, href: itemHref(item, tenant)! };
+    if (active.group !== item.label) crumbs.push(escape(active.group));
+    if (active.tab && active.tab.label !== item.label)
+      crumbs.push(`<a href="${base}${itemHref(item, tenant)}">${escape(item.label)}</a>`);
     crumbs.push(
-      rest === (active.href ?? '')
-        ? `<span aria-current="page">${escape(active.label)}</span>`
-        : `<a href="${base}${active.href}">${escape(active.label)}</a>`,
+      rest === page.href
+        ? `<span aria-current="page">${escape(page.label)}</span>`
+        : `<a href="${base}${page.href}">${escape(page.label)}</a>`,
     );
+    last = page.label;
   }
-  if (!active || active.label !== title) crumbs.push(`<span>${escape(title)}</span>`);
+  if (last !== title) crumbs.push(`<span>${escape(title)}</span>`);
 
   return html`<!doctype html>
     <html lang="cs">
@@ -413,7 +504,7 @@ export async function tenantPage(
             <nav class="crumbs" aria-label="Drobečková navigace">
               ${raw(crumbs.join(' <span class="sep" aria-hidden="true">/</span> '))}
             </nav>
-            ${raw(body)}
+            ${raw(tabBar)} ${raw(body)}
           </main>
         </div>
       </body>
