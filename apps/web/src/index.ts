@@ -14,8 +14,12 @@ import { withReadReplicas } from './read-replica';
 import { runMonthlySummaries } from './summary/send';
 import type { Bindings } from './types';
 
-/** Noční cron (záloha do R2, týdenní záloha rodin na Disk, údržba, detekce pravidelných plateb, párování dokladů, měsíční souhrn); ostatní běhy jen obnovují kurzy. Musí sedět s wrangler.jsonc. */
-const NIGHTLY = '30 1 * * *';
+/**
+ * Hodinový cron jen obnovuje kurzy. Každý jiný (noční `30 1 * * *` a dočasný jednorázový rozvrh pro
+ * dohnání zmeškané noci, docs/backup.md) spustí noční běh: záloha do R2, týdenní záloha rodin na Disk,
+ * údržba, detekce pravidelných plateb, párování dokladů, měsíční souhrn. Musí sedět s wrangler.jsonc.
+ */
+const HOURLY = '20 * * * *';
 
 export default {
   fetch: withReadReplicas(createGateway(app.fetch), isProtocolPath),
@@ -24,13 +28,14 @@ export default {
   },
   async scheduled(controller, env, ctx) {
     const rates = () => runRates(env).then((r) => console.log('rates done', JSON.stringify(r)));
-    if (controller.cron !== NIGHTLY) {
+    if (controller.cron === HOURLY) {
       ctx.waitUntil(rates().catch((err) => console.error('rates failed', errorSummary(err))));
       return;
     }
     ctx.waitUntil(
       runBackup(env)
         .then((r) => console.log('backup done', r.date, Object.keys(r.tables).length))
+        .catch((err) => console.error('backup failed', errorSummary(err)))
         .then(() =>
           runDriveBackups(env)
             .then((r) => console.log('drive backups done', JSON.stringify(r)))

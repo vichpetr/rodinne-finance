@@ -8,6 +8,19 @@ Aplikace má dvě nezávislé zálohy:
 2. **Týdenní šifrovaná záloha rodiny na Google Disk vlastníka** (RFIN-9, `apps/web/src/drive/`): data
    jedné rodiny, která má vlastník u sebe i mimo Cloudflare.
 
+## Noční export do R2
+
+- Tabulky se čtou po stránkách omezených velikostí dat (`table-pages.ts`, asi 2 mil. znaků textu na stránku), ne
+  počtem řádků: tisíc řádků `change_sets` s velkými review se do 128 MB paměti Workeru nevešlo (18. 12. 2026
+  `exceededMemory`, záloha ani údržba neproběhly). Levný dotaz nejdřív změří délky sloupců, stránka se pak čte
+  rozsahem `rowid` (bez OFFSET). Stejně stránkuje záloha rodiny na Disk.
+- Chyba zálohy už nezastaví údržbu, detekci pravidelných plateb ani párování dokladů. Pád na paměť ale ukončí celý
+  běh, proto se hlídá velikost stránky.
+- Dohnání zmeškané noci: noční běh spustí každý cron kromě hodinového `20 * * * *`. Provozovatel přes Cloudflare API
+  (`PUT /accounts/{id}/workers/scripts/rodinne-finance/schedules`) dočasně přidá jednorázový rozvrh (např.
+  `45 9 18 12 *`), po doběhnutí vrátí `["30 1 * * *", "20 * * * *"]`. Záloha téhož dne přepíše objekty pod
+  `backups/YYYY-MM-DD/`.
+
 ## Záloha na Google Disk
 
 ### Nastavení serveru

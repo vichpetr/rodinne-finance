@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { runBackup } from '../src/backup';
+import { tablePages } from '../src/table-pages';
 
 async function readNdjson(key: string): Promise<unknown[]> {
   const obj = await env.FILES.get(key);
@@ -34,5 +35,39 @@ describe('backup', () => {
     expect(await env.FILES.head('backups/2026-10-01/tenants.ndjson.gz')).toBeNull();
     expect(await env.FILES.head('backups/2026-11-20/tenants.ndjson.gz')).not.toBeNull();
     expect(await env.FILES.head('statements/keep.pdf')).not.toBeNull();
+  });
+
+  it('pages by data size, not row count', async () => {
+    await env.DB.prepare('DELETE FROM tenants').run();
+    const big = 'x'.repeat(300);
+    const insert = env.DB.prepare('INSERT INTO tenants (id, name) VALUES (?1, ?2)');
+    await env.DB.batch(
+      Array.from({ length: 25 }, (_, i) => insert.bind(`t${String(i).padStart(2, '0')}`, big)),
+    );
+    const query = (sql: string, ...params: unknown[]) => env.DB.prepare(sql).bind(...params);
+    const sizes: number[] = [];
+    const ids: string[] = [];
+    for await (const rows of tablePages(env.DB, 'tenants', query, '1', 1, 1000)) {
+      sizes.push(rows.length);
+      ids.push(...rows.map((r) => String(r.id)));
+    }
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(3);
+    expect(ids).toHaveLength(25);
+    expect(new Set(ids).size).toBe(25);
+    const result = await runBackup(env, new Date('2026-12-12T01:30:00Z'));
+    expect(result.tables.tenants).toBe(25);
+    expect(await readNdjson('backups/2026-12-12/tenants.ndjson.gz')).toHaveLength(25);
+  });
+
+  it('returns a single oversized row as its own page', async () => {
+    await env.DB.prepare('DELETE FROM tenants').run();
+    await env.DB.prepare("INSERT INTO tenants (id, name) VALUES ('a', ?1), ('b', 'B')")
+      .bind('y'.repeat(5000))
+      .run();
+    const query = (sql: string, ...params: unknown[]) => env.DB.prepare(sql).bind(...params);
+    const pages: number[] = [];
+    for await (const rows of tablePages(env.DB, 'tenants', query, '1', 1, 1000))
+      pages.push(rows.length);
+    expect(pages).toEqual([1, 1]);
   });
 });

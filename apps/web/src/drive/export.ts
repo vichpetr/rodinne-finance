@@ -1,7 +1,7 @@
+import { tablePages } from '../table-pages';
 import type { TenantScope } from '../tenancy';
 import { DriveError } from './google-api';
 
-const PAGE = 1000;
 export const MAX_BACKUP_BYTES = 50 * 1024 * 1024;
 
 /**
@@ -86,17 +86,11 @@ export async function exportTenant(
       .all();
     await write('tenants', tenant.results);
     for (const name of await tenantTables(db)) {
-      for (let offset = 0; ; offset += PAGE) {
-        const page = await scope
-          .prepare(
-            `SELECT * FROM "${name}" WHERE tenant_id = ?1 ORDER BY rowid LIMIT ?2 OFFSET ?3`,
-            PAGE,
-            offset,
-          )
-          .all();
-        await write(name, page.results);
-        if (page.results.length < PAGE) break;
+      const query = (sql: string, ...params: unknown[]) => scope.prepare(sql, ...params);
+      for await (const rows of tablePages(db, name, query, 'tenant_id = ?1', 2)) {
+        await write(name, rows);
       }
+      tables[name] ??= 0;
     }
     await writer.close();
   } catch (error) {

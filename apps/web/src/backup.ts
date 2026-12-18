@@ -1,7 +1,7 @@
+import { tablePages } from './table-pages';
 import type { Bindings } from './types';
 
 const PREFIX = 'backups/';
-const PAGE = 1000;
 const KEEP_DAYS = 35;
 // Catalog previews are ephemeral; restored pending sets require a new sealed preview.
 const SKIP = new Set([
@@ -41,7 +41,7 @@ export async function runBackup(
   return { date, tables: counts };
 }
 
-/** Compresses page by page so memory holds one page plus the gzip output, not the raw table. */
+/** Compresses page by page (size-bounded pages) so memory holds one page plus the gzip output. */
 async function exportTable(
   db: D1Database,
   name: string,
@@ -60,17 +60,11 @@ async function exportTable(
   const encoder = new TextEncoder();
   let count = 0;
   try {
-    for (let offset = 0; ; offset += PAGE) {
-      const page = await db
-        .prepare(`SELECT * FROM "${name}" ORDER BY rowid LIMIT ?1 OFFSET ?2`)
-        .bind(PAGE, offset)
-        .all();
-      if (page.results.length)
-        await writer.write(
-          encoder.encode(page.results.map((row) => JSON.stringify(row) + '\n').join('')),
-        );
-      count += page.results.length;
-      if (page.results.length < PAGE) break;
+    const query = (sql: string, ...params: unknown[]) => db.prepare(sql).bind(...params);
+    for await (const rows of tablePages(db, name, query)) {
+      if (rows.length)
+        await writer.write(encoder.encode(rows.map((row) => JSON.stringify(row) + '\n').join('')));
+      count += rows.length;
     }
     await writer.close();
   } catch (error) {
