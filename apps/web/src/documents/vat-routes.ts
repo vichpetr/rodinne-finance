@@ -4,6 +4,7 @@ import { escape, formatDate, tenantPage } from '../layout';
 import { ToolError } from '../mcp/tools';
 import type { AppEnv } from '../types';
 import { button } from '../ui';
+import { readRow } from './ai';
 import { proposeDocuments } from './domain';
 import { decimalToMinor } from './facts';
 import { boundedBody } from './files';
@@ -193,6 +194,15 @@ ${options ? `<section class="card"><h2>Doplnit daňové údaje</h2><form method=
           lines.set(rate, { base: r.total - (r.vat ?? 0), vat: r.vat ?? 0 });
         }
     }
+    // Bez uložených údajů předvyplní hotové čtení přes AI; rekapitulaci DPH jen z dokladu v Kč.
+    const aiDoc = tax
+      ? null
+      : await scope
+          .prepare('SELECT sha256 FROM documents WHERE tenant_id=?1 AND id=?2', documentId)
+          .first<{ sha256: string }>();
+    const ai = aiDoc ? ((await readRow(scope, aiDoc.sha256))?.result ?? null) : null;
+    if (ai && !lines.size && ai.currency === 'CZK')
+      for (const l of ai.vatLines) lines.set(l.rate, { base: l.baseMinor, vat: l.vatMinor });
     const selected = <T extends string>(v: T, current: T | undefined) =>
       `value="${v}"${v === current ? ' selected' : ''}`;
     const lineFields = TAX_RATES.map(
@@ -204,14 +214,14 @@ ${options ? `<section class="card"><h2>Doplnit daňové údaje</h2><form method=
         c,
         'Daňové údaje dokladu',
         `<div class="documents"><h1>Daňové údaje dokladu</h1><p><a href="${base}/dph">← Podklad k DPH</a></p><section class="card"><h2 class="document-text">${escape(doc.name)}</h2>
-<p class="muted">Údaje z daňového dokladu (§ 29 zákona o DPH). Uložení vytvoří návrh, který potvrdíte v náhledu změn. Prázdná sazba se neuloží.</p>
+<p class="muted">Údaje z daňového dokladu (§ 29 zákona o DPH). Uložení vytvoří návrh, který potvrdíte v náhledu změn. Prázdná sazba se neuloží.</p>${ai ? '<p class="muted">Předvyplněno z čtení přes AI. Zkontrolujte údaje s originálem dokladu.</p>' : ''}
 <form class="stack" method="post" action="${base}/dph/navrh"><input type="hidden" name="documentId" value="${escape(documentId)}">
 <label>Plnění<select name="direction"><option ${selected('received', tax?.direction)}>přijaté (nákup, odpočet)</option><option ${selected('issued', tax?.direction)}>uskutečněné (vystavená faktura)</option></select></label>
 <label>Režim<select name="regime"><option ${selected('domestic', tax?.regime)}>tuzemsko</option><option ${selected('reverse_charge', tax?.regime)}>přenesená daňová povinnost</option><option ${selected('foreign_service', tax?.regime)}>služba se zahraničím</option></select></label>
-<label>Protistrana<input name="counterpartyName" maxlength="200" value="${escape(tax?.counterparty_name ?? '')}"></label>
-<label>DIČ protistrany<input name="counterpartyVatId" maxlength="14" pattern="[A-Za-z]{2}[0-9A-Za-z]{2,12}" value="${escape(tax?.counterparty_vat_id ?? '')}"></label>
-<label>Evidenční číslo dokladu<input name="documentNumber" maxlength="100" value="${escape(tax?.document_number ?? '')}"></label>
-<label>Datum uskutečnění plnění (DUZP)<input type="date" name="taxableOn" required value="${escape(tax?.taxable_on ?? '')}"></label>
+<label>Protistrana<input name="counterpartyName" maxlength="200" value="${escape(tax?.counterparty_name ?? ai?.supplierName ?? '')}"></label>
+<label>DIČ protistrany<input name="counterpartyVatId" maxlength="14" pattern="[A-Za-z]{2}[0-9A-Za-z]{2,12}" value="${escape(tax?.counterparty_vat_id ?? ai?.supplierVatId ?? '')}"></label>
+<label>Evidenční číslo dokladu<input name="documentNumber" maxlength="100" value="${escape(tax?.document_number ?? ai?.documentNumber ?? '')}"></label>
+<label>Datum uskutečnění plnění (DUZP)<input type="date" name="taxableOn" required value="${escape(tax?.taxable_on ?? ai?.taxableDate ?? ai?.issueDate ?? '')}"></label>
 <label>Podíl podnikání (%)<input name="businessShare" type="number" min="1" max="100" required value="${tax?.business_share ?? 100}"></label>
 ${lineFields}
 <label>Poznámka<input name="note" maxlength="1000" value="${escape(tax?.note ?? '')}"></label>

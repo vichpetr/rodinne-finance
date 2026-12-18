@@ -124,6 +124,29 @@ Seznam a detail párování (`list_document_matches`, `get_document_match`) vid�
   evidenční číslo, DIČ u B.2/A.4 a jiných režimů, daň odchylná od sazby o víc než 1 Kč. Není to přiznání, KH ani XML pro EPO.
 - Follow-up: export na Google Disk (2. fáze), nastavení podnikání domácnosti, pokud z aplikace bude služba.
 
+## Čtení dokladů přes AI (RFIN-82)
+
+- **Zapnutí:** provozovatel uloží API klíč Anthropicu jako secret Workeru `DOCUMENT_AI_KEY`
+  (`wrangler secret put DOCUMENT_AI_KEY`). Předplatné Claude (Pro/Max) přístup k API nezahrnuje, klíč se platí
+  zvlášť v Claude Console. Volitelně `DOCUMENT_AI_MODEL` (výchozí `claude-opus-5-5`) a `DOCUMENT_AI_BASE_URL`
+  s adresou Cloudflare AI Gateway pro Anthropic (jen https). Bez klíče je čtení vypnuté a stránka to řekne.
+- **Souhlas rodiny:** `tenants.document_ai` (migrace 0050) zapíná jen aktuální vlastník na stránce Doklady,
+  s auditem v `audit_log`. Bez souhlasu se originál nikam neposílá.
+- **Fronta:** `document_ai_reads` (jeden řádek na originál podle SHA-256) je odvozený read model bez auditu.
+  Nahrání v UI a doklad z e-mailu bez doložených údajů se zařadí; hodinový cron přečte nejvýš 3 originály,
+  vlastník může tlačítkem přečíst hned. Lease 10 minut, nejvýš 3 pokusy; odmítnutí, neplatný klíč nebo
+  fotka nad 5 MB končí `failed` a jde zařadit znovu.
+- **Volání:** oficiální SDK `@anthropic-ai/sdk`, PDF jako `document`, PNG/JPEG jako `image` (base64),
+  structured outputs (`output_config.format` JSON schema), server-side fallback při odmítnutí
+  (`server-side-fallback-2026-07-01`, `fallbacks: "default"`). Obsah dokladu je pro model jen data.
+- **Výstup je nedůvěryhodný:** `normalizeRead` propustí jen platná data (datum, měna ISO, částky přes
+  `decimalToMinor`, VS přes `normalizeVs`, DIČ), jinak null s varováním; nic se nedopočítává. Položky se
+  nabídnou jen celé; jejich součet proti celkové částce se jen ukáže.
+- **Použití:** hotové čtení jen předvyplní formuláře: údaje k párování (vlastník je uloží jako `ui`),
+  návrh položek `set_document_items` (jen doklad bez položek, schválení v náhledu sady) a daňové údaje
+  (jen bez uložených údajů, rekapitulace DPH jen z dokladu v Kč). U příjmu z e-mailu je přečtený souhrn jen
+  informace na detailu párování; automatické párování ho nikdy nepoužije.
+
 ## Položky dokladu (RFIN-77)
 
 `document_items` (migrace 0046) drží položky schváleného dokladu: pořadí 1–400, název, množství a jednotku (text, desetinná tečka), částku **včetně DPH** v nejmenších jednotkách měny dokladu (sleva záporná), sazbu DPH (text, např. `21`) a částku DPH, druh (`item`, `discount`, `tip`, `delivery`, `fee`, `deposit`) a původ (`isdoc`, `ui`, `mcp`). Neznámá sazba či DPH je NULL, nikdy nula. Kategorie položky tu není; přiřazuje ji až rozpad pohybu (RFIN-78), aby katalog kategorií nezískal další vazbu.

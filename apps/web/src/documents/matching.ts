@@ -12,6 +12,7 @@ import { ToolError } from '../mcp/tools';
 import { opaqueId } from '../mcp/write-validation';
 import { addDays } from '../review/coverage';
 import { TenantAccessError, type TenantScope } from '../tenancy';
+import { enqueueRead } from './ai';
 import { normalizeVs, type DocumentFacts, type DocumentItemInput, type PaymentKind } from './facts';
 import { detect, extension, hash } from './files';
 import { originalResponse } from './read';
@@ -507,6 +508,7 @@ export async function receiveEmailDocument(
     ),
   ]);
   const e = await evaluateIntake(scope, id);
+  if (!f.source) await enqueueRead(scope, sha);
   return {
     intake: e.intake,
     duplicate: false,

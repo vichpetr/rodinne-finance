@@ -1,5 +1,6 @@
 import { app } from './app';
 import { runBackup } from './backup';
+import { runDocumentAiReads } from './documents/ai';
 import { runDriveBackups } from './drive/drive-backup';
 import { receiveEmail } from './email';
 import { errorSummary } from './log';
@@ -16,7 +17,7 @@ import { runMonthlySummaries } from './summary/send';
 import type { Bindings } from './types';
 
 /**
- * Hodinový cron jen obnovuje kurzy. Každý jiný (noční `30 1 * * *` a dočasný jednorázový rozvrh pro
+ * Hodinový cron obnovuje kurzy a přečte pár dokladů zařazených ke čtení přes AI. Každý jiný (noční `30 1 * * *` a dočasný jednorázový rozvrh pro
  * dohnání zmeškané noci, docs/backup.md) spustí noční běh: záloha do R2, týdenní záloha rodin na Disk,
  * údržba, detekce pravidelných plateb, párování dokladů, měsíční souhrn. Musí sedět s wrangler.jsonc.
  */
@@ -31,6 +32,11 @@ export default {
     const rates = () => runRates(env).then((r) => console.log('rates done', JSON.stringify(r)));
     if (controller.cron === HOURLY) {
       ctx.waitUntil(rates().catch((err) => console.error('rates failed', errorSummary(err))));
+      ctx.waitUntil(
+        runDocumentAiReads(env)
+          .then((r) => console.log('document ai done', JSON.stringify(r)))
+          .catch((err) => console.error('document ai failed', errorSummary(err))),
+      );
       return;
     }
     ctx.waitUntil(
