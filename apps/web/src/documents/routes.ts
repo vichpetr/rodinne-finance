@@ -210,18 +210,30 @@ export function documentRoutes() {
       .join('');
     let form = '';
     if (owner) {
-      const docs = await listDocuments(scope, { limit: 100 });
-      const seen = new Set<string>();
-      const options = docs.items
-        .filter((d) => !seen.has(String(d.documentId)) && seen.add(String(d.documentId)))
+      const search = c.req.query('doklad')?.trim().slice(0, 100) || null;
+      // SQLite lower() zná jen ASCII, hledání v názvu proto běží tady nad posledními 1000 doklady.
+      const recent = await scope
+        .prepare(
+          `SELECT d.id AS documentId,d.name FROM documents d WHERE d.tenant_id=?1
+            AND EXISTS(SELECT 1 FROM document_links l WHERE l.tenant_id=d.tenant_id AND l.document_id=d.id AND l.active=1)
+           ORDER BY d.rowid DESC LIMIT 1000`,
+        )
+        .all<{ documentId: string; name: string }>();
+      const needle = search?.toLocaleLowerCase('cs');
+      const docs = {
+        results: recent.results
+          .filter((d) => !needle || d.name.toLocaleLowerCase('cs').includes(needle))
+          .slice(0, 100),
+      };
+      const options = docs.results
         .map(
           (d) =>
             `<option value="${escape(String(d.documentId))}">${escape(String(d.name))}</option>`,
         )
         .join('');
       form = options
-        ? `<section class="card"><h2>Přidat záruku</h2><p class="muted">U spotřebitelské koupě lze vadu vytknout do dvou let od převzetí (§ 2165 odst. 1 občanského zákoníku, u použité věci lze dobu smluvně zkrátit až na rok). Bez vyplněného konce navrhne aplikace u zákonné doby 24 měsíců od převzetí; konec vždy potvrzujete ve schválení.</p><form class="stack" method="post" action="${base}/navrh"><input type="hidden" name="kind" value="set_document_warranty"><label>Doklad<select name="documentId" required>${options}</select></label><label>Položka dokladu (pořadí, nepovinné)<input name="itemPosition" inputmode="numeric" pattern="[0-9]{1,3}"></label><label>Název věci<input name="name" maxlength="200" required></label><label>Převzato dne<input type="date" name="startsOn" required></label><label>Záruka do (nepovinné)<input type="date" name="endsOn"></label><label>Druh<select name="basis">${(Object.keys(BASIS_LABELS) as (keyof typeof BASIS_LABELS)[]).map((b) => `<option value="${b}">${escape(BASIS_LABELS[b])}</option>`).join('')}</select></label><label>Poznámka<input name="note" maxlength="1000"></label>${button('Navrhnout záruku', { icon: 'plus' })}</form></section>`
-        : '<p class="muted">Záruku lze přidat jen k dokladu se schválenou vazbou.</p>';
+        ? `<section class="card"><h2>Přidat záruku</h2><form class="filters" method="get"><input type="hidden" name="filtr" value="${filter}"><label>Najít doklad podle názvu <input type="search" name="doklad" maxlength="100" value="${escape(search ?? '')}"></label>${button('Hledat', { variant: 'secondary', icon: 'search' })}</form><p class="muted">Nabízí se 100 naposledy schválených dokladů odpovídajících hledání.</p><p class="muted">U spotřebitelské koupě lze vadu vytknout do dvou let od převzetí (§ 2165 odst. 1 občanského zákoníku, u použité věci lze dobu smluvně zkrátit až na rok). Bez vyplněného konce navrhne aplikace u zákonné doby 24 měsíců od převzetí; konec vždy potvrzujete ve schválení.</p><form class="stack" method="post" action="${base}/navrh"><input type="hidden" name="kind" value="set_document_warranty"><label>Doklad<select name="documentId" required>${options}</select></label><label>Položka dokladu (pořadí, nepovinné)<input name="itemPosition" inputmode="numeric" pattern="[0-9]{1,3}"></label><label>Název věci<input name="name" maxlength="200" required></label><label>Převzato dne<input type="date" name="startsOn" required></label><label>Záruka do (nepovinné)<input type="date" name="endsOn"></label><label>Druh<select name="basis">${(Object.keys(BASIS_LABELS) as (keyof typeof BASIS_LABELS)[]).map((b) => `<option value="${b}">${escape(BASIS_LABELS[b])}</option>`).join('')}</select></label><label>Poznámka<input name="note" maxlength="1000"></label>${button('Navrhnout záruku', { icon: 'plus' })}</form></section>`
+        : `<p class="muted">${search ? 'Hledání nenašlo žádný doklad se schválenou vazbou.' : 'Záruku lze přidat jen k dokladu se schválenou vazbou.'}</p>`;
     }
     const tabs = (['active', 'ending', 'all'] as const)
       .map((f) =>

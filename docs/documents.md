@@ -92,7 +92,9 @@ Seznam a detail párování (`list_document_matches`, `get_document_match`) vid�
   převzetí `starts_on`, poslední den `ends_on` (vždy po začátku), druh `statutory`/`extended`/`document` a poznámka.
 - Zápis jen schválenou sadou `mcp_documents_v1`: `set_document_warranty` (nová nebo úprava podle `warrantyId`, konec
   datem, nebo počtem měsíců, ne obojím) a `remove_document_warranty`; audit a undo ve stejné dávce, vazba na položku
-  nese snímek položky. UI formulář na `/doklady/zaruky` i MCP vytvářejí jen návrh.
+  nese snímek položky. UI formulář na `/doklady/zaruky` (hledání dokladu podle názvu) i MCP vytvářejí jen návrh.
+- Náhrada položek (`set_document_items`) musí na pořadí záruky vázané na položku ponechat položku se stejným názvem,
+  jinak se odmítne; záruka se tak nikdy tiše nepřesune na jinou věc.
 - U druhu `statutory` bez konce se navrhne 24 měsíců od převzetí (§ 2165 odst. 1 OZ: vadu lze vytknout do dvou let
   od převzetí; u použité věci lze smluvně zkrátit až na rok, § 2168). Je to podklad k potvrzení, ne právní posouzení;
   prodloužená záruka a záruka podle dokladu konec nikdy neodhadují.
