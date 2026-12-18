@@ -373,10 +373,8 @@ class ReadFailure extends Error {
 function failure(error: unknown): ReadFailure {
   if (error instanceof ReadFailure) return error;
   // Chyby SDK (APIError a potomci) nesou HTTP status; spojení bez odpovědi status nemá.
-  const status =
-    error instanceof Error && typeof (error as { status?: unknown }).status === 'number'
-      ? (error as { status: number }).status
-      : null;
+  const raw = error instanceof Error ? (error as Error & { status?: unknown }).status : undefined;
+  const status = typeof raw === 'number' ? raw : null;
   if (status === 429 || status === 529)
     return new ReadFailure('Služba je přetížená, zkusí se znovu.', false);
   if (status === 401 || status === 403)
