@@ -169,6 +169,20 @@ const MESSAGES = {
   }),
   drive_disconnected: fixed('info', 'Google Disk je odpojený. Soubory na Disku zůstaly.'),
   upload_summary: uploadSummary,
+  documents_uploaded: (p: FlashPayload) => {
+    const n = (k: string) => p.n?.[k] ?? 0;
+    const parts = [
+      `Nahráno dokladů: ${n('nahrano')}.${n('nahrano') ? ' Čekají níže na návrh vazby.' : ''}`,
+    ];
+    if (n('odmitnuto'))
+      parts.push(
+        `Nenahráno ${n('odmitnuto')} (neplatný nebo nepodporovaný soubor, nebo větší než 10 MiB): ${(p.names ?? []).join(', ')}${n('odmitnuto') > (p.names?.length ?? 0) ? ' a další' : ''}.`,
+      );
+    return {
+      kind: n('odmitnuto') ? ('warning' as const) : ('success' as const),
+      text: parts.join(' '),
+    };
+  },
   statement_deleted: fixed('success', 'Výpis je smazaný.'),
   statements_deleted: (p: FlashPayload) => {
     const n = (k: string) => p.n?.[k] ?? 0;

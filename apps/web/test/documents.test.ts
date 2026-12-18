@@ -801,6 +801,66 @@ describe('current authorization, explicit missing evidence and HTTP', () => {
     expect(formatDocumentExpiry('2026-07-15T12:00:00.000Z')).toContain('14:00:00');
     expect(formatDocumentExpiry('2026-01-15T12:00:00.000Z')).toBe('15. 01. 2026 13:00:00');
   });
+  it('uploads several documents at once and sums script batches into one message', async () => {
+    const owner = await cookie(),
+      headers = { cookie: owner, origin: 'https://app.test' };
+    const page = await (await request('/t/t1/doklady', { headers: { cookie: owner } })).text();
+    expect(page).toContain('data-upload data-upload-files="1"');
+    expect(page).toContain(' multiple required');
+    expect(page).toContain('/assets/upload.js');
+    const form = new FormData();
+    form.append('file', new File([syntheticPdf('% a')], 'a.pdf', { type: 'application/pdf' }));
+    form.append('file', new File([syntheticJpeg()], 'b.jpg', { type: 'image/jpeg' }));
+    form.append('file', new File([new TextEncoder().encode('x')], 'c.txt', { type: 'text/plain' }));
+    const plain = await request('/t/t1/doklady/nahrat', { method: 'POST', headers, body: form });
+    expect(plain.status).toBe(303);
+    expect(await count('document_uploads')).toBe(3);
+    expect(
+      (
+        await env.DB.prepare(
+          "SELECT count(*) AS n FROM document_uploads WHERE state = 'verified'",
+        ).first<{ n: number }>()
+      )?.n,
+    ).toBe(2);
+    const flash = plain.headers.get('set-cookie')!.split(';')[0]!;
+    const shown = await (
+      await request('/t/t1/doklady', { headers: { cookie: `${owner}; ${flash}` } })
+    ).text();
+    expect(shown).toContain('Nahráno dokladů: 2.');
+    expect(shown).toContain('Nenahráno 1');
+    expect(shown).toContain('c.txt');
+    const one = (name: string, bytes: Uint8Array) => {
+      const f = new FormData();
+      f.append('file', new File([bytes], name, { type: 'application/pdf' }));
+      return f;
+    };
+    const first = await request('/t/t1/doklady/nahrat', {
+      method: 'POST',
+      headers: { ...headers, accept: 'application/json', 'x-upload-batch': 'first' },
+      body: one('d.pdf', syntheticPdf('% d')),
+    });
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ ok: true });
+    const next = await request('/t/t1/doklady/nahrat', {
+      method: 'POST',
+      headers: {
+        ...headers,
+        cookie: `${owner}; ${first.headers.get('set-cookie')!.split(';')[0]}`,
+        accept: 'application/json',
+        'x-upload-batch': 'next',
+      },
+      body: one('e.pdf', new TextEncoder().encode('neplatné')),
+    });
+    expect(await next.json()).toEqual({ ok: true });
+    const summary = await (
+      await request('/t/t1/doklady', {
+        headers: { cookie: `${owner}; ${next.headers.get('set-cookie')!.split(';')[0]}` },
+      })
+    ).text();
+    expect(summary).toContain('Nahráno dokladů: 1.');
+    expect(summary).toContain('Nenahráno 1');
+    expect(summary).toContain('e.pdf');
+  });
   it('protects SSR upload with CSRF and body limit and renders escaped owner review and safe guest entry', async () => {
     const owner = await cookie(),
       guest = await cookie('guest');

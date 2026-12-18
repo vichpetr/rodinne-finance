@@ -1,9 +1,9 @@
 import { ToolError } from '../mcp/tools';
 let reservation: symbol | undefined;
+export const MEMORY_BUSY = 'Právě se zpracovává jiný soubor. Zkuste to znovu po dokončení.';
 // One bounded file buffer per isolate also covers concurrent HTTP requests and MCP batches.
 export async function documentMemory<T>(run: (ticket: symbol) => Promise<T>): Promise<T> {
-  if (reservation)
-    throw new ToolError('Právě se zpracovává jiný soubor. Zkuste to znovu po dokončení.');
+  if (reservation) throw new ToolError(MEMORY_BUSY);
   const ticket = Symbol();
   reservation = ticket;
   try {

@@ -1,6 +1,6 @@
 # Doklady k bankovním pohybům
 
-`/t/:tenantId/doklady` je přehled schválených aktivních příloh. Vlastník může nahrát originál a navrhnout vazbu nebo explicitní očekávání dokladu. Bankovní částka, datum, protistrana a výpis se nemění. Automatické párování (RFIN-36) popisuje samostatná sekce níže; upload bankovních výpisů má vlastní existující tok.
+`/t/:tenantId/doklady` je přehled schválených aktivních příloh. Vlastník může nahrát originál a navrhnout vazbu nebo explicitní očekávání dokladu. Víc dokladů najednou jde přetáhnout kamkoli na stránku nebo vybrat v poli: skript (`upload-script.ts`, stejný jako u výpisů) je posílá po jednom souboru na `POST /doklady/nahrat` a server sečte výsledek do jedné hlášky; obsazenou paměť dokladů hlásí JSON 503 `retry` a skript to zkusí znovu. Bez skriptu projde formulář s nejvýše 20 soubory dohromady do 10 MiB. Neplatný soubor nezastaví ostatní, jen se vypíše mezi nenahranými. Bankovní částka, datum, protistrana a výpis se nemění. Automatické párování (RFIN-36) popisuje samostatná sekce níže; upload bankovních výpisů má vlastní existující tok.
 
 ## Formáty, velikost a originál
 
