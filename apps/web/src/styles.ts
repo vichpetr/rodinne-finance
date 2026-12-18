@@ -16,6 +16,7 @@ export const CSS = `
 .cat-head .button { min-height: 44px; }
 .cat-toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin: 20px 0 12px; }
 .cat-tabs { display: flex; flex-wrap: wrap; gap: 4px; background: var(--border); padding: 4px; border-radius: 10px; }
+.page-tabs { width: fit-content; margin: 4px 0 12px; }
 .cat-tab { padding: 7px 14px; border-radius: 7px; color: var(--text); text-decoration: none; min-height: 36px; display: inline-flex; align-items: center; gap: 6px; }
 .cat-tab.active { background: var(--surface); font-weight: 600; box-shadow: 0 1px 2px #0002; }
 .cat-search { display: flex; gap: 8px; }
