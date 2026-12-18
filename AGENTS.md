@@ -193,6 +193,9 @@ Jak s tím pracovat:
   a součty braly jen odpovídající části. Nový souhrn po kategoriích musí jít přes `LEDGER_SQL` nebo tyto helpery.
   Změna částky pohybu rozpad nepřepočítá: je neplatný, počítá se celý a čeká Ke kontrole. Párování úhrad zůstává
   na celý pohyb.
+- Rozpad z položek dokladu (RFIN-78, `splits/document.ts`): kategorie položek volí vlastník, spropitné/doprava/
+  poplatky/zálohy na obaly do vlastních kategorií, sleva poměrně podle zboží (celé jednotky, největší zbytky);
+  součet položek musí přesně sedět na pohyb. Výstup jsou běžné části se stejnou validací a schválením.
 
 ## Pravidelné platby (RFIN-21)
 

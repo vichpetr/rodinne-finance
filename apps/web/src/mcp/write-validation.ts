@@ -32,6 +32,14 @@ export type WriteInput =
       transactionId: string;
       parts?: { categoryId: string; amountMinor: number; note?: string }[];
       templateId?: string;
+      fromDocument?: {
+        documentId: string;
+        items: { position: number; categoryId: string }[];
+        tipCategoryId?: string;
+        deliveryCategoryId?: string;
+        feeCategoryId?: string;
+        depositCategoryId?: string;
+      };
     };
 export type ProposalInput = { reason: string; operations: WriteInput[] };
 
@@ -164,6 +172,33 @@ export const proposalSchema = fromJsonSchema<ProposalInput>(
                   description:
                     'Místo parts: šablona rozdělení vlastníka (list_split_templates); server spočte konkrétní části.',
                 },
+                fromDocument: {
+                  description:
+                    'Místo parts: rozpad podle položek dokladu aktivně vázaného na pohyb (get_document_items). Zboží do zvolených kategorií, spropitné/doprava/poplatky/zálohy na obaly do svých kategorií, sleva poměrně podle zboží. Součet položek musí sedět na částku pohybu; server spočte konkrétní části.',
+                  ...object(
+                    {
+                      documentId: idSchema,
+                      items: {
+                        type: 'array',
+                        maxItems: 400,
+                        description:
+                          'Kategorie zboží podle pořadí položky (get_document_items). Slevy se rozpočítají poměrně automaticky.',
+                        items: object(
+                          {
+                            position: { type: 'integer', minimum: 1, maximum: 400 },
+                            categoryId: idSchema,
+                          },
+                          ['position', 'categoryId'],
+                        ),
+                      },
+                      tipCategoryId: idSchema,
+                      deliveryCategoryId: idSchema,
+                      feeCategoryId: idSchema,
+                      depositCategoryId: idSchema,
+                    },
+                    ['documentId', 'items'],
+                  ),
+                },
               },
               ['kind', 'transactionId'],
             ),
@@ -219,9 +254,18 @@ export async function validateProposal(input: unknown): Promise<ProposalInput> {
       if (op.changes.categoryId) opaqueId(op.changes.categoryId);
     } else if (op.kind === 'split_transaction') {
       opaqueId(op.transactionId);
-      if ((op.parts === undefined) === (op.templateId === undefined))
-        throw new ToolError('Rozdělení potřebuje buď parts, nebo templateId (ne obojí).');
+      if ([op.parts, op.templateId, op.fromDocument].filter((x) => x !== undefined).length !== 1)
+        throw new ToolError('Rozdělení potřebuje právě jedno z parts, templateId a fromDocument.');
       if (op.templateId) opaqueId(op.templateId);
+      if (op.fromDocument) {
+        opaqueId(op.fromDocument.documentId);
+        for (const item of op.fromDocument.items) opaqueId(item.categoryId);
+        if (
+          new Set(op.fromDocument.items.map((i) => i.position)).size !==
+          op.fromDocument.items.length
+        )
+          throw new ToolError('Pořadí položky smí být ve fromDocument jen jednou.');
+      }
       for (const part of op.parts ?? []) opaqueId(part.categoryId);
     } else if (op.kind === 'create_rule') {
       if (!op.name.trim()) throw new ToolError('Název pravidla je povinný.');

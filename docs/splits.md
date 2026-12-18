@@ -64,6 +64,24 @@ Jen aktuální vlastník (`transactions:write`), vždy sadou `applyChanges` s au
   částka, protistrana) a části v její měně, snapshot pohybu tyto údaje hlídá i při schválení, review je neměnné a apply hlídá stejné snapshoty. Na jeden pohyb jedna operace a ne zároveň
   `classify_transaction`. Šablony MCP jen čte (`list_split_templates`).
 
+## Rozpad z položek dokladu (RFIN-78)
+
+Když je na pohyb aktivně vázaný doklad s položkami (RFIN-77, `document_items`), vlastník může části spočítat
+z položek: v editoru rozdělení sekce „Rozdělit podle položek dokladu“ (kategorie ke každé položce zboží a ke
+spropitnému, dopravě, poplatkům a zálohám na obaly), přes MCP `split_transaction` s `fromDocument`
+(`documentId`, `items[{position,categoryId}]`, volitelně `tipCategoryId`, `deliveryCategoryId`, `feeCategoryId`,
+`depositCategoryId`). Pravidla (`splits/document.ts`, rozhodl vlastník 18. 12. 2026):
+
+- Zboží jde do kategorií zvolených vlastníkem; spropitné, doprava, poplatky a zálohy na obaly do vlastní zvolené
+  kategorie (bez ní se rozpad odmítne). Nic se neodhaduje z názvu položky.
+- Sleva se rozpočítá poměrně podle součtu zboží v jednotlivých kategoriích v celých nejmenších jednotkách
+  (zaokrouhleno dolů, zbylé jednotky dostanou největší zbytky, při shodě dřívější kategorie). Sleva vyšší než
+  zboží nebo kategorie s nulou či zápornou částkou je chyba.
+- Součet položek musí přesně sedět na částku pohybu a položky musí být v jeho měně; jinak se rozpad odmítne
+  (dílčí platby ani rozdíly se nedorovnávají). Jedna výsledná kategorie není rozpad, nad 20 částí je chyba.
+- Výsledek jsou konkrétní části, které projdou stejnou validací a zápisem jako ruční rozpad (UI je jen předvyplní,
+  uloží se potvrzením; MCP návrh se zapíše až schválením). Doklad přes MCP potřebuje i modul Doklady.
+
 ## Čtení
 
 - `LEDGER_SQL` rozbalí platně rozdělený pohyb na části (kategorie a částka části; Kč dělí `amount_czk` pohybu
