@@ -44,7 +44,11 @@ describe('backup', () => {
     await env.DB.batch(
       Array.from({ length: 25 }, (_, i) => insert.bind(`t${String(i).padStart(2, '0')}`, big)),
     );
-    const query = (sql: string, ...params: unknown[]) => env.DB.prepare(sql).bind(...params);
+    let probes = 0;
+    const query = (sql: string, ...params: unknown[]) => {
+      if (sql.includes(' AS s ')) probes++;
+      return env.DB.prepare(sql).bind(...params);
+    };
     const sizes: number[] = [];
     const ids: string[] = [];
     for await (const rows of tablePages(env.DB, 'tenants', query, '1', 1, 1000)) {
@@ -53,6 +57,7 @@ describe('backup', () => {
     }
     expect(Math.max(...sizes)).toBeLessThanOrEqual(3);
     expect(ids).toHaveLength(25);
+    expect(probes).toBe(1);
     expect(new Set(ids).size).toBe(25);
     const result = await runBackup(env, new Date('2026-12-12T01:30:00Z'));
     expect(result.tables.tenants).toBe(25);
