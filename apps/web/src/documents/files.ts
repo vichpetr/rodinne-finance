@@ -196,6 +196,42 @@ function jpeg(bytes: Uint8Array, start: number, depth: number): number {
   }
   return offset;
 }
+/**
+ * Text PDF bez dat proudů. Komprimovaná data (fotky, písma) jsou náhodné bajty, ve kterých se „#1b“ nebo „/AP“
+ * objeví náhodou. Proud začíná jen klíčovým slovem stream za slovníkem mimo řetězec a komentář, takže
+ * „>> stream“ uvnitř řetězce nic neskryje.
+ */
+function withoutStreamData(text: string): string {
+  let out = '',
+    from = 0,
+    i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === '%') {
+      while (i < text.length && text[i] !== '\n' && text[i] !== '\r') i++;
+    } else if (c === '(') {
+      let depth = 0;
+      for (; i < text.length; i++) {
+        if (text[i] === '\\') i++;
+        else if (text[i] === '(') depth++;
+        else if (text[i] === ')' && --depth === 0) break;
+      }
+      i++;
+    } else if (
+      c === 's' &&
+      text.startsWith('stream', i) &&
+      /^\r?\n/.test(text.slice(i + 6, i + 8)) &&
+      />>\s*$/.test(text.slice(Math.max(0, i - 64), i))
+    ) {
+      const start = i + (text[i + 6] === '\r' ? 8 : 7),
+        end = text.indexOf('endstream', start);
+      if (end < 0) return text;
+      out += text.slice(from, start);
+      from = i = end;
+    } else i++;
+  }
+  return out + text.slice(from);
+}
 export async function detect(bytes: Uint8Array): Promise<DocumentMime> {
   if (!bytes.length || bytes.length > FILE_LIMIT) throw invalid();
   if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
@@ -218,14 +254,15 @@ export async function detect(bytes: Uint8Array): Promise<DocumentMime> {
     }
   }
   const text = new TextDecoder('latin1').decode(bytes);
+  const structure = withoutStreamData(text);
   if (
     !/^%PDF-1\.[0-7][\r\n]/.test(text) ||
     !/%%EOF\s*$/.test(text) ||
     ACTIVE_MARKUP.test(text) ||
     /\/(?:JavaScript|JS|Launch|EmbeddedFiles?|EF|Filespec|Annots?|AP|AcroForm|OpenAction|AA|XFA|RichMedia|Encrypt|ObjStm|XRef)\b/.test(
-      text,
+      structure,
     ) ||
-    /#[0-9a-f]{2}/i.test(text)
+    /#[0-9a-f]{2}/i.test(structure)
   )
     throw invalid();
   let doc;

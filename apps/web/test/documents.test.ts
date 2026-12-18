@@ -33,12 +33,12 @@ const sql = (text: string, ...values: unknown[]) =>
     .run();
 const count = async (table: string) =>
   env.DB.prepare(`SELECT count(*) AS n FROM ${table}`).first<number>('n');
-export function syntheticPdf(extra = ''): Uint8Array {
+export function syntheticPdf(extra = '', data = '', page = ''): Uint8Array {
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>',
-    '<< /Length 0 >>\nstream\n\nendstream',
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R${page} >>`,
+    `<< /Length ${data.length} >>\nstream\n${data}\nendstream`,
   ];
   let body = '%PDF-1.4\n';
   const offsets = [0];
@@ -237,8 +237,12 @@ describe('document format and bounded I/O', () => {
       new Uint8Array([...(await syntheticPng()), 60, 115, 118, 103, 62]),
       await syntheticPng(9999, 9999),
       syntheticPdf('% /J#53 (x)\n'),
+      syntheticPdf('', '', ' /X (>> stream\n) /Annots [] /Y (endstream)'),
+      syntheticPdf('', '', ' /X (a\\) >> stream\n) /J#53 (endstream)'),
     ])
       await expect(detect(bytes)).rejects.toThrow();
+    // Data proudu (komprimovaná fotka, písmo) obsahují náhodné bajty jako „#1b“ nebo „/AP“.
+    expect(await detect(syntheticPdf('', 'x#1b/AP /JS #EA\u0010y'))).toBe('application/pdf');
     const png = await syntheticPng();
     png[35] = png[35]! ^ 1;
     await expect(detect(png)).rejects.toThrow();
