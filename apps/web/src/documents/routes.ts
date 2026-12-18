@@ -21,6 +21,7 @@ import {
   revertAutoLink,
   selectableTransactions,
   STATUS_LABELS,
+  suggestTransactions,
   WINDOW_AFTER,
   WINDOW_BEFORE,
 } from './matching';
@@ -158,7 +159,7 @@ export function documentRoutes() {
     if (owner) {
       const recent = await scope
         .prepare(
-          `SELECT u.id,u.name,u.state,EXISTS(SELECT 1 FROM document_intakes i WHERE i.tenant_id=u.tenant_id AND i.sha256=u.expected_hash) AS intake,r.status AS ai_status,r.result AS ai_result,r.error AS ai_error FROM document_uploads u LEFT JOIN document_ai_reads r ON r.tenant_id=u.tenant_id AND r.sha256=u.expected_hash AND u.state='verified' WHERE u.tenant_id=?1 AND u.user_id=?2 AND u.connection_id IS NULL AND u.origin='user' ORDER BY u.created_at DESC LIMIT 30`,
+          `SELECT u.id,u.name,u.state,i.id IS NOT NULL AS intake,i.amount AS intake_amount,i.currency AS intake_currency,i.document_date AS intake_date,i.vs AS intake_vs,r.status AS ai_status,r.result AS ai_result,r.error AS ai_error FROM document_uploads u LEFT JOIN document_intakes i ON i.tenant_id=u.tenant_id AND i.sha256=u.expected_hash LEFT JOIN document_ai_reads r ON r.tenant_id=u.tenant_id AND r.sha256=u.expected_hash AND u.state='verified' WHERE u.tenant_id=?1 AND u.user_id=?2 AND u.connection_id IS NULL AND u.origin='user' ORDER BY u.created_at DESC LIMIT 30`,
           c.get('user').id,
         )
         .all<{
@@ -166,6 +167,10 @@ export function documentRoutes() {
           name: string;
           state: string;
           intake: number;
+          intake_amount: number | null;
+          intake_currency: string | null;
+          intake_date: string | null;
+          intake_vs: string | null;
           ai_status: 'pending' | 'running' | 'done' | 'failed' | null;
           ai_result: string | null;
           ai_error: string | null;
@@ -184,13 +189,56 @@ export function documentRoutes() {
           currency: string;
           counterparty_name: string | null;
         }>();
+      const option = (
+        t: {
+          id: string;
+          bookedAt: string;
+          amountMinor: number;
+          currency: string;
+          counterpartyName: string | null;
+        },
+        selected = false,
+      ) =>
+        `<option value="${escape(t.id)}"${selected ? ' selected' : ''}>${escape(`${formatDate(t.bookedAt)} · ${formatMinorAmount(t.amountMinor, t.currency)} · ${t.counterpartyName ?? 'neuvedená protistrana'}`)}</option>`;
       const options = tx.results
-        .map(
-          (t) =>
-            `<option value="${escape(t.id)}">${escape(`${formatDate(t.booked_at)} · ${formatMinorAmount(t.amount, t.currency)} · ${t.counterparty_name ?? 'neuvedená protistrana'}`)}</option>`,
+        .map((t) =>
+          option({
+            id: t.id,
+            bookedAt: t.booked_at,
+            amountMinor: t.amount,
+            currency: t.currency,
+            counterpartyName: t.counterparty_name,
+          }),
         )
         .join('');
-      upload = `<section class="card"><h2>Nahrát originál</h2><p>PDF, PNG nebo fotka JPEG, nejvýše 10 MiB. Na telefonu můžete účtenku rovnou vyfotit; fotku z iPhonu ve formátu HEIC telefon při nahrání sám převede na JPEG. PDF bez anotací, formulářů, příloh a aktivních prvků; PNG bez metadat, 8 bitů, do 4 milionů pixelů; JPEG do 50 milionů pixelů. Soubory se vždy stahují jako příloha. Upload ještě nezveřejní dokument ani vazbu.</p><form class="stack" method="post" enctype="multipart/form-data" action="${base}/nahrat" data-upload data-upload-files="1" data-upload-ext="pdf,png,jpg,jpeg" data-upload-continue><label class="dropzone"><span>Přetáhněte doklady kamkoli na stránku nebo jich vyberte víc najednou</span><input type="file" name="file" accept="application/pdf,image/png,image/jpeg" multiple required><span class="muted" data-files></span></label>${button('Nahrát a ověřit', { icon: 'upload' })}</form><h3>Vlastní poslední nahrávání</h3><ul>${recent.results.map((u) => `<li><span class="document-text">${escape(u.name)}</span> – ${u.state === 'verified' ? 'Ověřeno, čeká na návrh vazby' : u.state === 'finalizing' ? 'Ověřuje se' : 'Nedokončeno'}${u.state === 'verified' ? `<form class="stack" method="post" action="${base}/navrh"><input type="hidden" name="kind" value="link_document"><input type="hidden" name="uploadId" value="${escape(u.id)}"><label>Pohyb (posledních 50; jiné ID lze zadat přes MCP)<select name="transactionId">${options}</select></label>${button('Navrhnout vazbu', { icon: 'link' })}</form>${aiOf(u) ? `<p>Přečteno přes AI: ${readSummary(aiOf(u)!)}</p>` : readStatus(base, u.id, u.ai_status ? { status: u.ai_status, error: u.ai_error } : null, aiOn)}${u.intake ? '' : factsForm(base, u.id, aiOf(u) ? factsPrefill(aiOf(u)!) : null)}` : ''}</li>`).join('')}</ul></section>${aiSettings(base, !!aiConfig(c.env), aiOn)}<section class="card"><h2>Očekávaný doklad</h2><p>Pouze výslovně označené pohyby se objeví mezi chybějícími doklady.</p><form class="stack" method="post" action="${base}/navrh"><input type="hidden" name="kind" value="expect_document"><label>Pohyb<select name="transactionId">${options}</select></label><label>Očekávání<select name="expected"><option value="1">Doklad je očekáván</option><option value="0">Doklad není očekáván</option></select></label><label>Poznámka<input name="note" maxlength="1000"></label>${button('Navrhnout očekávání', { icon: 'plus' })}</form></section>`;
+      // Údaje k nabídce pohybů: uložené údaje dokladu mají přednost před přečtením přes AI.
+      const factsOf = (u: (typeof recent.results)[number]) => {
+        if (u.intake_amount !== null && u.intake_currency && u.intake_date)
+          return {
+            amountMinor: u.intake_amount,
+            currency: u.intake_currency,
+            date: u.intake_date,
+            vs: u.intake_vs,
+          };
+        const a = aiOf(u),
+          date = a?.taxableDate ?? a?.issueDate;
+        return a?.totalMinor && a.currency && date
+          ? { amountMinor: a.totalMinor, currency: a.currency, date, vs: a.vs }
+          : null;
+      };
+      const linkSelect = new Map<string, string>();
+      for (const u of recent.results) {
+        if (u.state !== 'verified') continue;
+        const facts = factsOf(u);
+        const found = facts ? await suggestTransactions(scope, facts) : [];
+        linkSelect.set(
+          u.id,
+          found.length
+            ? `<label>Pohyb<select name="transactionId"><optgroup label="Odpovídá částkou a datem dokladu">${found.map((t, i) => option(t, i === 0)).join('')}</optgroup><optgroup label="Posledních 50 pohybů">${options}</optgroup></select></label>`
+            : `${facts ? `<p class="muted">Pohyb se stejnou částkou v ${escape(facts.currency)} od ${escape(formatDate(addDays(facts.date, -WINDOW_BEFORE)))} do ${escape(formatDate(addDays(facts.date, WINDOW_AFTER)))} bez jiného dokladu jsem nenašel.</p>` : ''}<label>Pohyb (posledních 50; jiné ID lze zadat přes MCP)<select name="transactionId">${options}</select></label>`,
+        );
+      }
+      upload = `<section class="card"><h2>Nahrát originál</h2><p>PDF, PNG nebo fotka JPEG, nejvýše 10 MiB. Na telefonu můžete účtenku rovnou vyfotit; fotku z iPhonu ve formátu HEIC telefon při nahrání sám převede na JPEG. PDF bez anotací, formulářů, příloh a aktivních prvků; PNG bez metadat, 8 bitů, do 4 milionů pixelů; JPEG do 50 milionů pixelů. Soubory se vždy stahují jako příloha. Upload ještě nezveřejní dokument ani vazbu.</p><form class="stack" method="post" enctype="multipart/form-data" action="${base}/nahrat" data-upload data-upload-files="1" data-upload-ext="pdf,png,jpg,jpeg" data-upload-continue><label class="dropzone"><span>Přetáhněte doklady kamkoli na stránku nebo jich vyberte víc najednou</span><input type="file" name="file" accept="application/pdf,image/png,image/jpeg" multiple required><span class="muted" data-files></span></label>${button('Nahrát a ověřit', { icon: 'upload' })}</form><h3>Vlastní poslední nahrávání</h3><ul>${recent.results.map((u) => `<li><span class="document-text">${escape(u.name)}</span> – ${u.state === 'verified' ? 'Ověřeno, čeká na návrh vazby' : u.state === 'finalizing' ? 'Ověřuje se' : 'Nedokončeno'}${u.state === 'verified' ? `<form class="stack" method="post" action="${base}/navrh"><input type="hidden" name="kind" value="link_document"><input type="hidden" name="uploadId" value="${escape(u.id)}">${linkSelect.get(u.id) ?? ''}${button('Navrhnout vazbu', { icon: 'link' })}</form>${aiOf(u) ? `<p>Přečteno přes AI: ${readSummary(aiOf(u)!)}</p>` : readStatus(base, u.id, u.ai_status ? { status: u.ai_status, error: u.ai_error } : null, aiOn)}${u.intake ? '' : factsForm(base, u.id, aiOf(u) ? factsPrefill(aiOf(u)!) : null)}` : ''}</li>`).join('')}</ul></section>${aiSettings(base, !!aiConfig(c.env), aiOn)}<section class="card"><h2>Očekávaný doklad</h2><p>Pouze výslovně označené pohyby se objeví mezi chybějícími doklady.</p><form class="stack" method="post" action="${base}/navrh"><input type="hidden" name="kind" value="expect_document"><label>Pohyb<select name="transactionId">${options}</select></label><label>Očekávání<select name="expected"><option value="1">Doklad je očekáván</option><option value="0">Doklad není očekáván</option></select></label><label>Poznámka<input name="note" maxlength="1000"></label>${button('Navrhnout očekávání', { icon: 'plus' })}</form></section>`;
     }
     return c.html(
       await tenantPage(

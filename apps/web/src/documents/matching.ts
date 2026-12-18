@@ -779,6 +779,43 @@ export async function intakeOriginal(
   return originalResponse(obj.body, row);
 }
 
+/**
+ * Nabídka pohybů k nahranému dokladu podle přečtených údajů: stejná měna a částka (nebo VS) v okně data,
+ * bez aktivního dokladu, nejbližší datum první. Jen předvyplní výběr; vazbu dál potvrzuje vlastník.
+ */
+export async function suggestTransactions(
+  scope: TenantScope,
+  f: { amountMinor: number; currency: string; date: string; vs: string | null },
+) {
+  requireMatchReader(scope);
+  if (!calendarDate(f.date) || !Number.isSafeInteger(f.amountMinor) || f.amountMinor === 0)
+    return [];
+  const vs = f.vs?.replace(/\D/g, '').replace(/^0+/, '') || null;
+  const rows = await scope
+    .prepare(
+      `SELECT t.id,substr(t.booked_at,1,10) AS bookedAt,t.amount AS amountMinor,t.currency,
+        CASE WHEN length(t.counterparty_name)<=1000 THEN t.counterparty_name END AS counterpartyName
+       FROM transactions t WHERE t.tenant_id=?1 AND t.booked_at>=?2 AND substr(t.booked_at,1,10)<=?3
+        AND t.currency=?4 AND (abs(t.amount)=?5 OR (?6 IS NOT NULL AND t.vs IS NOT NULL AND ltrim(trim(t.vs),'0')=?6))
+        AND NOT EXISTS(SELECT 1 FROM document_links l WHERE l.tenant_id=t.tenant_id AND l.transaction_id=t.id AND l.active=1)
+       ORDER BY abs(julianday(substr(t.booked_at,1,10))-julianday(?7)),t.id LIMIT 10`,
+      addDays(f.date, -WINDOW_BEFORE),
+      addDays(f.date, WINDOW_AFTER),
+      f.currency,
+      Math.abs(f.amountMinor),
+      vs,
+      f.date,
+    )
+    .all<{
+      id: string;
+      bookedAt: string;
+      amountMinor: number;
+      currency: string;
+      counterpartyName: string | null;
+    }>();
+  return rows.results;
+}
+
 /** Ruční výběr pohybu téže rodiny bez aktivního dokladu, nezávisle na uložených kandidátech. */
 export async function selectableTransactions(
   scope: TenantScope,
