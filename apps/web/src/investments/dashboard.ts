@@ -32,28 +32,45 @@ export type DashboardFilters = {
   platform?: string | undefined;
   assetType?: string | undefined;
   currency?: string | undefined;
+  includeClosed?: boolean | undefined;
 };
 
 /**
- * Hranice portfolia z filtrů. Vybraný produkt má přednost (přepnutí grafu na produkt). Bez filtru zůstává
- * výchozí výběr `investmentReturns` (všechny produkty neuzavřené před začátkem období). `explicit` vynutí
+ * Hranice portfolia z filtrů. Vybraný produkt má přednost (přepnutí grafu na produkt). Produkty ukončené
+ * do konce období jsou v archivu (`archived`) a do hranice patří jen s `includeClosed`; pak platí výchozí
+ * výběr `investmentReturns` (všechny produkty neuzavřené před začátkem období). `explicit` vynutí
  * výslovný seznam, když volající některé produkty z hranice vyřadil (spoření nahrazené spořicími účty).
  */
 export function portfolioBoundary(meta: ProductMeta[], f: DashboardFilters, explicit = false) {
-  if (f.productId) {
-    const product = meta.find((m) => m.id === f.productId);
-    return { selected: product ? [product] : [], productIds: product ? [product.id] : [] };
-  }
-  const filtered = !!(f.personId || f.platform || f.assetType || f.currency);
-  const selected = meta.filter(
+  const matching = meta.filter(
     (m) =>
-      !(m.closedAt !== null && m.closedAt < f.from) &&
       (!f.personId || m.personId === f.personId) &&
       (!f.platform || m.platform === f.platform) &&
       (!f.assetType || m.assetType === f.assetType) &&
       (!f.currency || m.currency === f.currency),
   );
-  return { selected, productIds: filtered || explicit ? selected.map((m) => m.id) : undefined };
+  const archived = matching.filter((m) => m.closedAt !== null && m.closedAt <= f.to);
+  if (f.productId) {
+    const product = meta.find((m) => m.id === f.productId);
+    return {
+      selected: product ? [product] : [],
+      productIds: product ? [product.id] : [],
+      archived,
+    };
+  }
+  const filtered = !!(f.personId || f.platform || f.assetType || f.currency);
+  // Archiv: bez includeClosed vypadne každý produkt ukončený do konce období, i s historií v něm.
+  const hidden = (m: ProductMeta) =>
+    m.closedAt !== null && (m.closedAt < f.from || (!f.includeClosed && m.closedAt <= f.to));
+  const selected = matching.filter((m) => !hidden(m));
+  const hidesInPeriod =
+    !f.includeClosed &&
+    matching.some((m) => m.closedAt !== null && m.closedAt >= f.from && m.closedAt <= f.to);
+  return {
+    selected,
+    productIds: filtered || explicit || hidesInPeriod ? selected.map((m) => m.id) : undefined,
+    archived,
+  };
 }
 
 export type FlowsState =

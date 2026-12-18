@@ -117,6 +117,7 @@ export function investmentDashboardRoutes() {
       platform: q('platforma'),
       assetType: q('typ'),
       currency: q('mena'),
+      includeClosed: q('archiv') === '1',
     };
     try {
       period(filters.from, filters.to);
@@ -182,6 +183,7 @@ export function investmentDashboardRoutes() {
         platforma: filters.platform,
         typ: filters.assetType,
         mena: filters.currency,
+        archiv: filters.includeClosed ? '1' : undefined,
         ...extra,
       };
       for (const [k, v] of Object.entries(all)) if (v) params.set(k, v);
@@ -202,6 +204,7 @@ export function investmentDashboardRoutes() {
         filters.platform && `Platforma: ${filters.platform}`,
         filters.assetType && `Typ: ${STATES[filters.assetType] ?? filters.assetType}`,
         filters.currency && `Měna: ${filters.currency}`,
+        filters.includeClosed && 'Včetně ukončených',
       ]),
       active: !!(
         q('od') ||
@@ -210,7 +213,8 @@ export function investmentDashboardRoutes() {
         filters.productId ||
         filters.platform ||
         filters.assetType ||
-        filters.currency
+        filters.currency ||
+        filters.includeClosed
       ),
       open: false,
       fields: [
@@ -242,6 +246,7 @@ export function investmentDashboardRoutes() {
           filters.assetType,
         ),
         select('mena', 'Měna', unique(meta.map((m) => [m.currency, m.currency])), filters.currency),
+        `<label class="check"><input type="checkbox" name="archiv" value="1"${filters.includeClosed ? ' checked' : ''}> Zahrnout ukončené produkty (archiv)</label>`,
         rent ? `<input type="hidden" name="renta" value="${escape(rawRent!)}">` : '',
         withholding ? `<input type="hidden" name="srazka" value="${escape(rawWithholding!)}">` : '',
       ],
@@ -249,17 +254,38 @@ export function investmentDashboardRoutes() {
 
     const intro = `<p class="iv-nav">${linkButton('Evidence, toky a plány', `${base}?od=${encodeURIComponent(filters.from)}&do=${encodeURIComponent(filters.to)}${filters.productId ? `&produkt=${encodeURIComponent(filters.productId)}` : ''}`, { variant: 'secondary' })}</p>`;
     const head = `<h1>Investice – přehled ${infoTip('investice-prehled', 'Grafy a karty jen skládají výsledky výpočtu výnosu (RFIN-31) a nákladů (RFIN-41). Body grafu jsou skutečné snímky, čáry je jen spojují. Vklady a výnos jsou známé jen z ověřených zaznamenaných plateb; bez nich se neukazují (nejsou nula). Hodnoty v primární měně domácnosti jsou přepočtené kurzem ČNB ke dni každého snímku; bez kurzu jsou neznámé, ne nula.', 'Jak přehled číst')}</h1>`;
+    const archiveHtml =
+      selectedProduct || !boundary.archived.length
+        ? ''
+        : `<details class="iv-table iv-archive"><summary><h2>Archiv – ukončené investice (${boundary.archived.length})</h2></summary><p>${
+            filters.includeClosed
+              ? `Ukončené produkty jsou teď započtené v grafech, kartách i výnosu. <a href="${escape(keep({ archiv: undefined }))}">Skrýt je z přehledu</a>.`
+              : `Produkty ukončené do konce období nejsou v grafech, kartách ani výnosu portfolia. Jejich data zůstávají v evidenci. <a href="${escape(keep({ archiv: '1' }))}">Zahrnout je do přehledu</a>.`
+          }</p><div class="table-wrap" tabindex="0" role="region" aria-label="Archiv ukončených investic"><table><thead><tr><th>Produkt</th><th>Platforma / osoba</th><th>Ukončeno</th></tr></thead><tbody>${[
+            ...boundary.archived,
+          ]
+            .sort(
+              (a, b) =>
+                b.closedAt!.localeCompare(a.closedAt!) || a.name.localeCompare(b.name, 'cs'),
+            )
+            .map(
+              (m) =>
+                `<tr><td><a href="${escape(productLink(m.id))}">${escape(m.name)}</a><br>${escape(m.currency)}</td><td>${escape(m.platform)}<br>${escape(m.personName)}</td><td>${escape(formatDate(m.closedAt!))}</td></tr>`,
+            )
+            .join('')}</tbody></table></div></details>`;
     if (!meta.length || !boundary.selected.length || !returns) {
       const message = limitError
         ? `Přehled teď nelze spočítat: ${escape(limitError)}`
         : meta.length
-          ? 'Filtru neodpovídá žádný produkt neuzavřený před začátkem období.'
+          ? filters.includeClosed
+            ? 'Filtru neodpovídá žádný produkt neuzavřený před začátkem období.'
+            : 'Filtru neodpovídá žádný aktivní produkt. Ukončené produkty jsou v archivu.'
           : 'Zatím není evidovaný žádný investiční produkt.';
       return c.html(
         await tenantPage(
           c,
           'Investice – přehled',
-          `<div class="investment-dashboard">${head}${intro}${filterForm}${callout('info', message)}${savings}</div>`,
+          `<div class="investment-dashboard">${head}${intro}${filterForm}${callout('info', message)}${savings}${archiveHtml}</div>`,
         ),
       );
     }
@@ -573,6 +599,7 @@ export function investmentDashboardRoutes() {
         platforma: filters.platform,
         typ: filters.assetType,
         mena: filters.currency,
+        archiv: filters.includeClosed ? '1' : undefined,
       },
     )
       .filter(([, v]) => v)
@@ -583,12 +610,12 @@ export function investmentDashboardRoutes() {
 
     const scope = selectedProduct
       ? `Produkt <strong>${escape(selectedProduct.name)}</strong> – <a href="${escape(keep({}))}">zpět na portfolio</a>`
-      : `${productCount(results.length)} v hranici portfolia${boundary.productIds ? ' podle filtru (toky mezi nimi jsou interní, ostatní externí)' : ' (všechny neuzavřené před začátkem období)'}`;
+      : `${productCount(results.length)} v hranici portfolia${boundary.productIds ? ' podle filtru (toky mezi nimi jsou interní, ostatní externí)' : ' (všechny neuzavřené před začátkem období)'}${filters.includeClosed ? ', včetně ukončených' : boundary.archived.length ? ', bez ukončených produktů z archivu' : ''}`;
     return c.html(
       await tenantPage(
         c,
         'Investice – přehled',
-        `<div class="investment-dashboard">${head}${intro}${filterForm}<p>${scope}. Období ${escape(formatDate(filters.from))} – ${escape(formatDate(filters.to))}; počáteční ocenění může být až 31 dní před začátkem. Úplnost historie plateb není ověřena.</p>${noFlowsNotice}${total}${cards}${savings}<h2>Vývoj v čase</h2>${charts}${comparison}${compositionHtml}${detail}${annuitySection(returns.annuityScenario, rentForm, 'investice-prehled-renta')}</div>`,
+        `<div class="investment-dashboard">${head}${intro}${filterForm}<p>${scope}. Období ${escape(formatDate(filters.from))} – ${escape(formatDate(filters.to))}; počáteční ocenění může být až 31 dní před začátkem. Úplnost historie plateb není ověřena.</p>${noFlowsNotice}${total}${cards}${savings}<h2>Vývoj v čase</h2>${charts}${comparison}${compositionHtml}${detail}${annuitySection(returns.annuityScenario, rentForm, 'investice-prehled-renta')}${archiveHtml}</div>`,
       ),
     );
   });
