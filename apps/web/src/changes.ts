@@ -236,7 +236,15 @@ const ENTITIES: Record<
     module: 'transactions',
     actions: ['insert', 'update'],
     undoActions: ['delete'],
-    columns: ['name', 'currency', 'valid_from', 'valid_to', 'archived'],
+    columns: [
+      'name',
+      'currency',
+      'valid_from',
+      'valid_to',
+      'archived',
+      'match_account',
+      'match_vs',
+    ],
   },
   split_template_lines: {
     module: 'transactions',

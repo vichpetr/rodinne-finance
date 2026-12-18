@@ -5,6 +5,7 @@ import { receiveEmail } from './email';
 import { errorSummary } from './log';
 import {
   runDocumentMatching,
+  runTemplateSplits,
   runMaintenance,
   runRates,
   runRecurrenceDetection,
@@ -47,6 +48,11 @@ export default {
           runRecurrenceDetection(env)
             .then((r) => console.log('recurrence done', JSON.stringify(r)))
             .catch((err) => console.error('recurrence failed', errorSummary(err))),
+        )
+        .then(() =>
+          runTemplateSplits(env)
+            .then((r) => console.log('template splits done', JSON.stringify(r)))
+            .catch((err) => console.error('template splits failed', errorSummary(err))),
         )
         .then(() =>
           runDocumentMatching(env)

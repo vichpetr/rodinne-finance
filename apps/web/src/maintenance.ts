@@ -2,6 +2,7 @@ import { reevaluateIntakes } from './documents/matching';
 import { fillAmountCzk, syncCnbRates } from './fx';
 import { errorSummary } from './log';
 import { pairInternalTransfers } from './pairing';
+import { proposeTemplateSplits, type AutoRun } from './splits/auto';
 import { detectRecurrence, type RecurrenceRun } from './recurrence/run';
 import { TenantScope } from './tenancy';
 import type { Bindings } from './types';
@@ -72,6 +73,23 @@ export async function runDocumentMatching(
   for (const scope of await systemScopes(env.DB)) {
     try {
       result[scope.tenantId] = await reevaluateIntakes(scope, today);
+    } catch (error) {
+      result[scope.tenantId] = { error: errorSummary(error) };
+    }
+  }
+  return result;
+}
+
+/** Noční návrhy rozpadu podle pravidel šablon (RFIN-81). Chyba jedné rodiny nezastaví ostatní. */
+export async function runTemplateSplits(
+  env: Pick<Bindings, 'DB'>,
+  today = new Date().toISOString().slice(0, 10),
+): Promise<Record<string, { proposed: number; skipped: number } | { error: string }>> {
+  const result: Record<string, { proposed: number; skipped: number } | { error: string }> = {};
+  for (const scope of await systemScopes(env.DB)) {
+    try {
+      const run: AutoRun = await proposeTemplateSplits(scope, today);
+      result[scope.tenantId] = { proposed: run.proposed.length, skipped: run.skipped };
     } catch (error) {
       result[scope.tenantId] = { error: errorSummary(error) };
     }
