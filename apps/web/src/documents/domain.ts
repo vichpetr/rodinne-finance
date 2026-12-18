@@ -419,6 +419,25 @@ export async function proposeDocuments(
         )
         .all<Row>();
       if (!old.results.length && !op.items.length) throw bad();
+      // Záruka vázaná na položku drží pořadí; nový seznam musí mít na tom místě tutéž položku (stejný název).
+      const bound = await scope
+        .prepare(
+          `SELECT ${columns.document_warranties} FROM document_warranties WHERE tenant_id=?1 AND document_id=?2 AND item_position IS NOT NULL`,
+          op.documentId,
+        )
+        .all<Row>();
+      for (const w of bound.results) {
+        const position = Number(w.item_position),
+          before = old.results.find((i) => Number(i.position) === position),
+          after = op.items[position - 1];
+        const name = (v: string) => v.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim() || '-';
+        if (!before || !after || name(after.name) !== before.name)
+          throw new ToolError(
+            `Na položku ${position} je navázaná záruka „${String(w.name)}“; nový seznam ji musí mít na stejném místě se stejným názvem, nebo záruku nejdřív upravte.`,
+          );
+        const { id, ...values } = w;
+        expected.push({ entity: 'document_warranties', id: String(id), values });
+      }
       for (const item of old.results) {
         const { id, ...values } = item;
         expected.push({ entity: 'document_items', id: String(id), values });
