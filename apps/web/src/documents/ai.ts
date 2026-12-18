@@ -310,6 +310,16 @@ export async function requestRead(
   sha: string,
 ): Promise<void> {
   if (!/^[0-9a-f]{64}$/.test(sha)) throw new ToolError('Doklad nebyl nalezen.');
+  // Poslední pokus přerušený s propadlým leasem se uzavře jako selhaný, aby šel spustit znovu.
+  await scope
+    .prepare(
+      `UPDATE document_ai_reads SET status = 'failed', error = 'Čtení se nedokončilo ani na poslední pokus.', lease_until = NULL,
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       WHERE status = 'running' AND attempts >= ${MAX_ATTEMPTS}
+         AND lease_until < strftime('%Y-%m-%dT%H:%M:%fZ', 'now') AND tenant_id = ?1 AND sha256 = ?2`,
+      sha,
+    )
+    .run();
   const r = await scope
     .prepare(
       `INSERT INTO document_ai_reads (tenant_id, sha256, status, requested_by)
@@ -472,6 +482,12 @@ export async function runDocumentAiReads(
 ): Promise<{ off: true } | { processed: number; done: number }> {
   const config = aiConfig(env);
   if (!config) return { off: true };
+  await env.DB.prepare(
+    `UPDATE document_ai_reads SET status = 'failed', error = 'Čtení se nedokončilo ani na poslední pokus.', lease_until = NULL,
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       WHERE status = 'running' AND attempts >= ${MAX_ATTEMPTS}
+         AND lease_until < strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
+  ).run();
   const rows = await env.DB.prepare(
     `SELECT r.tenant_id, r.sha256, t.name FROM document_ai_reads r JOIN tenants t ON t.id = r.tenant_id
      WHERE t.archived_at IS NULL AND t.document_ai = 1 AND r.attempts < ${MAX_ATTEMPTS}

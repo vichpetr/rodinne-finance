@@ -202,6 +202,24 @@ describe('AI document reading', () => {
     expect(await readRow(owner(), sha)).toMatchObject({ status: 'pending', error: null });
   });
 
+  it('closes an interrupted last attempt so the owner can retry it', async () => {
+    await setAiEnabled(owner(), 'owner', true);
+    await requestRead(owner(), 'owner', sha);
+    const stuck = () =>
+      env.DB.prepare(
+        "UPDATE document_ai_reads SET status='running', attempts=3, lease_until='2000-01-01T00:00:00.000Z'",
+      ).run();
+    await stuck();
+    expect(await runDocumentAiReads({ ...env, DOCUMENT_AI_KEY: 'k' }, reply(READ))).toEqual({
+      processed: 0,
+      done: 0,
+    });
+    expect(await readRow(owner(), sha)).toMatchObject({ status: 'failed' });
+    await stuck();
+    await requestRead(owner(), 'owner', sha);
+    expect(await readRow(owner(), sha)).toMatchObject({ status: 'pending', error: null });
+  });
+
   it('runs hourly only with a key, for households that opted in', async () => {
     await setAiEnabled(owner(), 'owner', true);
     await requestRead(owner(), 'owner', sha);

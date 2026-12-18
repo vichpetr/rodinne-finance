@@ -236,7 +236,7 @@ ${picker}</div>`,
 <label>Protistrana<input name="counterpartyName" maxlength="200" value="${escape(tax?.counterparty_name ?? ai?.supplierName ?? '')}"></label>
 <label>DIČ protistrany<input name="counterpartyVatId" maxlength="14" pattern="[A-Za-z]{2}[0-9A-Za-z]{2,12}" value="${escape(tax?.counterparty_vat_id ?? ai?.supplierVatId ?? '')}"></label>
 <label>Evidenční číslo dokladu<input name="documentNumber" maxlength="100" value="${escape(tax?.document_number ?? ai?.documentNumber ?? '')}"></label>
-<label>Datum uskutečnění plnění (DUZP)<input type="date" name="taxableOn" required value="${escape(tax?.taxable_on ?? ai?.taxableDate ?? ai?.issueDate ?? '')}"></label>
+<label>Datum uskutečnění plnění (DUZP)<input type="date" name="taxableOn" required value="${escape(tax?.taxable_on ?? ai?.taxableDate ?? '')}"></label>
 <label>Podíl podnikání (%)<input name="businessShare" type="number" min="1" max="100" required value="${tax?.business_share ?? 100}"></label>
 ${lineFields}
 <label>Poznámka<input name="note" maxlength="1000" value="${escape(tax?.note ?? '')}"></label>
