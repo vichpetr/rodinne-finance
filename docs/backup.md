@@ -78,12 +78,25 @@ Aplikace má dvě nezávislé zálohy:
 
 - Gzip NDJSON, řádek `{"table": "…", "row": {…}}`. Nejdřív řádek `tenants` rodiny, pak všechny tabulky se
   sloupcem `tenant_id` filtrované `WHERE tenant_id = ?1` (přes `TenantScope`), stránkované po 1000 řádcích.
-- Vynechané: `sessions`, `pdf_passwords`, `drive_backups`, `document_grants`, `mcp_*`,
+- Vynechané: `sessions`, `pdf_passwords`, `drive_backups`, `drive_document_copies`, `document_grants`, `mcp_*`,
   `transaction_save_receipts`, `category_catalog_rows`, `category_catalog_seals`, `category_catalog_restore`,
-  `category_catalog_execution`. Globální tabulky (`users`, kurzy) a originály souborů z R2 (PDF výpisy, doklady)
-  v záloze nejsou. Tagy (`tags`, `transaction_tags`, RFIN-53) mají `tenant_id`, záloha je proto zahrnuje bez výjimky.
+  `category_catalog_execution`. Globální tabulky (`users`, kurzy) a originály bankovních výpisů z R2 v záloze nejsou;
+  originály dokladů jdou vedle zálohy jako samostatné soubory (viz Originály dokladů). Tagy (`tags`, `transaction_tags`, RFIN-53) mají `tenant_id`, záloha je proto zahrnuje bez výjimky.
   Stejně rozpad plateb (`transaction_splits`, `split_templates`, `split_template_lines`, RFIN-62, docs/splits.md).
 - Komprimovaná velikost nad 50 MiB se odmítne se srozumitelnou chybou.
+
+### Originály dokladů (RFIN-76)
+
+- Daňové doklady se uchovávají 10 let (§ 35 zákona o DPH), R2 je jen v Cloudflare. Po úspěšné záloze dat proto běh
+  nahraje do stejné složky originály dokladů rodiny, které tam pod aktuálním klíčem ještě nejsou: zveřejněné
+  doklady (`documents`) a doklady přijaté k párování (`document_intakes` s ověřeným nahráním). Každý originál je
+  samostatný soubor `rodinne-finance-<rodina>-doklad-<sha256>-<otisk klíče>.rfdoc`, šifrovaný stejně jako záloha.
+- Inkrementálně: `drive_document_copies` (migrace 0045) drží, co už leží v které složce pod kterým klíčem. Nová
+  složka nebo nový klíč znamená nové kopie všech originálů; starší soubory zůstávají. `.rfdoc` úklid záloh nemaže.
+- Jeden běh nahraje nejvýš 100 originálů a 200 MiB, zbytek dožene další běh. Pořadí začíná náhodně, aby opakovaně selhávající originály nezablokovaly ostatní. Chyba jednoho originálu (např. chybí
+  v R2) zálohu dat nezneplatní; stránka Záloha ukazuje „N z M na Disku“.
+- Obnova: `node scripts/decrypt-backup.mjs <soubor.rfdoc> klic.json > doklad.pdf` vypíše bajty originálu a ověří
+  SHA-256 z hlavičky.
 
 ### Formát `.rfbak`
 
@@ -93,7 +106,8 @@ Aplikace má dvě nezávislé zálohy:
 
 Hlavička: `format` (`rodinne-finance-backup`), `version` (1), `alg` (`ECDH-P256+HKDF-SHA256+AES-256-GCM`),
 `tenant`, `created_at`, `key_fingerprint`, `epk` (efemérní veřejný klíč, nekomprimovaný bod P-256 base64), `iv`
-(12 B), `salt` (32 B), `compression`, `content`, `tables` (počty řádků po tabulkách = manifest).
+(12 B), `salt` (32 B), `compression`, `content`, `tables` (počty řádků po tabulkách = manifest). Originál dokladu
+(`.rfdoc`) má `content: "document"`, `compression: "none"`, prázdné `tables` a navíc `sha256` a `mime` originálu.
 
 Klíč: `ECDH(efemérní soukromý, veřejný klíč rodiny)` → HKDF-SHA-256 (salt, info `rodinne-finance-backup-v1`) →
 AES-256-GCM. AAD je celý řádek hlavičky, takže změna manifestu nebo parametrů dešifrování rozbije.

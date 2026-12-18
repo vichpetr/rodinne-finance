@@ -16,9 +16,13 @@ export type BackupHeader = {
   epk: string;
   iv: string;
   salt: string;
-  compression: 'gzip';
-  content: 'ndjson';
+  compression: 'gzip' | 'none';
+  /** ndjson = data rodiny, document = originál dokladu (bajty beze změny, RFIN-76). */
+  content: 'ndjson' | 'document';
   tables: Record<string, number>;
+  /** Jen u dokladu: SHA-256 a typ originálu, po dešifrování se hash ověří. */
+  sha256?: string;
+  mime?: string;
 };
 
 export type BackupKeyPair = { publicKey: string; fingerprint: string; privateJwk: JsonWebKey };
@@ -82,7 +86,12 @@ export async function deriveBackupKey(
 export async function encryptBackup(
   recipientSpki: string,
   plaintext: Uint8Array<ArrayBuffer>,
-  meta: { tenant: string; createdAt: string; tables: Record<string, number> },
+  meta: {
+    tenant: string;
+    createdAt: string;
+    tables: Record<string, number>;
+    document?: { sha256: string; mime: string };
+  },
 ): Promise<Uint8Array<ArrayBuffer>> {
   const spki = fromBase64(recipientSpki);
   const recipient = await crypto.subtle.importKey('spki', spki, ECDH, false, []);
@@ -101,9 +110,10 @@ export async function encryptBackup(
     epk: toBase64(epk),
     iv: toBase64(iv),
     salt: toBase64(salt),
-    compression: 'gzip',
-    content: 'ndjson',
+    compression: meta.document ? 'none' : 'gzip',
+    content: meta.document ? 'document' : 'ndjson',
     tables: meta.tables,
+    ...(meta.document ? { sha256: meta.document.sha256, mime: meta.document.mime } : {}),
   };
   const headerBytes = new TextEncoder().encode(JSON.stringify(header));
   const ciphertext = new Uint8Array(

@@ -1,4 +1,6 @@
 import { test } from 'node:test';
+import { Buffer } from 'node:buffer';
+import { webcrypto } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
 import { TextDecoder, TextEncoder } from 'node:util';
@@ -62,4 +64,28 @@ test('a tampered header or ciphertext fails', async () => {
 test('count verification reports a mismatch', () => {
   const { mismatches } = verifyCounts({ tables: { persons: 3 } }, ndjson);
   assert.ok(mismatches.some((m) => m.startsWith('persons')));
+});
+
+test('a document original round-trips byte for byte and its hash is checked', async () => {
+  const keys = await generateBackupKeyPair();
+  const original = new TextEncoder().encode('%PDF-1.4\nsyntetický doklad\n%%EOF\n');
+  const sha256 = Buffer.from(await webcrypto.subtle.digest('SHA-256', original)).toString('hex');
+  const file = await encryptBackup(keys.publicKey, original, {
+    tenant: 't-test',
+    createdAt: '2026-12-18T01:30:00.000Z',
+    tables: {},
+    document: { sha256, mime: 'application/pdf' },
+  });
+  const jwk = JSON.stringify(keys.privateJwk);
+  const { header, document } = await decryptBackup(file, jwk);
+  assert.deepEqual(document, original);
+  assert.equal(header.content, 'document');
+  assert.equal(header.compression, 'none');
+  const forged = await encryptBackup(keys.publicKey, original, {
+    tenant: 't-test',
+    createdAt: '2026-12-18T01:30:00.000Z',
+    tables: {},
+    document: { sha256: '0'.repeat(64), mime: 'application/pdf' },
+  });
+  await assert.rejects(decryptBackup(forged, jwk), /SHA-256 dokladu nesedí/);
 });

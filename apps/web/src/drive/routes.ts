@@ -19,6 +19,7 @@ import {
   sealToken,
   type DriveState,
 } from './drive-backup';
+import { originalsStatus } from './originals';
 import {
   defaultFetcher,
   DRIVE_SCOPE,
@@ -103,7 +104,12 @@ function keyPage(c: Context<AppEnv>, tenantId: string, tenantName: string, keys:
   );
 }
 
-function statusSection(state: DriveState | null, configured: boolean, base: string): string {
+function statusSection(
+  state: DriveState | null,
+  configured: boolean,
+  base: string,
+  originals: { total: number; copied: number } | null = null,
+): string {
   if (!state?.refresh_token_enc) {
     const lost = state
       ? callout(
@@ -133,6 +139,13 @@ function statusSection(state: DriveState | null, configured: boolean, base: stri
     `${state.last_file_name ? ` <span class="muted">${escape(state.last_file_name)}</span>` : ''}</td></tr>` +
     `<tr><th>Velikost</th><td>${escape(formatSize(state.last_size))}</td></tr>` +
     `<tr><th>Výsledek</th><td>${result}</td></tr>` +
+    (originals
+      ? `<tr><th>Originály dokladů</th><td>${originals.copied} z ${originals.total} na Disku${
+          originals.total > originals.copied
+            ? ' <span class="muted">(zbytek se nahraje při další záloze)</span>'
+            : ''
+        }</td></tr>`
+      : '') +
     '</tbody></table></div>' +
     '<div class="actions">' +
     (configured
@@ -164,6 +177,9 @@ export function driveRoutes() {
     const base = basePath(tenant.tenantId);
     const configured = driveConfigured(c.env);
     const state = await loadState(tenant);
+    const originals = state?.refresh_token_enc
+      ? await originalsStatus(tenant, state.folder_id, state.key_fingerprint)
+      : null;
     // Formulář „Připojit Google Disk“ končí přesměrováním na Google a form-action platí i pro ně.
     if (configured) c.set('formAction', GOOGLE_CONSENT_ORIGIN);
     const keyInfo = state
@@ -184,11 +200,11 @@ export function driveRoutes() {
             'zaloha',
             `Jednou za ${INTERVAL_DAYS} dní aplikace nahraje šifrovanou zálohu dat jen této rodiny do složky „${escape(FOLDER_NAME)}“ ` +
               `na Disku vlastníka, který ho připojil. Aplikace vidí jen soubory, které sama vytvořila; ponechává posledních ${KEEP_BACKUPS} záloh. ` +
-              'Originály dokladů a výpisů (PDF) v záloze nejsou.',
+              'Originály dokladů (účtenky, faktury) se k ní přidávají jako samostatné šifrované soubory .rfdoc a nikdy se nemažou. Originály bankovních výpisů v záloze nejsou.',
             'Jak záloha funguje',
           )}</h1>` +
           (configured ? '' : callout('warning', `<p>${NOT_CONFIGURED}</p>`)) +
-          `<div class="card">${statusSection(state, configured, base)}</div>` +
+          `<div class="card">${statusSection(state, configured, base, originals)}</div>` +
           keyInfo,
       ),
     );
