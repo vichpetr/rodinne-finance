@@ -967,6 +967,32 @@ describe('přehled investic – časová řada', () => {
     expect(portfolioBoundary(meta, { ...f, personId: 'p2', productId: 'Z' }).productIds).toEqual([
       'Z',
     ]);
+
+    expect(portfolioBoundary(meta, f).archived.map((m) => m.id)).toEqual(['Z']);
+  });
+
+  it('archiv: produkt ukončený v období vypadne z hranice, jen s includeClosed zůstane', () => {
+    const product = (id: string, closedAt: string | null) => ({
+      id,
+      name: id,
+      platform: 'X',
+      assetType: 'bond',
+      personId: 'p1',
+      personName: 'Jedna',
+      currency: 'CZK',
+      closedAt,
+    });
+    const meta = [product('A', null), product('C', '2025-06-30'), product('L', '2026-03-01')];
+    const f = { from: '2025-01-01', to: '2025-12-31' };
+    const hidden = portfolioBoundary(meta, f);
+    expect(hidden.selected.map((m) => m.id)).toEqual(['A', 'L']);
+    expect(hidden.productIds).toEqual(['A', 'L']);
+    expect(hidden.archived.map((m) => m.id)).toEqual(['C']);
+    const shown = portfolioBoundary(meta, { ...f, includeClosed: true });
+    expect(shown.selected.map((m) => m.id)).toEqual(['A', 'C', 'L']);
+    expect(shown.productIds).toBeUndefined();
+    expect(portfolioBoundary(meta, { ...f, productId: 'C' }).productIds).toEqual(['C']);
+    expect(portfolioBoundary(meta, { ...f, assetType: 'fund' }).archived).toEqual([]);
   });
 });
 
@@ -1348,6 +1374,32 @@ describe('přehled investic – D1 a stránka', () => {
       to: '2025-12-31',
     });
     expect(r.products[0]).toMatchObject({ period: { valuationTo: '2025-04-30' } });
+  });
+
+  it('archiv: ukončený produkt je mimo přehled, s archiv=1 se započte', async () => {
+    await apply([
+      product('A'),
+      snap('A', '2024-12-31', 100000),
+      snap('A', '2025-12-31', 110000),
+      { ...product('U'), closedAt: '2025-06-30' },
+      snap('U', '2023-05-01', 50000),
+      snap('U', '2025-06-30', 0),
+    ]);
+    const { html } = await page(`/t/t1/investice/prehled?${PERIOD}`, owner);
+    expect(html).toContain('Archiv – ukončené investice (1)');
+    expect(html).toContain('bez ukončených produktů z archivu');
+    expect(html).toContain('30. 06. 2025');
+    expect(html).toContain('archiv=1');
+    const row = /<th scope="row"><a [^>]*produkt=U">Fond U<\/a>/;
+    expect(html).not.toMatch(row);
+    expect(html).toContain('1 produkt v hranici portfolia');
+    const all = await page(`/t/t1/investice/prehled?${PERIOD}&archiv=1`, owner);
+    expect(all.html).toContain('včetně ukončených');
+    expect(all.html).toContain('Skrýt je z přehledu');
+    expect(all.html).toMatch(row);
+    const detail = await page(`/t/t1/investice/prehled?${PERIOD}&produkt=U`, owner);
+    expect(detail.html).toContain('Detail produktu');
+    expect(detail.html).not.toContain('Archiv – ukončené investice');
   });
 
   it('cizí rodina, host bez modulu a host s modulem bez bankovních detailů', async () => {
