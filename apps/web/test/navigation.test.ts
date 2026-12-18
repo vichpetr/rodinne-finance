@@ -229,7 +229,6 @@ describe('levé menu', () => {
       '/t/t1/',
       '/t/t1/prehledy',
       '/t/t1/investice/prehled',
-      '/t/t1/predplatna',
       '/t/t1/pohyby',
       '/t/t1/kategorie',
       '/t/t1/doklady',
@@ -242,7 +241,7 @@ describe('levé menu', () => {
       '/t/t1/zaloha',
     ])
       expect(hrefs).toContain(path);
-    expect(sidebar(html)).toContain('Předplatná');
+    expect(sidebar(html)).not.toContain('Předplatná');
     expect(hrefs).toContain('/t/t1/rozpocet');
     expect(sidebar(html)).not.toContain('připravujeme');
     expect(sidebar(html)).toMatch(
@@ -256,6 +255,22 @@ describe('levé menu', () => {
       /<a class="icon-btn topbar-inbox" href="\/t\/t1\/ke-schvaleni" aria-label="Ke schválení: 1 čeká na schválení"[^]*?<span class="nav-badge" aria-hidden="true">1<\/span>/,
     );
     for (const href of hrefs) expect((await get(href, 'owner')).status, href).toBe(200);
+  });
+
+  it('Rozpočet a Předplatná jsou jedna položka menu se dvěma záložkami', async () => {
+    for (const [path, tab] of [
+      ['/t/t1/rozpocet', 'Rozpočet'],
+      ['/t/t1/predplatna', 'Předplatná'],
+    ] as const) {
+      const html = await (await get(path, 'owner')).text();
+      expect(sidebar(html)).toMatch(
+        /<a class="nav-item active" href="\/t\/t1\/rozpocet" aria-current="page"/,
+      );
+      expect(html).toContain('<nav class="cat-tabs page-tabs" aria-label="Rozpočet a předplatná">');
+      expect(html).toContain(
+        `<a class="cat-tab active" href="${path}" aria-current="page">${tab}</a>`,
+      );
+    }
   });
 
   it('členovi skryje vlastnické položky a odznak ke schválení', async () => {

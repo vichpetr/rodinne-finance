@@ -119,13 +119,14 @@ const NAV: { label: string; items: NavItem[] }[] = [
         match: '/investice',
         show: (t) => t.can('investments', 'read'),
       },
+      // Předplatná jsou záložka stránky Rozpočet; samostatně jen pro čtenáře bez pohybů.
+      { label: 'Rozpočet', icon: 'budget', href: '/rozpocet', also: ['/predplatna'], show: txRead },
       {
         label: 'Předplatná',
         icon: 'subs',
         href: '/predplatna',
-        show: (t) => t.can('subscriptions', 'read'),
+        show: (t) => !txRead(t) && t.can('subscriptions', 'read'),
       },
-      { label: 'Rozpočet', icon: 'budget', href: '/rozpocet', show: txRead },
       { label: 'Obálky', icon: 'envelope', href: '/obalky', show: txRead },
       {
         label: 'Čisté jmění',
@@ -200,11 +201,12 @@ function tenantSubpath(path: string): string {
   return '/' + path.split('/').slice(3).join('/');
 }
 
-function activeItem(rest: string): NavItem | undefined {
+function activeItem(rest: string, tenant: TenantScope): NavItem | undefined {
   let best: NavItem | undefined;
   let bestLength = -1;
   for (const group of NAV)
-    for (const item of group.items)
+    for (const item of group.items) {
+      if (!item.show(tenant)) continue;
       for (const prefix of [item.match ?? item.href, ...(item.also ?? [])]) {
         if (!prefix) continue;
         const hit =
@@ -214,6 +216,7 @@ function activeItem(rest: string): NavItem | undefined {
           bestLength = prefix.length;
         }
       }
+    }
   return best;
 }
 
@@ -314,7 +317,7 @@ export async function tenantPage(
   const memberships = c.get('memberships') ?? [tenant.membership];
   const base = tenantBase(tenant.tenantId);
   const rest = tenantSubpath(c.req.path);
-  const active = activeItem(rest);
+  const active = activeItem(rest, tenant);
   const collapsed = getCookie(c, MENU_COOKIE) === 'collapsed';
   const badges = opts.badges !== undefined ? opts.badges : await loadBadges(tenant);
   const flash = readFlash(c);
