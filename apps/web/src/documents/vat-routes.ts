@@ -40,6 +40,9 @@ function defaultPeriod(today = new Date()) {
   return { from, to };
 }
 
+/** Nejvýš tolik dokladů bez daňových údajů ve výběru; starší se hledají podle názvu. */
+const CANDIDATES = 50;
+
 export function vatRoutes(app: Hono<AppEnv>) {
   const period = (c: { req: { query: (k: string) => string | undefined } }) => {
     const d = defaultPeriod();
@@ -64,17 +67,25 @@ export function vatRoutes(app: Hono<AppEnv>) {
           `<tr><td>${escape(formatDate(d.taxableOn))}</td><td class="document-text">${escape(d.name)}<br><span class="muted">${escape(d.counterpartyName ?? 'protistrana neuvedena')}${d.documentNumber ? ` · č. ${escape(d.documentNumber)}` : ''}</span></td><td>${escape(DIRECTION_LABELS[d.direction])}<br><span class="muted">${escape(REGIME_LABELS[d.regime])}</span></td><td>${d.section ?? '<span class="muted">posoudí účetní</span>'}</td><td class="num">${czk(d.base)}</td><td class="num">${czk(d.vat)}</td><td class="num">${d.businessShare} %</td><td>${d.issues.length ? `<span class="tone-warn">${escape(d.issues.join(', '))}</span>` : 'v pořádku'}</td><td><a href="${base}/dph/doklad/${encodeURIComponent(d.documentId)}">Upravit</a></td></tr>`,
       )
       .join('');
+    const search = (c.req.query('hledat') ?? '').trim().slice(0, 100);
     const candidates = await scope
       .prepare(
         `SELECT d.id,d.name FROM documents d WHERE d.tenant_id=?1
           AND EXISTS(SELECT 1 FROM document_links l WHERE l.tenant_id=d.tenant_id AND l.document_id=d.id AND l.active=1)
           AND NOT EXISTS(SELECT 1 FROM document_tax t WHERE t.tenant_id=d.tenant_id AND t.document_id=d.id)
-         ORDER BY d.rowid DESC LIMIT 50`,
+          AND (?2 = '' OR d.name LIKE '%' || ?2 || '%' ESCAPE '\\')
+         ORDER BY d.rowid DESC LIMIT ${CANDIDATES + 1}`,
+        search.replace(/[\\%_]/g, (ch) => `\\${ch}`),
       )
       .all<{ id: string; name: string }>();
+    const more = candidates.results.length > CANDIDATES;
     const options = candidates.results
+      .slice(0, CANDIDATES)
       .map((d) => `<option value="${escape(d.id)}">${escape(d.name)}</option>`)
       .join('');
+    const picker = `<section class="card"><h2>Doplnit daňové údaje</h2>
+<form class="filters" method="get" action="${base}/dph"><input type="hidden" name="od" value="${escape(p.from)}"><input type="hidden" name="do" value="${escape(p.to)}"><label>Hledat doklad podle názvu<input type="search" name="hledat" maxlength="100" value="${escape(search)}"></label>${button('Hledat', { variant: 'secondary', icon: 'search' })}</form>
+${options ? `<form method="get" action="${base}/dph/doklad"><label>Doklad bez daňových údajů<select name="id">${options}</select></label>${button('Pokračovat', { icon: 'plus' })}</form>${more ? `<p class="muted">Zobrazeno ${CANDIDATES} nejnovějších dokladů; starší najdete hledáním podle názvu.</p>` : ''}` : `<p class="muted">${search ? 'Žádný propojený doklad bez daňových údajů neodpovídá hledání.' : 'Všechny propojené doklady už daňové údaje mají.'}</p>`}</section>`;
     return c.html(
       await tenantPage(
         c,
@@ -85,7 +96,7 @@ export function vatRoutes(app: Hono<AppEnv>) {
 <p><a href="${base}/dph.csv?${q}">Stáhnout CSV</a> · <a href="${base}/dph.zip?${q}">Stáhnout originály (ZIP)</a></p>
 <section class="card"><h2>Souhrn podle sazeb</h2><div class="table-wrap" role="region" aria-label="Souhrn DPH" tabindex="0"><table><thead><tr><th>Směr</th><th>Režim</th><th>Sazba</th><th>Základ</th><th>DPH</th><th>DPH k odpočtu</th></tr></thead><tbody>${sumRows || '<tr><td colspan="6">V období nejsou doklady s daňovými údaji.</td></tr>'}</tbody></table></div></section>
 <section class="card"><h2>Doklady</h2><div class="table-wrap" role="region" aria-label="Doklady k DPH" tabindex="0"><table><thead><tr><th>DUZP</th><th>Doklad</th><th>Plnění</th><th>Oddíl KH</th><th>Základ</th><th>DPH</th><th>Podnikání</th><th>Kontrola</th><th></th></tr></thead><tbody>${docRows || '<tr><td colspan="9">Žádné doklady.</td></tr>'}</tbody></table></div></section>
-${options ? `<section class="card"><h2>Doplnit daňové údaje</h2><form method="get" action="${base}/dph/doklad"><label>Doklad bez daňových údajů<select name="id">${options}</select></label>${button('Pokračovat', { icon: 'plus' })}</form></section>` : ''}</div>`,
+${picker}</div>`,
       ),
     );
   });
