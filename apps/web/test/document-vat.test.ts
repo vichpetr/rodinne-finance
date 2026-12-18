@@ -224,7 +224,8 @@ describe('VAT report', () => {
     await env.DB.prepare('DELETE FROM document_items').run();
     await env.DB.prepare(
       `INSERT INTO document_items(tenant_id,id,document_id,position,name,total,currency,vat_rate,vat_amount,kind,source)
-       VALUES('t1','i1','d1',1,'Syntetická služba',12100,'CZK','21',2100,'item','mcp')`,
+       VALUES('t1','i1','d1',1,'Syntetická služba',6050,'CZK','21',1050,'item','mcp'),
+             ('t1','i2','d1',2,'Syntetická služba 2',6050,'CZK','21.0',1050,'item','mcp')`,
     ).run();
     const form = await (
       await app.request(`${BASE}/t/t1/doklady/dph/doklad/d1`, { headers: { cookie } }, env)
