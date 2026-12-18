@@ -15,6 +15,7 @@ import {
 } from '../src/drive/google-api';
 import worker from '../src/index';
 import { TenantScope } from '../src/tenancy';
+import { hash } from '../src/documents/files';
 // @ts-expect-error -- plain JS script without type declarations
 import { decryptBackup, verifyCounts } from '../../../scripts/decrypt-backup.mjs';
 
@@ -168,6 +169,9 @@ const keys: Record<string, BackupKeyPair> = {};
 beforeEach(async () => {
   google = new FakeGoogle();
   for (const t of [
+    'drive_document_copies',
+    'documents',
+    'document_uploads',
     'drive_backups',
     'audit_log',
     'change_sets',
@@ -841,5 +845,75 @@ describe('drive page and OAuth', () => {
     const fp = (await state('t1'))!.key_fingerprint;
     expect(fp).not.toBe(old);
     expect(await res.text()).toContain(fp as string);
+  });
+});
+
+describe('document originals on Drive', () => {
+  async function original(tenantId: string, bytes: Uint8Array, store = true) {
+    const sha = await hash(bytes);
+    const id = 'up-' + sha.slice(0, 8);
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO document_uploads (id, tenant_id, user_id, client_id, name, expected_hash, size, next_part,
+           state, mime, document_id, expires_at)
+         VALUES (?1, ?2, 'owner', ?1, 'Syntetická účtenka.pdf', ?3, ?4, 1, 'verified', 'application/pdf', ?5, '2999-01-01')`,
+      ).bind(id, tenantId, sha, bytes.length, 'doc-' + id),
+      env.DB.prepare(
+        `INSERT INTO documents (id, tenant_id, upload_id, name, sha256, size, mime)
+         VALUES (?1, ?2, ?3, 'Syntetická účtenka.pdf', ?4, ?5, 'application/pdf')`,
+      ).bind('doc-' + id, tenantId, id, sha, bytes.length),
+    ]);
+    if (store) await env.FILES.put(`document-originals/${tenantId}/${sha}`, bytes);
+    return sha;
+  }
+  const rfdocs = () =>
+    [...google.files.values()].filter((f) => f.name.endsWith('.rfdoc')).map((f) => f);
+
+  it('copies each original once, encrypted, and again only under a new key or folder', async () => {
+    const bytes = new TextEncoder().encode('%PDF-1.4\nsyntetický doklad A\n%%EOF\n');
+    const sha = await original('t1', bytes);
+    const missing = await original('t1', new TextEncoder().encode('chybí v R2'), false);
+    await connect('t1');
+    const first = await runDriveBackup(env, scope('t1'), google.fetcher);
+    expect(first).toMatchObject({ ok: true, originals: { copied: 1, failed: 1, remaining: 1 } });
+    const [copy] = rfdocs();
+    expect(copy!.name).toBe(`rodinne-finance-t1-doklad-${sha}-${keys.t1!.fingerprint}.rfdoc`);
+    expect(new TextDecoder().decode(copy!.body!)).not.toContain('syntetický doklad A');
+    const { header, document } = (await decryptBackup(
+      copy!.body!,
+      JSON.stringify(keys.t1!.privateJwk),
+    )) as { header: { sha256: string; mime: string }; document: Uint8Array };
+    expect(document).toEqual(bytes);
+    expect(header).toMatchObject({ sha256: sha, mime: 'application/pdf' });
+
+    const second = await runDriveBackup(env, scope('t1'), google.fetcher);
+    expect(second).toMatchObject({ ok: true, originals: { copied: 0, failed: 1, remaining: 1 } });
+    expect(rfdocs()).toHaveLength(1);
+
+    const page = await request('/t/t1/zaloha');
+    expect(await page.text()).toContain('1 z 2 na Disku');
+
+    const rotated = await generateBackupKeyPair();
+    await env.DB.prepare(
+      'UPDATE drive_backups SET public_key = ?2, key_fingerprint = ?3 WHERE tenant_id = ?1',
+    )
+      .bind('t1', rotated.publicKey, rotated.fingerprint)
+      .run();
+    await runDriveBackup(env, scope('t1'), google.fetcher);
+    expect(rfdocs().map((f) => f.name)).toContain(
+      `rodinne-finance-t1-doklad-${sha}-${rotated.fingerprint}.rfdoc`,
+    );
+    expect(rfdocs()).toHaveLength(2);
+    expect(missing).not.toBe(sha);
+  });
+
+  it("never copies another family's originals", async () => {
+    await original('t2', new TextEncoder().encode('%PDF-1.4\ncizí doklad\n%%EOF\n'));
+    await connect('t1');
+    expect(await runDriveBackup(env, scope('t1'), google.fetcher)).toMatchObject({
+      ok: true,
+      originals: { copied: 0, failed: 0, remaining: 0 },
+    });
+    expect(rfdocs()).toHaveLength(0);
   });
 });
