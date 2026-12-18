@@ -147,7 +147,10 @@ Seznam a detail párování (`list_document_matches`, `get_document_match`) vid�
   nabídnou jen celé; jejich součet proti celkové částce se jen ukáže.
 - **Použití:** hotové čtení jen předvyplní formuláře: údaje k párování (vlastník je uloží jako `ui`),
   návrh položek `set_document_items` (jen doklad bez položek, schválení v náhledu sady) a daňové údaje
-  (jen bez uložených údajů, rekapitulace DPH jen z dokladu v Kč). U příjmu z e-mailu je přečtený souhrn jen
+  (jen bez uložených údajů, rekapitulace DPH jen z dokladu v Kč). Výběr pohybu u nahrání nabídne
+  `suggestTransactions`: pohyby bez dokladu se stejnou měnou a částkou (nebo VS) v okně −30/+45 dní od data
+  dokladu, nejbližší předvybraný; uložené údaje dokladu mají přednost před čtením. Vazbu dál navrhuje
+  a schvaluje vlastník. U příjmu z e-mailu je přečtený souhrn jen
   informace na detailu párování; automatické párování ho nikdy nepoužije.
 
 ## Položky dokladu (RFIN-77)
