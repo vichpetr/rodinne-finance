@@ -276,6 +276,9 @@ describe('AI document reading', () => {
     expect(page).toContain('Předvyplněno z čtení přes AI');
     expect(page).toContain('value="121,00"');
     expect(page).toContain('value="123"');
+    // Pohyb se stejnou částkou den po datu dokladu je nabídnutý a předvybraný.
+    const group = page.slice(page.indexOf('Odpovídá částkou a datem dokladu'));
+    expect(group.slice(0, group.indexOf('</optgroup>'))).toContain('<option value="x1" selected>');
 
     await env.DB.prepare(
       "INSERT INTO documents(tenant_id,id,upload_id,name,sha256,size,mime) VALUES('t1','d1','u1','Účtenka.pdf',?1,?2,'application/pdf')",
