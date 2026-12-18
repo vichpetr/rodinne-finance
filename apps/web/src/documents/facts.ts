@@ -202,6 +202,36 @@ export type DocumentItemInput = {
 };
 export const MAX_ITEMS = 400;
 
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+/** Textový obsah elementu: předdefinované a číselné entity a CDATA; jiný obsah (vnořené značky) je null. */
+function xmlText(inner: string): string | null {
+  let out = '';
+  const parts = inner.split(/<!\[CDATA\[([\s\S]*?)\]\]>/);
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]!;
+    if (i % 2) {
+      out += part;
+      continue;
+    }
+    if (/[<>]/.test(part)) return null;
+    let bad = false;
+    out += part.replace(/&([^;\s&]{1,10});/g, (_, ref: string) => {
+      const code = /^#x[0-9a-f]{1,6}$/i.test(ref)
+        ? parseInt(ref.slice(2), 16)
+        : /^#\d{1,7}$/.test(ref)
+          ? Number(ref.slice(1))
+          : null;
+      if (code !== null && code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff))
+        return String.fromCodePoint(code);
+      if (Object.hasOwn(ENTITIES, ref)) return ENTITIES[ref]!;
+      bad = true;
+      return '';
+    });
+    if (bad || /&/.test(part.replace(/&([^;\s&]{1,10});/g, ''))) return null;
+  }
+  return out;
+}
+
 function decimalText(raw: string | null): string | null {
   if (raw === null) return null;
   const value = raw.trim();
@@ -233,7 +263,8 @@ export function parseIsdocItems(xml: string): DocumentItemInput[] | null {
   const items: DocumentItemInput[] = [];
   for (const line of found) {
     const item = block(line, 'Item');
-    const name = (item !== null ? text(item, 'Description') : null)
+    const description = item !== null ? block(item, 'Description') : null;
+    const name = (description !== null ? xmlText(description) : null)
       ?.replace(/[\p{Cc}\p{Cf}]/gu, ' ')
       .replace(/\s+/g, ' ')
       .trim()

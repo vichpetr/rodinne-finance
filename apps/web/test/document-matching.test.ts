@@ -373,6 +373,13 @@ describe('document items', () => {
       parseIsdocItems(xml(line('Divná sazba', '1.00', { rate: '150' })))![0]!.vatRate,
     ).toBeNull();
     expect(parseIsdoc(xml(LINES), 'r').items).toHaveLength(3);
+    expect(
+      parseIsdocItems(
+        xml(line('A &amp; B &#x2013; &lt;1&gt;', '1.00') + line('<![CDATA[C & <D>]]>', '2.00')),
+      )!.map((x) => x.name),
+    ).toEqual(['A & B – <1>', 'C & <D>']);
+    expect(parseIsdocItems(xml(line('A &nbsp; B', '1.00')))).toBeNull();
+    expect(parseIsdocItems(xml(line('A <b>B</b>', '1.00')))).toBeNull();
   });
 
   it('copies ISDOC items with the automatic link and removes them on undo', async () => {
@@ -521,6 +528,38 @@ describe('document items', () => {
     expect(page).toContain('Syntetické zboží');
     expect(page).toContain('neuvedeno');
     expect(page).toContain('Součet položek');
+    const set = await proposeDocuments(
+      scope(),
+      { userId: 'owner' },
+      {
+        reason: 'Rozpis',
+        operations: [
+          {
+            kind: 'set_document_items',
+            documentId: String(i!.document_id),
+            currency: 'CZK',
+            items: [{ name: 'Potraviny', totalMinor: 121000, kind: 'tip' }],
+          },
+        ],
+      },
+    );
+    const ownerToken = crypto.randomUUID();
+    await sql(
+      "INSERT INTO sessions(id,user_id,expires_at) VALUES(?1,'owner','2999-01-01')",
+      await sha256Hex(ownerToken),
+    );
+    const preview = await (
+      await app.request(
+        `${BASE}/t/t1/zmeny/${set}`,
+        { headers: { cookie: `__Host-session=${ownerToken}` } },
+        target,
+      )
+    ).text();
+    expect(preview).toContain('Položka dokladu');
+    expect(preview).toContain('Částka s DPH');
+    expect(preview).toMatch(/1\s?210,00 CZK/);
+    expect(preview).toContain('Spropitné');
+    expect(preview).not.toContain('>121000<');
   });
 });
 
