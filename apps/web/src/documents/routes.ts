@@ -8,7 +8,7 @@ import { ToolError } from '../mcp/tools';
 import type { AppEnv } from '../types';
 import { proposeDocuments } from './domain';
 import { boundedBody, FILE_LIMIT, hash, PART_SIZE } from './files';
-import { createGrant, download, listDocuments, missingDocuments } from './read';
+import { createGrant, documentItems, download, listDocuments, missingDocuments } from './read';
 import { decimalToMinor, type PaymentKind } from './facts';
 import {
   intakeDetail,
@@ -72,6 +72,37 @@ const amountText = (amount: unknown, currency: unknown) =>
   typeof amount === 'number' && typeof currency === 'string'
     ? formatMinorAmount(amount, currency)
     : 'neuvedeno';
+const ITEM_KINDS: Record<string, string> = {
+  item: 'položka',
+  discount: 'sleva',
+  tip: 'spropitné',
+  delivery: 'doprava',
+  fee: 'poplatek',
+  deposit: 'záloha na obal',
+};
+/** Tabulka položek dokladu; neznámé DPH je „neuvedeno“, nikdy nula. */
+export function itemsTable(
+  items: {
+    name: string;
+    quantity: string | null;
+    unit: string | null;
+    total: number;
+    currency: string;
+    vatRate: string | null;
+    vatAmount: number | null;
+    kind: string;
+  }[],
+): string {
+  const rows = items
+    .map(
+      (i, n) =>
+        `<tr><td>${n + 1}</td><td class="document-text">${escape(i.name)}</td><td>${i.quantity ? escape(`${i.quantity.replace('.', ',')}${i.unit ? ' ' + i.unit : ''}`) : '–'}</td><td>${escape(ITEM_KINDS[i.kind] ?? i.kind)}</td><td>${i.vatRate !== null ? escape(i.vatRate.replace('.', ',') + ' %') : 'neuvedeno'}</td><td class="num">${i.vatAmount !== null ? escape(formatMinorAmount(i.vatAmount, i.currency)) : 'neuvedeno'}</td><td class="num">${escape(formatMinorAmount(i.total, i.currency))}</td></tr>`,
+    )
+    .join('');
+  const sums = new Map<string, number>();
+  for (const i of items) sums.set(i.currency, (sums.get(i.currency) ?? 0) + i.total);
+  return `<div class="table-wrap" role="region" aria-label="Položky dokladu" tabindex="0"><table><thead><tr><th>#</th><th>Název</th><th>Množství</th><th>Druh</th><th>Sazba DPH</th><th>DPH</th><th>Částka s DPH</th></tr></thead><tbody>${rows}</tbody><tfoot>${[...sums].map(([cur, sum]) => `<tr><th colspan="6">Součet položek</th><td class="num">${escape(formatMinorAmount(sum, cur))}</td></tr>`).join('')}</tfoot></table></div>`;
+}
 const form = async (c: { req: { raw: Request } }, limit = 4096) =>
   new URLSearchParams(new TextDecoder().decode(await boundedBody(c.req.raw, limit)));
 export function documentRoutes() {
@@ -104,7 +135,7 @@ export function documentRoutes() {
     const rows = result.items
       .map(
         (row) =>
-          `<tr><td class="document-text">${scrollText(String(row.name), 'Název dokladu')}</td><td>${escape(String(row.mime))}<br>${Number(row.size).toLocaleString('cs-CZ')} B</td><td><form method="post" action="${base}/odkaz"><input type="hidden" name="linkId" value="${escape(String(row.linkId))}">${button('Získat krátký odkaz', { variant: 'secondary', icon: 'download' })}</form>${owner ? `<form method="post" action="${base}/navrh"><input type="hidden" name="kind" value="unlink_document"><input type="hidden" name="linkId" value="${escape(String(row.linkId))}">${button('Navrhnout odebrání vazby', { variant: 'reject', icon: 'unlink' })}</form>` : ''}</td></tr>`,
+          `<tr><td class="document-text">${scrollText(String(row.name), 'Název dokladu')}</td><td>${escape(String(row.mime))}<br>${Number(row.size).toLocaleString('cs-CZ')} B</td><td>${Number(row.itemCount) ? `<a href="${base}/polozky/${encodeURIComponent(String(row.documentId))}">${Number(row.itemCount)} položek</a>` : '–'}</td><td><form method="post" action="${base}/odkaz"><input type="hidden" name="linkId" value="${escape(String(row.linkId))}">${button('Získat krátký odkaz', { variant: 'secondary', icon: 'download' })}</form>${owner ? `<form method="post" action="${base}/navrh"><input type="hidden" name="kind" value="unlink_document"><input type="hidden" name="linkId" value="${escape(String(row.linkId))}">${button('Navrhnout odebrání vazby', { variant: 'reject', icon: 'unlink' })}</form>` : ''}</td></tr>`,
       )
       .join('');
     let upload = '';
@@ -138,7 +169,21 @@ export function documentRoutes() {
       await tenantPage(
         c,
         'Doklady',
-        `<div class="documents"><h1>Doklady ${infoTip('doklady', 'Jen schválené aktivní přílohy. Odebrání vazby ponechá originál pro audit a vrácení. Krátký odkaz vyžaduje současný přístup a přihlášení stejného uživatele.', 'Nápověda k dokladům')}</h1>${scope.can('transactions', 'read') ? `<p><a href="${base}/chybejici">Očekávané a chybějící doklady</a></p>` : ''}${owner ? `<p><a href="/t/${encodeURIComponent(scope.tenantId)}/ke-schvaleni">Ke schválení</a> · <a href="${base}/parovani">Párování dokladů</a></p>` : ''}<form class="filters"><label>Název <input type="search" name="search" maxlength="100" value="${escape(args.search ?? '')}"></label>${button('Hledat', { variant: 'secondary', icon: 'search' })}</form><p class="muted">Širokou tabulku lze posouvat vodorovně, také klávesnicí po zaměření.</p><div class="table-wrap" role="region" aria-label="Schválené přílohy" tabindex="0"><table class="document-list"><thead><tr><th>Doklad</th><th>Formát a velikost</th><th>Přístup a vazba</th></tr></thead><tbody>${rows || '<tr><td colspan="3">Žádné schválené přílohy.</td></tr>'}</tbody></table></div>${result.nextOffset !== null ? `<a href="${base}?${new URLSearchParams({ offset: String(result.nextOffset), search: args.search ?? '' })}">Další</a>` : ''}${result.offsetLimitReached ? '<p>Zúžte název a začněte od první stránky.</p>' : ''}${upload}</div>`,
+        `<div class="documents"><h1>Doklady ${infoTip('doklady', 'Jen schválené aktivní přílohy. Odebrání vazby ponechá originál pro audit a vrácení. Krátký odkaz vyžaduje současný přístup a přihlášení stejného uživatele.', 'Nápověda k dokladům')}</h1>${scope.can('transactions', 'read') ? `<p><a href="${base}/chybejici">Očekávané a chybějící doklady</a></p>` : ''}${owner ? `<p><a href="/t/${encodeURIComponent(scope.tenantId)}/ke-schvaleni">Ke schválení</a> · <a href="${base}/parovani">Párování dokladů</a></p>` : ''}<form class="filters"><label>Název <input type="search" name="search" maxlength="100" value="${escape(args.search ?? '')}"></label>${button('Hledat', { variant: 'secondary', icon: 'search' })}</form><p class="muted">Širokou tabulku lze posouvat vodorovně, také klávesnicí po zaměření.</p><div class="table-wrap" role="region" aria-label="Schválené přílohy" tabindex="0"><table class="document-list"><thead><tr><th>Doklad</th><th>Formát a velikost</th><th>Položky</th><th>Přístup a vazba</th></tr></thead><tbody>${rows || '<tr><td colspan="4">Žádné schválené přílohy.</td></tr>'}</tbody></table></div>${result.nextOffset !== null ? `<a href="${base}?${new URLSearchParams({ offset: String(result.nextOffset), search: args.search ?? '' })}">Další</a>` : ''}${result.offsetLimitReached ? '<p>Zúžte název a začněte od první stránky.</p>' : ''}${upload}</div>`,
+      ),
+    );
+  });
+  app.get('/polozky/:id', async (c) => {
+    const scope = c.get('tenant'),
+      base = `/t/${encodeURIComponent(scope.tenantId)}/doklady`,
+      d = await documentItems(scope, c.req.param('id'));
+    const items = d.items.map((i) => ({ ...i, total: i.totalMinor, vatAmount: i.vatAmountMinor }));
+    const origin = [...new Set(d.items.map((i) => SOURCE_LABELS[i.source] ?? i.source))].join(', ');
+    return c.html(
+      await tenantPage(
+        c,
+        'Položky dokladu',
+        `<div class="documents"><h1>Položky dokladu</h1><p><a href="${base}">← Doklady</a></p><section class="card"><h2 class="document-text">${escape(d.name)}</h2>${items.length ? `<p class="muted">Původ položek: ${escape(origin)}. Částky jsou včetně DPH, sleva je záporná.</p>${itemsTable(items)}` : '<p>Doklad zatím nemá položky. Položky z faktury ISDOC se převezmou s potvrzeným párováním, jiné lze navrhnout přes MCP.</p>'}</section></div>`,
       ),
     );
   });
@@ -380,7 +425,7 @@ export function documentRoutes() {
       await tenantPage(
         c,
         'Párování dokladu',
-        `<div class="documents"><h1>Párování dokladu</h1><p><a href="${base}/parovani">← Párování dokladů</a></p><section class="card"><h2>${escape(STATUS_LABELS[d.status] ?? d.status)}</h2><p>${escape(d.reasonText)}</p>${d.decisionNote ? `<p>Poznámka: ${escape(d.decisionNote)}</p>` : ''}<p>Spárované pohyby: ${d.activeLinks.length ? d.activeLinks.map((l) => `<a href="/t/${encodeURIComponent(scope.tenantId)}/pohyby?id=${encodeURIComponent(l.transactionId)}">pohyb</a>`).join(', ') : 'žádné'}</p></section><section class="card"><h2>Doklad a zdroj</h2><p class="document-text">${scrollText(d.document.name, 'Název dokladu')}</p><p>${escape(d.document.mime)}, ${d.document.size.toLocaleString('cs-CZ')} B, SHA-256 <code>${escape(d.document.sha256)}</code></p><p>Zdroj: ${source}${d.source.receivedCount > 1 ? ` (přijato ${d.source.receivedCount}×, bez dalšího originálu)` : ''}</p><form method="post" action="${base}/stahnout/prijem/${encodeURIComponent(d.id)}">${button('Stáhnout originál', { variant: 'secondary', icon: 'download' })}</form></section><section class="card"><h2>Údaje dokladu</h2><dl><dt>Původ údajů</dt><dd>${escape(f.source ? (SOURCE_LABELS[f.source] ?? f.source) : 'chybí')}${f.reference ? ` (${escape(f.reference)})` : ''}</dd><dt>Částka k úhradě</dt><dd>${escape(amountText(f.amountMinor, f.currency))}</dd><dt>Datum dokladu</dt><dd>${f.documentDate ? escape(formatDate(f.documentDate)) : 'chybí'}</dd><dt>Variabilní symbol</dt><dd>${f.vs ? escape(f.vs) : 'neuveden'}</dd><dt>Druh platby</dt><dd>${escape(KIND_LABELS[f.paymentKind] ?? f.paymentKind)}</dd>${f.issue ? `<dt>Chybějící údaje</dt><dd>${escape(f.issue)}</dd>` : ''}</dl>${d.window ? `<p class="muted">Hledá se v období ${escape(formatDate(d.window.from))} – ${escape(formatDate(d.window.to))}.</p>` : ''}</section><section class="card"><h2>Kandidáti (${d.candidateCount})</h2>${d.candidateCount > d.candidates.length ? `<p class="muted">Zobrazeno prvních ${d.candidates.length}.</p>` : ''}<div class="table-wrap" role="region" aria-label="Kandidátní pohyby" tabindex="0"><table><thead><tr><th>Datum</th><th>Účet a protistrana</th><th>Částka</th><th>VS</th><th></th></tr></thead><tbody>${candidates || '<tr><td colspan="5">Žádní kandidáti.</td></tr>'}</tbody></table></div><p class="muted">Navržená vazba se uloží až po vašem potvrzení konkrétní sady; dílčí ani souhrnné platby se nerozdělují.</p></section>${manual}${actions}</div>`,
+        `<div class="documents"><h1>Párování dokladu</h1><p><a href="${base}/parovani">← Párování dokladů</a></p><section class="card"><h2>${escape(STATUS_LABELS[d.status] ?? d.status)}</h2><p>${escape(d.reasonText)}</p>${d.decisionNote ? `<p>Poznámka: ${escape(d.decisionNote)}</p>` : ''}<p>Spárované pohyby: ${d.activeLinks.length ? d.activeLinks.map((l) => `<a href="/t/${encodeURIComponent(scope.tenantId)}/pohyby?id=${encodeURIComponent(l.transactionId)}">pohyb</a>`).join(', ') : 'žádné'}</p></section><section class="card"><h2>Doklad a zdroj</h2><p class="document-text">${scrollText(d.document.name, 'Název dokladu')}</p><p>${escape(d.document.mime)}, ${d.document.size.toLocaleString('cs-CZ')} B, SHA-256 <code>${escape(d.document.sha256)}</code></p><p>Zdroj: ${source}${d.source.receivedCount > 1 ? ` (přijato ${d.source.receivedCount}×, bez dalšího originálu)` : ''}</p><form method="post" action="${base}/stahnout/prijem/${encodeURIComponent(d.id)}">${button('Stáhnout originál', { variant: 'secondary', icon: 'download' })}</form></section><section class="card"><h2>Údaje dokladu</h2><dl><dt>Původ údajů</dt><dd>${escape(f.source ? (SOURCE_LABELS[f.source] ?? f.source) : 'chybí')}${f.reference ? ` (${escape(f.reference)})` : ''}</dd><dt>Částka k úhradě</dt><dd>${escape(amountText(f.amountMinor, f.currency))}</dd><dt>Datum dokladu</dt><dd>${f.documentDate ? escape(formatDate(f.documentDate)) : 'chybí'}</dd><dt>Variabilní symbol</dt><dd>${f.vs ? escape(f.vs) : 'neuveden'}</dd><dt>Druh platby</dt><dd>${escape(KIND_LABELS[f.paymentKind] ?? f.paymentKind)}</dd>${f.issue ? `<dt>Chybějící údaje</dt><dd>${escape(f.issue)}</dd>` : ''}</dl>${d.window ? `<p class="muted">Hledá se v období ${escape(formatDate(d.window.from))} – ${escape(formatDate(d.window.to))}.</p>` : ''}</section>${d.items ? `<section class="card"><h2>Položky z ISDOC (${d.items.length})</h2><p class="muted">S potvrzeným párováním se převezmou k dokladu, pokud ještě žádné položky nemá.</p>${itemsTable(d.items.map((i) => ({ ...i, currency: f.currency ?? '' })))}</section>` : ''}<section class="card"><h2>Kandidáti (${d.candidateCount})</h2>${d.candidateCount > d.candidates.length ? `<p class="muted">Zobrazeno prvních ${d.candidates.length}.</p>` : ''}<div class="table-wrap" role="region" aria-label="Kandidátní pohyby" tabindex="0"><table><thead><tr><th>Datum</th><th>Účet a protistrana</th><th>Částka</th><th>VS</th><th></th></tr></thead><tbody>${candidates || '<tr><td colspan="5">Žádní kandidáti.</td></tr>'}</tbody></table></div><p class="muted">Navržená vazba se uloží až po vašem potvrzení konkrétní sady; dílčí ani souhrnné platby se nerozdělují.</p></section>${manual}${actions}</div>`,
       ),
     );
   });

@@ -12,7 +12,7 @@ import { ToolError } from '../mcp/tools';
 import { opaqueId } from '../mcp/write-validation';
 import { addDays } from '../review/coverage';
 import { TenantAccessError, type TenantScope } from '../tenancy';
-import { normalizeVs, type DocumentFacts, type PaymentKind } from './facts';
+import { normalizeVs, type DocumentFacts, type DocumentItemInput, type PaymentKind } from './facts';
 import { detect, extension, hash } from './files';
 import { originalResponse } from './read';
 import {
@@ -130,6 +130,7 @@ export type Intake = {
   vs: string | null;
   payment_kind: PaymentKind;
   facts_issue: string | null;
+  items: string | null;
   status: 'pending' | 'waiting' | 'review' | 'linked' | 'dismissed';
   reason: Reason | null;
   candidates: string;
@@ -202,6 +203,42 @@ const noActiveLinkGuard = (scope: TenantScope, transactionId: string) =>
     transactionId,
   );
 
+/**
+ * Položky z ISDOC příjmu jako vložení do document_items se zdrojem isdoc, jen když doklad ještě žádné nemá.
+ * Souběžný zápis položek stejného dokladu zastaví UNIQUE pozice ve stejné dávce.
+ */
+export async function intakeItemOps(
+  scope: TenantScope,
+  intake: { items: string | null; currency: string | null; document_id: string },
+): Promise<Operation[]> {
+  if (!intake.items || !intake.currency) return [];
+  const has = await scope
+    .prepare(
+      'SELECT 1 FROM document_items WHERE tenant_id=?1 AND document_id=?2 LIMIT 1',
+      intake.document_id,
+    )
+    .first();
+  if (has) return [];
+  return (JSON.parse(intake.items) as DocumentItemInput[]).map((item, i) => ({
+    action: 'insert',
+    entity: 'document_items',
+    values: {
+      id: crypto.randomUUID(),
+      document_id: intake.document_id,
+      position: i + 1,
+      name: item.name,
+      quantity: item.quantity,
+      unit: item.unit,
+      total: item.total,
+      currency: intake.currency,
+      vat_rate: item.vatRate,
+      vat_amount: item.vatAmount,
+      kind: item.kind,
+      source: 'isdoc',
+    },
+  }));
+}
+
 /** Automatická vazba dokladu z e-mailu: jedna sada se zdrojem import, audit a undo jako každá jiná. */
 async function autoLink(scope: TenantScope, intake: Intake, tx: Candidate): Promise<string> {
   const up = await scope
@@ -239,6 +276,7 @@ async function autoLink(scope: TenantScope, intake: Intake, tx: Candidate): Prom
         mime: up.mime,
       },
     });
+  ops.push(...(await intakeItemOps(scope, intake)));
   if (!link)
     ops.push({
       action: 'insert',
@@ -449,8 +487,8 @@ export async function receiveEmailDocument(
       now(),
     ),
     scope.prepare(
-      `INSERT INTO document_intakes(tenant_id,id,sha256,upload_id,document_id,origin,inbound_email_id,facts_source,facts_ref,amount,currency,document_date,vs,payment_kind,facts_issue)
-       VALUES(?1,?2,?3,?4,?5,'email',?6,?7,?8,?9,?10,?11,?12,?13,?14)
+      `INSERT INTO document_intakes(tenant_id,id,sha256,upload_id,document_id,origin,inbound_email_id,facts_source,facts_ref,amount,currency,document_date,vs,payment_kind,facts_issue,items)
+       VALUES(?1,?2,?3,?4,?5,'email',?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
        ON CONFLICT(tenant_id,sha256) DO UPDATE SET received_count=received_count+1`,
       id,
       sha,
@@ -465,6 +503,7 @@ export async function receiveEmailDocument(
       f.vs,
       f.kind,
       f.issue,
+      f.currency && f.items?.length ? JSON.stringify(f.items) : null,
     ),
   ]);
   const e = await evaluateIntake(scope, id);
@@ -671,6 +710,7 @@ export async function intakeDetail(scope: TenantScope, id: string) {
       paymentKind: intake.payment_kind,
       issue: intake.facts_issue,
     },
+    items: intake.items ? (JSON.parse(intake.items) as DocumentItemInput[]) : null,
     window: intake.document_date
       ? {
           from: addDays(intake.document_date, -WINDOW_BEFORE),

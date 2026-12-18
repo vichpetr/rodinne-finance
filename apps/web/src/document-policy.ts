@@ -13,6 +13,23 @@ export const DOCUMENT_ENTITIES = {
     module: 'documents' as const,
     columns: ['transaction_id', 'expected', 'note'],
   },
+  // Položky dokladu (RFIN-77); kategorie položek přiřazuje až rozpad pohybu.
+  document_items: {
+    module: 'documents' as const,
+    columns: [
+      'document_id',
+      'position',
+      'name',
+      'quantity',
+      'unit',
+      'total',
+      'currency',
+      'vat_rate',
+      'vat_amount',
+      'kind',
+      'source',
+    ],
+  },
   // Rozhodnutí o párování (RFIN-36); zdroj a údaje příjmu se sadou nemění.
   document_intakes: {
     module: 'documents' as const,

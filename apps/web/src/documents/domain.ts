@@ -1,13 +1,25 @@
 import { fromJsonSchema } from '@modelcontextprotocol/server';
-import { proposeChanges, type ChangeSnapshot, type Operation, type Row } from '../changes';
+import {
+  MAX_OPERATIONS,
+  proposeChanges,
+  type ChangeSnapshot,
+  type Operation,
+  type Row,
+} from '../changes';
 import { sha256Hex } from '../crypto';
 import { DOCUMENT_POLICY } from '../document-policy';
 import { ToolError } from '../mcp/tools';
 import { idSchema, minor } from '../mcp/read-common';
 import { opaqueId } from '../mcp/write-validation';
 import type { TenantScope } from '../tenancy';
-import { linkId } from './matching';
+import { MAX_ITEMS, type ItemKind } from './facts';
+import { intakeItemOps, linkId } from './matching';
 import { currentAccess, upload, type Actor } from './upload';
+const DECIMAL = '^\\d{1,12}(\\.\\d{1,6})?$';
+const RATE = '^(100(\\.0{1,2})?|\\d{1,2}(\\.\\d{1,2})?)$';
+const ITEM_KINDS = ['item', 'discount', 'tip', 'delivery', 'fee', 'deposit'] as const;
+const ITEM_COLUMNS =
+  'id,document_id,position,name,quantity,unit,total,currency,vat_rate,vat_amount,kind,source';
 export const documentProposalSchema = fromJsonSchema<{
   reason: string;
   operations: (
@@ -16,6 +28,20 @@ export const documentProposalSchema = fromJsonSchema<{
     | { kind: 'expect_document'; transactionId: string; expected: boolean; note: string }
     | { kind: 'confirm_document_match'; intakeId: string; transactionId: string }
     | { kind: 'dismiss_document_match'; intakeId: string; note: string }
+    | {
+        kind: 'set_document_items';
+        documentId: string;
+        currency: string;
+        items: {
+          name: string;
+          quantity?: string | null;
+          unit?: string | null;
+          totalMinor: number;
+          vatRate?: string | null;
+          vatAmountMinor?: number | null;
+          kind?: ItemKind;
+        }[];
+      }
   )[];
 }>({
   type: 'object',
@@ -75,6 +101,34 @@ export const documentProposalSchema = fromJsonSchema<{
             },
             required: ['kind', 'intakeId', 'note'],
           },
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              kind: { const: 'set_document_items' },
+              documentId: idSchema,
+              currency: { type: 'string', pattern: '^[A-Z]{3}$' },
+              items: {
+                type: 'array',
+                maxItems: MAX_ITEMS,
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    name: { type: 'string', minLength: 1, maxLength: 200 },
+                    quantity: { type: ['string', 'null'], pattern: DECIMAL },
+                    unit: { type: ['string', 'null'], minLength: 1, maxLength: 20 },
+                    totalMinor: { type: 'integer' },
+                    vatRate: { type: ['string', 'null'], pattern: RATE },
+                    vatAmountMinor: { type: ['integer', 'null'] },
+                    kind: { enum: [...ITEM_KINDS] },
+                  },
+                  required: ['name', 'totalMinor'],
+                },
+              },
+            },
+            required: ['kind', 'documentId', 'currency', 'items'],
+          },
         ],
       },
     },
@@ -106,7 +160,9 @@ export async function proposeDocuments(
   if (!own(input)) throw bad();
   const parsed = await documentProposalSchema['~standard'].validate(input);
   if (parsed.issues || !parsed.value.reason.trim())
-    throw new ToolError('Neplatný návrh dokladů. Povoleno 1–20 operací.');
+    throw new ToolError(
+      `Neplatný návrh dokladů. Povoleno 1–20 operací, u položek nejvýš ${MAX_ITEMS} na doklad.`,
+    );
   const ops: Operation[] = [],
     expected: ChangeSnapshot[] = [],
     virtual = new Map<string, Row | null>();
@@ -226,7 +282,8 @@ export async function proposeDocuments(
     ops.push({ action: 'update', entity: 'document_intakes', id, values });
     virtual.set('document_intakes:' + id, { ...current, ...values });
   }
-  const confirmed = new Set<string>();
+  const confirmed = new Set<string>(),
+    itemsSet = new Set<string>();
   for (const op of parsed.value.operations) {
     if (op.kind === 'confirm_document_match') {
       const { row, up } = await intake(op.intakeId);
@@ -242,7 +299,60 @@ export async function proposeDocuments(
         throw new ToolError('Pohyb už má aktivní jiný doklad; párování nelze potvrdit.');
       confirmed.add(op.transactionId);
       await linkUpload(up, op.transactionId);
+      if (!itemsSet.has(up.document_id)) {
+        const items = await intakeItemOps(scope, {
+          items: await scope
+            .prepare('SELECT items FROM document_intakes WHERE tenant_id=?1 AND id=?2', op.intakeId)
+            .first<string | null>('items'),
+          currency: (row.currency as string | null) ?? null,
+          document_id: up.document_id,
+        });
+        if (items.length) itemsSet.add(up.document_id);
+        ops.push(...items);
+      }
       decideIntake(op.intakeId, row, { status: 'linked' });
+      continue;
+    }
+    if (op.kind === 'set_document_items') {
+      if (itemsSet.has(op.documentId))
+        throw new ToolError('Položky jednoho dokladu lze v návrhu nastavit jen jednou.');
+      itemsSet.add(op.documentId);
+      const doc = await read('documents', op.documentId);
+      if (!doc) throw bad();
+      const old = await scope
+        .prepare(
+          `SELECT ${ITEM_COLUMNS} FROM document_items WHERE tenant_id=?1 AND document_id=?2 ORDER BY position`,
+          op.documentId,
+        )
+        .all<Row>();
+      if (!old.results.length && !op.items.length) throw bad();
+      for (const item of old.results) {
+        const { id, ...values } = item;
+        expected.push({ entity: 'document_items', id: String(id), values });
+        ops.push({ action: 'delete', entity: 'document_items', id: String(id) });
+      }
+      op.items.forEach((item, i) => {
+        minor(item.totalMinor);
+        if (item.vatAmountMinor != null) minor(item.vatAmountMinor);
+        ops.push({
+          action: 'insert',
+          entity: 'document_items',
+          values: {
+            id: crypto.randomUUID(),
+            document_id: op.documentId,
+            position: i + 1,
+            name: item.name.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim() || '-',
+            quantity: item.quantity ?? null,
+            unit: item.unit?.trim() || null,
+            total: item.totalMinor,
+            currency: op.currency,
+            vat_rate: item.vatRate ?? null,
+            vat_amount: item.vatAmountMinor ?? null,
+            kind: item.kind ?? (item.totalMinor < 0 ? 'discount' : 'item'),
+            source,
+          },
+        });
+      });
       continue;
     }
     if (op.kind === 'dismiss_document_match') {
@@ -299,6 +409,8 @@ export async function proposeDocuments(
       virtual.set('document_expectations:' + id, { id, ...values });
     }
   }
+  if (ops.length > MAX_OPERATIONS)
+    throw new ToolError(`Návrh má víc než ${MAX_OPERATIONS} změn; rozdělte ho.`);
   // Uploaded bytes stay private until the reviewed metadata and link commit together.
   return proposeChanges(
     scope,

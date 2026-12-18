@@ -548,6 +548,27 @@ function renderValue(
       : String(value),
   );
 }
+const ITEM_LABELS: Record<string, string> = {
+  document_id: 'Doklad',
+  position: 'Pořadí',
+  name: 'Název položky',
+  quantity: 'Množství',
+  unit: 'Jednotka',
+  total: 'Částka s DPH',
+  currency: 'Měna',
+  vat_rate: 'Sazba DPH (%)',
+  vat_amount: 'DPH',
+  kind: 'Druh položky',
+  source: 'Původ',
+};
+const ITEM_KINDS: Record<string, string> = {
+  item: 'Položka',
+  discount: 'Sleva',
+  tip: 'Spropitné',
+  delivery: 'Doprava',
+  fee: 'Poplatek',
+  deposit: 'Záloha na obal',
+};
 function operationCard(
   op: Preview['operations']['items'][number],
   index: number,
@@ -557,18 +578,21 @@ function operationCard(
   const subscription = op.entity.startsWith('subscription');
   const contract = Object.hasOwn(CONTRACT_TITLES, op.entity);
   const guardianship = Object.hasOwn(GUARDIANSHIP_TITLES, op.entity);
+  const item = op.entity === 'document_items';
   const fieldLabel = (key: string) =>
-    op.entity === 'transaction_splits' && key === 'amount'
-      ? 'Částka části'
-      : contract && Object.hasOwn(CONTRACT_LABELS, key)
-        ? CONTRACT_LABELS[key]!
-        : guardianship && Object.hasOwn(GUARDIANSHIP_LABELS, key)
-          ? GUARDIANSHIP_LABELS[key]!
-          : Object.hasOwn(NETWORTH_TITLES, op.entity) && Object.hasOwn(NETWORTH_LABELS, key)
-            ? NETWORTH_LABELS[key]!
-            : subscription && Object.hasOwn(SUBSCRIPTION_LABELS, key)
-              ? SUBSCRIPTION_LABELS[key]!
-              : label(key);
+    item && Object.hasOwn(ITEM_LABELS, key)
+      ? ITEM_LABELS[key]!
+      : op.entity === 'transaction_splits' && key === 'amount'
+        ? 'Částka části'
+        : contract && Object.hasOwn(CONTRACT_LABELS, key)
+          ? CONTRACT_LABELS[key]!
+          : guardianship && Object.hasOwn(GUARDIANSHIP_LABELS, key)
+            ? GUARDIANSHIP_LABELS[key]!
+            : Object.hasOwn(NETWORTH_TITLES, op.entity) && Object.hasOwn(NETWORTH_LABELS, key)
+              ? NETWORTH_LABELS[key]!
+              : subscription && Object.hasOwn(SUBSCRIPTION_LABELS, key)
+                ? SUBSCRIPTION_LABELS[key]!
+                : label(key);
   const investment = op.entity.startsWith('investment_') || op.entity === 'valuations';
   const networth = Object.hasOwn(NETWORTH_TITLES, op.entity) || contract || guardianship;
   const values = contract ? CONTRACT_VALUES : guardianship ? GUARDIANSHIP_VALUES : NETWORTH_VALUES;
@@ -584,6 +608,7 @@ function operationCard(
             document_links: 'Vazba dokladu na pohyb',
             document_expectations: 'Očekávání dokladu',
             document_intakes: 'Rozhodnutí o párování dokladu',
+            document_items: 'Položka dokladu',
           }[op.entity] ?? 'Doklad')
         : investment
           ? (
@@ -645,33 +670,43 @@ function operationCard(
       result.operations.items.find((o) => parents.includes(o.entity) && o.id === parentId)?.after
         ?.currency)
     : undefined;
-  const cellValue = (key: string, row: Row) =>
-    networth &&
-    typeof row[key] === 'string' &&
-    key !== 'name' &&
-    Object.hasOwn(values, String(row[key]))
-      ? escape(values[String(row[key])]!)
-      : networth &&
-          typeof row[key] === 'number' &&
-          [
-            'principal',
-            'interest',
-            'fees',
-            'original_principal',
-            'installment_amount',
-            'value',
-            'amount',
-          ].includes(key) &&
-          (row.currency ?? parentCurrency)
-        ? escape(investmentMoney(row[key] as number, String(row.currency ?? parentCurrency)))
-        : networth && key === 'rate' && typeof row[key] === 'string'
-          ? `${escape(String(row[key]).replace('.', ','))} %`
-          : renderValue(
-              key,
-              row[key],
-              result.references,
-              String(row.currency ?? payment?.currency ?? context.currency ?? ''),
-            );
+  const cellValue = (key: string, row: Row): string =>
+    item && (key === 'total' || key === 'vat_amount')
+      ? row[key] === null
+        ? 'Neuvedeno'
+        : escape(investmentMoney(row[key] as number, String(row.currency)))
+      : item && key === 'kind' && Object.hasOwn(ITEM_KINDS, String(row[key]))
+        ? escape(ITEM_KINDS[String(row[key])]!)
+        : item && key === 'vat_rate'
+          ? row[key] === null
+            ? 'Neuvedeno'
+            : escape(String(row[key]).replace('.', ','))
+          : networth &&
+              typeof row[key] === 'string' &&
+              key !== 'name' &&
+              Object.hasOwn(values, String(row[key]))
+            ? escape(values[String(row[key])]!)
+            : networth &&
+                typeof row[key] === 'number' &&
+                [
+                  'principal',
+                  'interest',
+                  'fees',
+                  'original_principal',
+                  'installment_amount',
+                  'value',
+                  'amount',
+                ].includes(key) &&
+                (row.currency ?? parentCurrency)
+              ? escape(investmentMoney(row[key] as number, String(row.currency ?? parentCurrency)))
+              : networth && key === 'rate' && typeof row[key] === 'string'
+                ? `${escape(String(row[key]).replace('.', ','))} %`
+                : renderValue(
+                    key,
+                    row[key],
+                    result.references,
+                    String(row.currency ?? payment?.currency ?? context.currency ?? ''),
+                  );
   const keys = [...new Set([...Object.keys(op.before ?? {}), ...Object.keys(op.after ?? {})])];
   const rows = keys
     .filter((key) => !['id', 'learned', 'source_key', 'resolved_sources'].includes(key))
