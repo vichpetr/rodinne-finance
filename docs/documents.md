@@ -103,6 +103,27 @@ Seznam a detail párování (`list_document_matches`, `get_document_match`) vid�
   podmínka `ENDING_SQL` pro počet i seznam). Spotřební položky se nesledují automaticky, záruku zadává vlastník.
 - Follow-up: připomínka v měsíčním souhrnu.
 
+## Podklad k DPH (RFIN-80)
+
+- `document_tax` (migrace 0048, jeden záznam na doklad) a `document_tax_lines` (základ a daň po sazbách 21/12/0 v haléřích
+  Kč, `0` = bez daně a daň 0). Existence záznamu znamená, že doklad patří k podnikání; `business_share` je výslovný
+  podíl 1–100 %, nikdy odhad. Plnění `received`/`issued`, režim `domestic`/`reverse_charge`/`foreign_service`,
+  protistrana, DIČ, evidenční číslo a DUZP podle § 29 odst. 1 zákona o DPH (daň se uvádí v české měně, proto se nic
+  nepřepočítává).
+- Zápis jen schválenou sadou `mcp_documents_v1`: `set_document_tax` (nahradí celý záznam i řádky) a `remove_document_tax`;
+  audit a undo ve stejné dávce. UI formulář `/doklady/dph/doklad/:id` předvyplní řádky z položek dokladu jen tehdy,
+  když všechny položky v Kč mají sazbu i částku DPH.
+- Čtení jen vlastník (`requireTaxReader`) a jen doklady s aktivní vazbou, podle DUZP, období nejvýš rok a 1000 dokladů.
+  Stránka `/doklady/dph` (souhrn podle směru, režimu a sazby, DPH k odpočtu = daň × podíl zaokrouhlená na haléř),
+  CSV pro účetního (středník, desetinná čárka, BOM, ochrana proti vzorcům) a ZIP originálů (store, nejvýš 64 MiB,
+  každý originál ověřený velikostí a SHA-256). MCP `get_vat_report` nevrací DIČ (u fyzické osoby z něj jde poznat
+  rodné číslo), jen `vatIdPresent`; sdílené MCP maskování nahradí `counterparty_vat_id`/`counterpartyVatId` textem
+  „skryto“ i v náhledech sad. Peněžní sloupce CSV zůstávají čísly i záporné (dobropis).
+- Oddíl kontrolního hlášení (A.4/A.5, B.2/B.3) je orientační jen pro tuzemský režim podle hranice 10 000 Kč včetně daně
+  z pokynů Finanční správy k tiskopisu (zákon hranici neuvádí); ostatní režimy posoudí účetní. Upozornění: chybějící
+  evidenční číslo, DIČ u B.2/A.4 a jiných režimů, daň odchylná od sazby o víc než 1 Kč. Není to přiznání, KH ani XML pro EPO.
+- Follow-up: export na Google Disk (2. fáze), nastavení podnikání domácnosti, pokud z aplikace bude služba.
+
 ## Položky dokladu (RFIN-77)
 
 `document_items` (migrace 0046) drží položky schváleného dokladu: pořadí 1–400, název, množství a jednotku (text, desetinná tečka), částku **včetně DPH** v nejmenších jednotkách měny dokladu (sleva záporná), sazbu DPH (text, např. `21`) a částku DPH, druh (`item`, `discount`, `tip`, `delivery`, `fee`, `deposit`) a původ (`isdoc`, `ui`, `mcp`). Neznámá sazba či DPH je NULL, nikdy nula. Kategorie položky tu není; přiřazuje ji až rozpad pohybu (RFIN-78), aby katalog kategorií nezískal další vazbu.

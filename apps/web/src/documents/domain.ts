@@ -12,6 +12,16 @@ import { ToolError } from '../mcp/tools';
 import { calendarDate, dateSchema, idSchema, minor } from '../mcp/read-common';
 import { addMonths } from '../contracts/compute';
 import { STATUTORY_MONTHS, type WarrantyBasis } from './warranties';
+import {
+  TAX_COLUMNS,
+  TAX_LINE_COLUMNS,
+  TAX_RATES,
+  taxId,
+  VAT_ID,
+  type TaxDirection,
+  type TaxRate,
+  type TaxRegime,
+} from './vat';
 import { opaqueId } from '../mcp/write-validation';
 import type { TenantScope } from '../tenancy';
 import { MAX_ITEMS, type ItemKind } from './facts';
@@ -57,6 +67,20 @@ export const documentProposalSchema = fromJsonSchema<{
         note?: string;
       }
     | { kind: 'remove_document_warranty'; warrantyId: string }
+    | {
+        kind: 'set_document_tax';
+        documentId: string;
+        direction: TaxDirection;
+        regime: TaxRegime;
+        counterpartyName?: string | null;
+        counterpartyVatId?: string | null;
+        documentNumber?: string | null;
+        taxableOn: string;
+        businessShare: number;
+        note?: string | null;
+        lines: { rate: TaxRate; baseMinor: number; vatMinor: number }[];
+      }
+    | { kind: 'remove_document_tax'; documentId: string }
   )[];
 }>({
   type: 'object',
@@ -167,6 +191,52 @@ export const documentProposalSchema = fromJsonSchema<{
             properties: { kind: { const: 'remove_document_warranty' }, warrantyId: idSchema },
             required: ['kind', 'warrantyId'],
           },
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              kind: { const: 'set_document_tax' },
+              documentId: idSchema,
+              direction: { enum: ['received', 'issued'] },
+              regime: { enum: ['domestic', 'reverse_charge', 'foreign_service'] },
+              counterpartyName: { type: ['string', 'null'], minLength: 1, maxLength: 200 },
+              counterpartyVatId: { type: ['string', 'null'], pattern: VAT_ID },
+              documentNumber: { type: ['string', 'null'], minLength: 1, maxLength: 100 },
+              taxableOn: dateSchema,
+              businessShare: { type: 'integer', minimum: 1, maximum: 100 },
+              note: { type: ['string', 'null'], maxLength: 1000 },
+              lines: {
+                type: 'array',
+                minItems: 1,
+                maxItems: 10,
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    rate: { enum: [...TAX_RATES] },
+                    baseMinor: { type: 'integer' },
+                    vatMinor: { type: 'integer' },
+                  },
+                  required: ['rate', 'baseMinor', 'vatMinor'],
+                },
+              },
+            },
+            required: [
+              'kind',
+              'documentId',
+              'direction',
+              'regime',
+              'taxableOn',
+              'businessShare',
+              'lines',
+            ],
+          },
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: { kind: { const: 'remove_document_tax' }, documentId: idSchema },
+            required: ['kind', 'documentId'],
+          },
         ],
       },
     },
@@ -212,6 +282,7 @@ export async function proposeDocuments(
       'id,account_id,booked_at,amount,currency,counterparty_name,counterparty_account,vs',
     accounts: 'id,name',
     document_warranties: 'id,document_id,item_position,name,starts_on,ends_on,basis,note',
+    document_tax: TAX_COLUMNS,
     document_intakes:
       'id,upload_id,document_id,sha256,origin,amount,currency,document_date,vs,payment_kind,status,decision_note',
   };
@@ -220,7 +291,7 @@ export async function proposeDocuments(
     const key = entity + ':' + id;
     if (virtual.has(key)) return virtual.get(key)!;
     const fields = columns[entity]!.split(',');
-    const numeric = new Set(['amount', 'size', 'expected', 'active']);
+    const numeric = new Set(['amount', 'size', 'expected', 'active', 'business_share']);
     const texts = fields.filter((c) => !numeric.has(c));
     const max = (c: string) => (c === 'id' || c.endsWith('_id') ? 160 : 1000);
     const projection = fields
@@ -322,7 +393,21 @@ export async function proposeDocuments(
     virtual.set('document_intakes:' + id, { ...current, ...values });
   }
   const confirmed = new Set<string>(),
-    itemsSet = new Set<string>();
+    itemsSet = new Set<string>(),
+    taxSet = new Set<string>();
+  async function replaceTaxLines(id: string) {
+    const old = await scope
+      .prepare(
+        `SELECT ${TAX_LINE_COLUMNS} FROM document_tax_lines WHERE tenant_id=?1 AND tax_id=?2 ORDER BY position`,
+        id,
+      )
+      .all<Row>();
+    for (const line of old.results) {
+      const { id: lineId, ...values } = line;
+      expected.push({ entity: 'document_tax_lines', id: String(lineId), values });
+      ops.push({ action: 'delete', entity: 'document_tax_lines', id: String(lineId) });
+    }
+  }
   for (const op of parsed.value.operations) {
     if (op.kind === 'confirm_document_match') {
       const { row, up } = await intake(op.intakeId);
@@ -404,6 +489,57 @@ export async function proposeDocuments(
           entity: 'document_warranties',
           values: { id: crypto.randomUUID(), ...values },
         });
+      continue;
+    }
+    if (op.kind === 'set_document_tax' || op.kind === 'remove_document_tax') {
+      if (taxSet.has(op.documentId))
+        throw new ToolError('Daňové údaje jednoho dokladu lze v návrhu změnit jen jednou.');
+      taxSet.add(op.documentId);
+      if (!(await read('documents', op.documentId))) throw bad();
+      const id = await taxId(scope, op.documentId),
+        old = await read('document_tax', id);
+      if (op.kind === 'remove_document_tax') {
+        if (!old) throw bad();
+        await replaceTaxLines(id);
+        ops.push({ action: 'delete', entity: 'document_tax', id });
+        continue;
+      }
+      if (!calendarDate(op.taxableOn)) throw new ToolError('Neplatné datum uskutečnění plnění.');
+      const text = (v: string | null | undefined) =>
+        v?.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim() || null;
+      const values = {
+        document_id: op.documentId,
+        direction: op.direction,
+        regime: op.regime,
+        counterparty_name: text(op.counterpartyName),
+        counterparty_vat_id: op.counterpartyVatId ?? null,
+        document_number: text(op.documentNumber),
+        taxable_on: op.taxableOn,
+        business_share: op.businessShare,
+        note: text(op.note),
+      };
+      if (old) {
+        await replaceTaxLines(id);
+        ops.push({ action: 'update', entity: 'document_tax', id, values });
+      } else ops.push({ action: 'insert', entity: 'document_tax', values: { id, ...values } });
+      op.lines.forEach((line, i) => {
+        minor(line.baseMinor);
+        minor(line.vatMinor);
+        if (line.rate === '0' && line.vatMinor !== 0)
+          throw new ToolError('Řádek bez daně (sazba 0) musí mít daň 0.');
+        ops.push({
+          action: 'insert',
+          entity: 'document_tax_lines',
+          values: {
+            id: crypto.randomUUID(),
+            tax_id: id,
+            position: i + 1,
+            rate: line.rate,
+            base: line.baseMinor,
+            vat: line.vatMinor,
+          },
+        });
+      });
       continue;
     }
     if (op.kind === 'set_document_items') {

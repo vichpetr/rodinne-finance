@@ -35,6 +35,25 @@ export const DOCUMENT_ENTITIES = {
     module: 'documents' as const,
     columns: ['document_id', 'item_position', 'name', 'starts_on', 'ends_on', 'basis', 'note'],
   },
+  // Daňové údaje dokladu pro podklad k DPH (RFIN-80); řádky jsou základ a daň po sazbách v Kč.
+  document_tax: {
+    module: 'documents' as const,
+    columns: [
+      'document_id',
+      'direction',
+      'regime',
+      'counterparty_name',
+      'counterparty_vat_id',
+      'document_number',
+      'taxable_on',
+      'business_share',
+      'note',
+    ],
+  },
+  document_tax_lines: {
+    module: 'documents' as const,
+    columns: ['tax_id', 'position', 'rate', 'base', 'vat'],
+  },
   // Rozhodnutí o párování (RFIN-36); zdroj a údaje příjmu se sadou nemění.
   document_intakes: {
     module: 'documents' as const,
