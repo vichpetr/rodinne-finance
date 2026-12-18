@@ -560,6 +560,11 @@ const ITEM_LABELS: Record<string, string> = {
   vat_amount: 'DPH',
   kind: 'Druh položky',
   source: 'Původ',
+  item_position: 'Položka dokladu (pořadí)',
+  starts_on: 'Převzato dne',
+  ends_on: 'Záruka do',
+  basis: 'Druh záruky',
+  note: 'Poznámka',
 };
 const ITEM_KINDS: Record<string, string> = {
   item: 'Položka',
@@ -578,7 +583,7 @@ function operationCard(
   const subscription = op.entity.startsWith('subscription');
   const contract = Object.hasOwn(CONTRACT_TITLES, op.entity);
   const guardianship = Object.hasOwn(GUARDIANSHIP_TITLES, op.entity);
-  const item = op.entity === 'document_items';
+  const item = op.entity === 'document_items' || op.entity === 'document_warranties';
   const fieldLabel = (key: string) =>
     item && Object.hasOwn(ITEM_LABELS, key)
       ? ITEM_LABELS[key]!
@@ -609,6 +614,7 @@ function operationCard(
             document_expectations: 'Očekávání dokladu',
             document_intakes: 'Rozhodnutí o párování dokladu',
             document_items: 'Položka dokladu',
+            document_warranties: 'Záruka',
           }[op.entity] ?? 'Doklad')
         : investment
           ? (

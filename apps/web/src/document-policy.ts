@@ -30,6 +30,11 @@ export const DOCUMENT_ENTITIES = {
       'source',
     ],
   },
+  // Záruky k dokladu nebo položce (RFIN-79).
+  document_warranties: {
+    module: 'documents' as const,
+    columns: ['document_id', 'item_position', 'name', 'starts_on', 'ends_on', 'basis', 'note'],
+  },
   // Rozhodnutí o párování (RFIN-36); zdroj a údaje příjmu se sadou nemění.
   document_intakes: {
     module: 'documents' as const,

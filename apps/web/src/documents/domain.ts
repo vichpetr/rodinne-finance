@@ -9,7 +9,9 @@ import {
 import { sha256Hex } from '../crypto';
 import { DOCUMENT_POLICY } from '../document-policy';
 import { ToolError } from '../mcp/tools';
-import { idSchema, minor } from '../mcp/read-common';
+import { calendarDate, dateSchema, idSchema, minor } from '../mcp/read-common';
+import { addMonths } from '../contracts/compute';
+import { STATUTORY_MONTHS, type WarrantyBasis } from './warranties';
 import { opaqueId } from '../mcp/write-validation';
 import type { TenantScope } from '../tenancy';
 import { MAX_ITEMS, type ItemKind } from './facts';
@@ -42,6 +44,19 @@ export const documentProposalSchema = fromJsonSchema<{
           kind?: ItemKind;
         }[];
       }
+    | {
+        kind: 'set_document_warranty';
+        documentId: string;
+        warrantyId?: string;
+        itemPosition?: number | null;
+        name: string;
+        startsOn: string;
+        endsOn?: string;
+        months?: number;
+        basis: WarrantyBasis;
+        note?: string;
+      }
+    | { kind: 'remove_document_warranty'; warrantyId: string }
   )[];
 }>({
   type: 'object',
@@ -129,6 +144,29 @@ export const documentProposalSchema = fromJsonSchema<{
             },
             required: ['kind', 'documentId', 'currency', 'items'],
           },
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              kind: { const: 'set_document_warranty' },
+              documentId: idSchema,
+              warrantyId: idSchema,
+              itemPosition: { type: ['integer', 'null'], minimum: 1, maximum: 400 },
+              name: { type: 'string', minLength: 1, maxLength: 200 },
+              startsOn: dateSchema,
+              endsOn: dateSchema,
+              months: { type: 'integer', minimum: 1, maximum: 240 },
+              basis: { enum: ['statutory', 'extended', 'document'] },
+              note: { type: 'string', maxLength: 1000 },
+            },
+            required: ['kind', 'documentId', 'name', 'startsOn', 'basis'],
+          },
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: { kind: { const: 'remove_document_warranty' }, warrantyId: idSchema },
+            required: ['kind', 'warrantyId'],
+          },
         ],
       },
     },
@@ -173,6 +211,7 @@ export async function proposeDocuments(
     transactions:
       'id,account_id,booked_at,amount,currency,counterparty_name,counterparty_account,vs',
     accounts: 'id,name',
+    document_warranties: 'id,document_id,item_position,name,starts_on,ends_on,basis,note',
     document_intakes:
       'id,upload_id,document_id,sha256,origin,amount,currency,document_date,vs,payment_kind,status,decision_note',
   };
@@ -313,6 +352,60 @@ export async function proposeDocuments(
       decideIntake(op.intakeId, row, { status: 'linked' });
       continue;
     }
+    if (op.kind === 'remove_document_warranty') {
+      const old = await read('document_warranties', op.warrantyId);
+      if (!old) throw bad();
+      ops.push({ action: 'delete', entity: 'document_warranties', id: op.warrantyId });
+      virtual.set('document_warranties:' + op.warrantyId, null);
+      continue;
+    }
+    if (op.kind === 'set_document_warranty') {
+      if (!(await read('documents', op.documentId))) throw bad();
+      const position = op.itemPosition ?? null;
+      if (position !== null) {
+        const item = await scope
+          .prepare(
+            'SELECT id,name,total,currency FROM document_items WHERE tenant_id=?1 AND document_id=?2 AND position=?3',
+            op.documentId,
+            position,
+          )
+          .first<Row>();
+        if (!item) throw new ToolError(`Doklad nemá položku ${position}.`);
+        const { id, ...values } = item;
+        expected.push({ entity: 'document_items', id: String(id), values });
+      }
+      if (!calendarDate(op.startsOn) || (op.endsOn !== undefined && !calendarDate(op.endsOn)))
+        throw new ToolError('Neplatné datum záruky.');
+      if (op.endsOn !== undefined && op.months !== undefined)
+        throw new ToolError('Konec záruky zadejte datem, nebo počtem měsíců, ne obojím.');
+      const months = op.months ?? (op.basis === 'statutory' ? STATUTORY_MONTHS : undefined);
+      const endsOn = op.endsOn ?? (months !== undefined ? addMonths(op.startsOn, months) : null);
+      if (!endsOn)
+        throw new ToolError(
+          'U prodloužené záruky nebo záruky podle dokladu zadejte konec nebo počet měsíců.',
+        );
+      if (endsOn <= op.startsOn) throw new ToolError('Konec záruky musí být po jejím začátku.');
+      const values = {
+        document_id: op.documentId,
+        item_position: position,
+        name: op.name.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim() || '-',
+        starts_on: op.startsOn,
+        ends_on: endsOn,
+        basis: op.basis,
+        note: op.note?.trim() || null,
+      };
+      if (op.warrantyId) {
+        const old = await read('document_warranties', op.warrantyId);
+        if (!old || old.document_id !== op.documentId) throw bad();
+        ops.push({ action: 'update', entity: 'document_warranties', id: op.warrantyId, values });
+      } else
+        ops.push({
+          action: 'insert',
+          entity: 'document_warranties',
+          values: { id: crypto.randomUUID(), ...values },
+        });
+      continue;
+    }
     if (op.kind === 'set_document_items') {
       if (itemsSet.has(op.documentId))
         throw new ToolError('Položky jednoho dokladu lze v návrhu nastavit jen jednou.');
@@ -326,6 +419,25 @@ export async function proposeDocuments(
         )
         .all<Row>();
       if (!old.results.length && !op.items.length) throw bad();
+      // Záruka vázaná na položku drží pořadí; nový seznam musí mít na tom místě tutéž položku (stejný název).
+      const bound = await scope
+        .prepare(
+          `SELECT ${columns.document_warranties} FROM document_warranties WHERE tenant_id=?1 AND document_id=?2 AND item_position IS NOT NULL`,
+          op.documentId,
+        )
+        .all<Row>();
+      for (const w of bound.results) {
+        const position = Number(w.item_position),
+          before = old.results.find((i) => Number(i.position) === position),
+          after = op.items[position - 1];
+        const name = (v: string) => v.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim() || '-';
+        if (!before || !after || name(after.name) !== before.name)
+          throw new ToolError(
+            `Na položku ${position} je navázaná záruka „${String(w.name)}“; nový seznam ji musí mít na stejném místě se stejným názvem, nebo záruku nejdřív upravte.`,
+          );
+        const { id, ...values } = w;
+        expected.push({ entity: 'document_warranties', id: String(id), values });
+      }
       for (const item of old.results) {
         const { id, ...values } = item;
         expected.push({ entity: 'document_items', id: String(id), values });

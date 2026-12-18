@@ -1,3 +1,4 @@
+import { ENDING_DAYS, listWarranties } from './warranties';
 import { getApprovedPreview } from '../mcp/approved-changes';
 import { dateSchema, idSchema, pageProperties, readTool, type PageInput } from '../mcp/read-common';
 import { ToolError, type AnyFamilyTool, type ToolContext } from '../mcp/tools';
@@ -89,7 +90,7 @@ const status = write<{ uploadId: string }>(
 const proposal: AnyFamilyTool = {
   ...write(
     'propose_document_changes',
-    'Navrhne 1–20 vazeb ověřeného nahrávání na pohyb, odebrání vazby, explicitních očekávání dokladu, potvrzení kandidáta párování (confirm_document_match), jeho odmítnutí (dismiss_document_match) nebo položky schváleného dokladu (set_document_items: celý seznam nahradí dosavadní, nejvýš 400, částka s DPH v nejmenších jednotkách, sleva záporná, neznámé DPH vynechat, nikdy 0). Potvrzení párování dokladu s ISDOC převezme i jeho položky. Obchodní metadata/vazby se změní až po výslovném potvrzení konkrétního před/po přes apply_changes nebo vlastnické UI. Unlink nikdy nemaže originál; undo neobnoví staré přístupové odkazy.',
+    'Navrhne 1–20 vazeb ověřeného nahrávání na pohyb, odebrání vazby, explicitních očekávání dokladu, potvrzení kandidáta párování (confirm_document_match), jeho odmítnutí (dismiss_document_match) nebo položky schváleného dokladu (set_document_items: celý seznam nahradí dosavadní, nejvýš 400, částka s DPH v nejmenších jednotkách, sleva záporná, neznámé DPH vynechat, nikdy 0), záruku k dokladu (set_document_warranty: startsOn = převzetí, endsOn nebo months; basis statutory bez konce navrhne 24 měsíců podle § 2165 odst. 1 OZ, jen podklad k potvrzení) či její odebrání (remove_document_warranty). Potvrzení párování dokladu s ISDOC převezme i jeho položky. Obchodní metadata/vazby se změní až po výslovném potvrzení konkrétního před/po přes apply_changes nebo vlastnické UI. Unlink nikdy nemaže originál; undo neobnoví staré přístupové odkazy.',
     {},
     [],
     async (args, ctx) => {
@@ -176,6 +177,17 @@ export const DOCUMENT_TOOLS: readonly AnyFamilyTool[] = [
     { documentId: idSchema },
     (a, c) => documentItems(c.tenant, a.documentId),
     ['documentId'],
+  ),
+  readTool<PageInput & { filter?: 'active' | 'ending' | 'all'; documentId?: string }>(
+    'list_document_warranties',
+    `Záruky k dokladům s aktivní vazbou seřazené podle konce: věc, doklad, volitelná položka, převzetí (startsOn), poslední den (endsOn), druh (statutory = zákonná doba pro vytknutí vady, extended, document) a stav (active, ending = končí do ${ENDING_DAYS} dnů, expired). filter: active (výchozí, nekončí dřív než dnes), ending, all. Podklad, ne právní posouzení.`,
+    'documents',
+    {
+      ...pageProperties,
+      filter: { type: 'string', enum: ['active', 'ending', 'all'] },
+      documentId: idSchema,
+    },
+    (a, c) => listWarranties(c.tenant, a),
   ),
   readTool<PageInput & { from?: string; to?: string; accountId?: string; missingOnly?: boolean }>(
     'list_missing_documents',
