@@ -5,20 +5,28 @@ export const UPLOAD_BATCH_FILES = 50;
 const UPLOAD_BATCH_BYTES = 40 * 1024 * 1024;
 
 /**
- * Nahrávání výpisů: soubory puštěné kamkoli na stránku s formulářem `data-upload` nebo vybrané
- * v poli se pošlou po dávkách a výsledky dávek se sečtou do jednoho souhrnu.
+ * Hromadné nahrávání (výpisy, doklady): soubory puštěné kamkoli na stránku s formulářem
+ * `data-upload` nebo vybrané v poli se pošlou po dávkách a server výsledky dávek sečte do jednoho
+ * souhrnu. Formulář může určit přípony (`data-upload-ext`), počet souborů v dávce
+ * (`data-upload-files`) a pokračování po chybě dávky (`data-upload-continue`).
  * Bez JavaScriptu funguje běžné odeslání formuláře (nejvýš jedna dávka).
  */
 export const UPLOAD_JS = `(() => {
   const form = document.querySelector('form[data-upload]');
   if (!form) return;
-  const MAX_FILES = ${UPLOAD_BATCH_FILES};
+  const MAX_FILES = Number(form.dataset.uploadFiles) || ${UPLOAD_BATCH_FILES};
   const MAX_BYTES = ${UPLOAD_BATCH_BYTES};
+  const EXT = (form.dataset.uploadExt || 'pdf,csv,xlsx').split(',');
+  const KEEP_GOING = form.hasAttribute('data-upload-continue');
   const zone = form.querySelector('.dropzone');
   const input = form.querySelector('input[type=file]');
   const list = form.querySelector('[data-files]');
   const button = form.querySelector('button[type=submit]');
-  const supported = (f) => f.type === 'application/pdf' || /\\.(pdf|csv|xlsx)$/i.test(f.name);
+  const supported = (f) =>
+    f.type === 'application/pdf' ||
+    EXT.includes((f.name.split('.').pop() || '').toLowerCase()) ||
+    (EXT.includes('jpg') && f.type === 'image/jpeg') ||
+    (EXT.includes('png') && f.type === 'image/png');
   let busy = false;
   const show = () => {
     const files = Array.from(input.files);
@@ -26,7 +34,8 @@ export const UPLOAD_JS = `(() => {
     let text = files.length ? 'Vybráno ' + files.length + ': ' + files.map((f) => f.name).join(', ') : '';
     if (ok.length < files.length) text += ' (' + (files.length - ok.length) + ' nepodporovaných se přeskočí)';
     const batches = split(ok).length;
-    if (batches > 1) text += ' – nahraje se po ' + batches + ' dávkách';
+    if (batches > 1)
+      text += MAX_FILES === 1 ? ' – nahrají se postupně po jednom' : ' – nahraje se po ' + batches + ' dávkách';
     list.textContent = text;
   };
   const split = (files) => {
@@ -45,49 +54,68 @@ export const UPLOAD_JS = `(() => {
     if (cur.length) batches.push(cur);
     return batches;
   };
+  const idle = button ? button.innerHTML : '';
   const setBusy = (on, label) => {
     busy = on;
     if (button) {
       button.disabled = on;
-      button.textContent = label || 'Nahrát';
+      if (on) button.textContent = label;
+      else button.innerHTML = idle;
     }
   };
   const upload = async (files) => {
     const ok = files.filter(supported);
     if (ok.length === 0) {
-      list.textContent = 'Vybrané soubory nejsou PDF, CSV nebo XLSX.';
+      list.textContent = 'Vybrané soubory nejsou ' + EXT.map((e) => e.toUpperCase()).join(', ') + '.';
       return;
     }
     const batches = split(ok);
+    const unit = MAX_FILES === 1 ? 'Soubor' : 'Dávka';
     let failed = '';
     let done = 0;
     for (let i = 0; i < batches.length; i++) {
-      setBusy(true, batches.length > 1 ? 'Nahrávám dávku ' + (i + 1) + ' z ' + batches.length + '…' : 'Nahrávám…');
+      setBusy(true, batches.length > 1 ? 'Nahrávám ' + unit.toLowerCase() + ' ' + (i + 1) + ' z ' + batches.length + '…' : 'Nahrávám…');
       const body = new FormData();
       for (const f of batches[i]) body.append('file', f, f.name);
-      let res;
-      try {
-        res = await fetch(form.action, {
-          method: 'POST',
-          body,
-          credentials: 'same-origin',
-          redirect: 'manual',
-          headers: { Accept: 'application/json', 'X-Upload-Batch': i === 0 ? 'first' : 'next' },
-        });
-      } catch (e) {
-        failed = 'spojení selhalo';
-      }
-      if (res && !(res.ok && (res.headers.get('content-type') || '').includes('application/json')))
-        failed = (await res.text()).slice(0, 200) || 'chyba ' + res.status;
-      if (failed) {
-        failed = 'Dávka ' + (i + 1) + ' z ' + batches.length + ' se nenahrála: ' + failed + '.';
+      let error = '';
+      // Server zpracovává soubory po jednom; obsazený odpoví 503 s retry a dávka se zkusí znovu.
+      for (let attempt = 0; attempt < 5; attempt++) {
+        let res;
+        error = '';
+        try {
+          res = await fetch(form.action, {
+            method: 'POST',
+            body,
+            credentials: 'same-origin',
+            redirect: 'manual',
+            headers: { Accept: 'application/json', 'X-Upload-Batch': done === 0 ? 'first' : 'next' },
+          });
+        } catch (e) {
+          error = 'spojení selhalo';
+          break;
+        }
+        const json = (res.headers.get('content-type') || '').includes('application/json');
+        if (res.status === 503 && json && (await res.clone().json()).retry) {
+          error = 'server je zaneprázdněný';
+          await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+          continue;
+        }
+        if (!(res.ok && json)) error = (await res.text()).slice(0, 200) || 'chyba ' + res.status;
         break;
+      }
+      if (error) {
+        const msg = unit + ' ' + (i + 1) + ' z ' + batches.length + ' se nenahrál' + (MAX_FILES === 1 ? '' : 'a') + ': ' + error + '.';
+        failed = failed ? failed + ' ' + msg : msg;
+        if (!KEEP_GOING) break;
+        continue;
       }
       done++;
     }
     if (failed) {
       setBusy(false);
-      const text = failed + (done ? ' Předchozí dávky se nahrály, seznam níže je po obnovení stránky aktuální.' : '');
+      const text =
+        failed +
+        (done ? (KEEP_GOING ? ' Ostatní se nahrály' : ' Předchozí dávky se nahrály') + ', seznam níže je po obnovení stránky aktuální.' : '');
       list.textContent = text;
       if (window.rfUi) window.rfUi.toast('error', text);
       return;
