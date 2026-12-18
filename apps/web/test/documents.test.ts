@@ -96,6 +96,42 @@ export async function syntheticPng(width = 1, height = 1): Promise<Uint8Array> {
   }
   return bytes;
 }
+function segment(marker: number, body: number[] | Uint8Array): number[] {
+  return [0xff, marker, (body.length + 2) >> 8, (body.length + 2) & 0xff, ...body];
+}
+export function syntheticJpeg(
+  options: {
+    width?: number;
+    height?: number;
+    sof?: number;
+    app?: number[][];
+    trailer?: number[];
+    eoi?: boolean;
+  } = {},
+): Uint8Array {
+  const { width = 2, height = 2, sof = 0xc0, app = [], trailer = [], eoi = true } = options;
+  const ascii = (text: string) => Array.from(new TextEncoder().encode(text));
+  return Uint8Array.from([
+    0xff,
+    0xd8,
+    ...segment(0xe0, [...ascii('JFIF'), 0, 1, 1, 0, 0, 1, 0, 1, 0, 0]),
+    ...app.flat(),
+    ...segment(0xdb, [0, ...new Array<number>(64).fill(1)]),
+    ...segment(sof, [8, height >> 8, height & 0xff, width >> 8, width & 0xff, 1, 1, 0x11, 0]),
+    ...segment(0xc4, [0, ...new Array<number>(16).fill(0).map((_, i) => (i === 0 ? 1 : 0)), 0]),
+    ...segment(0xda, [1, 1, 0, 0, 63, 0]),
+    0x12,
+    0x34,
+    0xff,
+    0x00,
+    0x56,
+    0xff,
+    0xd0,
+    0x78,
+    ...(eoi ? [0xff, 0xd9] : []),
+    ...trailer,
+  ]);
+}
 export async function staged(
   bytes = syntheticPdf(),
   name = 'Syntetický doklad.pdf',
@@ -153,6 +189,7 @@ beforeEach(async () => {
     'document_grants',
     'document_links',
     'document_expectations',
+    'document_intakes',
     'documents',
     'document_parts',
     'document_uploads',
@@ -212,6 +249,34 @@ describe('document format and bounded I/O', () => {
     expect(value).toContain('.pdf');
     expect(value).not.toContain('.html');
     expect(value).not.toContain('<');
+  });
+  it('accepts structurally valid phone JPEG photos and refuses active, truncated or appended payloads', async () => {
+    const ascii = (text: string) => Array.from(new TextEncoder().encode(text));
+    expect(await detect(syntheticJpeg())).toBe('image/jpeg');
+    expect(
+      await detect(
+        syntheticJpeg({
+          width: 4032,
+          height: 3024,
+          sof: 0xc2,
+          app: [segment(0xe1, [...ascii('Exif'), 0, 0, 1, 2, 3]), segment(0xe2, ascii('MPF\0'))],
+          trailer: Array.from(syntheticJpeg()),
+        }),
+      ),
+    ).toBe('image/jpeg');
+    for (const bytes of [
+      syntheticJpeg({ app: [segment(0xfe, ascii('<script>alert(1)</script>'))] }),
+      syntheticJpeg({ app: [segment(0xe1, ascii('<svg onload=x>'))] }),
+      syntheticJpeg({ eoi: false }),
+      syntheticJpeg({ sof: 0xc3 }),
+      syntheticJpeg({ width: 9000, height: 9000 }),
+      syntheticJpeg({ trailer: ascii('PK\u0003\u0004zip') }),
+      syntheticJpeg({ trailer: ascii('<html>') }),
+      syntheticJpeg().slice(0, 30),
+    ])
+      await expect(detect(bytes)).rejects.toThrow();
+    expect(disposition('Účtenka.HEIC.jpeg', 'image/jpeg')).toContain('.jpg');
+    expect(disposition('Účtenka', 'image/jpeg')).toContain('filename="doklad.jpg"');
   });
   it('preserves an allowed astral Unicode character at the download filename boundary', () => {
     const name = 'a'.repeat(159) + String.fromCodePoint(0x10400) + '.pdf';
@@ -337,6 +402,73 @@ describe('upload sessions and immutable publication', () => {
     ).toBe(200);
     expect(await count('documents')).toBe(1);
     expect(await env.FILES.head(objectKey(scope(), p.upload.sha256))).not.toBeNull();
+  });
+  it('publishes and downloads a phone JPEG photo as an attachment', async () => {
+    const bytes = syntheticJpeg({ width: 3024, height: 4032 });
+    const u = await staged(bytes, 'Účtenka z obchodu.jpg');
+    const done = await finalizeUpload(scope(), env.FILES, actor, u.uploadId);
+    expect(done.detectedType).toBe('image/jpeg');
+    const id = await proposeDocuments(scope(), actor, {
+      reason: 'Připojit účtenku',
+      operations: [{ kind: 'link_document', uploadId: u.uploadId, transactionId: 'tx1' }],
+    });
+    await decideApproved(scope(), id, 'owner', 'apply');
+    const link = await env.DB.prepare('SELECT id FROM document_links WHERE transaction_id=?1')
+      .bind('tx1')
+      .first<string>('id');
+    const g = await createGrant(scope(), actor, link!);
+    const response = await download(scope(), env.FILES, actor, g.downloadUrl.split('/').at(-1)!);
+    expect(response.headers.get('content-type')).toBe('image/jpeg');
+    expect(response.headers.get('content-disposition')).toContain('.jpg');
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+  });
+  it('rebuilds document tables for JPEG without losing rows or breaking dependent keys', async () => {
+    const p = await published();
+    await sql(
+      "INSERT INTO document_intakes(id,tenant_id,sha256,upload_id,document_id,origin) VALUES('in1','t1',?1,?2,?3,'ui')",
+      p.upload.sha256,
+      p.upload.uploadId,
+      p.documentId,
+    );
+    const before = await env.DB.batch([
+      env.DB.prepare('SELECT * FROM document_uploads ORDER BY id'),
+      env.DB.prepare('SELECT * FROM documents ORDER BY id'),
+      env.DB.prepare('SELECT * FROM document_links ORDER BY id'),
+      env.DB.prepare('SELECT * FROM document_intakes ORDER BY id'),
+    ]);
+    const migration = env.TEST_MIGRATIONS.find((m) => m.name === '0044_document_jpeg.sql')!;
+    await env.DB.batch(migration.queries.map((q) => env.DB.prepare(q)));
+    const after = await env.DB.batch([
+      env.DB.prepare('SELECT * FROM document_uploads ORDER BY id'),
+      env.DB.prepare('SELECT * FROM documents ORDER BY id'),
+      env.DB.prepare('SELECT * FROM document_links ORDER BY id'),
+      env.DB.prepare('SELECT * FROM document_intakes ORDER BY id'),
+    ]);
+    expect(after.map((r) => r.results)).toEqual(before.map((r) => r.results));
+    expect((await env.DB.prepare('PRAGMA foreign_key_check').all()).results).toEqual([]);
+    const objects = await env.DB.prepare(
+      "SELECT type,name FROM sqlite_master WHERE tbl_name IN ('document_uploads','documents','document_intakes') AND type IN ('index','trigger') AND name NOT LIKE 'sqlite_%' ORDER BY name",
+    ).all();
+    expect(objects.results.map((o) => o.name)).toEqual(
+      expect.arrayContaining([
+        'document_email_upload',
+        'document_immutable',
+        'document_intake_verified',
+        'document_upload_quota',
+        'document_uploads_quota',
+        'document_verified',
+      ]),
+    );
+    await expect(sql("UPDATE documents SET name='x' WHERE id=?1", p.documentId)).rejects.toThrow(
+      'immutable document',
+    );
+    await expect(
+      sql(
+        "INSERT INTO document_intakes(id,tenant_id,sha256,upload_id,document_id,origin) VALUES('in2','t1',?1,'missing',?2,'ui')",
+        'f'.repeat(64),
+        p.documentId,
+      ),
+    ).rejects.toThrow('document intake not verified');
   });
   it('undoes the first document insert/link and preserves R2, but respects later link dependencies', async () => {
     const p = await published();

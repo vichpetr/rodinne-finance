@@ -193,12 +193,13 @@ export function isIsdocAttachment(a: MailAttachment): boolean {
   return bytes.length <= MAX_ISDOC_BYTES && isIsdoc(new TextDecoder().decode(bytes));
 }
 
-/** Originál dokladu: PDF nebo PNG jako skutečná příloha, ne vložený obrázek podpisu. */
+/** Originál dokladu: PDF, PNG nebo fotka JPEG jako skutečná příloha, ne vložený obrázek podpisu. */
 function isDocumentOriginal(a: MailAttachment): boolean {
   if (a.disposition === 'inline' || a.related) return false;
   const type = a.mimeType.toLowerCase();
   return (
-    type === 'application/pdf' || type === 'image/png' || /\.(pdf|png)$/i.test(a.filename ?? '')
+    ['application/pdf', 'image/png', 'image/jpeg', 'image/jpg', 'image/pjpeg'].includes(type) ||
+    /\.(pdf|png|jpe?g)$/i.test(a.filename ?? '')
   );
 }
 
@@ -240,7 +241,7 @@ export async function importDocumentAttachments(
         status: 'error',
         imported: 0,
         skipped: 0,
-        message: 'Faktura ISDOC bez originálu PDF nebo PNG se neukládá; pošlete ji i s PDF.',
+        message: 'Faktura ISDOC bez originálu PDF, PNG nebo JPEG se neukládá; pošlete ji i s PDF.',
       });
     return results;
   }

@@ -37,7 +37,7 @@ function write<T extends object>(
 }
 const start = write<Parameters<typeof startUpload>[2]>(
   'start_document_upload',
-  'Založí neveřejné nahrávání dokladu (PDF/PNG, 1–10 MiB). clientUploadId je stabilní při retry; SHA-256 celého souboru a velikost jsou povinné. Nejvýše 10 nových souborů/24 hodin. Části 256 KiB (poslední kratší), nejvýše 40, platnost hodina. Žádné zveřejnění ani vazba bez následného výslovného schválení.',
+  'Založí neveřejné nahrávání dokladu (PDF/PNG/JPEG, 1–10 MiB). clientUploadId je stabilní při retry; SHA-256 celého souboru a velikost jsou povinné. Nejvýše 10 nových souborů/24 hodin. Části 256 KiB (poslední kratší), nejvýše 40, platnost hodina. Žádné zveřejnění ani vazba bez následného výslovného schválení.',
   {
     clientUploadId: idSchema,
     name: { type: 'string', minLength: 1, maxLength: 200 },
@@ -74,7 +74,7 @@ const part = write<{ uploadId: string; part: number; sha256: string; base64: str
 );
 const finish = write<{ uploadId: string }>(
   'finalize_document_upload',
-  'Ověří všechny části, celkový hash a skutečný formát PDF/PNG. PDF s anotacemi, formuláři, přílohami či aktivními prvky odmítne ještě před jejich dekódováním. Originál uloží neměnně a tenantově odděleně. Ztracenou odpověď ověřte get_document_upload; souběžný finalizer odmítne, neúspěšný pokus lze opakovat. Doklad zůstává neveřejný až do schválení vazby.',
+  'Ověří všechny části, celkový hash a skutečný formát PDF/PNG/JPEG. PDF s anotacemi, formuláři, přílohami či aktivními prvky odmítne ještě před jejich dekódováním. Originál uloží neměnně a tenantově odděleně. Ztracenou odpověď ověřte get_document_upload; souběžný finalizer odmítne, neúspěšný pokus lze opakovat. Doklad zůstává neveřejný až do schválení vazby.',
   { uploadId: idSchema },
   ['uploadId'],
   (args, ctx) => finalizeUpload(ctx.tenant, files(ctx), ctx, args.uploadId),
