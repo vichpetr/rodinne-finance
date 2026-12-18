@@ -156,6 +156,7 @@ export const SNAPSHOT_COLUMNS: Record<string, readonly string[]> = {
     'recurrence_source',
   ],
   transaction_tags: ['id', 'transaction_id', 'tag_id', 'created_at'],
+  split_rule_proposals: ['transaction_id', 'template_id', 'change_set_id', 'created_at'],
   transaction_splits: [
     'id',
     'transaction_id',
@@ -207,6 +208,10 @@ export const SNAPSHOT_COLUMNS: Record<string, readonly string[]> = {
 /** Řádky každé mazané tabulky, které patří účtu (`x` je alias tabulky). */
 const OWNED: Record<string, { where: string; entityId: string }> = {
   transaction_tags: { where: `x.transaction_id IN (${ACCOUNT_TX})`, entityId: 'x.id' },
+  split_rule_proposals: {
+    where: `x.transaction_id IN (${ACCOUNT_TX})`,
+    entityId: 'x.transaction_id',
+  },
   transaction_splits: { where: `x.transaction_id IN (${ACCOUNT_TX})`, entityId: 'x.id' },
   valuation_holdings: {
     where: 'x.valuation_id IN (SELECT id FROM valuations WHERE tenant_id = ?1 AND account_id = ?2)',
@@ -222,6 +227,7 @@ const OWNED: Record<string, { where: string; entityId: string }> = {
 /** Pořadí mazání: nejdřív řádky, které odkazují na pozdější. */
 const DELETE_ORDER = [
   'transaction_tags',
+  'split_rule_proposals',
   'transaction_splits',
   'valuation_holdings',
   'valuations',
@@ -270,7 +276,8 @@ export type DeleteAccountResult =
   | { status: 'blocked'; blockers: string[] };
 
 /**
- * Smaže účet se všemi jeho výpisy (i originály v R2), pohyby, jejich tagy a rozpady, snímky hodnoty a očekávanými
+ * Smaže účet se všemi jeho výpisy (i originály v R2), pohyby, jejich tagy, rozpady a záznamy automatických
+ * návrhů rozpadu, snímky hodnoty a očekávanými
  * výpisy. Jedna sada `ui` nese audit `delete` se snímkem každého smazaného řádku. Odvozené řady pravidelných
  * plateb a potvrzení autosave pohybů se smažou bez auditu, návrhům pravidel se jen odpojí původní pohyb.
  * Guard ve stejné dávce zastaví vše, když na účet mezitím přibyla vazba z jiného modulu. Bez undo.

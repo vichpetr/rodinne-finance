@@ -10,6 +10,9 @@ export const AUTO_WINDOW_DAYS = 60;
 /** Nejvýš tolik nových návrhů na rodinu a běh. */
 export const AUTO_LIMIT = 20;
 
+/** Velikost stránky kandidátů. */
+const PAGE = 500;
+
 export type AutoRun = { proposed: string[]; skipped: number };
 
 const ruled = (t: Template) => !t.archived && (t.match_account !== null || t.match_vs !== null);
@@ -27,26 +30,44 @@ export async function proposeTemplateSplits(scope: TenantScope, today: string): 
   const since = new Date(Date.parse(`${today}T00:00:00Z`) - AUTO_WINDOW_DAYS * 86400000)
     .toISOString()
     .slice(0, 10);
-  const candidates = await scope
-    .prepare(
-      `SELECT t.id, t.booked_at, t.currency, t.counterparty_account, t.vs FROM transactions t
-       WHERE t.tenant_id = ?1 AND substr(t.booked_at, 1, 10) BETWEEN ?2 AND ?3
-        AND NOT ${splitPresentSql('t')}
-        AND NOT EXISTS (SELECT 1 FROM split_rule_proposals p WHERE p.tenant_id = t.tenant_id AND p.transaction_id = t.id)
-        AND (t.vs IS NOT NULL OR t.counterparty_account IS NOT NULL)
-       ORDER BY t.booked_at, t.id LIMIT 2000`,
-      since,
-      today,
-    )
-    .all<{
-      id: string;
-      booked_at: string;
-      currency: string;
-      counterparty_account: string | null;
-      vs: string | null;
-    }>();
-  for (const tx of candidates.results) {
-    if (run.proposed.length >= AUTO_LIMIT) break;
+  type Candidate = {
+    id: string;
+    booked_at: string;
+    currency: string;
+    counterparty_account: string | null;
+    vs: string | null;
+  };
+  // Stránkuje se podle (booked_at, id), aby nesedící platby na začátku okna nezakryly sedící platby za nimi.
+  const page = (after: Candidate | null) =>
+    scope
+      .prepare(
+        `SELECT t.id, t.booked_at, t.currency, t.counterparty_account, t.vs FROM transactions t
+         WHERE t.tenant_id = ?1 AND substr(t.booked_at, 1, 10) BETWEEN ?2 AND ?3
+          AND (?4 IS NULL OR t.booked_at > ?4 OR (t.booked_at = ?4 AND t.id > ?5))
+          AND NOT ${splitPresentSql('t')}
+          AND NOT EXISTS (SELECT 1 FROM split_rule_proposals p WHERE p.tenant_id = t.tenant_id AND p.transaction_id = t.id)
+          AND (t.vs IS NOT NULL OR t.counterparty_account IS NOT NULL)
+         ORDER BY t.booked_at, t.id LIMIT ${PAGE}`,
+        since,
+        today,
+        after?.booked_at ?? null,
+        after?.id ?? null,
+      )
+      .all<Candidate>();
+  let last: Candidate | null = null;
+  for (;;) {
+    const candidates = await page(last);
+    if (!candidates.results.length) break;
+    last = candidates.results[candidates.results.length - 1]!;
+    for (const tx of candidates.results) {
+      if (run.proposed.length >= AUTO_LIMIT) return run;
+      await consider(tx);
+    }
+    if (candidates.results.length < PAGE) break;
+  }
+  return run;
+
+  async function consider(tx: Candidate) {
     const day = tx.booked_at.slice(0, 10),
       vs = tx.vs?.trim().replace(/^0+/, '') || null,
       account = tx.counterparty_account ? normAccount(tx.counterparty_account) : null;
@@ -60,7 +81,7 @@ export async function proposeTemplateSplits(scope: TenantScope, today: string): 
     );
     if (matching.length !== 1) {
       if (matching.length) run.skipped++;
-      continue;
+      return;
     }
     const template = matching[0]!;
     const claim = await scope
@@ -71,9 +92,10 @@ export async function proposeTemplateSplits(scope: TenantScope, today: string): 
         template.id,
       )
       .run();
-    if (!claim.meta.changes) continue;
+    if (!claim.meta.changes) return;
+    let id: string;
     try {
-      const id = await proposeApproved(
+      id = await proposeApproved(
         scope,
         // Bez autora: návrh vytvořila automatika, schvaluje ho až vlastník (Ke schválení zobrazuje jen sady ui/mcp).
         null,
@@ -85,16 +107,8 @@ export async function proposeTemplateSplits(scope: TenantScope, today: string): 
         },
         'ui',
       );
-      await scope
-        .prepare(
-          'UPDATE split_rule_proposals SET change_set_id = ?3 WHERE tenant_id = ?1 AND transaction_id = ?2',
-          tx.id,
-          id,
-        )
-        .run();
-      run.proposed.push(id);
     } catch (error) {
-      // Pohyb teď nejde rozdělit (např. nemá typ); zkusí se další noc.
+      // Návrh nevznikl (pohyb teď nejde rozdělit, např. nemá typ); zkusí se další noc.
       await scope
         .prepare(
           'DELETE FROM split_rule_proposals WHERE tenant_id = ?1 AND transaction_id = ?2 AND change_set_id IS NULL',
@@ -103,7 +117,16 @@ export async function proposeTemplateSplits(scope: TenantScope, today: string): 
         .run();
       if (!(error instanceof ToolError)) throw error;
       run.skipped++;
+      return;
     }
+    // Návrh už existuje: záznam pohybu zůstává, i kdyby se nepodařilo doplnit ID sady.
+    run.proposed.push(id);
+    await scope
+      .prepare(
+        'UPDATE split_rule_proposals SET change_set_id = ?3 WHERE tenant_id = ?1 AND transaction_id = ?2',
+        tx.id,
+        id,
+      )
+      .run();
   }
-  return run;
 }
