@@ -220,6 +220,21 @@ describe('VAT report', () => {
     expect(page).toContain('B.2');
   });
 
+  it('finds a document without tax data by name in the selector', async () => {
+    const page = async (q: string) =>
+      (
+        await app.request(
+          `${BASE}/t/t1/doklady/dph?od=2026-01-01&do=2026-03-31&hledat=${encodeURIComponent(q)}`,
+          { headers: { cookie } },
+          env,
+        )
+      ).text();
+    expect(await page('tenka')).toContain('<option value="d1">Účtenka.pdf</option>');
+    const none = await page('100%_x');
+    expect(none).not.toContain('<option value="d1">');
+    expect(none).toContain('neodpovídá hledání');
+  });
+
   it('proposes tax data from the owner form with prefilled items', async () => {
     await env.DB.prepare('DELETE FROM document_items').run();
     await env.DB.prepare(
