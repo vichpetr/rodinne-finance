@@ -86,6 +86,21 @@ Vlastník v `/t/:tenantId/doklady/parovani` (skupina „Doklady k párování“
 
 Seznam a detail párování (`list_document_matches`, `get_document_match`) vidí jen aktuální vlastník s transactions read; host ani documents-only host neuvidí staging ani kandidáty. MCP výstupy procházejí globálním maskováním.
 
+## Záruky (RFIN-79)
+
+- `document_warranties` (migrace 0047): záruka k dokladu, volitelně k jeho položce (`item_position`), název věci,
+  převzetí `starts_on`, poslední den `ends_on` (vždy po začátku), druh `statutory`/`extended`/`document` a poznámka.
+- Zápis jen schválenou sadou `mcp_documents_v1`: `set_document_warranty` (nová nebo úprava podle `warrantyId`, konec
+  datem, nebo počtem měsíců, ne obojím) a `remove_document_warranty`; audit a undo ve stejné dávce, vazba na položku
+  nese snímek položky. UI formulář na `/doklady/zaruky` i MCP vytvářejí jen návrh.
+- U druhu `statutory` bez konce se navrhne 24 měsíců od převzetí (§ 2165 odst. 1 OZ: vadu lze vytknout do dvou let
+  od převzetí; u použité věci lze smluvně zkrátit až na rok, § 2168). Je to podklad k potvrzení, ne právní posouzení;
+  prodloužená záruka a záruka podle dokladu konec nikdy neodhadují.
+- Čtení: jen s modulem `documents` a jen u dokladu s aktivní vazbou (`VISIBLE_WARRANTY_SQL`); stránka Záruky,
+  MCP `list_document_warranties` (active/ending/all) a skupina Ke kontrole „Záruky končící do 30 dnů“ (stejná
+  podmínka `ENDING_SQL` pro počet i seznam). Spotřební položky se nesledují automaticky, záruku zadává vlastník.
+- Follow-up: připomínka v měsíčním souhrnu.
+
 ## Položky dokladu (RFIN-77)
 
 `document_items` (migrace 0046) drží položky schváleného dokladu: pořadí 1–400, název, množství a jednotku (text, desetinná tečka), částku **včetně DPH** v nejmenších jednotkách měny dokladu (sleva záporná), sazbu DPH (text, např. `21`) a částku DPH, druh (`item`, `discount`, `tip`, `delivery`, `fee`, `deposit`) a původ (`isdoc`, `ui`, `mcp`). Neznámá sazba či DPH je NULL, nikdy nula. Kategorie položky tu není; přiřazuje ji až rozpad pohybu (RFIN-78), aby katalog kategorií nezískal další vazbu.

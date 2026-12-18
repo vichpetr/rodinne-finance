@@ -11,6 +11,12 @@ import { splitInvalidSql } from '../splits/sql';
 import type { TenantScope } from '../tenancy';
 import { describe, NEEDS_REVIEW_SQL, type Reason } from '../documents/matching';
 import {
+  ENDING_DAYS,
+  ENDING_SQL as WARRANTY_ENDING_SQL,
+  endingBy,
+  today as warrantyToday,
+} from '../documents/warranties';
+import {
   addDays,
   FREQUENCY_LABELS,
   gaps,
@@ -712,6 +718,60 @@ const documentGroup: GroupDef = {
   },
 };
 
+// --- Záruky končící brzy (RFIN-79) ---------------------------------------------------------------
+
+const warrantyGroup: GroupDef = {
+  key: 'zaruky',
+  label: `Záruky končící do ${ENDING_DAYS} dnů`,
+  tone: 'info',
+  description:
+    'Záruky k dokladům, kterým brzy končí doba pro uplatnění vady. Je to podklad, ne právní posouzení: konec zadává a potvrzuje vlastník.',
+  filters: { period: false, account: false },
+  visible: (scope) => scope.can('documents', 'read'),
+  bulk: (base) => ({ href: `${base}/doklady/zaruky?filtr=ending`, label: 'Otevřít Záruky' }),
+  count: async (scope) => {
+    const on = warrantyToday();
+    const row = await scope
+      .prepare(
+        `SELECT count(*) AS n FROM document_warranties w WHERE w.tenant_id = ?1 AND ${WARRANTY_ENDING_SQL}`,
+        on,
+        endingBy(on),
+      )
+      .first<{ n: number }>();
+    return { total: row?.n ?? 0, truncated: false };
+  },
+  load: async (scope, _f, _ctx, offset) => {
+    const on = warrantyToday();
+    const [rows, total] = await scope.batch([
+      scope.prepare(
+        `SELECT w.name, w.ends_on, d.name AS document FROM document_warranties w
+         JOIN documents d ON d.tenant_id = w.tenant_id AND d.id = w.document_id
+         WHERE w.tenant_id = ?1 AND ${WARRANTY_ENDING_SQL} ORDER BY w.ends_on, w.id
+         LIMIT ${PAGE_SIZE} OFFSET ${offset}`,
+        on,
+        endingBy(on),
+      ),
+      scope.prepare(
+        `SELECT count(*) AS n FROM document_warranties w WHERE w.tenant_id = ?1 AND ${WARRANTY_ENDING_SQL}`,
+        on,
+        endingBy(on),
+      ),
+    ]);
+    type R = { name: string; ends_on: string; document: string };
+    return {
+      total: (total!.results[0] as { n: number }).n,
+      truncated: false,
+      rows: (rows!.results as R[]).map((r) => ({
+        period: formatDate(r.ends_on),
+        subject: `${r.name} · ${r.document}`,
+        reason: `Záruka končí ${formatDate(r.ends_on)}.`,
+        state: 'Případnou vadu je třeba uplatnit u prodávajícího do tohoto dne.',
+        links: [{ href: `${tenantBase(scope)}/doklady/zaruky?filtr=ending`, label: 'Záruky' }],
+      })),
+    };
+  },
+};
+
 // --- Seznam skupin --------------------------------------------------------------------------------
 
 const txBase = (filter: string) => (base: string) => ({
@@ -873,4 +933,5 @@ export const GROUPS: GroupDef[] = [
   rulesGroup,
   intakeGroup,
   documentGroup,
+  warrantyGroup,
 ];

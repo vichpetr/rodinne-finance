@@ -23,6 +23,7 @@ import {
   WINDOW_BEFORE,
 } from './matching';
 import { finalizeUpload, putPart, startUpload } from './upload';
+import { BASIS_LABELS, ENDING_DAYS, listWarranties } from './warranties';
 const safeOffset = (v: string | undefined) => {
   const n = Number(v ?? 0);
   return Number.isInteger(n) && n >= 0 && n <= 10000 ? n : 0;
@@ -169,7 +170,7 @@ export function documentRoutes() {
       await tenantPage(
         c,
         'Doklady',
-        `<div class="documents"><h1>Doklady ${infoTip('doklady', 'Jen schválené aktivní přílohy. Odebrání vazby ponechá originál pro audit a vrácení. Krátký odkaz vyžaduje současný přístup a přihlášení stejného uživatele.', 'Nápověda k dokladům')}</h1>${scope.can('transactions', 'read') ? `<p><a href="${base}/chybejici">Očekávané a chybějící doklady</a></p>` : ''}${owner ? `<p><a href="/t/${encodeURIComponent(scope.tenantId)}/ke-schvaleni">Ke schválení</a> · <a href="${base}/parovani">Párování dokladů</a></p>` : ''}<form class="filters"><label>Název <input type="search" name="search" maxlength="100" value="${escape(args.search ?? '')}"></label>${button('Hledat', { variant: 'secondary', icon: 'search' })}</form><p class="muted">Širokou tabulku lze posouvat vodorovně, také klávesnicí po zaměření.</p><div class="table-wrap" role="region" aria-label="Schválené přílohy" tabindex="0"><table class="document-list"><thead><tr><th>Doklad</th><th>Formát a velikost</th><th>Položky</th><th>Přístup a vazba</th></tr></thead><tbody>${rows || '<tr><td colspan="4">Žádné schválené přílohy.</td></tr>'}</tbody></table></div>${result.nextOffset !== null ? `<a href="${base}?${new URLSearchParams({ offset: String(result.nextOffset), search: args.search ?? '' })}">Další</a>` : ''}${result.offsetLimitReached ? '<p>Zúžte název a začněte od první stránky.</p>' : ''}${upload}</div>`,
+        `<div class="documents"><h1>Doklady ${infoTip('doklady', 'Jen schválené aktivní přílohy. Odebrání vazby ponechá originál pro audit a vrácení. Krátký odkaz vyžaduje současný přístup a přihlášení stejného uživatele.', 'Nápověda k dokladům')}</h1>${scope.can('transactions', 'read') ? `<p><a href="${base}/chybejici">Očekávané a chybějící doklady</a></p>` : ''}<p><a href="${base}/zaruky">Záruky</a></p>${owner ? `<p><a href="/t/${encodeURIComponent(scope.tenantId)}/ke-schvaleni">Ke schválení</a> · <a href="${base}/parovani">Párování dokladů</a></p>` : ''}<form class="filters"><label>Název <input type="search" name="search" maxlength="100" value="${escape(args.search ?? '')}"></label>${button('Hledat', { variant: 'secondary', icon: 'search' })}</form><p class="muted">Širokou tabulku lze posouvat vodorovně, také klávesnicí po zaměření.</p><div class="table-wrap" role="region" aria-label="Schválené přílohy" tabindex="0"><table class="document-list"><thead><tr><th>Doklad</th><th>Formát a velikost</th><th>Položky</th><th>Přístup a vazba</th></tr></thead><tbody>${rows || '<tr><td colspan="4">Žádné schválené přílohy.</td></tr>'}</tbody></table></div>${result.nextOffset !== null ? `<a href="${base}?${new URLSearchParams({ offset: String(result.nextOffset), search: args.search ?? '' })}">Další</a>` : ''}${result.offsetLimitReached ? '<p>Zúžte název a začněte od první stránky.</p>' : ''}${upload}</div>`,
       ),
     );
   });
@@ -184,6 +185,55 @@ export function documentRoutes() {
         c,
         'Položky dokladu',
         `<div class="documents"><h1>Položky dokladu</h1><p><a href="${base}">← Doklady</a></p><section class="card"><h2 class="document-text">${escape(d.name)}</h2>${items.length ? `<p class="muted">Původ položek: ${escape(origin)}. Částky jsou včetně DPH, sleva je záporná.</p>${itemsTable(items)}` : '<p>Doklad zatím nemá položky. Položky z faktury ISDOC se převezmou s potvrzeným párováním, jiné lze navrhnout přes MCP.</p>'}</section></div>`,
+      ),
+    );
+  });
+  app.get('/zaruky', async (c) => {
+    const scope = c.get('tenant'),
+      base = `/t/${encodeURIComponent(scope.tenantId)}/doklady`,
+      owner = scope.membership.role === 'owner';
+    const filter =
+      (['active', 'ending', 'all'] as const).find((f) => f === c.req.query('filtr')) ?? 'active';
+    const args = { limit: 50, offset: safeOffset(c.req.query('offset')), filter };
+    const result = await listWarranties(scope, args);
+    const STATE: Record<string, string> = {
+      active: 'platí',
+      ending: 'končí brzy',
+      expired: 'skončila',
+    };
+    const rows = result.items
+      .map(
+        (w) =>
+          `<tr><td class="document-text">${escape(w.name)}${w.itemName ? `<br><span class="muted">položka ${w.itemPosition}: ${escape(w.itemName)}</span>` : ''}</td><td class="document-text">${escape(w.documentName)}</td><td>${escape(formatDate(w.startsOn))}</td><td><strong>${escape(formatDate(w.endsOn))}</strong> (${STATE[w.state]})</td><td>${escape(BASIS_LABELS[w.basis])}${w.note ? `<br><span class="muted">${escape(w.note)}</span>` : ''}</td><td>${owner ? `<form method="post" action="${base}/navrh"><input type="hidden" name="kind" value="remove_document_warranty"><input type="hidden" name="warrantyId" value="${escape(w.id)}">${button('Navrhnout odebrání', { variant: 'reject', icon: 'close' })}</form>` : ''}</td></tr>`,
+      )
+      .join('');
+    let form = '';
+    if (owner) {
+      const docs = await listDocuments(scope, { limit: 100 });
+      const seen = new Set<string>();
+      const options = docs.items
+        .filter((d) => !seen.has(String(d.documentId)) && seen.add(String(d.documentId)))
+        .map(
+          (d) =>
+            `<option value="${escape(String(d.documentId))}">${escape(String(d.name))}</option>`,
+        )
+        .join('');
+      form = options
+        ? `<section class="card"><h2>Přidat záruku</h2><p class="muted">U spotřebitelské koupě lze vadu vytknout do dvou let od převzetí (§ 2165 odst. 1 občanského zákoníku, u použité věci lze dobu smluvně zkrátit až na rok). Bez vyplněného konce navrhne aplikace u zákonné doby 24 měsíců od převzetí; konec vždy potvrzujete ve schválení.</p><form class="stack" method="post" action="${base}/navrh"><input type="hidden" name="kind" value="set_document_warranty"><label>Doklad<select name="documentId" required>${options}</select></label><label>Položka dokladu (pořadí, nepovinné)<input name="itemPosition" inputmode="numeric" pattern="[0-9]{1,3}"></label><label>Název věci<input name="name" maxlength="200" required></label><label>Převzato dne<input type="date" name="startsOn" required></label><label>Záruka do (nepovinné)<input type="date" name="endsOn"></label><label>Druh<select name="basis">${(Object.keys(BASIS_LABELS) as (keyof typeof BASIS_LABELS)[]).map((b) => `<option value="${b}">${escape(BASIS_LABELS[b])}</option>`).join('')}</select></label><label>Poznámka<input name="note" maxlength="1000"></label>${button('Navrhnout záruku', { icon: 'plus' })}</form></section>`
+        : '<p class="muted">Záruku lze přidat jen k dokladu se schválenou vazbou.</p>';
+    }
+    const tabs = (['active', 'ending', 'all'] as const)
+      .map((f) =>
+        f === filter
+          ? `<strong>${{ active: 'Platné', ending: `Končí do ${ENDING_DAYS} dnů`, all: 'Všechny' }[f]}</strong>`
+          : `<a href="${base}/zaruky?filtr=${f}">${{ active: 'Platné', ending: `Končí do ${ENDING_DAYS} dnů`, all: 'Všechny' }[f]}</a>`,
+      )
+      .join(' · ');
+    return c.html(
+      await tenantPage(
+        c,
+        'Záruky',
+        `<div class="documents"><h1>Záruky</h1><p><a href="${base}">← Doklady</a></p><p>${tabs}</p><div class="table-wrap" role="region" aria-label="Záruky" tabindex="0"><table><thead><tr><th>Věc</th><th>Doklad</th><th>Od</th><th>Do</th><th>Druh</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="6">Žádné záruky.</td></tr>'}</tbody></table></div>${result.nextOffset !== null ? `<a href="${base}/zaruky?${new URLSearchParams({ filtr: filter, offset: String(result.nextOffset) })}">Další</a>` : ''}${form}</div>`,
       ),
     );
   });
@@ -273,6 +323,24 @@ export function documentRoutes() {
           expected: data.get('expected') === '1',
           note: data.get('note') ?? '',
         };
+        break;
+      case 'set_document_warranty': {
+        const position = data.get('itemPosition')?.trim();
+        const endsOn = data.get('endsOn')?.trim();
+        op = {
+          kind: 'set_document_warranty',
+          documentId: data.get('documentId'),
+          ...(position ? { itemPosition: Number(position) } : {}),
+          name: data.get('name') ?? '',
+          startsOn: data.get('startsOn') ?? '',
+          ...(endsOn ? { endsOn } : {}),
+          basis: data.get('basis'),
+          ...(data.get('note')?.trim() ? { note: data.get('note')!.trim() } : {}),
+        };
+        break;
+      }
+      case 'remove_document_warranty':
+        op = { kind: 'remove_document_warranty', warrantyId: data.get('warrantyId') };
         break;
       default:
         throw new ToolError('Neplatná operace.');
