@@ -93,7 +93,7 @@ Aplikace má dvě nezávislé zálohy:
   samostatný soubor `rodinne-finance-<rodina>-doklad-<sha256>-<otisk klíče>.rfdoc`, šifrovaný stejně jako záloha.
 - Inkrementálně: `drive_document_copies` (migrace 0045) drží, co už leží v které složce pod kterým klíčem. Nová
   složka nebo nový klíč znamená nové kopie všech originálů; starší soubory zůstávají. `.rfdoc` úklid záloh nemaže.
-- Jeden běh nahraje nejvýš 100 originálů a 200 MiB, zbytek dožene další běh. Chyba jednoho originálu (např. chybí
+- Jeden běh nahraje nejvýš 100 originálů a 200 MiB, zbytek dožene další běh. Pořadí začíná náhodně, aby opakovaně selhávající originály nezablokovaly ostatní. Chyba jednoho originálu (např. chybí
   v R2) zálohu dat nezneplatní; stránka Záloha ukazuje „N z M na Disku“.
 - Obnova: `node scripts/decrypt-backup.mjs <soubor.rfdoc> klic.json > doklad.pdf` vypíše bajty originálu a ověří
   SHA-256 z hlavičky.

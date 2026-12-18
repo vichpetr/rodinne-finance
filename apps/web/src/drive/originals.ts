@@ -50,7 +50,10 @@ export async function copyOriginals(
   target: { folderId: string; publicKey: string; fingerprint: string },
   now: Date,
 ): Promise<OriginalsResult> {
-  const pending = await pendingOriginals(scope, target.folderId, target.fingerprint);
+  const sorted = await pendingOriginals(scope, target.folderId, target.fingerprint);
+  // Náhodný začátek v pořadí: originály, které stále selhávají, nesmí natrvalo zablokovat zbytek.
+  const start = sorted.length ? crypto.getRandomValues(new Uint32Array(1))[0]! % sorted.length : 0;
+  const pending = [...sorted.slice(start), ...sorted.slice(0, start)];
   let copied = 0,
     failed = 0,
     bytes = 0;
