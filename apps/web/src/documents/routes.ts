@@ -23,6 +23,7 @@ import {
   WINDOW_BEFORE,
 } from './matching';
 import { finalizeUpload, putPart, startUpload } from './upload';
+import { vatRoutes } from './vat-routes';
 import { BASIS_LABELS, ENDING_DAYS, listWarranties } from './warranties';
 const safeOffset = (v: string | undefined) => {
   const n = Number(v ?? 0);
@@ -170,7 +171,7 @@ export function documentRoutes() {
       await tenantPage(
         c,
         'Doklady',
-        `<div class="documents"><h1>Doklady ${infoTip('doklady', 'Jen schválené aktivní přílohy. Odebrání vazby ponechá originál pro audit a vrácení. Krátký odkaz vyžaduje současný přístup a přihlášení stejného uživatele.', 'Nápověda k dokladům')}</h1>${scope.can('transactions', 'read') ? `<p><a href="${base}/chybejici">Očekávané a chybějící doklady</a></p>` : ''}<p><a href="${base}/zaruky">Záruky</a></p>${owner ? `<p><a href="/t/${encodeURIComponent(scope.tenantId)}/ke-schvaleni">Ke schválení</a> · <a href="${base}/parovani">Párování dokladů</a></p>` : ''}<form class="filters"><label>Název <input type="search" name="search" maxlength="100" value="${escape(args.search ?? '')}"></label>${button('Hledat', { variant: 'secondary', icon: 'search' })}</form><p class="muted">Širokou tabulku lze posouvat vodorovně, také klávesnicí po zaměření.</p><div class="table-wrap" role="region" aria-label="Schválené přílohy" tabindex="0"><table class="document-list"><thead><tr><th>Doklad</th><th>Formát a velikost</th><th>Položky</th><th>Přístup a vazba</th></tr></thead><tbody>${rows || '<tr><td colspan="4">Žádné schválené přílohy.</td></tr>'}</tbody></table></div>${result.nextOffset !== null ? `<a href="${base}?${new URLSearchParams({ offset: String(result.nextOffset), search: args.search ?? '' })}">Další</a>` : ''}${result.offsetLimitReached ? '<p>Zúžte název a začněte od první stránky.</p>' : ''}${upload}</div>`,
+        `<div class="documents"><h1>Doklady ${infoTip('doklady', 'Jen schválené aktivní přílohy. Odebrání vazby ponechá originál pro audit a vrácení. Krátký odkaz vyžaduje současný přístup a přihlášení stejného uživatele.', 'Nápověda k dokladům')}</h1>${scope.can('transactions', 'read') ? `<p><a href="${base}/chybejici">Očekávané a chybějící doklady</a></p>` : ''}<p><a href="${base}/zaruky">Záruky</a></p>${owner ? `<p><a href="/t/${encodeURIComponent(scope.tenantId)}/ke-schvaleni">Ke schválení</a> · <a href="${base}/parovani">Párování dokladů</a> · <a href="${base}/dph">Podklad k DPH</a></p>` : ''}<form class="filters"><label>Název <input type="search" name="search" maxlength="100" value="${escape(args.search ?? '')}"></label>${button('Hledat', { variant: 'secondary', icon: 'search' })}</form><p class="muted">Širokou tabulku lze posouvat vodorovně, také klávesnicí po zaměření.</p><div class="table-wrap" role="region" aria-label="Schválené přílohy" tabindex="0"><table class="document-list"><thead><tr><th>Doklad</th><th>Formát a velikost</th><th>Položky</th><th>Přístup a vazba</th></tr></thead><tbody>${rows || '<tr><td colspan="4">Žádné schválené přílohy.</td></tr>'}</tbody></table></div>${result.nextOffset !== null ? `<a href="${base}?${new URLSearchParams({ offset: String(result.nextOffset), search: args.search ?? '' })}">Další</a>` : ''}${result.offsetLimitReached ? '<p>Zúžte název a začněte od první stránky.</p>' : ''}${upload}</div>`,
       ),
     );
   });
@@ -537,5 +538,6 @@ export function documentRoutes() {
   app.post('/stahnout/prijem/:id', async (c) =>
     intakeOriginal(c.get('tenant'), c.env.FILES, c.get('user').id, c.req.param('id')),
   );
+  vatRoutes(app);
   return app;
 }

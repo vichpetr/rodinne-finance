@@ -1,4 +1,5 @@
 import { ENDING_DAYS, listWarranties } from './warranties';
+import { vatReport } from './vat';
 import { getApprovedPreview } from '../mcp/approved-changes';
 import { dateSchema, idSchema, pageProperties, readTool, type PageInput } from '../mcp/read-common';
 import { ToolError, type AnyFamilyTool, type ToolContext } from '../mcp/tools';
@@ -90,7 +91,7 @@ const status = write<{ uploadId: string }>(
 const proposal: AnyFamilyTool = {
   ...write(
     'propose_document_changes',
-    'Navrhne 1–20 vazeb ověřeného nahrávání na pohyb, odebrání vazby, explicitních očekávání dokladu, potvrzení kandidáta párování (confirm_document_match), jeho odmítnutí (dismiss_document_match) nebo položky schváleného dokladu (set_document_items: celý seznam nahradí dosavadní, nejvýš 400, částka s DPH v nejmenších jednotkách, sleva záporná, neznámé DPH vynechat, nikdy 0), záruku k dokladu (set_document_warranty: startsOn = převzetí, endsOn nebo months; basis statutory bez konce navrhne 24 měsíců podle § 2165 odst. 1 OZ, jen podklad k potvrzení) či její odebrání (remove_document_warranty). Potvrzení párování dokladu s ISDOC převezme i jeho položky. Obchodní metadata/vazby se změní až po výslovném potvrzení konkrétního před/po přes apply_changes nebo vlastnické UI. Unlink nikdy nemaže originál; undo neobnoví staré přístupové odkazy.',
+    'Navrhne 1–20 vazeb ověřeného nahrávání na pohyb, odebrání vazby, explicitních očekávání dokladu, potvrzení kandidáta párování (confirm_document_match), jeho odmítnutí (dismiss_document_match) nebo položky schváleného dokladu (set_document_items: celý seznam nahradí dosavadní, nejvýš 400, částka s DPH v nejmenších jednotkách, sleva záporná, neznámé DPH vynechat, nikdy 0), záruku k dokladu (set_document_warranty: startsOn = převzetí, endsOn nebo months; basis statutory bez konce navrhne 24 měsíců podle § 2165 odst. 1 OZ, jen podklad k potvrzení) či její odebrání (remove_document_warranty), daňové údaje dokladu (set_document_tax: plnění received/issued, režim domestic/reverse_charge/foreign_service, DUZP, podíl podnikání 1–100 %, řádky rate 21/12/0 se základem a daní v haléřích Kč; nahradí dosavadní) či jejich odebrání (remove_document_tax). Potvrzení párování dokladu s ISDOC převezme i jeho položky. Obchodní metadata/vazby se změní až po výslovném potvrzení konkrétního před/po přes apply_changes nebo vlastnické UI. Unlink nikdy nemaže originál; undo neobnoví staré přístupové odkazy.',
     {},
     [],
     async (args, ctx) => {
@@ -177,6 +178,14 @@ export const DOCUMENT_TOOLS: readonly AnyFamilyTool[] = [
     { documentId: idSchema },
     (a, c) => documentItems(c.tenant, a.documentId),
     ['documentId'],
+  ),
+  readTool<{ from: string; to: string }>(
+    'get_vat_report',
+    'Podklad k DPH pro vlastníka (plátce, OSVČ): doklady s daňovými údaji a DUZP v období (nejvýš rok), souhrn základu, DPH a DPH k odpočtu (daň × podíl podnikání) podle směru, režimu a sazby, orientační oddíl kontrolního hlášení (A.4/A.5, B.2/B.3 podle hranice 10 000 Kč včetně daně) a upozornění na chybějící údaje. Částky v haléřích Kč. DIČ se nevrací (jen vatIdPresent). Údaje se zadávají přes propose_document_changes operací set_document_tax. Není to přiznání ani KH.',
+    'documents',
+    { from: dateSchema, to: dateSchema },
+    (a, c) => vatReport(c.tenant, a),
+    ['from', 'to'],
   ),
   readTool<PageInput & { filter?: 'active' | 'ending' | 'all'; documentId?: string }>(
     'list_document_warranties',

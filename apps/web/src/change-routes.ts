@@ -565,6 +565,17 @@ const ITEM_LABELS: Record<string, string> = {
   ends_on: 'Záruka do',
   basis: 'Druh záruky',
   note: 'Poznámka',
+  direction: 'Plnění',
+  regime: 'Režim DPH',
+  counterparty_name: 'Protistrana',
+  counterparty_vat_id: 'DIČ protistrany',
+  document_number: 'Evidenční číslo',
+  taxable_on: 'DUZP',
+  business_share: 'Podíl podnikání (%)',
+  tax_id: 'Daňové údaje',
+  rate: 'Sazba DPH (%)',
+  base: 'Základ (Kč)',
+  vat: 'DPH (Kč)',
 };
 const ITEM_KINDS: Record<string, string> = {
   item: 'Položka',
@@ -583,7 +594,12 @@ function operationCard(
   const subscription = op.entity.startsWith('subscription');
   const contract = Object.hasOwn(CONTRACT_TITLES, op.entity);
   const guardianship = Object.hasOwn(GUARDIANSHIP_TITLES, op.entity);
-  const item = op.entity === 'document_items' || op.entity === 'document_warranties';
+  const item = [
+    'document_items',
+    'document_warranties',
+    'document_tax',
+    'document_tax_lines',
+  ].includes(op.entity);
   const fieldLabel = (key: string) =>
     item && Object.hasOwn(ITEM_LABELS, key)
       ? ITEM_LABELS[key]!
@@ -615,6 +631,8 @@ function operationCard(
             document_intakes: 'Rozhodnutí o párování dokladu',
             document_items: 'Položka dokladu',
             document_warranties: 'Záruka',
+            document_tax: 'Daňové údaje dokladu',
+            document_tax_lines: 'Základ a DPH podle sazby',
           }[op.entity] ?? 'Doklad')
         : investment
           ? (
@@ -681,38 +699,42 @@ function operationCard(
       ? row[key] === null
         ? 'Neuvedeno'
         : escape(investmentMoney(row[key] as number, String(row.currency)))
-      : item && key === 'kind' && Object.hasOwn(ITEM_KINDS, String(row[key]))
-        ? escape(ITEM_KINDS[String(row[key])]!)
-        : item && key === 'vat_rate'
-          ? row[key] === null
-            ? 'Neuvedeno'
-            : escape(String(row[key]).replace('.', ','))
-          : networth &&
-              typeof row[key] === 'string' &&
-              key !== 'name' &&
-              Object.hasOwn(values, String(row[key]))
-            ? escape(values[String(row[key])]!)
+      : op.entity === 'document_tax_lines' && (key === 'base' || key === 'vat')
+        ? escape(investmentMoney(row[key] as number, 'CZK'))
+        : item && key === 'kind' && Object.hasOwn(ITEM_KINDS, String(row[key]))
+          ? escape(ITEM_KINDS[String(row[key])]!)
+          : item && key === 'vat_rate'
+            ? row[key] === null
+              ? 'Neuvedeno'
+              : escape(String(row[key]).replace('.', ','))
             : networth &&
-                typeof row[key] === 'number' &&
-                [
-                  'principal',
-                  'interest',
-                  'fees',
-                  'original_principal',
-                  'installment_amount',
-                  'value',
-                  'amount',
-                ].includes(key) &&
-                (row.currency ?? parentCurrency)
-              ? escape(investmentMoney(row[key] as number, String(row.currency ?? parentCurrency)))
-              : networth && key === 'rate' && typeof row[key] === 'string'
-                ? `${escape(String(row[key]).replace('.', ','))} %`
-                : renderValue(
-                    key,
-                    row[key],
-                    result.references,
-                    String(row.currency ?? payment?.currency ?? context.currency ?? ''),
-                  );
+                typeof row[key] === 'string' &&
+                key !== 'name' &&
+                Object.hasOwn(values, String(row[key]))
+              ? escape(values[String(row[key])]!)
+              : networth &&
+                  typeof row[key] === 'number' &&
+                  [
+                    'principal',
+                    'interest',
+                    'fees',
+                    'original_principal',
+                    'installment_amount',
+                    'value',
+                    'amount',
+                  ].includes(key) &&
+                  (row.currency ?? parentCurrency)
+                ? escape(
+                    investmentMoney(row[key] as number, String(row.currency ?? parentCurrency)),
+                  )
+                : networth && key === 'rate' && typeof row[key] === 'string'
+                  ? `${escape(String(row[key]).replace('.', ','))} %`
+                  : renderValue(
+                      key,
+                      row[key],
+                      result.references,
+                      String(row.currency ?? payment?.currency ?? context.currency ?? ''),
+                    );
   const keys = [...new Set([...Object.keys(op.before ?? {}), ...Object.keys(op.after ?? {})])];
   const rows = keys
     .filter((key) => !['id', 'learned', 'source_key', 'resolved_sources'].includes(key))
