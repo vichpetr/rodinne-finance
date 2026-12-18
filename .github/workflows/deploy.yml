@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 env:
   WRANGLER_SEND_METRICS: 'false'
-  APP_URL: https://rodinne-finance.petr-c3c.workers.dev
+  APP_URL: https://rodinne-finance.petrvich.work
 jobs:
   guard:
     uses: ./.github/workflows/main-guard.yml
