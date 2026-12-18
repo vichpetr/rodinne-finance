@@ -117,7 +117,8 @@ Seznam a detail párování (`list_document_matches`, `get_document_match`) vid�
   Stránka `/doklady/dph` (souhrn podle směru, režimu a sazby, DPH k odpočtu = daň × podíl zaokrouhlená na haléř),
   CSV pro účetního (středník, desetinná čárka, BOM, ochrana proti vzorcům) a ZIP originálů (store, nejvýš 100 MiB,
   každý originál ověřený velikostí a SHA-256). MCP `get_vat_report` nevrací DIČ (u fyzické osoby z něj jde poznat
-  rodné číslo), jen `vatIdPresent`.
+  rodné číslo), jen `vatIdPresent`; sdílené MCP maskování nahradí `counterparty_vat_id`/`counterpartyVatId` textem
+  „skryto“ i v náhledech sad. Peněžní sloupce CSV zůstávají čísly i záporné (dobropis).
 - Oddíl kontrolního hlášení (A.4/A.5, B.2/B.3) je orientační jen pro tuzemský režim podle hranice 10 000 Kč včetně daně
   z pokynů Finanční správy k tiskopisu (zákon hranici neuvádí); ostatní režimy posoudí účetní. Upozornění: chybějící
   evidenční číslo, DIČ u B.2/A.4 a jiných režimů, daň odchylná od sazby o víc než 1 Kč. Není to přiznání, KH ani XML pro EPO.

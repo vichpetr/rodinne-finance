@@ -6,6 +6,7 @@ import { proposeDocuments } from '../src/documents/domain';
 import { objectKey } from '../src/documents/upload';
 import { crc32, vatCsv, vatDocuments, vatReport } from '../src/documents/vat';
 import { decideApproved } from '../src/mcp/approved-changes';
+import { maskAccounts } from '../src/mcp/mask';
 import { TenantScope, type Module, type Role } from '../src/tenancy';
 
 const BASE = 'https://finance.example';
@@ -259,5 +260,17 @@ describe('VAT report', () => {
     ).text();
     expect(preview).toContain('Daňové údaje dokladu');
     expect(preview).toContain('CZ00000000');
+  });
+
+  it('keeps credit note amounts numeric in CSV and hides VAT IDs from MCP output', async () => {
+    await apply({ ...TAX, lines: [{ rate: '21', baseMinor: -10000, vatMinor: -2100 }] });
+    const csv = vatCsv(await vatDocuments(owner(), Q1));
+    expect(csv).toContain(';-100,00;-21,00;50;-10,50;');
+    expect(
+      maskAccounts({ before: { counterparty_vat_id: 'CZ123456789' }, counterpartyVatId: 'CZ1' }),
+    ).toEqual({
+      before: { counterparty_vat_id: 'skryto' },
+      counterpartyVatId: 'skryto',
+    });
   });
 });
