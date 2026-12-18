@@ -23,11 +23,11 @@ export type Bindings = {
   MONTHLY_SUMMARY_FROM?: string;
   /** Kanonická adresa aplikace pro odkazy v e-mailech (https://…); nikdy z hlavičky Host. */
   APP_URL?: string;
-  /** Čtení dokladů přes AI (RFIN-82): API klíč Anthropicu jako secret; bez něj je čtení vypnuté. */
+  /** Čtení dokladů přes AI (RFIN-82): API klíč OpenRouteru jako secret; bez něj je čtení vypnuté. */
   DOCUMENT_AI_KEY?: string;
   /** Volitelně jiný model než výchozí (documents/ai.ts). */
   DOCUMENT_AI_MODEL?: string;
-  /** Volitelně adresa Cloudflare AI Gateway pro Anthropic (https://gateway.ai.cloudflare.com/v1/…/anthropic). */
+  /** Volitelně jiná adresa API kompatibilní s OpenRouterem (výchozí https://openrouter.ai/api/v1), jen https. */
   DOCUMENT_AI_BASE_URL?: string;
   /** Doplňuje ho workers-oauth-provider za běhu. */
   OAUTH_PROVIDER?: OAuthHelpers;

@@ -4,6 +4,7 @@ import { app } from '../src/app';
 import { sha256Hex } from '../src/crypto';
 import {
   aiConfig,
+  ApiError,
   normalizeRead,
   processRead,
   readRow,
@@ -20,7 +21,11 @@ import { minimalPdf } from './statements/helpers';
 const BASE = 'https://finance.example';
 const owner = (tenantId = 't1') =>
   new TenantScope(env.DB, { tenantId, tenantName: 'Test', role: 'owner', modules: null });
-const CONFIG = { apiKey: 'test-key', model: 'claude-opus-5-5' };
+const CONFIG = {
+  apiKey: 'test-key',
+  model: 'anthropic/claude-opus-5.5',
+  baseURL: 'https://openrouter.ai/api/v1',
+};
 const PDF = minimalPdf([{ x: 10, y: 10, text: 'Synteticka uctenka' }]);
 const READ = {
   documentKind: 'receipt',
@@ -41,11 +46,11 @@ const READ = {
   vatLines: [{ rate: '21', base: '100.00', vat: '21.00' }],
 };
 const reply =
-  (value: unknown, stop = 'end_turn'): ModelCall =>
+  (value: unknown, finishReason = 'stop'): ModelCall =>
   async () => ({
-    model: 'claude-opus-5-5',
-    stop_reason: stop as 'end_turn',
-    content: [{ type: 'text', text: JSON.stringify(value), citations: null }],
+    model: 'anthropic/claude-opus-5.5',
+    finishReason,
+    content: JSON.stringify(value),
   });
 const count = async (table: string) =>
   (await env.DB.prepare(`SELECT count(*) AS n FROM ${table}`).first<number>('n'))!;
@@ -142,7 +147,11 @@ describe('AI document reading', () => {
   it('needs an explicit household opt-in and an API key', async () => {
     expect(aiConfig({})).toBeNull();
     expect(aiConfig({ DOCUMENT_AI_KEY: 'k', DOCUMENT_AI_BASE_URL: 'http://plain' })).toBeNull();
-    expect(aiConfig({ DOCUMENT_AI_KEY: 'k' })).toEqual({ apiKey: 'k', model: 'claude-opus-5-5' });
+    expect(aiConfig({ DOCUMENT_AI_KEY: 'k' })).toEqual({
+      apiKey: 'k',
+      model: 'anthropic/claude-opus-5.5',
+      baseURL: 'https://openrouter.ai/api/v1',
+    });
     await expect(requestRead(owner(), 'owner', sha)).rejects.toThrow('není pro tento doklad');
     expect(await setAiEnabled(owner(), 'owner', true)).toBe(true);
     expect(await setAiEnabled(owner(), 'owner', true)).toBe(false);
@@ -164,17 +173,19 @@ describe('AI document reading', () => {
       return reply(READ)(params);
     };
     expect(await processRead(owner(), env.FILES, CONFIG, sha, call)).toBe('done');
-    const content = sent!.messages[0]!.content as {
-      type: string;
-      source?: { media_type: string };
-    }[];
-    expect(content[0]).toMatchObject({
-      type: 'document',
-      source: { media_type: 'application/pdf' },
+    const user = sent!.messages[1]!;
+    expect(user.role).toBe('user');
+    expect(user.content).toContainEqual({
+      type: 'file',
+      file: {
+        filename: 'doklad.pdf',
+        file_data: expect.stringMatching(/^data:application\/pdf;base64,/),
+      },
     });
-    expect(sent!.output_config?.format?.type).toBe('json_schema');
+    expect(sent!.response_format.json_schema.strict).toBe(true);
+    expect(sent!.provider).toEqual({ require_parameters: true, data_collection: 'deny' });
     const row = await readRow(owner(), sha);
-    expect(row).toMatchObject({ status: 'done', model: 'claude-opus-5-5' });
+    expect(row).toMatchObject({ status: 'done', model: 'anthropic/claude-opus-5.5' });
     expect(row!.result!.totalMinor).toBe(12100);
     expect(await count('document_intakes')).toBe(0);
     expect(await count('document_links')).toBe(0);
@@ -192,10 +203,21 @@ describe('AI document reading', () => {
     };
     expect(await processRead(owner(), env.FILES, CONFIG, sha, broken)).toBe('pending');
     expect(await readRow(owner(), sha)).toMatchObject({ status: 'pending' });
-    expect(await processRead(owner(), env.FILES, CONFIG, sha, reply({}, 'refusal'))).toBe('failed');
+    expect(await processRead(owner(), env.FILES, CONFIG, sha, reply({}, 'content_filter'))).toBe(
+      'failed',
+    );
     expect(await readRow(owner(), sha)).toMatchObject({
       status: 'failed',
       error: 'Služba AI doklad odmítla zpracovat.',
+    });
+    // Došlý kredit na OpenRouteru je trvalá chyba, vlastník čtení po dobití spustí znovu.
+    await requestRead(owner(), 'owner', sha);
+    const broke: ModelCall = async () => {
+      throw new ApiError(402);
+    };
+    expect(await processRead(owner(), env.FILES, CONFIG, sha, broke)).toBe('failed');
+    expect(await readRow(owner(), sha)).toMatchObject({
+      error: 'Na účtu OpenRouter došel kredit.',
     });
     // Selhané čtení jde zařadit znovu.
     await requestRead(owner(), 'owner', sha);
