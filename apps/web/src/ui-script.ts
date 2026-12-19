@@ -145,6 +145,8 @@ export const UI_JS = `(() => {
     const all = e.target.closest && e.target.closest('[data-select-all]');
     if (all) for (const box of document.querySelectorAll('input[type="checkbox"][form="' + all.getAttribute('data-select-all') + '"]')) box.checked = all.checked;
     if (all || (e.target.matches && e.target.matches('input[type="checkbox"][form]'))) syncSelection();
+    const auto = e.target.closest && e.target.closest('form[data-autosubmit]');
+    if (auto && e.target.tagName === 'SELECT') auto.requestSubmit();
   });
   syncSelection();
   // Odeslaný POST formulář zablokuje svá tlačítka, aby dvojklik neposlal akci dvakrát. Po návratu zpět (bfcache)

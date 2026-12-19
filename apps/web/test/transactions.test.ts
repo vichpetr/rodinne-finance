@@ -95,6 +95,61 @@ describe('pohyby', () => {
     expect(html).toContain('Příjmy 50');
   });
 
+  it('přepínač období, rychlé pohledy s počtem a export CSV (RFIN-91)', async () => {
+    const month = (await list('?od=2026-11-01&do=2026-11-30')).html;
+    expect(month).toContain('<span>Listopad 2026</span>');
+    expect(month).toContain('href="/t/t1/pohyby?od=2026-10-01&#38;do=2026-10-31"');
+    expect(month).toContain('href="/t/t1/pohyby?od=2026-12-01&#38;do=2026-12-31"');
+    expect(month).toMatch(
+      /<a href="\/t\/t1\/pohyby\?od=2026-11-01&#38;do=2026-11-30" aria-current="true">Měsíc<\/a>/,
+    );
+    expect(month).toContain('<a href="/t/t1/pohyby?od=2026-10-01&#38;do=2026-12-31">Čtvrtletí</a>');
+    expect(month).toContain('Bez kategorie <span class="chip-count">1</span>');
+    expect((await list()).html).toContain('Bez kategorie <span class="chip-count">2</span>');
+    expect((await list('?od=2026-01-01&do=2026-12-31')).html).toContain('<span>2026</span>');
+
+    const detail = (await list('?detail=x1')).html;
+    const rule = /href="(\/t\/t1\/pravidla\/nove\?[^"]+)"/.exec(detail)?.[1];
+    expect(rule).toBeDefined();
+    expect((await list('?detail=x1', 'member')).html).not.toContain('pravidla/nove');
+    const form = await (
+      await app.request(
+        `${BASE}${rule!.replaceAll('&#38;', '&')}`,
+        { headers: { cookie: await cookie('owner') } },
+        env,
+      )
+    ).text();
+    expect(form).toContain('name="counterpartyExact" value="Obchod Test"');
+    expect(form).toContain('<option value="out" selected>');
+
+    const csv = async (query = '', user = 'owner') =>
+      app.request(
+        `${BASE}/t/t1/pohyby/export.csv${query}`,
+        { headers: { cookie: await cookie(user) } },
+        env,
+      );
+    const res = await csv();
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('text/csv; charset=utf-8');
+    const lines = (await res.text())
+      .replace(/^\uFEFF/, '')
+      .trim()
+      .split('\r\n');
+    expect(lines[0]).toBe(
+      'Datum;Účet;Protistrana;Protiúčet;VS;Zpráva;Částka;Měna;Částka v Kč;Kategorie;Tagy;Osoba',
+    );
+    expect(lines.slice(1).map((l) => l.split(';')[2])).toEqual([
+      'Zaměstnavatel',
+      'Obchod Test',
+      'Banka',
+    ]);
+    expect(lines[2]).toContain(';-250,50;CZK;-250,50;');
+    const expenses = (await (await csv('?smer=vydaj')).text()).trim().split('\r\n');
+    expect(expenses).toHaveLength(3);
+    expect((await csv('', 'member')).status).toBe(200);
+    expect(await (await csv('?od=2026-11-01&do=2026-11-30')).text()).not.toContain('Banka');
+  });
+
   it('filtruje podle účtu, kategorie, směru, období a textu', async () => {
     expect((await list('?ucet=a2')).ids).toEqual(['x3']);
     expect((await list('?kategorie=bez')).ids).toEqual(['x1', 'x3']);
