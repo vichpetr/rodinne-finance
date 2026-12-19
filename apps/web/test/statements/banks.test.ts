@@ -556,6 +556,45 @@ describe('Raiffeisenbank – starší výpisy', () => {
     expect(checkBalance(st).status).toBe('ok');
   });
 
+  it('reads a PSD fee under the Poplatek heading', () => {
+    const moved = rbPsd.map((l) =>
+      l.text.startsWith('3100000002')
+        ? L(
+            1,
+            438,
+            [24, '3100000002'],
+            [81, 'Trvalý převod'],
+            [223, 'záloha'],
+            [421, '0558'],
+            [488, '-2.00'],
+          )
+        : l,
+    );
+    const st = parseStatement(moved);
+    expect(st.transactions).toHaveLength(4);
+    expect(st.transactions[3]).toMatchObject({ amount: -200, kind: 'Poplatek' });
+    expect(checkBalance(st).status).toBe('ok');
+  });
+
+  it('keeps a separately extracted currency with its amount', () => {
+    const split = rb.map((l) =>
+      l.text.includes('-29.00 CZK')
+        ? L(
+            1,
+            464,
+            [38, '30. 11. 2026'],
+            [100, 'Poplatek'],
+            [208, 'Vedení účtu'],
+            [516, '-29.00'],
+            [545, 'CZK'],
+          )
+        : l,
+    );
+    const st = parseStatement(split);
+    expect(st.transactions[0]).toMatchObject({ amount: -2900, currency: 'CZK' });
+    expect(checkBalance(st).status).toBe('ok');
+  });
+
   it('reads an empty PSD month without a table', () => {
     const empty = rbPsd
       .filter((l) => l.y > 520)

@@ -12,6 +12,7 @@ import {
   moneyAfter,
   parseAccount,
   parseDate,
+  parseMoney,
   recordsByStart,
   StatementFormatError,
   symbol,
@@ -163,9 +164,13 @@ function splitFee(line: Line, columns: Column[], first: Record<string, string>):
   const amountFrom = columns.find((c) => c.name === 'amount')!.from;
   const cells = line.cells.filter((c) => c.x >= amountFrom);
   if (cells.length < 2) return;
-  first.fee = cells
+  const fee = cells
     .slice(0, -1)
     .map((c) => c.text)
     .join(' ');
-  first.amount = cells[cells.length - 1]!.text;
+  const amount = cells[cells.length - 1]!.text;
+  // Jen dvě skutečné částky; samostatně vytažená měna k částce patří.
+  if (parseMoney(fee) === null || parseMoney(amount) === null) return;
+  first.fee = fee;
+  first.amount = amount;
 }

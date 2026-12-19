@@ -46,8 +46,11 @@ export function parseRbPsd(lines: Line[]): ParsedStatement {
       })
     : null;
   const transactions: ParsedTransaction[] = [];
+  const subHeader = lines.find((l) => l.text.startsWith('Kód transakce Typ transakce'));
   if (table)
-    transactions.push(...readTable(table.header, table.lines, currency, Number(y2), Number(m2)));
+    transactions.push(
+      ...readTable(table.header, subHeader, table.lines, currency, Number(y2), Number(m2)),
+    );
   return {
     bank: 'rb',
     official: true,
@@ -64,13 +67,14 @@ export function parseRbPsd(lines: Line[]): ParsedStatement {
 
 function readTable(
   header: Line,
+  subHeader: Line | undefined,
   tableRows: Line[],
   currency: string,
   year: number,
   lastMonth: number,
 ): ParsedTransaction[] {
-  const at = (label: string, shift = 4): number => {
-    const cell = header.cells.find((c) => c.text.startsWith(label));
+  const at = (label: string, shift = 4, line = header): number => {
+    const cell = line.cells.find((c) => c.text.startsWith(label));
     if (!cell) throw new StatementFormatError(`V záhlaví tabulky chybí sloupec ${label}`);
     return cell.x - shift;
   };
@@ -83,34 +87,65 @@ function readTable(
     { name: 'exchange', from: at('Směna') },
     { name: 'amount', from: at('Částka', 40) },
   ];
+  // Druhý řádek záznamu má vlastní záhlaví: kód, typ, poznámka, SS, KS, poplatek, zpráva.
+  const sub = subHeader ?? header;
+  const subColumns: Column[] = subHeader
+    ? [
+        { name: 'code', from: at('Kód transakce', 4, sub) },
+        { name: 'type', from: at('Typ transakce', 4, sub) },
+        { name: 'note', from: at('Poznámka', 4, sub) },
+        { name: 'ss', from: at('SS', 4, sub) },
+        { name: 'ks', from: at('KS', 4, sub) },
+        { name: 'fee', from: at('Poplatek', 4, sub) },
+        { name: 'text', from: at('Zpráva', 4, sub) },
+      ]
+    : columns.map((c) => ({
+        ...c,
+        name: (
+          {
+            date: 'code',
+            account: 'type',
+            name: 'note',
+            vs: 'ss',
+            valuta: 'ks',
+            exchange: 'fee',
+            amount: 'text',
+          } as Record<string, string>
+        )[c.name]!,
+      }));
 
   const transactions: ParsedTransaction[] = [];
   const records = recordsByStart(tableRows, (l) => DAY.test(byColumn(l, columns).date ?? ''));
   for (const record of records) {
-    const [first, second] = record.slice(0, 2).map((l) => byColumn(l, columns));
+    const first = byColumn(record[0]!, columns);
+    const second = record[1] ? byColumn(record[1], subColumns) : undefined;
     const extra = record.slice(2).map((l) => l.text);
-    const booked = dayIn(first!.date!, year, lastMonth);
+    const booked = dayIn(first.date!, year, lastMonth);
     const tx = emptyTx();
     tx.bookedAt = booked;
-    tx.valueAt = first!.valuta ? valutaDay(first!.valuta, booked) : null;
-    tx.amount = money(first!.amount, 'částka');
+    tx.valueAt = first.valuta ? valutaDay(first.valuta, booked) : null;
+    tx.amount = money(first.amount, 'částka');
     tx.currency = currency;
-    tx.kind = clean(second?.account);
+    tx.kind = clean(second?.type);
     const card = /kartou|bankomat/i.test(tx.kind ?? '');
-    const name = clean(first!.name);
+    const name = clean(first.name);
     const cardName = name !== null && /^PK:/.test(name);
-    tx.counterpartyAccount = card ? null : parseAccount(first!.account);
+    tx.counterpartyAccount = card ? null : parseAccount(first.account);
     tx.counterpartyName = cardName ? null : name;
-    tx.bankTxId = clean(second?.date);
-    tx.vs = symbol(first!.vs);
-    tx.ks = symbol(second?.valuta);
-    tx.ss = symbol(second?.vs);
-    const tail = clean(second?.amount);
-    const fee = tail === null ? null : parseMoney(tail);
+    tx.bankTxId = clean(second?.code);
+    tx.vs = symbol(first.vs);
+    tx.ks = symbol(second?.ks);
+    tx.ss = symbol(second?.ss);
+    // Poplatek bývá zarovnaný doprava až pod záhlavím Zpráva.
+    const feeText = clean(second?.fee);
+    const text = clean(second?.text);
+    const fee = feeText !== null ? parseMoney(feeText) : text !== null ? parseMoney(text) : null;
+    const feeFromText = feeText === null && fee !== null;
     tx.message = joinText([
       cardName ? name : undefined,
-      second?.name,
-      fee === null ? (tail ?? undefined) : undefined,
+      second?.note,
+      feeText !== null && fee === null ? feeText : undefined,
+      feeFromText ? undefined : (text ?? undefined),
       ...extra,
     ]);
     transactions.push(tx);
