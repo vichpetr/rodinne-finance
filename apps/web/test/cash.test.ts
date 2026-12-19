@@ -272,6 +272,44 @@ describe('hotovost v Pohybech místo samostatné stránky', () => {
       `Příjmy ${formatAmount(100050)}, výdaje ${formatAmount(-125000)}, rozdíl ${formatAmount(100050 - 125000)}`,
     );
     expect(html).toContain('1–3 z 3');
+    const dayRows = [...html.matchAll(/<tr class="tx-day">([^]*?)<\/tr>/g)].map((m) => m[1]!);
+    expect(dayRows.length).toBeGreaterThan(0);
+    expect(dayRows.join('')).toMatch(/· \d pohyb/);
+    expect(html).toMatch(
+      /<nav class="chip-filter tx-views"[^]*?<a href="\/t\/t1\/pohyby" aria-current="page">Vše<\/a>/,
+    );
+    const onlyCash = await (
+      await app.request(
+        `${BASE}/t/t1/pohyby?ucet=hotovost`,
+        { headers: { cookie: await cookie('owner') } },
+        env,
+      )
+    ).text();
+    expect(onlyCash).toContain(
+      '<a href="/t/t1/pohyby?ucet=hotovost" aria-current="page">Hotovost</a>',
+    );
+    expect(cashRows(onlyCash)).toEqual([spend, gift]);
+    const withDetail = await (
+      await app.request(
+        `${BASE}/t/t1/pohyby?ucet=hotovost&detail=${gift}`,
+        { headers: { cookie: await cookie('owner') } },
+        env,
+      )
+    ).text();
+    const drawer =
+      /<aside class="tx-drawer card" id="detail"[^]*?<\/aside>/.exec(withDetail)?.[0] ?? '';
+    expect(drawer).toContain('Dárek');
+    expect(drawer).toContain(`href="${CASH}/${gift}"`);
+    expect(drawer).toContain('href="/t/t1/pohyby?ucet=hotovost#');
+    expect(withDetail).toContain(`id="${gift}" data-cash class="tx-selected"`);
+    const foreign = await (
+      await app.request(
+        `${BASE}/t/t1/pohyby?ucet=hotovost&detail=w1`,
+        { headers: { cookie: await cookie('owner') } },
+        env,
+      )
+    ).text();
+    expect(foreign).not.toContain('tx-drawer');
     expect(await monthTotals(scope(), MONTH)).toMatchObject({
       expense: czk(125000),
       ...(day(-1).slice(0, 7) === MONTH ? { income: czk(100050) } : {}),

@@ -9,6 +9,8 @@ import { BANKS, flashResults } from './statements/routes';
 import { formResult, setFlash, wantsJson } from './flash';
 import { button, callout, confirmed, linkButton, saveState } from './ui';
 import type { TenantScope } from './tenancy';
+import { addDays, gaps, type Interval } from './review/coverage';
+import { pragueDate } from './recurrence/run';
 import type { AppEnv } from './types';
 
 export const ACCOUNT_KINDS: Record<string, string> = {
@@ -409,6 +411,56 @@ async function deleteSection(
     </section>`;
 }
 
+/** Nejvýš tolik zpracovaných výpisů se načte pro pruh pokrytí; víc = pruh se přizná jako neúplný. */
+const COVERAGE_LIMIT = 5000;
+
+/**
+ * Pokrytí posledních 12 kalendářních měsíců zpracovanými výpisy (sjednocení jejich období, ne součet dnů).
+ * Jen přehled: chybějící výpis tvrdí výhradně Ke kontrole podle výslovných očekávaných výpisů.
+ */
+async function statementCoverage(tenant: TenantScope, today: string) {
+  const months: Interval[] = [];
+  for (let i = 11; i >= 0; i--) {
+    const d = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 1 - i, 1));
+    const from = d.toISOString().slice(0, 10);
+    const next = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1))
+      .toISOString()
+      .slice(0, 10);
+    months.push({ from, to: addDays(next, -1) });
+  }
+  const rows = await tenant
+    .prepare(
+      `SELECT account_id, substr(period_from, 1, 10) AS "from", substr(period_to, 1, 10) AS "to"
+       FROM statements WHERE tenant_id = ?1 AND status = 'imported' AND account_id IS NOT NULL
+         AND period_from IS NOT NULL AND period_to IS NOT NULL AND substr(period_to, 1, 10) >= ?2
+       ORDER BY period_from LIMIT ${COVERAGE_LIMIT + 1}`,
+      months[0]!.from,
+    )
+    .all<Interval & { account_id: string }>();
+  const byAccount = new Map<string, Interval[]>();
+  for (const r of rows.results.slice(0, COVERAGE_LIMIT)) {
+    const list = byAccount.get(r.account_id) ?? [];
+    list.push({ from: r.from, to: r.to });
+    byAccount.set(r.account_id, list);
+  }
+  return { months, byAccount, truncated: rows.results.length > COVERAGE_LIMIT };
+}
+
+const MONTH_DAYS = (m: Interval) => (Date.parse(m.to) - Date.parse(m.from)) / 86_400_000 + 1;
+
+function coverageStrip(months: Interval[], covers: Interval[], truncated: boolean): string {
+  const cells = months.map((m) => {
+    const missing = gaps(m, covers).reduce((n, g) => n + MONTH_DAYS(g), 0);
+    const state = missing === 0 ? 'full' : missing === MONTH_DAYS(m) ? 'none' : 'part';
+    const text = { full: 'pokryto výpisem', part: 'pokryto jen částečně', none: 'bez výpisu' }[
+      state
+    ];
+    const label = `${m.from.slice(5, 7)}/${m.from.slice(0, 4)}: ${text}`;
+    return `<span class="cov-${state}" title="${escape(label)}"><span class="sr-only">${escape(label)}; </span></span>`;
+  });
+  return `<span class="cov-strip">${cells.join('')}</span>${truncated ? '<div class="muted">neúplné</div>' : ''}`;
+}
+
 export function accountRoutes() {
   const app = new Hono<AppEnv>();
 
@@ -429,9 +481,10 @@ export function accountRoutes() {
       )
       .all<ListRow>();
     const canEdit = tenant.can('transactions', 'write');
+    const coverage = await statementCoverage(tenant, pragueDate());
     const table = rows.results.length
       ? `<div class="table-wrap"><table><thead><tr><th>Název</th><th>Číslo</th><th>Druh</th><th>Vlastník</th>` +
-        `<th class="num">Pohyby</th><th>Poslední pohyb</th><th>Poslední výpis do</th><th>Stav</th></tr></thead><tbody>` +
+        `<th class="num">Pohyby</th><th>Poslední pohyb</th><th>Poslední výpis do</th><th>Výpisy za 12 měsíců</th><th>Stav</th></tr></thead><tbody>` +
         rows.results
           .map((a) => {
             const name = canEdit
@@ -447,7 +500,7 @@ export function accountRoutes() {
               `<tr${a.closed_at || !a.tracked ? ' class="muted"' : ''}><td>${name}</td><td class="nowrap">${escape(number)}</td>` +
               `<td>${escape(ACCOUNT_KINDS[a.kind] ?? a.kind)} · ${escape(a.currency)}</td><td>${escape(a.owner_name ?? '')}</td>` +
               `<td class="num">${a.tx_count.toLocaleString('cs-CZ')}</td><td class="nowrap">${escape(formatDate(a.last_booked))}</td>` +
-              `<td class="nowrap">${escape(formatDate(a.last_statement))}</td><td>${escape(state)}</td></tr>`
+              `<td class="nowrap">${escape(formatDate(a.last_statement))}</td><td>${coverageStrip(coverage.months, coverage.byAccount.get(a.id) ?? [], coverage.truncated)}</td><td>${escape(state)}</td></tr>`
             );
           })
           .join('') +

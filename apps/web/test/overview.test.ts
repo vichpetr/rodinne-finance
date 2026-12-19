@@ -159,7 +159,7 @@ describe('přehled domácnosti', () => {
 
   it('počet ke schválení odpovídá odznaku v horní liště', async () => {
     const html = await overview('owner');
-    expect(html).toContain('aria-label="Ke schválení: 3 čeká na schválení"');
+    expect(html).toContain('aria-label="Úkoly: 3 čeká na schválení"');
   });
 
   it('členovi a hostovi s pohyby ukáže jen výpisy, ne schvalování ani e-maily', async () => {

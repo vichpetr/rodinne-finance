@@ -4,7 +4,7 @@ Stránky pod `/t/:tenantId/` vykresluje `tenantPage` (`apps/web/src/layout.ts`):
 domácnosti, levé menu, drobečková navigace „Domácnost / Skupina / Stránka“ a obsah. Přihlášení, výběr
 domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají jednodušší `page` bez menu.
 
-- **Menu** (`NAV` v `layout.ts`, RFIN-83) má skupiny Přehled (Přehled, Ke kontrole, Ke schválení), Peníze (Pohyby,
+- **Menu** (`NAV` v `layout.ts`, RFIN-83) má skupiny Přehled (Přehled, Úkoly), Peníze (Pohyby,
   Účty a výpisy, Doklady), Plán (Rozpočet, Obálky, Smlouvy a pojistky), Majetek (Investice, Čisté jmění) a Výstupy
   (Reporty = `/prehledy`, Měsíční souhrn, Podklad k DPH, Opatrovnictví); dole pod čarou je Nastavení. Viditelnost
   položky i záložky kopíruje kontrolu přístupu její routy (role, moduly hosta), takže menu nikdy nevede na 403.
@@ -12,16 +12,17 @@ domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají je
   (`also` přidává další prefixy, např. detail sady `/zmeny/:id` patří pod Ke schválení) mezi viditelnými položkami
   a jejich viditelnými záložkami.
 - **Záložky** (`tabs` položky menu): samostatné routy zobrazené jako jedna stránka. Layout nad obsah vykreslí lištu
-  záložek, jen když čtenář smí aspoň dvě; položka bez vlastní stránky vede na první záložku, kterou smí. Účty a výpisy
-  = `/ucty`, `/vypisy`, `/emaily`; Rozpočet = `/rozpocet`, `/pravidelne-platby`, `/predplatna`; Nastavení =
+  záložek, jen když čtenář smí aspoň dvě; položka bez vlastní stránky vede na první záložku, kterou smí. Úkoly = `/ke-kontrole`, `/ke-schvaleni`
+  (i `/zmeny/:id`, RFIN-84); Účty a výpisy
+  = `/ucty`, `/vypisy`, `/emaily`; Rozpočet = `/rozpocet`, `/pravidelne-platby`, `/predplatna`; Investice = `/investice/prehled`, `/investice`, `/investice/toky` (RFIN-87); Nastavení =
   `/kategorie`, `/pravidla`, `/tagy`, `/pohyby/sablony-rozdeleni`, `/domacnost`, `/pripojeni`, `/zaloha`. Adresy se
   nezměnily. Kdo smí jen předplatná (host bez pohybů), má v menu samostatnou položku Předplatná. Drobečky ukazují
   „Domácnost / Skupina / Položka / Záložka“.
 - **Odznaky** počítá jeden dotaz přes `TenantScope.prepare`, jen při `transactions:read`: pohyby bez kategorie,
   výpisy ve stavu `failed`; vlastníkovi navíc čekající sady změn (`proposed` s politikou z `CHANGE_POLICIES`)
   - čekající návrhy pravidel a e-maily od nepovoleného odesílatele za posledních 30 dní. Účty a výpisy ukazují součet
-    chybných výpisů a blokovaných e-mailů, záložky Výpisy a E-maily každý zvlášť. Odznak Ke schválení (v menu
-    i ikona v horní liště) tak počítá jen položky, o kterých může rozhodnout přihlášený uživatel.
+    chybných výpisů a blokovaných e-mailů, záložky Výpisy a E-maily každý zvlášť. Odznak Úkoly (v menu, na záložce
+    Ke schválení i na tlačítku Úkoly v horní liště, které s čekajícími sadami vede na Ke schválení, jinak na Ke kontrole) tak počítá jen položky, o kterých může rozhodnout přihlášený uživatel.
 - **Sbalení na ikony**: cookie `rf_menu=collapsed` nastavuje skript `/assets/nav.js`; server ji čte, takže se
   stránka vykreslí správně i bez JS. Bez cookie je menu rozbalené. Na úzké obrazovce (≤ 900 px) je menu
   výsuvný panel ovládaný checkboxem (funguje bez JS). Skupiny jsou `<details>`.
@@ -35,6 +36,35 @@ domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají je
 - **Data** se zobrazují jako `DD. MM. YYYY` (`formatDate` v `layout.ts`), samotný měsíc jako `MM/YYYY`, okamžik jako
   `HH:MM DD. MM. YYYY` v pražském čase (`formatDateTime`). Uložená data, API, MCP, hodnoty formulářových polí a
   datové sloupce CSV zůstávají v ISO. Nový text s datem musí jít přes tyto funkce.
+
+## Pohyby: rychlé pohledy, dny a detail (RFIN-85)
+
+- Nad filtrem jsou rychlé pohledy (Vše, Tento měsíc, Bez kategorie, Výdaje, Příjmy, Hotovost): jen odkazy s předvyplněnými
+  parametry filtru, nic se neukládá. Pohled je aktivní, když filtr přesně odpovídá.
+- Součty výběru (Příjmy, Výdaje, Rozdíl, Pohybů) jsou dlaždice nad tabulkou; počítá je dál dotaz podle pravidel ledgeru.
+- Tabulka je seskupená po dnech: hlavička dne ukazuje den v týdnu, počet a prostý součet pohybů dne na této stránce v Kč
+  (cizí měna bez kurzu se nesčítá a je přiznaná; den na okraji stránky „může pokračovat“). Není to souhrn ledgeru.
+- Klik na protistranu otevře boční detail (`?detail=id`, bez JS): jen pohyb z aktuální stránky, zařazení, bankovní údaje,
+  rozdělení, aktivní doklady (jen s `documents:read`) a odkazy na rozdělení, úpravu hotovosti a výpis. Úpravy zůstávají
+  v řádku tabulky.
+
+## Účty: pokrytí výpisů (RFIN-86)
+
+- Seznam účtů má sloupec „Výpisy za 12 měsíců“: dvanáct políček za posledních 12 kalendářních měsíců (včetně
+  aktuálního, podle data v Praze). Zelené = měsíc celý pokrývají zpracované výpisy (sjednocení jejich období, ne součet
+  dnů, `gaps` z `review/coverage.ts`), žluté = jen částečně, šedé = bez výpisu. Popisek „MM/YYYY: …“ je v tooltipu
+  i pro čtečky.
+- Je to jen přehled: šedé políčko neznamená chybějící výpis. Chybějící výpis dál tvrdí jen Ke kontrole pro účet
+  s výslovným očekáváním (`statement_expectations`). Načte se nejvýš 5000 výpisů, víc se přizná jako „neúplné“.
+
+## Hledání (RFIN-88)
+
+- Horní lišta má pole hledání (`<form role="search">` na `/t/:tenantId/hledat?q=`), funguje i bez skriptu;
+  Ctrl+K / Cmd+K ho odkudkoli zaměří (`ui.js`), Escape ho opustí.
+- Výsledky jen čte a jen z toho, co čtenář smí: stránky menu (`navPages` podle stejných pravidel jako menu),
+  s modulem pohybů pohyby a hotovost (protistrana, účet protistrany, zpráva, VS, poznámka; stejné `containsSql` jako
+  filtr Pohybů, nejvýš 10, další přes `/pohyby?hledat=`), účty (název, číslo, IBAN) a kategorie, s modulem investic
+  produkty (název, platforma). Pohyb vede na Pohyby s filtrem `id` a otevřeným bočním detailem.
 
 ## Hlášky (toasty, RFIN-56)
 

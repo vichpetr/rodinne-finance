@@ -138,8 +138,8 @@ describe('stránka Ke schválení', () => {
       expect(html).not.toContain(text);
     // Provedená sada se naučila další návrh pravidla: 1 sada + 2 návrhy.
     expect(html).toContain('Čeká na vás (3)');
-    expect(html).toMatch(/Ke schválení<\/span><span class="nav-badge">[^]*?3<span/);
-    expect(html).toContain('aria-label="Ke schválení: 3 čeká na schválení"');
+    expect(html).toMatch(/Úkoly<\/span><span class="nav-badge">[^]*?3<span/);
+    expect(html).toContain('aria-label="Úkoly: 3 čeká na schválení"');
   });
 
   it('filtruje typy položek', async () => {
@@ -245,7 +245,7 @@ describe('přesměrování starých adres', () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain('href="/t/t1/ke-schvaleni">← Ke schválení</a>');
-    expect(html).toMatch(/class="nav-item active" href="\/t\/t1\/ke-schvaleni"/);
+    expect(html).toMatch(/class="cat-tab active" href="\/t\/t1\/ke-schvaleni"/);
   });
 });
 

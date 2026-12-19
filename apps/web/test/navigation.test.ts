@@ -232,7 +232,6 @@ describe('levé menu', () => {
     expect(hrefs).toEqual([
       '/t/t1/',
       '/t/t1/ke-kontrole',
-      '/t/t1/ke-schvaleni',
       '/t/t1/pohyby',
       '/t/t1/ucty',
       '/t/t1/doklady',
@@ -257,9 +256,9 @@ describe('levé menu', () => {
     expect(sidebar(html)).toMatch(
       /Účty a výpisy<\/span><span class="nav-badge">[^]*?1<span class="sr-only"> k vyřešení/,
     );
-    expect(sidebar(html)).toMatch(/Ke schválení<\/span><span class="nav-badge">[^]*?1<span/);
+    expect(sidebar(html)).toMatch(/Úkoly<\/span><span class="nav-badge">[^]*?1<span/);
     expect(html).toMatch(
-      /<a class="icon-btn topbar-inbox" href="\/t\/t1\/ke-schvaleni" aria-label="Ke schválení: 1 čeká na schválení"[^]*?<span class="nav-badge" aria-hidden="true">1<\/span>/,
+      /<a class="tasks-btn" href="\/t\/t1\/ke-schvaleni" aria-label="Úkoly: 1 čeká na schválení"[^]*?<span class="nav-badge" aria-hidden="true">1<\/span>/,
     );
     const settings = tabLinks(await (await get('/t/t1/kategorie', 'owner')).text());
     expect(settings).toEqual([
@@ -340,8 +339,8 @@ describe('levé menu', () => {
     for (const href of settings) expect((await get(href, 'member')).status, href).toBe(200);
     expect(sidebar(html)).toContain('nav-badge');
     expect(sidebar(html)).not.toContain('čeká na schválení');
-    expect(hrefs).toContain('/t/t1/ke-schvaleni');
-    expect(html).toContain('aria-label="Ke schválení" title="Ke schválení"');
+    expect(hrefs).toContain('/t/t1/ke-kontrole');
+    expect(html).toContain('<a class="tasks-btn" href="/t/t1/ke-kontrole" aria-label="Úkoly">');
     for (const href of hrefs) expect((await get(href, 'member')).status, href).toBe(200);
   });
 
@@ -355,16 +354,18 @@ describe('levé menu', () => {
     expect(sidebar(html)).not.toContain('Předplatná');
     expect(sidebar(html)).not.toContain('Pohyby');
     expect(html).not.toContain('href="/t/t1/"');
-    expect(html).not.toContain('topbar-inbox');
+    expect(html).not.toContain('tasks-btn');
     for (const href of links(html)) expect((await get(href, 'guest')).status, href).toBe(200);
   });
 
   it('zvýrazní aktivní položku podle nejdelší shody cesty a doplní drobečky', async () => {
     const inbox = await (await get('/t/t1/ke-schvaleni', 'owner')).text();
-    expect(inbox).toMatch(/class="nav-item active" href="\/t\/t1\/ke-schvaleni"/);
+    expect(inbox).toMatch(/class="nav-item active" href="\/t\/t1\/ke-kontrole"/);
+    expect(tabBar(inbox)).toMatch(/class="cat-tab active" href="\/t\/t1\/ke-schvaleni"/);
     expect(inbox).toMatch(
-      /Přehled <span class="sep" aria-hidden="true">\/<\/span> <span aria-current="page">Ke schválení/,
+      /Přehled <span class="sep" aria-hidden="true">\/<\/span> <a href="\/t\/t1\/ke-kontrole">Úkoly<\/a> <span class="sep" aria-hidden="true">\/<\/span> <span aria-current="page">Ke schválení/,
     );
+    expect(tabLinks(inbox)).toEqual(['/t/t1/ke-kontrole', '/t/t1/ke-schvaleni']);
 
     const home = await (await get('/t/t1/', 'owner')).text();
     expect(home).toMatch(/class="nav-item active" href="\/t\/t1\/"/);

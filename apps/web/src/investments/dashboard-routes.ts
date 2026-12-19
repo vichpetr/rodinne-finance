@@ -252,7 +252,7 @@ export function investmentDashboardRoutes() {
       ],
     });
 
-    const intro = `<p class="iv-nav">${linkButton('Evidence, toky a plány', `${base}?od=${encodeURIComponent(filters.from)}&do=${encodeURIComponent(filters.to)}${filters.productId ? `&produkt=${encodeURIComponent(filters.productId)}` : ''}`, { variant: 'secondary' })}</p>`;
+    const intro = `<p class="iv-nav">${linkButton('Produkty a snímky za stejné období', `${base}?od=${encodeURIComponent(filters.from)}&do=${encodeURIComponent(filters.to)}${filters.productId ? `&produkt=${encodeURIComponent(filters.productId)}` : ''}`, { variant: 'secondary' })}</p>`;
     const head = `<h1>Investice – přehled ${infoTip('investice-prehled', 'Grafy a karty jen skládají výsledky výpočtu výnosu (RFIN-31) a nákladů (RFIN-41). Body grafu jsou skutečné snímky, čáry je jen spojují. Vklady a výnos jsou známé jen z ověřených zaznamenaných plateb; bez nich se neukazují (nejsou nula). Hodnoty v primární měně domácnosti jsou přepočtené kurzem ČNB ke dni každého snímku; bez kurzu jsou neznámé, ne nula.', 'Jak přehled číst')}</h1>`;
     const archiveHtml =
       selectedProduct || !boundary.archived.length
