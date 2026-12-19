@@ -734,6 +734,13 @@ body.app main { padding: 20px 28px 60px; }
 .page-tabs .cat-tab:hover { color: var(--text); }
 .page-tabs .cat-tab.active { background: none; box-shadow: none; color: var(--text); border-bottom-color: var(--text); font-weight: 500; }
 .tab-badge { margin-left: 2px; }
+.tx-views { margin: 4px 0 10px; }
+.tx-totals { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin: 12px 0; }
+.tx-totals .tile { padding: 10px 14px; }
+.tx-totals .hero { font-size: 17px; margin: 2px 0 0; }
+.tx-totals .hero.pos { color: var(--ok); }
+.tx-table tr.tx-day th, .tx-table tr.tx-day td { background: var(--hover); font-size: 11.5px; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--text); padding-top: 6px; padding-bottom: 6px; }
+.tx-table tr.tx-day:hover td { background: var(--hover); }
 .tasks-btn { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 10px; border: 1px solid var(--btn-secondary-border); border-radius: 6px; background: var(--surface); color: var(--text); font-weight: 500; text-decoration: none; white-space: nowrap; }
 .tasks-btn:hover { background: var(--hover); }
 @media (max-width: 560px) { .tasks-label { display: none; } }

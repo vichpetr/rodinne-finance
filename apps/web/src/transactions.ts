@@ -199,6 +199,14 @@ export function typeForCategory(kind: string, current: string | null): string | 
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+const WEEKDAYS = ['Neděle', 'Pondělí', 'Úterý', 'Středa', 'Čtvrtek', 'Pátek', 'Sobota'];
+
+/** Den v týdnu k datu YYYY-MM-DD (kalendářní datum, bez časové zóny). */
+function formatWeekday(day: string): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) ? '' : (WEEKDAYS[d.getUTCDay()] ?? '');
+}
+
 export function transactionRoutes() {
   const app = new Hono<AppEnv>();
 
@@ -522,10 +530,40 @@ export function transactionRoutes() {
       return `<div class="${t.reconciliation_state === 'missing' ? 'error-text' : 'muted'}">${escape(label)}</div>${link}`;
     };
 
+    // Pohyby po dnech: hlavička dne s počtem a součtem pohybů dne na této stránce (v Kč; cizí měna bez kurzu
+    // se nesčítá a je přiznaná). Součty celého výběru nahoře počítá dotaz `totals` podle pravidel ledgeru.
+    const days = new Map<string, { n: number; czk: number; unknown: number; more: boolean }>();
+    for (const t of rows.results) {
+      const day = t.booked_at.slice(0, 10);
+      const d = days.get(day) ?? { n: 0, czk: 0, unknown: 0, more: false };
+      d.n++;
+      const czk = t.currency === 'CZK' ? t.amount : t.amount_czk;
+      if (czk === null) d.unknown++;
+      else d.czk += czk;
+      days.set(day, d);
+    }
+    const lastDay = rows.results.at(-1)?.booked_at.slice(0, 10);
+    const firstDay = rows.results[0]?.booked_at.slice(0, 10);
+    if (lastDay && rows.results.length === PAGE_SIZE) days.get(lastDay)!.more = true;
+    if (firstDay && pageNo > 1) days.get(firstDay)!.more = true;
+    const dayRow = (day: string) => {
+      const d = days.get(day)!;
+      const note = [
+        d.unknown ? `+ ${d.unknown} v cizí měně bez kurzu` : '',
+        d.more ? 'den může pokračovat na vedlejší stránce' : '',
+      ]
+        .filter(Boolean)
+        .join(', ');
+      return `<tr class="tx-day"><th colspan="4" scope="rowgroup">${escape(formatWeekday(day))} ${escape(formatDate(day))} <span class="muted">· ${d.n} ${d.n === 1 ? 'pohyb' : d.n < 5 ? 'pohyby' : 'pohybů'}</span></th><td class="num ${d.czk < 0 ? 'neg' : 'pos'}">${escape(formatAmount(d.czk))}${note ? `<div class="muted">${escape(note)}</div>` : ''}</td><td colspan="2"></td></tr>`;
+    };
+    let currentDay = '';
     const table = rows.results.length
-      ? `<div class="table-wrap"><table><thead><tr><th>Datum</th><th>Účet</th><th>Protistrana</th><th>Zpráva</th><th class="num">Částka</th><th>Kategorie</th><th class="col-person">Osoba</th></tr></thead><tbody>${rows.results
+      ? `<div class="table-wrap"><table class="tx-table"><thead><tr><th>Datum</th><th>Účet</th><th>Protistrana</th><th>Zpráva</th><th class="num">Částka</th><th>Kategorie</th><th class="col-person">Osoba</th></tr></thead><tbody>${rows.results
           .map(
             (t) =>
+              (t.booked_at.slice(0, 10) !== currentDay
+                ? dayRow((currentDay = t.booked_at.slice(0, 10)))
+                : '') +
               `<tr id="${escape(t.id)}"${t.source === 'cash' ? ' data-cash' : ''}><td class="nowrap">${escape(formatDate(t.booked_at))}${reconciliation(t)}</td><td>${t.source === 'cash' ? '<span class="chip chip-app">Hotovost</span>' : escape(t.account_name)}</td>` +
               `<td class="wrap">${escape(t.counterparty_name ?? '')}${t.counterparty_account ? `<div class="muted">${escape(t.counterparty_account)}</div>` : ''}</td>` +
               `<td class="wrap">${escape(t.message ?? '')}${t.vs ? `<div class="muted">VS ${escape(t.vs)}</div>` : ''}${t.kind ? `<div class="muted">${escape(t.kind)}</div>` : ''}</td>` +
@@ -631,8 +669,30 @@ export function transactionRoutes() {
       ],
     });
     const summary = totals
-      ? `<p class="muted">Příjmy ${escape(formatAmount(totals.income))}, výdaje ${escape(formatAmount(totals.expense))}, rozdíl ${escape(formatAmount(totals.income + totals.expense))} (v CZK).</p>`
+      ? `<div class="tiles tx-totals" aria-label="Součty výběru v CZK"><div class="tile"><div class="tile-label">Příjmy</div><div class="hero pos">${escape(formatAmount(totals.income))}</div></div><div class="tile"><div class="tile-label">Výdaje</div><div class="hero">${escape(formatAmount(totals.expense))}</div></div><div class="tile"><div class="tile-label">Rozdíl</div><div class="hero">${escape(formatAmount(totals.income + totals.expense))}</div></div><div class="tile"><div class="tile-label">Pohybů</div><div class="hero">${(totals.n ?? 0).toLocaleString('cs-CZ')}</div></div></div>` +
+        `<p class="sr-only">Příjmy ${escape(formatAmount(totals.income))}, výdaje ${escape(formatAmount(totals.expense))}, rozdíl ${escape(formatAmount(totals.income + totals.expense))} (v CZK).</p>`
       : '';
+
+    // Rychlé pohledy: jen předvyplněné filtry v adrese, nic se neukládá.
+    const month = presets.find((x) => x.key === 'tento-mesic')!;
+    const views: [string, Record<string, string>][] = [
+      ['Vše', {}],
+      ['Tento měsíc', { od: month.from, do: month.to }],
+      ['Bez kategorie', { kategorie: NONE }],
+      ['Výdaje', { smer: 'vydaj' }],
+      ['Příjmy', { smer: 'prijem' }],
+      ['Hotovost', { ucet: CASH }],
+    ];
+    const activeFilter = Object.entries(filter).filter(([, v]) => v);
+    const quickViews = `<nav class="chip-filter tx-views" aria-label="Rychlé pohledy">${views
+      .map(([name, params]) => {
+        const current =
+          !tagFilter.length &&
+          activeFilter.length === Object.keys(params).length &&
+          activeFilter.every(([k, v]) => params[k] === v);
+        return `<a href="${escape(Object.keys(params).length ? `${base}?${new URLSearchParams(params)}` : base)}"${current ? ' aria-current="page"' : ''}>${escape(name)}</a>`;
+      })
+      .join('')}</nav>`;
 
     const searchError = [search.error, tagError]
       .filter((e): e is string => !!e)
@@ -644,7 +704,7 @@ export function transactionRoutes() {
         c,
         'Pohyby',
         `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
-          `<section data-autosave data-user="${escape(c.get('user').id)}" data-tags="${escape(JSON.stringify(tags))}" data-server-time="${Date.now()}"><h1>Pohyby ${infoTip('pohyby', 'Pohyby čekající na výpis jsou předběžné a jsou zahrnuté do součtů. Nespárované pohyby už pokrývá výpis se zkontrolovanými zůstatky, včetně třídenní tolerance data. U bankovního pohybu jde upravit jen kategorie; nabízejí se jen kategorie použitelné pro příjem, nebo výdaj podle znaménka částky. Osoba bankovního pohybu je vždy vlastník účtu a mění se jen u účtu. Výběr z bankomatu i vklad hotovosti jsou běžné bankovní pohyby. Hotovost, která účtem neprošla (např. dárek), zapíše vlastník jako hotovostní pohyb: má štítek Hotovost a započítává se do součtů, Přehledů i Rozpočtu; cizí měna hotovosti se do součtů v CZK nepřepočítává. Tagy jsou volitelné doplňkové označení bankovního pohybu vedle jedné kategorie; filtr tagů ukáže pohyby se všemi vybranými tagy (hotovost tagy nemá).', 'Nápověda k pohybům')}</h1>${canEdit ? `<p class="actions">${linkButton('Přidat hotovostní pohyb', `${base}/hotovost/novy`, { icon: 'cash', variant: 'secondary' })} ${linkButton('Šablony rozdělení', `${base}/sablony-rozdeleni`, { icon: 'sliders', variant: 'secondary' })}</p>` : ''}<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/ke-schvaleni?typ=pravidla">Návrhy pravidel z oprav</a></p>${filters}${searchError}${summary}${table}${pager(base, { ...filter, tag: tagFilter }, pageNo, totals?.n ?? 0)}` +
+          `<section data-autosave data-user="${escape(c.get('user').id)}" data-tags="${escape(JSON.stringify(tags))}" data-server-time="${Date.now()}"><h1>Pohyby ${infoTip('pohyby', 'Pohyby čekající na výpis jsou předběžné a jsou zahrnuté do součtů. Nespárované pohyby už pokrývá výpis se zkontrolovanými zůstatky, včetně třídenní tolerance data. U bankovního pohybu jde upravit jen kategorie; nabízejí se jen kategorie použitelné pro příjem, nebo výdaj podle znaménka částky. Osoba bankovního pohybu je vždy vlastník účtu a mění se jen u účtu. Výběr z bankomatu i vklad hotovosti jsou běžné bankovní pohyby. Hotovost, která účtem neprošla (např. dárek), zapíše vlastník jako hotovostní pohyb: má štítek Hotovost a započítává se do součtů, Přehledů i Rozpočtu; cizí měna hotovosti se do součtů v CZK nepřepočítává. Tagy jsou volitelné doplňkové označení bankovního pohybu vedle jedné kategorie; filtr tagů ukáže pohyby se všemi vybranými tagy (hotovost tagy nemá).', 'Nápověda k pohybům')}</h1>${canEdit ? `<p class="actions">${linkButton('Přidat hotovostní pohyb', `${base}/hotovost/novy`, { icon: 'cash', variant: 'secondary' })} ${linkButton('Šablony rozdělení', `${base}/sablony-rozdeleni`, { icon: 'sliders', variant: 'secondary' })}</p>` : ''}<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/ke-schvaleni?typ=pravidla">Návrhy pravidel z oprav</a></p>${quickViews}${filters}${searchError}${summary}${table}${pager(base, { ...filter, tag: tagFilter }, pageNo, totals?.n ?? 0)}` +
           `<p class="muted">Výběr kategorie i tagů se ukládá automaticky; upravený řádek zůstane do obnovení i při změně filtru.${canEdit ? ` Tagy spravujete na stránce <a href="/t/${encodeURIComponent(tenant.tenantId)}/tagy">Tagy</a>.` : ''}</p></section>`,
         {
           head: canEdit ? `<script defer src="${TRANSACTION_JS_URL}"></script>` : '',
