@@ -1,5 +1,6 @@
+import { filterSubmit } from '../filter-panel';
 import { pragueMonth } from '../reports';
-import { button, infoTip } from '../ui';
+import { infoTip } from '../ui';
 import { period } from '../mcp/read-common';
 import { Hono } from 'hono';
 import { ToolError } from '../mcp/tools';
@@ -241,7 +242,7 @@ export function investmentRoutes() {
             ),
           )}`
         : '';
-      const returnsSection = `<h2>Výnos za období ${infoTip('investice-vynos', 'Přírůstek = koncová hodnota − počáteční hodnota − vlastní vklady − příspěvky třetích stran + výběry + výplaty − náklady placené mimo portfolio. XIRR je roční vnitřní výnos (ACT/365). TWR se počítá jen tam, kde je ocenění ke dni každého vkladu či výběru. Před poplatky se přičítají jen doložené skutečné poplatky; odhady se nepřimíchávají. Chybějící ocenění nebo neověřený tok znamená neúplná data, nikoli nulový výnos.', 'Jak se výnos počítá')}</h2><form class="inline filters" method="get">${query.productId ? `<input type="hidden" name="produkt" value="${escape(query.productId)}">` : ''}<label>Od <input type="date" name="od" value="${escape(from)}"></label><label>Do <input type="date" name="do" value="${escape(to)}"></label><label>Renta % ročně <input type="text" inputmode="decimal" name="renta" size="6" value="${escape(rawRent ?? '')}"></label><label>Srážka % <input type="text" inputmode="decimal" name="srazka" size="6" value="${escape(rawWithholding ?? '')}"></label>${button('Spočítat výnos', { variant: 'secondary', icon: 'filter' })}</form>${
+      const returnsSection = `<h2>Výnos za období ${infoTip('investice-vynos', 'Přírůstek = koncová hodnota − počáteční hodnota − vlastní vklady − příspěvky třetích stran + výběry + výplaty − náklady placené mimo portfolio. XIRR je roční vnitřní výnos (ACT/365). TWR se počítá jen tam, kde je ocenění ke dni každého vkladu či výběru. Před poplatky se přičítají jen doložené skutečné poplatky; odhady se nepřimíchávají. Chybějící ocenění nebo neověřený tok znamená neúplná data, nikoli nulový výnos.', 'Jak se výnos počítá')}</h2><form class="filter-bar" data-autosubmit method="get">${query.productId ? `<input type="hidden" name="produkt" value="${escape(query.productId)}">` : ''}<label>Od <input type="date" name="od" value="${escape(from)}"></label><label>Do <input type="date" name="do" value="${escape(to)}"></label><label>Renta % ročně <input type="text" inputmode="decimal" name="renta" size="6" value="${escape(rawRent ?? '')}"></label><label>Srážka % <input type="text" inputmode="decimal" name="srazka" size="6" value="${escape(rawWithholding ?? '')}"></label>${filterSubmit('Spočítat výnos')}</form>${
         !returns
           ? '<p class="muted">Výnos teď nelze spočítat – výběr nebo období přesahuje limit. Vyberte produkt nebo zkraťte období.</p>'
           : `<p>Požadované období ${escape(formatDate(from))} až ${escape(formatDate(to))}${query.productId ? ', vybraný produkt' : ', všechny produkty neuzavřené před začátkem období'}. Skutečná data ocenění jsou u každého produktu; úplnost historie plateb není ověřena.</p>${table(
@@ -357,7 +358,7 @@ export function investmentRoutes() {
       : costSection
   }${
     isFlows
-      ? `<h2>Očekáváno versus doložené platby plánů</h2><form class="inline filters" method="get">${query.productId ? `<input type="hidden" name="produkt" value="${escape(query.productId)}">` : ''}<label>Od <input type="date" name="od" value="${escape(from)}"></label><label>Do <input type="date" name="do" value="${escape(to)}"></label>${button('Porovnat plány', { variant: 'secondary', icon: 'filter' })}</form><p>Období ${escape(formatDate(from))} až ${escape(formatDate(to))}. Platba se do plánu počítá pouze při výslovném přiřazení; jednorázový vklad ani třetí strana se nepřiřazuje odhadem.</p>${table(
+      ? `<h2>Očekáváno versus doložené platby plánů</h2><form class="filter-bar" data-autosubmit method="get">${query.productId ? `<input type="hidden" name="produkt" value="${escape(query.productId)}">` : ''}<label>Od <input type="date" name="od" value="${escape(from)}"></label><label>Do <input type="date" name="do" value="${escape(to)}"></label>${filterSubmit('Porovnat plány')}</form><p>Období ${escape(formatDate(from))} až ${escape(formatDate(to))}. Platba se do plánu počítá pouze při výslovném přiřazení; jednorázový vklad ani třetí strana se nepřiřazuje odhadem.</p>${table(
           ['Produkt / pravidelnost', 'Očekáváno', 'Doložené platby', 'Chybí / odlišná částka'],
           planResults.map(
             (result, i) =>

@@ -43,7 +43,14 @@ import {
 } from './splits/sql';
 import { partsOf, SPLIT_LOCKED, type Part } from './splits/domain';
 import type { AppEnv } from './types';
-import { filterPanel, filterSummary, periodField } from './filter-panel';
+import {
+  checkField,
+  compactSelect,
+  filterBar,
+  filterPanel,
+  filterSummary,
+  periodField,
+} from './filter-panel';
 import { MONTHS, periodLabel, periodPresets } from './period';
 import { pragueDate } from './recurrence/run';
 
@@ -857,59 +864,66 @@ export function transactionRoutes() {
         .map(([k, v]) => `<input type="hidden" name="${escape(k)}" value="${escape(v)}">`)
         .join('');
     const tagHidden = tagFilter.map((t): [string, string] => ['tag', t]);
-    const compactSelect = (name: string, all: string, options: [string, string][], value: string) =>
-      `<select name="${name}" aria-label="${escape(all.split(':')[0]!)}"><option value="">${escape(all)}</option>${options
-        .map(
-          ([v, text]) =>
-            `<option value="${escape(v)}"${v === value ? ' selected' : ''}>${escape(text)}</option>`,
-        )
-        .join('')}</select>`;
     // Hlavní filtry v jedné řadě; ostatní (vlastní období, směr, typ, rozdělení, kontrola, tagy) v Dalších filtrech.
-    const filterBar =
-      `<form class="tx-filterbar" method="get" action="${escape(base)}" data-autosubmit role="search" aria-label="Filtr pohybů">` +
-      `<label class="tx-search">${icon('search', 16)}<input type="search" name="hledat" value="${escape(filter.hledat)}" placeholder="Protistrana, zpráva, VS…" aria-label="Hledat v pohybech"></label>` +
-      compactSelect(
-        'ucet',
-        'Účet: všechny',
-        [...accounts.results.map((a): [string, string] => [a.id, a.name]), [CASH, 'Hotovost']],
-        filter.ucet,
-      ) +
-      compactSelect(
-        'kategorie',
-        'Kategorie: vše',
-        [
-          [NONE, 'Bez kategorie'],
-          [MISMATCH, `Kategorie ${MISMATCH_LABEL}`],
-          ...categories.map((k): [string, string] => [k.id, k.label]),
-        ],
-        filter.kategorie,
-      ) +
-      compactSelect(
-        'osoba',
-        'Osoba: všichni',
-        [[NONE, UNKNOWN_OWNER], ...persons.map((p): [string, string] => [p.id, p.name])],
-        filter.osoba,
-      ) +
-      hidden([
-        ['od', filter.od],
-        ['do', filter.do],
-        ['podkategorie', filter.podkategorie],
-        ['smer', filter.smer],
-        ['typ', filter.typ],
-        ['rozdeleni', filter.rozdeleni],
-        ['kontrola', filter.kontrola],
-        ['id', filter.id],
-        ...tagHidden,
-      ]) +
-      `<button type="submit" class="secondary">Použít</button></form>`;
+    const mainFilters = filterBar({
+      action: base,
+      label: 'Filtr pohybů',
+      className: 'tx-filterbar',
+      fields: [
+        `<label class="tx-search">${icon('search', 16)}<input type="search" name="hledat" value="${escape(filter.hledat)}" placeholder="Protistrana, zpráva, VS…" aria-label="Hledat v pohybech"></label>`,
+        compactSelect(
+          'ucet',
+          'Účet',
+          [...accounts.results.map((a): [string, string] => [a.id, a.name]), [CASH, 'Hotovost']],
+          filter.ucet,
+          'všechny',
+        ),
+        compactSelect(
+          'kategorie',
+          'Kategorie',
+          [
+            [NONE, 'Bez kategorie'],
+            [MISMATCH, `Kategorie ${MISMATCH_LABEL}`],
+            ...categories.map((k): [string, string] => [k.id, k.label]),
+          ],
+          filter.kategorie,
+        ),
+        compactSelect(
+          'osoba',
+          'Osoba',
+          [[NONE, UNKNOWN_OWNER], ...persons.map((p): [string, string] => [p.id, p.name])],
+          filter.osoba,
+          'všichni',
+        ),
+        hidden([
+          ['od', filter.od],
+          ['do', filter.do],
+          ['podkategorie', filter.podkategorie],
+          ['smer', filter.smer],
+          ['typ', filter.typ],
+          ['rozdeleni', filter.rozdeleni],
+          ['kontrola', filter.kontrola],
+          ['id', filter.id],
+          ...tagHidden,
+        ]),
+      ],
+    });
     const filters = filterPanel({
       action: base,
       title: 'Další filtry',
       summary: summaryText,
+      open: !!(
+        filter.podkategorie ||
+        filter.smer ||
+        filter.typ ||
+        filter.rozdeleni ||
+        filter.kontrola ||
+        tagFilter.length
+      ),
       active: Object.values(filter).some((v) => v !== '') || tagFilter.length > 0,
       fields: [
         periodField({ mode: 'day', from: filter.od, to: filter.do, presets }),
-        `<div class="field-group"><span class="field-label">Kategorie</span><label class="check"><input type="checkbox" name="podkategorie" value="1"${filter.podkategorie ? ' checked' : ''}> včetně podkategorií</label></div>`,
+        checkField('podkategorie', 'Kategorie včetně podkategorií', !!filter.podkategorie),
         selectField('smer', 'Směr', SMER, filter.smer),
         selectField('typ', 'Typ', TYP, filter.typ),
         selectField('rozdeleni', 'Rozdělení', ROZDELENI, filter.rozdeleni),
@@ -924,7 +938,7 @@ export function transactionRoutes() {
               `<fieldset class="tag-filter"><legend>Tagy (pohyb má všechny vybrané)</legend>${tags
                 .map(
                   (g) =>
-                    `<label class="check"><input type="checkbox" name="tag" value="${escape(g.id)}"${tagFilter.includes(g.id) ? ' checked' : ''}> ${escape(g.name)}${g.archived ? ' (archivovaný)' : ''}</label>`,
+                    `<label class="fb-check"><input type="checkbox" name="tag" value="${escape(g.id)}"${tagFilter.includes(g.id) ? ' checked' : ''}> ${escape(g.name)}${g.archived ? ' (archivovaný)' : ''}</label>`,
                 )
                 .join('')}</fieldset>`,
             ]
@@ -1004,7 +1018,7 @@ export function transactionRoutes() {
         `<section class="tx-page" data-autosave data-user="${escape(c.get('user').id)}" data-tags="${escape(JSON.stringify(tags))}" data-server-time="${Date.now()}">` +
           `<div class="page-header"><h1>Pohyby ${infoTip('pohyby', 'Pohyby čekající na výpis jsou předběžné a jsou zahrnuté do součtů. Nespárované pohyby už pokrývá výpis se zkontrolovanými zůstatky, včetně třídenní tolerance data. U bankovního pohybu jde upravit jen kategorie; nabízejí se jen kategorie použitelné pro příjem, nebo výdaj podle znaménka částky. Osoba bankovního pohybu je vždy vlastník účtu a mění se jen u účtu. Výběr z bankomatu i vklad hotovosti jsou běžné bankovní pohyby. Hotovost, která účtem neprošla (např. dárek), zapíše vlastník jako hotovostní pohyb: má štítek Hotovost a započítává se do součtů, Přehledů i Rozpočtu; cizí měna hotovosti se do součtů v CZK nepřepočítává. Tagy jsou volitelné doplňkové označení bankovního pohybu vedle jedné kategorie; filtr tagů ukáže pohyby se všemi vybranými tagy (hotovost tagy nemá).', 'Nápověda k pohybům')}</h1>` +
           `<div class="header-controls">${periodSwitch}${canEdit ? linkButton('Hotovostní pohyb', `${base}/hotovost/novy`, { icon: 'cash', variant: 'secondary' }) : ''}${linkButton('Export CSV', exportHref, { icon: 'download', variant: 'secondary' })}</div></div>` +
-          `${quickViews}<div class="tx-toolbar">${filterBar}${summary}</div>${filters}${searchError}${detail ? `<div class="tx-layout">${list}${drawer(detail)}</div>` : list}` +
+          `${quickViews}<div class="tx-toolbar">${mainFilters}${summary}</div>${filters}${searchError}${detail ? `<div class="tx-layout">${list}${drawer(detail)}</div>` : list}` +
           `<p class="muted">Výběr kategorie i tagů se ukládá automaticky; upravený řádek zůstane do obnovení i při změně filtru.${canEdit ? ` Tagy spravujete na stránce <a href="/t/${encodeURIComponent(tenant.tenantId)}/tagy">Tagy</a>, opakované rozdělení plateb v <a href="${base}/sablony-rozdeleni">Šablonách rozdělení</a>.` : ''}</p></section>`,
         {
           head: canEdit ? `<script defer src="${TRANSACTION_JS_URL}"></script>` : '',

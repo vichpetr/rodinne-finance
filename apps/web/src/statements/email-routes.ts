@@ -255,7 +255,7 @@ export function emailSettingsRoutes() {
           [[UNFINISHED, 'nezpracované'], ...Object.entries(STATUS)],
           filter.stav,
         ),
-        textField('od', 'Od', filter.od),
+        textField('od', 'Odesílatel', filter.od),
         textField('hledat', 'Předmět nebo text', filter.hledat),
       ],
       Object.values(filter).some((v) => v !== ''),

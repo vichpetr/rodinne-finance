@@ -1,3 +1,4 @@
+import { filterSubmit } from '../filter-panel';
 import { Hono, type Context } from 'hono';
 import { investmentMoney } from '../investments/money';
 import { escape, formatDate, tenantPage } from '../layout';
@@ -550,7 +551,7 @@ export function subscriptionRoutes() {
         ),
       );
       incoming =
-        `<h2>Příchozí platby účastníků</h2><form class="inline filters" method="get"><input type="hidden" name="mesic" value="${escape(month)}"><label>Od<input type="date" name="od" value="${escape(range.from)}"></label><label>Do<input type="date" name="do" value="${escape(range.to)}"></label>${button('Zobrazit', { variant: 'secondary', icon: 'filter' })}</form>` +
+        `<h2>Příchozí platby účastníků</h2><form class="filter-bar" data-autosubmit method="get"><input type="hidden" name="mesic" value="${escape(month)}"><label>Od<input type="date" name="od" value="${escape(range.from)}"></label><label>Do<input type="date" name="do" value="${escape(range.to)}"></label>${filterSubmit('Zobrazit')}</form>` +
         (candidateSection(view.candidates, participantNames, {
           owner: isOwner,
           actionFor: (id) =>
@@ -569,7 +570,7 @@ export function subscriptionRoutes() {
         `<p><a href="${b}">← Předplatná</a></p><h1>Vyúčtování předplatných</h1>` +
           `<p class="muted">${access.full ? 'Podíly účastníků se počítají z ceny a frekvence předplatného; zaplaceno je jen to, co vlastník spároval se skutečnou příchozí platbou.' : 'Vidíte jen svá předplatná a své vlastní vyúčtování.'} Částky v různých měnách se nesčítají.</p>` +
           `<h2>Kdo komu dluží</h2>${debtTable(debtSummary(settlements), names)}` +
-          `<h2>Měsíční přehled</h2><form class="inline filters" method="get"><label>Měsíc<input type="month" name="mesic" value="${escape(month)}" max="${escape(today.slice(0, 7))}"></label>${button('Zobrazit', { variant: 'secondary', icon: 'filter' })}</form>${monthTable(months, b)}` +
+          `<h2>Měsíční přehled</h2><form class="filter-bar" data-autosubmit method="get"><label>Měsíc<input type="month" name="mesic" value="${escape(month)}" max="${escape(today.slice(0, 7))}"></label>${filterSubmit('Zobrazit')}</form>${monthTable(months, b)}` +
           incoming,
       ),
     );
@@ -804,7 +805,7 @@ export function subscriptionRoutes() {
         return `<tr${warn ? ' class="row-warn"' : ''}><td class="nowrap">${escape(formatDate(p.period))}</td><td class="num nowrap">${p.expected.amount !== null ? money(p.expected.amount, p.expected.currency!) : '<span class="muted">bez ceny</span>'}</td><td>${paid || '–'}</td><td>${PERIOD_STATE[p.state]}${candidates}</td><td>${checkText(p.check)}</td></tr>`;
       })
       .join('');
-    const periods = `<h2>Očekávané a uhrazené platby</h2><form class="inline filters" method="get"><label>Od<input type="date" name="od" value="${escape(range.from)}"></label><label>Do<input type="date" name="do" value="${escape(range.to)}"></label>${button('Zobrazit', { variant: 'secondary', icon: 'filter' })}</form>${view.sourceReadable ? '' : callout('info', '<p>Pohyby platícího účtu nejsou pro vás přístupné nebo účet není zadaný, proto se kandidátní platby nehledají.</p>')}${view.truncated ? callout('warning', '<p>Účet má v období příliš mnoho pohybů; jednoznačnost se nehlásí, zužte období.</p>') : ''}${view.periods.length ? `<div class="table-wrap" role="region" tabindex="0" aria-label="Období předplatného"><table><thead><tr><th>Splatnost</th><th class="num">Očekáváno</th><th>Uhrazeno</th><th>Stav</th><th>Kontrola částky</th></tr></thead><tbody>${periodRows}</tbody></table></div>` : '<p class="muted">V tomto období se žádná platba neočekává.</p>'}${isOwner && view.periods.some((p) => p.state === 'unique') ? `<form method="post" action="${base(scope.tenantId)}/parovani"><input type="hidden" name="predplatne" value="${escape(row.id)}"><input type="hidden" name="od" value="${escape(range.from)}"><input type="hidden" name="do" value="${escape(range.to)}">${button('Navrhnout párování jednoznačných plateb', { variant: 'secondary', icon: 'link' })}</form>` : ''}`;
+    const periods = `<h2>Očekávané a uhrazené platby</h2><form class="filter-bar" data-autosubmit method="get"><label>Od<input type="date" name="od" value="${escape(range.from)}"></label><label>Do<input type="date" name="do" value="${escape(range.to)}"></label>${filterSubmit('Zobrazit')}</form>${view.sourceReadable ? '' : callout('info', '<p>Pohyby platícího účtu nejsou pro vás přístupné nebo účet není zadaný, proto se kandidátní platby nehledají.</p>')}${view.truncated ? callout('warning', '<p>Účet má v období příliš mnoho pohybů; jednoznačnost se nehlásí, zužte období.</p>') : ''}${view.periods.length ? `<div class="table-wrap" role="region" tabindex="0" aria-label="Období předplatného"><table><thead><tr><th>Splatnost</th><th class="num">Očekáváno</th><th>Uhrazeno</th><th>Stav</th><th>Kontrola částky</th></tr></thead><tbody>${periodRows}</tbody></table></div>` : '<p class="muted">V tomto období se žádná platba neočekává.</p>'}${isOwner && view.periods.some((p) => p.state === 'unique') ? `<form method="post" action="${base(scope.tenantId)}/parovani"><input type="hidden" name="predplatne" value="${escape(row.id)}"><input type="hidden" name="od" value="${escape(range.from)}"><input type="hidden" name="do" value="${escape(range.to)}">${button('Navrhnout párování jednoznačných plateb', { variant: 'secondary', icon: 'link' })}</form>` : ''}`;
     const seriesSection = view.series.length
       ? `<h2>Rozpoznaná pravidelná řada</h2><ul>${view.series
           .map(

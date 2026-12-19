@@ -1,3 +1,4 @@
+import { filterSubmit } from '../filter-panel';
 import { Hono, type Context } from 'hono';
 import { investmentMoney } from '../investments/money';
 import { escape, formatDate, tenantPage } from '../layout';
@@ -420,7 +421,7 @@ export function netWorthRoutes() {
       pageHeader(
         `Čisté jmění ${infoTip('jmeni', HELP, 'Jak se čisté jmění počítá')}`,
         'Jen doložené údaje k datu: zůstatky výpisů, snímky produktů, ocenění a jistiny. Chybějící je neznámé, ne nula.',
-        `<form method="get" class="inline nw-date"><label>K datu <input type="date" name="k" value="${escape(date)}" max="${escape(today)}"></label>${button('Zobrazit', { variant: 'secondary' })}</form>`,
+        `<form class="filter-bar" data-autosubmit method="get"><label>K datu <input type="date" name="k" value="${escape(date)}" max="${escape(today)}"></label>${filterSubmit('Zobrazit')}</form>`,
       ) +
       sectionCard('sekce-souhrn', `Souhrn k ${escape(formatDate(date))}`, totals) +
       completeness +

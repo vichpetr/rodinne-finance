@@ -145,8 +145,7 @@ export const UI_JS = `(() => {
     const all = e.target.closest && e.target.closest('[data-select-all]');
     if (all) for (const box of document.querySelectorAll('input[type="checkbox"][form="' + all.getAttribute('data-select-all') + '"]')) box.checked = all.checked;
     if (all || (e.target.matches && e.target.matches('input[type="checkbox"][form]'))) syncSelection();
-    const auto = e.target.closest && e.target.closest('form[data-autosubmit]');
-    if (auto && e.target.tagName === 'SELECT') auto.requestSubmit();
+    autoChange(e.target);
   });
   syncSelection();
   // Odeslaný POST formulář zablokuje svá tlačítka, aby dvojklik neposlal akci dvakrát. Po návratu zpět (bfcache)
@@ -193,6 +192,50 @@ export const UI_JS = `(() => {
     m = /^(\\d{4})-(\\d{2})$/.exec(v);
     return m ? MONTHS[Number(m[2]) - 1] + ' ' + Number(m[1]) : v;
   };
+  // Lišta filtrů: odešle se sama po změně pole; tlačítko zůstává pro Enter v hledání a pro čtečky.
+  function submitFilter(form) { if (form.checkValidity()) form.requestSubmit(); else form.reportValidity(); }
+  const fieldTimers = new WeakMap();
+  function autoChange(el) {
+    const form = el.closest && el.closest('form[data-autosubmit]');
+    if (!form || el.closest('details[data-period]')) return;
+    if (el.tagName === 'SELECT' || el.type === 'checkbox' || el.type === 'radio') { submitFilter(form); return; }
+    if (['text', 'search'].includes(el.type)) { submitFilter(form); return; }
+    if (!['date', 'month', 'number'].includes(el.type)) return;
+    // Datum psané z klávesnice je platné už po prvních číslicích roku: počkat, až psaní skončí.
+    clearTimeout(fieldTimers.get(el));
+    fieldTimers.set(el, setTimeout(() => submitDates(form, el), 700));
+  }
+  const dateInputs = form => [...form.querySelectorAll('input[type="date"], input[type="month"]')].filter(i => !i.closest('details[data-period]'));
+  // Rozsah Od–Do se odešle, až je celý platný a uživatel už nepíše do druhého pole.
+  function submitDates(form, el) {
+    const active = document.activeElement;
+    const dates = dateInputs(form);
+    if (active && active !== el && dates.includes(active)) { form.dataset.pendingDates = '1'; return; }
+    delete form.dataset.pendingDates;
+    for (const i of el.type === 'number' ? [el] : dates)
+      if (i.value && (!i.checkValidity() || (i.type !== 'number' && Number(i.value.slice(0, 4)) < 1900))) return;
+    for (let k = 1; k < dates.length; k++)
+      if (dates[k - 1].type === dates[k].type && dates[k - 1].value && dates[k].value && dates[k - 1].value > dates[k].value) return;
+    submitFilter(form);
+  }
+  document.addEventListener('focusout', e => {
+    const form = e.target.closest && e.target.closest('form[data-autosubmit]');
+    if (!form || !form.dataset.pendingDates || dateInputs(form).includes(e.relatedTarget)) return;
+    submitDates(form, e.target);
+  });
+  for (const form of document.querySelectorAll('form[data-autosubmit]')) form.classList.add('fb-auto');
+  // Výběr ve filtru široký jen podle zvolené volby; kde prohlížeč neumí field-sizing, změří se text.
+  if (!(window.CSS && CSS.supports('field-sizing', 'content'))) {
+    const ctx = document.createElement('canvas').getContext('2d');
+    const fit = sel => {
+      const cs = getComputedStyle(sel);
+      ctx.font = cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+      const opt = sel.options[sel.selectedIndex];
+      const extra = ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce((n, k) => n + (parseFloat(cs[k]) || 0), 0);
+      sel.style.width = Math.ceil(ctx.measureText(opt ? opt.text : '').width + extra + 26) + 'px';
+    };
+    for (const sel of document.querySelectorAll('.filter-bar select')) { fit(sel); sel.addEventListener('change', () => fit(sel)); }
+  }
   for (const p of document.querySelectorAll('details[data-period]')) {
     const from = p.querySelector('[data-period-from]'), to = p.querySelector('[data-period-to]');
     const label = p.querySelector('[data-period-label]'), done = p.querySelector('[data-period-done]');
@@ -209,7 +252,11 @@ export const UI_JS = `(() => {
         : from.value === to.value ? fmtPeriod(from.value)
         : fmtPeriod(from.value) + ' – ' + fmtPeriod(to.value);
     };
-    for (const b of presets) b.addEventListener('click', () => { from.value = b.dataset.from; to.value = b.dataset.to; update(); });
+    const form = p.closest('form[data-autosubmit]');
+    const initial = from.value + '|' + to.value;
+    for (const b of presets) b.addEventListener('click', () => { from.value = b.dataset.from; to.value = b.dataset.to; update(); if (form) p.open = false; });
+    // V automatickém filtru se změněné období použije při zavření panelu (Hotovo, předvolba, klik mimo).
+    if (form) p.addEventListener('toggle', () => { if (!p.open && from.value + '|' + to.value !== initial) submitFilter(form); });
     from.addEventListener('input', update);
     to.addEventListener('input', update);
     done.addEventListener('click', () => { p.open = false; p.querySelector('summary').focus(); });

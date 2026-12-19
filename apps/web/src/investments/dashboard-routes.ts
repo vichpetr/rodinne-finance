@@ -3,7 +3,7 @@ import type { AppEnv } from '../types';
 import type { TenantScope } from '../tenancy';
 import { escape, formatDate, tenantPage } from '../layout';
 import { button, callout, infoTip, linkButton } from '../ui';
-import { filterPanel, filterSummary } from '../filter-panel';
+import { checkField, filterBar, inlineField } from '../filter-panel';
 import { period } from '../mcp/read-common';
 import { ToolError } from '../mcp/tools';
 import { pragueDate } from '../recurrence/run';
@@ -95,9 +95,9 @@ const select = (
   label: string,
   options: [string, string][],
   selected: string | undefined,
-  all = 'Vše',
+  all = 'vše',
 ) =>
-  `<label>${escape(label)}<select name="${name}">${option('', all, selected ?? '')}${options.map(([v, t]) => option(v, t, selected)).join('')}</select></label>`;
+  `<select name="${name}" aria-label="${escape(label)}" title="${escape(label)}">${option('', `${label}: ${all}`, selected ?? '')}${options.map(([v, t]) => option(v, t, selected)).join('')}</select>`;
 const unique = (values: [string, string][]) =>
   [...new Map(values).entries()].sort((a, b) => a[1].localeCompare(b[1], 'cs'));
 
@@ -194,18 +194,8 @@ export function investmentDashboardRoutes() {
     const holdsValue = new Set(meta.filter((m) => m.assetType === 'bond').map((m) => m.id));
     const selectedProduct = filters.productId ? metaById.get(filters.productId)! : null;
 
-    const filterForm = filterPanel({
+    const filterForm = filterBar({
       action: self,
-      summary: filterSummary([
-        `${formatDate(filters.from)} – ${formatDate(filters.to)}`,
-        selectedProduct && `Produkt: ${selectedProduct.name}`,
-        filters.personId &&
-          `Osoba: ${meta.find((m) => m.personId === filters.personId)?.personName ?? 'neznámá'}`,
-        filters.platform && `Platforma: ${filters.platform}`,
-        filters.assetType && `Typ: ${STATES[filters.assetType] ?? filters.assetType}`,
-        filters.currency && `Měna: ${filters.currency}`,
-        filters.includeClosed && 'Včetně ukončených',
-      ]),
       active: !!(
         q('od') ||
         q('do') ||
@@ -216,16 +206,15 @@ export function investmentDashboardRoutes() {
         filters.currency ||
         filters.includeClosed
       ),
-      open: false,
       fields: [
-        `<label>Od<input type="date" name="od" value="${escape(filters.from)}"></label>`,
-        `<label>Do<input type="date" name="do" value="${escape(filters.to)}"></label>`,
+        inlineField('Od', `<input type="date" name="od" value="${escape(filters.from)}">`),
+        inlineField('Do', `<input type="date" name="do" value="${escape(filters.to)}">`),
         select(
           'produkt',
-          'Produkt (graf jednoho produktu)',
+          'Produkt',
           meta.map((m) => [m.id, `${m.name}${m.closedAt ? ' (uzavřený)' : ''}`]),
           filters.productId,
-          'Celé portfolio',
+          'celé portfolio',
         ),
         select(
           'osoba',
@@ -246,7 +235,7 @@ export function investmentDashboardRoutes() {
           filters.assetType,
         ),
         select('mena', 'Měna', unique(meta.map((m) => [m.currency, m.currency])), filters.currency),
-        `<label class="check"><input type="checkbox" name="archiv" value="1"${filters.includeClosed ? ' checked' : ''}> Zahrnout ukončené produkty (archiv)</label>`,
+        checkField('archiv', 'Včetně ukončených', !!filters.includeClosed),
         rent ? `<input type="hidden" name="renta" value="${escape(rawRent!)}">` : '',
         withholding ? `<input type="hidden" name="srazka" value="${escape(rawWithholding!)}">` : '',
       ],

@@ -1,5 +1,5 @@
 import { escape } from './layout';
-import { button } from './ui';
+import { compactSelect, filterBar } from './filter-panel';
 
 export const PAGE_SIZE = 50;
 
@@ -84,21 +84,15 @@ export function selectField(
   options: [string, string][],
   current: string,
 ): string {
-  return `<label>${escape(label)} <select name="${name}"><option value="">vše</option>${options
-    .map(
-      ([v, l]) =>
-        `<option value="${escape(v)}"${v === current ? ' selected' : ''}>${escape(l)}</option>`,
-    )
-    .join('')}</select></label>`;
+  return compactSelect(name, label, options, current);
 }
 
 export function textField(name: string, label: string, current: string): string {
-  return `<label>${escape(label)} <input type="search" name="${name}" value="${escape(current)}" maxlength="100"></label>`;
+  return `<input type="search" name="${name}" value="${escape(current)}" maxlength="100" placeholder="${escape(label)}" aria-label="${escape(label)}">`;
 }
 
 export function filterForm(action: string, fields: string[], active: boolean): string {
-  return `<form class="inline filters" method="get" action="${escape(action)}">${fields.join('')}
-    ${button('Filtrovat', { variant: 'secondary', icon: 'filter' })}${active ? `<a href="${escape(action)}">Zrušit filtry</a>` : ''}</form>`;
+  return filterBar({ action, fields, active });
 }
 
 /** Odkazy na předchozí a další stranu, filtry v adrese zůstanou. */

@@ -1,3 +1,4 @@
+import { filterSubmit } from './filter-panel';
 import { Hono, type Context } from 'hono';
 import { approvalsHref } from './approval-routes';
 import { claimFlash, setFlash, toastOf, type Toast } from './flash';
@@ -230,7 +231,7 @@ export function ruleRoutes() {
     const found = needle ? rules.filter((r) => searchText(r, names).includes(needle)) : rules;
     const shown = found.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
     const head = `<div class="rules-head"><h1>Pravidla ${infoTip('pravidla', 'Pravidla zařazují nové nezařazené pohyby podle podmínek. Ruční pravidla zakládáte zde nebo přes MCP (např. Clauda), naučená vznikají z vašich oprav. Každá změna je sada změn v historii a jde vrátit.', 'Jak pravidla fungují')}</h1>${write ? `<div class="inline">${linkButton('Nové pravidlo', `${base(tenant.tenantId)}/nove`, { icon: 'plus' })}<form method="post" action="${escape(base(tenant.tenantId))}/pouzit">${button('Použít pravidla znovu', { variant: 'secondary' })}</form>${infoTip('pouzit-znovu', 'Projde nezařazené pohyby a pohyby, které dřív zařadilo pravidlo, a zařadí je podle aktuálních pravidel. Ručně zařazené a spárované převody nemění. Změny jdou vrátit.')}</div>` : ''}</div>`;
-    const search = `<form class="inline filters" method="get" action="${escape(base(tenant.tenantId))}" role="search"><label>Hledat <input type="search" name="hledat" value="${escape(query)}" maxlength="100"></label>${button('Hledat', { variant: 'secondary', icon: 'search' })}${query ? `<a href="${escape(base(tenant.tenantId))}">Zrušit</a>` : ''}</form>`;
+    const search = `<form class="filter-bar" data-autosubmit method="get" action="${escape(base(tenant.tenantId))}" role="search"><label>Hledat <input type="search" name="hledat" value="${escape(query)}" maxlength="100"></label>${filterSubmit('Hledat')}${query ? `<a href="${escape(base(tenant.tenantId))}">Zrušit</a>` : ''}</form>`;
     const table = shown.length
       ? `<div class="table-wrap rules-table" role="region" tabindex="0" aria-label="Pravidla"><table><thead><tr><th scope="col">Když</th><th scope="col">Zařadit do</th><th scope="col">Původ</th><th scope="col" class="num">Použito ${infoTip('pouzito', 'Počet pohybů, které pravidlo zařadilo a nikdo je od té doby ručně nepřeřadil.')}</th>${write ? '<th scope="col" class="num">Akce</th>' : ''}</tr></thead><tbody>${shown
           .map((r) => row(tenant.tenantId, r, names, write))
