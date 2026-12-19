@@ -61,7 +61,7 @@ const SIGNATURES: [BankId, RegExp][] = [
   ['partners', /Partners Banka, a\.s\./],
   // Patička se sídlem a IČ, ne název protistrany v pohybech banky.
   ['patria', /Patria Finance, a\.s\.,.*IČ 26455064/],
-  ['rb', /Raiffeisenbank a\.s\./],
+  ['rb', /Raiffeisenbank a\.s\.|banky na adrese www\.rb\.cz\.$/],
   ['rentea', /Rentea penzijní společnost, a\.s\.; IČ/],
   ['revolut', /^(Revolut Ltd|Revolut Bank UAB)$|Revolut Securities Europe UAB/],
   ['fio', /Pohyby na účtu \d[\d-]*\/2010\b|Fio banka, a\.s\./],
