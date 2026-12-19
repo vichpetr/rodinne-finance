@@ -53,6 +53,9 @@ export const ICONS = {
     'M12 9v4M12 17h.01M10.3 3.9L2 18a2 2 0 001.7 3h16.6a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z',
   error: 'M12 8v5M12 16h.01M12 21a9 9 0 100-18 9 9 0 000 18z',
   send: 'M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z',
+  sidebar: 'M3 4h18v16H3zM9 4v16',
+  user: 'M12 11.5a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM5 20c0-3.6 3.1-6 7-6s7 2.4 7 6',
+  tasks: 'M12 21a9 9 0 100-18 9 9 0 000 18zM8.5 12.5L11 15l4.8-5.5',
 } as const;
 
 export type IconName = keyof typeof ICONS;

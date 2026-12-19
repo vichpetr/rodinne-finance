@@ -66,6 +66,14 @@ domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají je
   filtr Pohybů, nejvýš 10, další přes `/pohyby?hledat=`), účty (název, číslo, IBAN) a kategorie, s modulem investic
   produkty (název, platforma). Pohyb vede na Pohyby s filtrem `id` a otevřeným bočním detailem.
 
+## Horní lišta a hlavička (RFIN-89)
+
+- Horní lišta: značka, přepínač domácnosti (jen avatar a název), hledání uprostřed (RFIN-88), tlačítko Úkoly a menu
+  uživatele (e-mail, Připojené aplikace, Správa domácností pro správce, Odhlásit). Počet u Úkolů je součet pohybů bez
+  kategorie, sad ke schválení a výpisů k vyřešení; rozpis je v `aria-label` a tooltipu.
+- Hlavní stránka položky menu nebo záložky nemá drobečky ani odkaz zpět, jen nadpis; drobečky se ukazují u podstránek
+  a detailů.
+
 ## Hlášky (toasty, RFIN-56)
 
 - Typy `success` (zelená), `info` (modrá), `warning` (oranžová), `error` (červená). Vpravo dole nad sebou;

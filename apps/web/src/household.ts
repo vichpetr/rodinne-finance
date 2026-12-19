@@ -197,8 +197,7 @@ export function householdRoutes() {
       await tenantPage(
         c,
         'Domácnost',
-        `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
-          `<h1>Domácnost</h1><div class="card">${nameSection}${currencySection}</div>` +
+        `<h1>Domácnost</h1><div class="card">${nameSection}${currencySection}</div>` +
           `<h2>Osoby ${infoTip('osoby', 'Osoby jsou členové domácnosti, ke kterým patří účty a výdaje (i děti bez přihlášení).', 'Nápověda k osobám')}</h2>${personsSection}<h2>Uživatelé s přístupem</h2>${membersSection}` +
           (isOwner
             ? '<p class="muted">Úpravy existujících osob a přístupů se ukládají automaticky.</p>'

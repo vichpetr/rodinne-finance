@@ -510,8 +510,7 @@ export function accountRoutes() {
       await tenantPage(
         c,
         'Účty',
-        `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
-          `<h1>Účty</h1>` +
+        `<h1>Účty</h1>` +
           (canEdit ? `<p>${linkButton('Přidat účet', `${base}/novy`, { icon: 'plus' })}</p>` : '') +
           table,
       ),

@@ -258,7 +258,7 @@ describe('levé menu', () => {
     );
     expect(sidebar(html)).toMatch(/Úkoly<\/span><span class="nav-badge">[^]*?1<span/);
     expect(html).toMatch(
-      /<a class="tasks-btn" href="\/t\/t1\/ke-schvaleni" aria-label="Úkoly: 1 čeká na schválení"[^]*?<span class="nav-badge" aria-hidden="true">1<\/span>/,
+      /<a class="tasks-btn" href="\/t\/t1\/ke-schvaleni" aria-label="Úkoly: [^"]*1 čeká na schválení[^"]*"[^]*?<span class="nav-badge" aria-hidden="true">\d+<\/span>/,
     );
     const settings = tabLinks(await (await get('/t/t1/kategorie', 'owner')).text());
     expect(settings).toEqual([
@@ -293,8 +293,11 @@ describe('levé menu', () => {
       );
     }
     const emails = await (await get('/t/t1/emaily', 'owner')).text();
-    expect(emails).toMatch(
-      /Rodina Alfa<\/a> <span class="sep" aria-hidden="true">\/<\/span> Peníze <span class="sep" aria-hidden="true">\/<\/span> <a href="\/t\/t1\/ucty">Účty a výpisy<\/a> <span class="sep" aria-hidden="true">\/<\/span> <span aria-current="page">E-maily<\/span>/,
+    // Hlavní stránka záložky nemá drobečky, jen nadpis (RFIN-89).
+    expect(emails).not.toContain('class="crumbs"');
+    const account = await (await get('/t/t1/ucty/a1', 'owner')).text();
+    expect(account).toMatch(
+      /Rodina Alfa<\/a> <span class="sep" aria-hidden="true">\/<\/span> Peníze <span class="sep" aria-hidden="true">\/<\/span> <a href="\/t\/t1\/ucty">Účty a výpisy<\/a> <span class="sep" aria-hidden="true">\/<\/span> <a href="\/t\/t1\/ucty">Účty<\/a>/,
     );
     const dph = await (await get('/t/t1/doklady/dph', 'owner')).text();
     expect(sidebar(dph)).toContain('class="nav-item active" href="/t/t1/doklady/dph"');
@@ -340,7 +343,10 @@ describe('levé menu', () => {
     expect(sidebar(html)).toContain('nav-badge');
     expect(sidebar(html)).not.toContain('čeká na schválení');
     expect(hrefs).toContain('/t/t1/ke-kontrole');
-    expect(html).toContain('<a class="tasks-btn" href="/t/t1/ke-kontrole" aria-label="Úkoly">');
+    expect(html).toMatch(
+      /<a class="tasks-btn" href="\/t\/t1\/ke-kontrole" aria-label="Úkoly[^"]*"/,
+    );
+    expect(html).not.toMatch(/aria-label="Úkoly[^"]*čeká na schválení/);
     for (const href of hrefs) expect((await get(href, 'member')).status, href).toBe(200);
   });
 
@@ -362,9 +368,7 @@ describe('levé menu', () => {
     const inbox = await (await get('/t/t1/ke-schvaleni', 'owner')).text();
     expect(inbox).toMatch(/class="nav-item active" href="\/t\/t1\/ke-kontrole"/);
     expect(tabBar(inbox)).toMatch(/class="cat-tab active" href="\/t\/t1\/ke-schvaleni"/);
-    expect(inbox).toMatch(
-      /Přehled <span class="sep" aria-hidden="true">\/<\/span> <a href="\/t\/t1\/ke-kontrole">Úkoly<\/a> <span class="sep" aria-hidden="true">\/<\/span> <span aria-current="page">Ke schválení/,
-    );
+    expect(inbox).not.toContain('class="crumbs"');
     expect(tabLinks(inbox)).toEqual(['/t/t1/ke-kontrole', '/t/t1/ke-schvaleni']);
 
     const home = await (await get('/t/t1/', 'owner')).text();

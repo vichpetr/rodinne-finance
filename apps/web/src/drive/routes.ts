@@ -195,14 +195,13 @@ export function driveRoutes() {
       await tenantPage(
         c,
         'Záloha na Google Disk',
-        `<p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>` +
-          `<h1>Záloha na Google Disk ${infoTip(
-            'zaloha',
-            `Jednou za ${INTERVAL_DAYS} dní aplikace nahraje šifrovanou zálohu dat jen této rodiny do složky „${escape(FOLDER_NAME)}“ ` +
-              `na Disku vlastníka, který ho připojil. Aplikace vidí jen soubory, které sama vytvořila; ponechává posledních ${KEEP_BACKUPS} záloh. ` +
-              'Originály dokladů (účtenky, faktury) se k ní přidávají jako samostatné šifrované soubory .rfdoc a nikdy se nemažou. Originály bankovních výpisů v záloze nejsou.',
-            'Jak záloha funguje',
-          )}</h1>` +
+        `<h1>Záloha na Google Disk ${infoTip(
+          'zaloha',
+          `Jednou za ${INTERVAL_DAYS} dní aplikace nahraje šifrovanou zálohu dat jen této rodiny do složky „${escape(FOLDER_NAME)}“ ` +
+            `na Disku vlastníka, který ho připojil. Aplikace vidí jen soubory, které sama vytvořila; ponechává posledních ${KEEP_BACKUPS} záloh. ` +
+            'Originály dokladů (účtenky, faktury) se k ní přidávají jako samostatné šifrované soubory .rfdoc a nikdy se nemažou. Originály bankovních výpisů v záloze nejsou.',
+          'Jak záloha funguje',
+        )}</h1>` +
           (configured ? '' : callout('warning', `<p>${NOT_CONFIGURED}</p>`)) +
           `<div class="card">${statusSection(state, configured, base, originals)}</div>` +
           keyInfo,
