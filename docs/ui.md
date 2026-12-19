@@ -57,6 +57,15 @@ domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají je
 - Je to jen přehled: šedé políčko neznamená chybějící výpis. Chybějící výpis dál tvrdí jen Ke kontrole pro účet
   s výslovným očekáváním (`statement_expectations`). Načte se nejvýš 5000 výpisů, víc se přizná jako „neúplné“.
 
+## Hledání (RFIN-88)
+
+- Horní lišta má pole hledání (`<form role="search">` na `/t/:tenantId/hledat?q=`), funguje i bez skriptu;
+  Ctrl+K / Cmd+K ho odkudkoli zaměří (`ui.js`), Escape ho opustí.
+- Výsledky jen čte a jen z toho, co čtenář smí: stránky menu (`navPages` podle stejných pravidel jako menu),
+  s modulem pohybů pohyby a hotovost (protistrana, účet protistrany, zpráva, VS, poznámka; stejné `containsSql` jako
+  filtr Pohybů, nejvýš 10, další přes `/pohyby?hledat=`), účty (název, číslo, IBAN) a kategorie, s modulem investic
+  produkty (název, platforma). Pohyb vede na Pohyby s filtrem `id` a otevřeným bočním detailem.
+
 ## Hlášky (toasty, RFIN-56)
 
 - Typy `success` (zelená), `info` (modrá), `warning` (oranžová), `error` (červená). Vpravo dole nad sebou;

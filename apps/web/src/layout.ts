@@ -273,6 +273,25 @@ const visibleTabs = (item: NavItem, t: TenantScope) => (item.tabs ?? []).filter(
 /** Cíl položky menu: vlastní stránka, jinak první záložka, kterou uživatel smí otevřít. */
 const itemHref = (item: NavItem, t: TenantScope) => item.href ?? visibleTabs(item, t)[0]?.href;
 
+/** Stránky menu, které čtenář smí otevřít (položky i jejich záložky), pro globální hledání (RFIN-88). */
+export function navPages(t: TenantScope): { label: string; path: string; context: string }[] {
+  const pages: { label: string; path: string; context: string }[] = [];
+  for (const group of NAV)
+    for (const item of group.items) {
+      const href = item.show(t) ? itemHref(item, t) : undefined;
+      if (!href) continue;
+      const tabs = visibleTabs(item, t);
+      if (!tabs.length) pages.push({ label: item.label, path: href, context: group.label });
+      for (const tab of tabs)
+        pages.push({
+          label: tab.label === item.label ? item.label : tab.label,
+          path: tab.href,
+          context: tab.label === item.label ? group.label : item.label,
+        });
+    }
+  return pages;
+}
+
 const prefixHit = (rest: string, prefix: string) =>
   prefix === '/' ? rest === '/' : rest === prefix || rest.startsWith(`${prefix}/`);
 
@@ -456,6 +475,9 @@ export async function tenantPage(
     ? `<a class="tasks-btn" href="${base}${pending ? '/ke-schvaleni' : '/ke-kontrole'}" aria-label="Úkoly${pending ? `: ${pending.toLocaleString('cs-CZ')} čeká na schválení` : ''}">${icon('review', 16)}<span class="tasks-label">Úkoly</span>${pending ? `<span class="nav-badge" aria-hidden="true">${pending.toLocaleString('cs-CZ')}</span>` : ''}</a>`
     : '';
 
+  const searchValue = c.req.path.endsWith('/hledat') ? (c.req.query('q') ?? '') : '';
+  const search = `<form class="topbar-search" role="search" method="get" action="${base}/hledat">${icon('search', 16)}<input type="search" name="q" value="${escape(searchValue)}" maxlength="100" placeholder="Hledat (Ctrl+K)" aria-label="Hledat v domácnosti" aria-keyshortcuts="Control+K Meta+K" autocomplete="off" data-global-search></form>`;
+
   const home = txRead(tenant)
     ? `<a href="${base}/">${escape(tenant.membership.tenantName)}</a>`
     : escape(tenant.membership.tenantName);
@@ -508,7 +530,7 @@ export async function tenantPage(
           <a class="brand" href="/">Rodinné finance</a>
           ${raw(switcher(c, tenant, memberships))}
           <span class="spacer"></span>
-          ${raw(inbox)} ${raw(userActions(user.email))}
+          ${raw(search)} ${raw(inbox)} ${raw(userActions(user.email))}
         </header>
         <section class="toasts" aria-label="Oznámení" data-toasts>
           ${raw(toasts.map(renderToast).join(''))}

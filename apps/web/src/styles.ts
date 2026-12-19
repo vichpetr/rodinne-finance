@@ -735,6 +735,20 @@ body.app main { padding: 20px 28px 60px; }
 .page-tabs .cat-tab.active { background: none; box-shadow: none; color: var(--text); border-bottom-color: var(--text); font-weight: 500; }
 .tab-badge { margin-left: 2px; }
 .tx-views { margin: 4px 0 10px; }
+.topbar-search { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; margin-right: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--muted); width: min(320px, 34vw); }
+.topbar-search:focus-within { border-color: var(--text); color: var(--text); }
+.topbar-search input { border: 0; background: transparent; padding: 0; height: 30px; min-width: 0; flex: 1; font: inherit; color: var(--text); box-shadow: none; }
+.topbar-search input:focus { outline: none; box-shadow: none; }
+.search-results { display: grid; gap: 12px; max-width: 900px; }
+.search-group h2 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.search-hits { list-style: none; margin: 0; padding: 0; }
+.search-hits li { display: flex; align-items: center; gap: 12px; padding: 6px 0; border-top: 1px solid var(--border-row); }
+.search-hits li:first-child { border-top: 0; }
+.search-hits a { flex: 1; display: flex; flex-direction: column; min-width: 0; text-decoration: none; color: var(--text); }
+.search-hits a:hover .search-title { text-decoration: underline; }
+.search-hits .num.neg { color: var(--error); }
+.search-hits .num.pos { color: var(--ok); }
+@media (max-width: 700px) { .topbar-search { width: 40px; padding: 0 10px; } .topbar-search input { width: 0; } .topbar-search:focus-within { width: 60vw; } .topbar-search:focus-within input { width: auto; } }
 .cov-strip { display: inline-grid; grid-template-columns: repeat(12, 10px); gap: 2px; vertical-align: middle; }
 .cov-strip > span { height: 14px; border-radius: 2px; border: 1px solid var(--border); background: var(--hover); }
 .cov-strip > .cov-full { background: var(--ok-bg); border-color: var(--ok-border); }

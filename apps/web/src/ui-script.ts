@@ -164,7 +164,17 @@ export const UI_JS = `(() => {
     }, 0);
   });
   window.addEventListener('pageshow', e => { if (e.persisted) for (const form of document.forms) unlock(form); });
+  // Ctrl+K / Cmd+K zaměří hledání v horní liště (RFIN-88), Escape v něm hledání opustí.
   document.addEventListener('keydown', e => {
+    if (e.key.toLowerCase() !== 'k' || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+    const input = document.querySelector('[data-global-search]');
+    if (!input) return;
+    e.preventDefault();
+    input.focus();
+    input.select();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && e.target instanceof HTMLElement && e.target.matches('[data-global-search]')) { e.target.blur(); return; }
     if (e.key !== 'Escape') return;
     const tip = document.querySelector('.tip.open');
     if (tip) { closeTips(null); tip.querySelector('[data-tip-toggle]').focus(); }
