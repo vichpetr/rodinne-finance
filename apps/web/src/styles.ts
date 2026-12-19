@@ -988,6 +988,33 @@ a.acc-name:hover { text-decoration: underline; }
 .doc-search { margin: 0 0 10px; }
 .doc-search input[type="search"] { min-width: 260px; }
 .doc-list { padding: 0; overflow: auto; }
+/* Doklady: přehled, nahrání a párování (RFIN-95). */
+.doc-tabs { margin: 0 0 12px; }
+.doc-upload { margin: 0 0 12px; padding: 12px; }
+.doc-upload form { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.doc-upload .dropzone { flex: 1 1 24rem; margin: 0; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 14px 16px; gap: 6px 12px; }
+.doc-upload .dropzone input[type="file"] { flex-basis: 100%; }
+.doc-pending-list { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(22rem, 1fr)); gap: 12px; }
+.documents .doc-pending-list > li { margin: 0; }
+.doc-pending { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.doc-pending p { margin: 0; }
+.doc-pending .stack { gap: 8px; }
+.doc-pending-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.doc-name { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; min-width: 0; }
+.doc-warn { color: var(--warn); }
+.doc-facts { font-size: 13.5px; }
+.doc-review-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; }
+.doc-meta { display: block; font-size: 11.5px; margin-top: 2px; }
+.doc-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.doc-actions form { margin: 0; }
+.documents .doc-linked { min-width: 36rem; }
+.documents .doc-linked th:last-child { width: 6rem; }
+.documents .doc-linked th.doc-col-tx { width: 18rem; }
+.documents .doc-linked th.doc-col-items { width: 8rem; }
+.doc-more { margin: 0 0 12px; }
+.doc-more > summary { cursor: pointer; font-weight: 600; }
+.doc-more-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: 12px; margin-top: 12px; }
+.doc-more-grid .card { margin: 0; box-shadow: none; }
 /* Nastavení se svislým menu (RFIN-94). */
 .settings-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 24px; align-items: start; }
 .settings-layout > .page-tabs { flex-direction: column; align-items: stretch; gap: 1px; border: 0; margin: 8px 0 0; position: sticky; top: 64px; }
