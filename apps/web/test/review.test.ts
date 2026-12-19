@@ -46,10 +46,10 @@ const count = async (sql: string, ...params: unknown[]) =>
     .first<{ n: number }>())!.n;
 const text = (html: string) =>
   html.replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n)));
-/** Počet v dlaždici skupiny. */
+/** Počet u skupiny v přepínači skupin. */
 const tile = (html: string, label: string) => {
   const m = new RegExp(
-    `<div class="tile-label">${label}</div><div class="hero">(\\d+\\+?)</div>`,
+    `<span class="rv-label">${label}</span> <span class="chip-count rv-count">(\\d+\\+?)</span>`,
   ).exec(html);
   return m ? m[1] : null;
 };
