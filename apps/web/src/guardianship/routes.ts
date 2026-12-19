@@ -7,7 +7,7 @@ import { FormError, parseMinor } from '../networth/routes';
 import { pragueDate } from '../recurrence/run';
 import type { TenantScope } from '../tenancy';
 import type { AppEnv } from '../types';
-import { button, callout } from '../ui';
+import { button, callout, pageHeader } from '../ui';
 import {
   COST_KINDS,
   type Amount,
@@ -346,10 +346,10 @@ function configPage(scope: TenantScope, config: Config, today: string): string {
   const s = config.settings;
   const settingsForm = `<form method="post" action="${b}/nastaveni" class="stack"><label><input type="checkbox" name="zapnuto" value="1"${s?.enabled ? ' checked' : ''}> Opatrovnictví v této domácnosti zapnuto</label><label>Označení opatrovance pro tisk (nepovinné) <input name="oznaceni" maxlength="200" value="${escape(s?.ward_label ?? '')}"></label><label>Spisová značka (nepovinné) <input name="znacka" maxlength="200" value="${escape(s?.case_ref ?? '')}"></label><label>Poznámka <input name="poznamka" maxlength="1000" value="${escape(s?.note ?? '')}"></label>${reasonField('Nastavení opatrovnictví')}${submit()}</form>`;
   if (!s?.enabled)
-    return `<h1>${TITLE}</h1><p>Podklad k ročnímu vyúčtování pro soud z doložených údajů této domácnosti. Jen pro vlastníka; jiná rodina se nezpřístupní.</p>${callout('info', '<p>Opatrovnictví zatím není zapnuté. Zapnutí je změna ke schválení.</p>')}${settingsForm}`;
+    return `${pageHeader(TITLE, 'Podklad k ročnímu vyúčtování pro soud z doložených údajů této domácnosti. Jen pro vlastníka; jiná rodina se nezpřístupní.')}${callout('info', '<p>Opatrovnictví zatím není zapnuté. Zapnutí je změna ke schválení.</p>')}${settingsForm}`;
   const year = Number(today.slice(0, 4));
   const years = [year, year - 1, year - 2]
-    .map((y) => `<li><a href="${b}/${y}">Podklad za rok ${y}</a></li>`)
+    .map((y) => `<a href="${b}/${y}">Podklad za rok ${y}</a>`)
     .join('');
   const lineName = new Map(config.lines.map((l) => [l.id, l.name]));
   const mappingOf = new Map(config.mappings.map((m) => [m.category_id, m]));
@@ -380,7 +380,7 @@ function configPage(scope: TenantScope, config: Config, today: string): string {
         })
         .join('')}</tbody></table></div>`
     : '<p class="muted">Rodina nemá kategorie příjmů ani výdajů.</p>';
-  return `<h1>${TITLE}</h1><p>Podklad k ročnímu vyúčtování pro soud z doložených údajů této domácnosti. ${escape(DRAFT_NOTICE)}</p><ul>${years}</ul>
+  return `${pageHeader(TITLE, `Podklad k ročnímu vyúčtování pro soud z doložených údajů této domácnosti. ${escape(DRAFT_NOTICE)}`)}<nav class="chip-filter gd-years" aria-label="Podklad za rok">${years}</nav>
     <h2>Řádky výstupu</h2><p class="muted">Řádky a mapování kategorií potvrzuje vlastník schválením sady. Nenamapované pohyby jsou v řádku „Nezařazeno“ a podklad je neúplný.</p>${lines}
     <details class="card"><summary>Nový řádek</summary><form method="post" action="${b}/radky" class="stack"><label>Druh <select name="druh">${options(
       [

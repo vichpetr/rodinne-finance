@@ -3,7 +3,7 @@ import { formatMinorAmount } from '../change-routes';
 import { escape, formatDate, tenantPage } from '../layout';
 import { ToolError } from '../mcp/tools';
 import type { AppEnv } from '../types';
-import { button } from '../ui';
+import { button, linkButton, pageHeader } from '../ui';
 import { readRow } from './ai';
 import { proposeDocuments } from './domain';
 import { decimalToMinor } from './facts';
@@ -90,10 +90,10 @@ ${options ? `<form method="get" action="${base}/dph/doklad"><label>Doklad bez da
       await tenantPage(
         c,
         'Podklad k DPH',
-        `<div class="documents"><h1>Podklad k DPH</h1><p><a href="${base}">← Doklady</a></p>
+        `<div class="documents">${pageHeader('Podklad k DPH', 'Podklad pro účetního z dokladů se schválenými daňovými údaji, podle DUZP.', linkButton('Stáhnout CSV', `${base}/dph.csv?${q}`, { variant: 'secondary', icon: 'download' }) + linkButton('Originály (ZIP)', `${base}/dph.zip?${q}`, { variant: 'secondary', icon: 'download' }) + linkButton('Doklady', base, { variant: 'secondary', icon: 'docs' }))}
 <p class="muted">Podklad pro účetního, ne daňové přiznání ani kontrolní hlášení. Zahrnuje jen doklady, u kterých jsou schválené daňové údaje, podle data uskutečnění plnění (DUZP). Částky jsou v Kč, jak je obsahuje daňový doklad; DPH k odpočtu je daň krát zadaný podíl podnikání. Oddíl kontrolního hlášení je orientační podle hranice 10 000 Kč včetně daně z pokynů Finanční správy.</p>
 <form class="filters"><label>Od <input type="date" name="od" value="${escape(p.from)}" required></label><label>Do <input type="date" name="do" value="${escape(p.to)}" required></label>${button('Zobrazit', { variant: 'secondary', icon: 'search' })}</form>
-<p><a href="${base}/dph.csv?${q}">Stáhnout CSV</a> · <a href="${base}/dph.zip?${q}">Stáhnout originály (ZIP)</a></p>
+
 <section class="card"><h2>Souhrn podle sazeb</h2><div class="table-wrap" role="region" aria-label="Souhrn DPH" tabindex="0"><table><thead><tr><th>Směr</th><th>Režim</th><th>Sazba</th><th>Základ</th><th>DPH</th><th>DPH k odpočtu</th></tr></thead><tbody>${sumRows || '<tr><td colspan="6">V období nejsou doklady s daňovými údaji.</td></tr>'}</tbody></table></div></section>
 <section class="card"><h2>Doklady</h2><div class="table-wrap" role="region" aria-label="Doklady k DPH" tabindex="0"><table><thead><tr><th>DUZP</th><th>Doklad</th><th>Plnění</th><th>Oddíl KH</th><th>Základ</th><th>DPH</th><th>Podnikání</th><th>Kontrola</th><th></th></tr></thead><tbody>${docRows || '<tr><td colspan="9">Žádné doklady.</td></tr>'}</tbody></table></div></section>
 ${picker}</div>`,

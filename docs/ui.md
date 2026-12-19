@@ -444,3 +444,6 @@ nastavení hláška s Vrátit. Kontrakt v docs/monthly-summary.md.
   (`sectionCard`). Odkazy Dokladů (očekávané doklady, záruky, párování, DPH) jsou tlačítka v hlavičce.
 - Nastavení má místo vodorovných záložek svislé menu po skupinách Domácnost / Data / Integrace vedle obsahu
   (`NavTab.group`, pořadí `SETTINGS_GROUPS`); výchozí stránka položky Nastavení zůstává první viditelná záložka.
+- Reporty (Přehledy), Měsíční souhrn, Podklad k DPH a Opatrovnictví mají hlavičku stránky s akcemi (Rozpočet, volba
+  měsíce, stažení CSV a ZIP, roky podkladu). Úplnost podkladů Přehledů je sbalená pod grafy, sekce oddělené čarou;
+  náhled souhrnu je před nastavením odběru.
