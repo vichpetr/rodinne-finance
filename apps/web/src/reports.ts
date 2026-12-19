@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { cashCzkSql, LINKED_CASH_JOIN } from './cash/ledger';
 import { CATEGORY_CLOSURE_CTE } from './category-tree';
 import { partCzkSql, splitJoinSql } from './splits/sql';
-import { callout } from './ui';
+import { callout, linkButton, pageHeader } from './ui';
 import { escape, formatMonth, page, tenantPage } from './layout';
 import { filterPanel, filterSummary, periodField } from './filter-panel';
 import { selectField, Where } from './listing';
@@ -836,12 +836,7 @@ export function reportRoutes() {
       await tenantPage(
         c,
         'Přehledy',
-        `<div class="reports"><p><a href="/t/${encodeURIComponent(tenant.tenantId)}/">← ${escape(tenant.membership.tenantName)}</a></p>
-      <h1>Přehledy</h1>${filters}${notices}${tiles}
-      <p><a href="${escape(`/t/${encodeURIComponent(tenant.tenantId)}/rozpocet?${new URLSearchParams(filter)}`)}">Rozpočet: pravidelné, nahodilé a mimořádné platby, pronajímané nemovitosti →</a></p>
-      <h2>Úplnost podkladů</h2><p>${escape(quality(total))}</p>
-      <p class="muted">Řádkové stavy: „výpis“ je navázání na výpis, „čeká“ je čekající alert, „nespárováno“ je alert po pokrytí výpisem. Oba druhy alertů jsou předběžné; „zdroj neprokázán“ označuje starší pohyby bez vazby. „Chybí přepočet“ počítá chybějící přepočty zahrnutých typů do Kč. Zdrojové počty zahrnují i převody a pohyby bez typu.</p>
-      <p class="muted">Přehled dostupných dat, nikoli potvrzení úplné historie. Vazba na výpis nepotvrzuje kontrolu všech zůstatků ani přítomnost všech výpisů. U starších pohybů bez vazby není zdrojový stav prokázaný. Přepočty měn a stav zdrojů jsou oddělené informace.</p>
+        `<div class="reports">${pageHeader('Přehledy', 'Příjmy, výdaje a investice po měsících, kategoriích a osobách za zvolené období.', linkButton('Rozpočet', `/t/${encodeURIComponent(tenant.tenantId)}/rozpocet?${new URLSearchParams(filter)}`, { variant: 'secondary', icon: 'budget' }))}${filters}${notices}${tiles}
       <div class="report-charts">${monthChart(
         months,
         [
@@ -852,6 +847,9 @@ export function reportRoutes() {
       )}
       ${monthChart(months, [{ name: 'Bilance', cls: 's-income', negCls: 's-expense', values: balance }], 'Bilance po měsících (přebytek nahoru, schodek dolů)')}</div>
       <p class="muted">Grafy ukazují pouze známé částky. Měsíc bez dostupných pohybů není důkazem nulové aktivity; chybějící přepočty a zdroje uvádí tabulka.</p>
+      <details class="card rp-quality"><summary>Úplnost podkladů</summary><p>${escape(quality(total))}</p>
+      <p class="muted">Řádkové stavy: „výpis“ je navázání na výpis, „čeká“ je čekající alert, „nespárováno“ je alert po pokrytí výpisem. Oba druhy alertů jsou předběžné; „zdroj neprokázán“ označuje starší pohyby bez vazby. „Chybí přepočet“ počítá chybějící přepočty zahrnutých typů do Kč. Zdrojové počty zahrnují i převody a pohyby bez typu.</p>
+      <p class="muted">Přehled dostupných dat, nikoli potvrzení úplné historie. Vazba na výpis nepotvrzuje kontrolu všech zůstatků ani přítomnost všech výpisů. U starších pohybů bez vazby není zdrojový stav prokázaný. Přepočty měn a stav zdrojů jsou oddělené informace.</p></details>
       <h2>Měsíce v číslech</h2>${moneyTable(
         monthly,
         'Měsíc',

@@ -6,7 +6,7 @@ import { pragueDate } from '../recurrence/run';
 import { addMonths } from '../reports';
 import type { TenantScope } from '../tenancy';
 import type { AppEnv } from '../types';
-import { button, callout, infoTip } from '../ui';
+import { button, callout, infoTip, pageHeader } from '../ui';
 import { buildMonthlySummary, finishedMonth, monthName } from './data';
 import { summaryFragment } from './render';
 import {
@@ -105,7 +105,7 @@ export function summaryRoutes() {
         ? `<p>Odběr jste zrušili; souhrn vám nechodí, ani když vás vlastník vybral.</p><form method="post" action="${base(scope)}/prihlasit">${button('Znovu odebírat', { variant: 'secondary', icon: 'check' })}</form>`
         : `<p>${me.recipient_id ? 'Jste mezi příjemci souhrnu.' : 'Mezi příjemci zatím nejste; příjemce vybírá vlastník.'} Odběr můžete kdykoli zrušit; pak vám souhrn nepřijde, ani když vás vlastník vybere.</p><form method="post" action="${base(scope)}/odhlasit">${button('Zrušit odběr', { variant: 'reject', icon: 'close' })}</form>`
       : '';
-    const monthForm = `<form method="get" action="${escape(base(scope))}" class="filters"><label>Měsíc <input type="month" name="mesic" value="${escape(requested)}" max="${escape(today.slice(0, 7))}"></label>${button('Zobrazit', { variant: 'secondary', icon: 'eye' })}</form>`;
+    const monthForm = `<form method="get" action="${escape(base(scope))}" class="inline"><label>Měsíc <input type="month" name="mesic" value="${escape(requested)}" max="${escape(today.slice(0, 7))}"></label>${button('Zobrazit', { variant: 'secondary', icon: 'eye' })}</form>`;
     const preview =
       `<h2>Náhled ${requested === latest ? '(poslední ukončený měsíc)' : `za ${escape(monthName(requested))}`}</h2>` +
       `<p class="muted">Náhled podle vašeho přístupu a dnešních dat. Každý příjemce dostane verzi podle svého přístupu.${requested > latest ? ' Měsíc ještě neskončil, data nejsou konečná.' : ''}</p>` +
@@ -115,7 +115,7 @@ export function summaryRoutes() {
       await tenantPage(
         c,
         'Měsíční souhrn',
-        `<h1>Měsíční souhrn ${infoTip('souhrn', HELP, 'Jak souhrn funguje')}</h1>${own}${ownerPart}${monthForm}${preview}`,
+        `${pageHeader(`Měsíční souhrn ${infoTip('souhrn', HELP, 'Jak souhrn funguje')}`, 'E-mail se souhrnem posledního ukončeného měsíce pro vybrané členy domácnosti.', monthForm)}${preview}${own}${ownerPart}`,
         { toasts: toasts(c) },
       ),
     );

@@ -997,6 +997,10 @@ a.acc-name:hover { text-decoration: underline; }
 .settings-layout .cat-tab.active { background: var(--nav-active-bg); color: var(--nav-active-text); border: 0; }
 .settings-body { min-width: 0; }
 @media (max-width: 900px) { .settings-layout { grid-template-columns: 1fr; } .settings-layout > .page-tabs { position: static; flex-direction: row; flex-wrap: wrap; } .settings-layout .settings-group { display: none; } }
+/* Reporty podle návrhu (RFIN-94). */
+.reports > h2 { margin: 24px 0 10px; padding-top: 16px; border-top: 1px solid var(--border); font-size: 14px; }
+.rp-quality { margin: 8px 0 0; }
+.rp-quality > summary { cursor: pointer; font-weight: 500; }
 /* Pohyby podle návrhu (RFIN-91). */
 .period-nav { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); min-height: 32px; padding: 0 4px; font-size: 12.5px; font-weight: 500; }
 .period-nav span { padding: 0 6px; white-space: nowrap; }
