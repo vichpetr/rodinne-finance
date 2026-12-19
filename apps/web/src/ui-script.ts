@@ -203,11 +203,26 @@ export const UI_JS = `(() => {
     if (!['date', 'month', 'number'].includes(el.type)) return;
     // Datum psané z klávesnice je platné už po prvních číslicích roku: počkat, až psaní skončí.
     clearTimeout(fieldTimers.get(el));
-    fieldTimers.set(el, setTimeout(() => {
-      if (el.value && (!el.checkValidity() || (el.type !== 'number' && Number(el.value.slice(0, 4)) < 1900))) return;
-      submitFilter(form);
-    }, 700));
+    fieldTimers.set(el, setTimeout(() => submitDates(form, el), 700));
   }
+  const dateInputs = form => [...form.querySelectorAll('input[type="date"], input[type="month"]')].filter(i => !i.closest('details[data-period]'));
+  // Rozsah Od–Do se odešle, až je celý platný a uživatel už nepíše do druhého pole.
+  function submitDates(form, el) {
+    const active = document.activeElement;
+    const dates = dateInputs(form);
+    if (active && active !== el && dates.includes(active)) { form.dataset.pendingDates = '1'; return; }
+    delete form.dataset.pendingDates;
+    for (const i of el.type === 'number' ? [el] : dates)
+      if (i.value && (!i.checkValidity() || (i.type !== 'number' && Number(i.value.slice(0, 4)) < 1900))) return;
+    for (let k = 1; k < dates.length; k++)
+      if (dates[k - 1].type === dates[k].type && dates[k - 1].value && dates[k].value && dates[k - 1].value > dates[k].value) return;
+    submitFilter(form);
+  }
+  document.addEventListener('focusout', e => {
+    const form = e.target.closest && e.target.closest('form[data-autosubmit]');
+    if (!form || !form.dataset.pendingDates || dateInputs(form).includes(e.relatedTarget)) return;
+    submitDates(form, e.target);
+  });
   for (const form of document.querySelectorAll('form[data-autosubmit]')) form.classList.add('fb-auto');
   // Výběr ve filtru široký jen podle zvolené volby; kde prohlížeč neumí field-sizing, změří se text.
   if (!(window.CSS && CSS.supports('field-sizing', 'content'))) {
