@@ -6,6 +6,7 @@ import { sha256Hex } from '../src/crypto';
 import { czechIban } from '../src/account-identity';
 import { revertChangeSet } from '../src/changes';
 import { listMemberships, TenantScope } from '../src/tenancy';
+import { pragueDate } from '../src/recurrence/run';
 
 const BASE = 'https://finance.example';
 
@@ -13,6 +14,7 @@ beforeEach(async () => {
   for (const t of [
     'audit_log',
     'change_sets',
+    'statements',
     'transactions',
     'accounts',
     'persons',
@@ -176,6 +178,42 @@ describe('správa účtů', () => {
       env,
     );
     expect(res.status).toBe(404);
+  });
+});
+
+describe('pokrytí výpisů v seznamu účtů', () => {
+  it('ukáže měsíce pokryté zpracovanými výpisy a nic netvrdí o chybějících', async () => {
+    const today = pragueDate();
+    const month = (back: number) => {
+      const d = new Date(
+        Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 1 - back, 1),
+      );
+      const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0));
+      return { from: d.toISOString().slice(0, 10), to: last.toISOString().slice(0, 10) };
+    };
+    const full = month(1);
+    const part = month(2);
+    const label = (m: { from: string }) => `${m.from.slice(5, 7)}/${m.from.slice(0, 4)}`;
+    const insert = (id: string, from: string, to: string, status = 'imported') =>
+      env.DB.prepare(
+        `INSERT INTO statements (id, tenant_id, account_id, r2_key, sha256, source, period_from, period_to, status)
+         VALUES (?1, 't1', 'a1', ?1, ?1, 'upload', ?2, ?3, ?4)`,
+      )
+        .bind(id, from, to, status)
+        .run();
+    await insert('s1', full.from, full.to);
+    await insert('s2', part.from, `${part.from.slice(0, 8)}10`);
+    await insert('s3', month(3).from, month(3).to, 'failed');
+
+    const html = await (
+      await app.request(`${BASE}/t/t1/ucty`, { headers: { cookie: await cookie('member') } }, env)
+    ).text();
+    expect(html).toContain('Výpisy za 12 měsíců');
+    expect(html).toContain(`class="cov-full" title="${label(full)}: pokryto výpisem"`);
+    expect(html).toContain(`class="cov-part" title="${label(part)}: pokryto jen částečně"`);
+    expect(html).toContain(`class="cov-none" title="${label(month(3))}: bez výpisu"`);
+    expect(html.match(/class="cov-(full|part|none)"/g)).toHaveLength(12);
+    expect(html).not.toContain('chybí');
   });
 });
 

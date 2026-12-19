@@ -48,6 +48,15 @@ domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají je
   rozdělení, aktivní doklady (jen s `documents:read`) a odkazy na rozdělení, úpravu hotovosti a výpis. Úpravy zůstávají
   v řádku tabulky.
 
+## Účty: pokrytí výpisů (RFIN-86)
+
+- Seznam účtů má sloupec „Výpisy za 12 měsíců“: dvanáct políček za posledních 12 kalendářních měsíců (včetně
+  aktuálního, podle data v Praze). Zelené = měsíc celý pokrývají zpracované výpisy (sjednocení jejich období, ne součet
+  dnů, `gaps` z `review/coverage.ts`), žluté = jen částečně, šedé = bez výpisu. Popisek „MM/YYYY: …“ je v tooltipu
+  i pro čtečky.
+- Je to jen přehled: šedé políčko neznamená chybějící výpis. Chybějící výpis dál tvrdí jen Ke kontrole pro účet
+  s výslovným očekáváním (`statement_expectations`). Načte se nejvýš 5000 výpisů, víc se přizná jako „neúplné“.
+
 ## Hlášky (toasty, RFIN-56)
 
 - Typy `success` (zelená), `info` (modrá), `warning` (oranžová), `error` (červená). Vpravo dole nad sebou;

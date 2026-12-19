@@ -735,6 +735,10 @@ body.app main { padding: 20px 28px 60px; }
 .page-tabs .cat-tab.active { background: none; box-shadow: none; color: var(--text); border-bottom-color: var(--text); font-weight: 500; }
 .tab-badge { margin-left: 2px; }
 .tx-views { margin: 4px 0 10px; }
+.cov-strip { display: inline-grid; grid-template-columns: repeat(12, 10px); gap: 2px; vertical-align: middle; }
+.cov-strip > span { height: 14px; border-radius: 2px; border: 1px solid var(--border); background: var(--hover); }
+.cov-strip > .cov-full { background: var(--ok-bg); border-color: var(--ok-border); }
+.cov-strip > .cov-part { background: var(--warn-bg); border-color: var(--warn-border); }
 .tx-totals { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin: 12px 0; }
 .tx-totals .tile { padding: 10px 14px; }
 .tx-totals .hero { font-size: 17px; margin: 2px 0 0; }
