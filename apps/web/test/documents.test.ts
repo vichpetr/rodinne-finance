@@ -805,6 +805,28 @@ describe('current authorization, explicit missing evidence and HTTP', () => {
     expect(formatDocumentExpiry('2026-07-15T12:00:00.000Z')).toContain('14:00:00');
     expect(formatDocumentExpiry('2026-01-15T12:00:00.000Z')).toBe('15. 01. 2026 13:00:00');
   });
+  it('splits the overview into documents to pair and paired documents with their payment', async () => {
+    const owner = await cookie(),
+      guest = await cookie('guest');
+    await published('Spárovaná faktura.pdf');
+    const waiting = await staged(syntheticPdf('% jiny'), 'Čekající účtenka.pdf');
+    await finalizeUpload(scope(), env.FILES, actor, waiting.uploadId);
+    const html = await (await request('/t/t1/doklady', { headers: { cookie: owner } })).text();
+    const pending = html.slice(
+      html.indexOf('id="ke-sparovani"'),
+      html.indexOf('id="doc-sparovane"'),
+    );
+    expect(pending).toContain('Čekající účtenka.pdf');
+    expect(pending).not.toContain('Spárovaná faktura.pdf');
+    const paired = html.slice(html.indexOf('id="doc-sparovane"'));
+    expect(paired).toContain('Spárovaná faktura.pdf');
+    expect(paired).toContain('Testovací obchod');
+    expect(paired).toContain('123,45');
+    const guestHtml = await (await request('/t/t1/doklady', { headers: { cookie: guest } })).text();
+    expect(guestHtml).toContain('Spárovaná faktura.pdf');
+    expect(guestHtml).not.toContain('Ke spárování');
+    expect(guestHtml).not.toContain('Čekající účtenka.pdf');
+  });
   it('uploads several documents at once and sums script batches into one message', async () => {
     const owner = await cookie(),
       headers = { cookie: owner, origin: 'https://app.test' };

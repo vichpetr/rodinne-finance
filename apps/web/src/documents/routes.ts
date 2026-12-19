@@ -2,7 +2,8 @@ import { filterSubmit } from '../filter-panel';
 import { documentMemory, MEMORY_BUSY } from './memory';
 import { peekFlash, setFlash, wantsJson } from '../flash';
 import { UPLOAD_JS_URL } from '../upload-script';
-import { button, infoTip, linkButton } from '../ui';
+import { button, iconButton, infoTip, linkButton, pageHeader, sectionCard } from '../ui';
+import { icon } from '../icons';
 import { Hono } from 'hono';
 import { escape, page, formatDate, tenantPage } from '../layout';
 import { formatMinorAmount } from '../change-routes';
@@ -18,6 +19,7 @@ import {
   intakeOriginal,
   listIntakes,
   MATCH_FILTERS,
+  NEEDS_REVIEW_SQL,
   registerFacts,
   revertAutoLink,
   selectableTransactions,
@@ -143,45 +145,26 @@ export function documentRoutes() {
   app.get('/', async (c) => {
     const scope = c.get('tenant'),
       base = `/t/${encodeURIComponent(scope.tenantId)}/doklady`,
-      owner = scope.membership.role === 'owner';
+      owner = scope.membership.role === 'owner',
+      txRead = scope.can('transactions', 'read'),
+      userId = c.get('user').id;
     const args = {
       limit: 25,
       offset: safeOffset(c.req.query('offset')),
       search: c.req.query('search')?.slice(0, 100),
     };
     const result = await listDocuments(scope, args);
-    const rows = result.items
-      .map(
-        (row) =>
-          `<tr><td class="document-text">${scrollText(String(row.name), 'Název dokladu')}</td><td>${escape(String(row.mime))}<br>${Number(row.size).toLocaleString('cs-CZ')} B</td><td>${Number(row.itemCount) ? `<a href="${base}/polozky/${encodeURIComponent(String(row.documentId))}">${Number(row.itemCount)} položek</a>` : '–'}</td><td><form method="post" action="${base}/odkaz"><input type="hidden" name="linkId" value="${escape(String(row.linkId))}">${button('Získat krátký odkaz', { variant: 'secondary', icon: 'download' })}</form>${owner ? `<form method="post" action="${base}/navrh"><input type="hidden" name="kind" value="unlink_document"><input type="hidden" name="linkId" value="${escape(String(row.linkId))}">${button('Navrhnout odebrání vazby', { variant: 'reject', icon: 'unlink' })}</form>` : ''}</td></tr>`,
-      )
-      .join('');
-    let upload = '';
-    if (owner) {
-      const recent = await scope
+    // Pohyby u spárovaných dokladů jen pro čtenáře pohybů; doklady bez práva pohybů ID pohybu nemají.
+    const linkedTx = new Map<
+      string,
+      { booked_at: string; amount: number; currency: string; counterparty_name: string | null }
+    >();
+    const txIds = result.items.map((r) => r.transactionId).filter((v) => typeof v === 'string');
+    if (txRead && txIds.length) {
+      const found = await scope
         .prepare(
-          `SELECT u.id,u.name,u.state,i.id IS NOT NULL AS intake,i.amount AS intake_amount,i.currency AS intake_currency,i.document_date AS intake_date,i.vs AS intake_vs,r.status AS ai_status,r.result AS ai_result,r.error AS ai_error FROM document_uploads u LEFT JOIN document_intakes i ON i.tenant_id=u.tenant_id AND i.sha256=u.expected_hash LEFT JOIN document_ai_reads r ON r.tenant_id=u.tenant_id AND r.sha256=u.expected_hash AND u.state='verified' WHERE u.tenant_id=?1 AND u.user_id=?2 AND u.connection_id IS NULL AND u.origin='user' ORDER BY u.created_at DESC LIMIT 30`,
-          c.get('user').id,
-        )
-        .all<{
-          id: string;
-          name: string;
-          state: string;
-          intake: number;
-          intake_amount: number | null;
-          intake_currency: string | null;
-          intake_date: string | null;
-          intake_vs: string | null;
-          ai_status: 'pending' | 'running' | 'done' | 'failed' | null;
-          ai_result: string | null;
-          ai_error: string | null;
-        }>();
-      const aiOn = !!aiConfig(c.env) && (await aiEnabled(scope));
-      const aiOf = (u: (typeof recent.results)[number]) =>
-        u.ai_status === 'done' && u.ai_result ? (JSON.parse(u.ai_result) as AiRead) : null;
-      const tx = await scope
-        .prepare(
-          'SELECT t.id,t.booked_at,t.amount,t.currency,CASE WHEN length(t.counterparty_name)<=1000 THEN t.counterparty_name ELSE NULL END AS counterparty_name FROM transactions t WHERE t.tenant_id=?1 ORDER BY t.booked_at DESC,t.id LIMIT 50',
+          'SELECT t.id,t.booked_at,t.amount,t.currency,CASE WHEN length(t.counterparty_name)<=1000 THEN t.counterparty_name ELSE NULL END AS counterparty_name FROM json_each(?2) j CROSS JOIN transactions t WHERE t.tenant_id=?1 AND t.id=j.value',
+          JSON.stringify(txIds),
         )
         .all<{
           id: string;
@@ -190,64 +173,160 @@ export function documentRoutes() {
           currency: string;
           counterparty_name: string | null;
         }>();
-      const option = (
-        t: {
-          id: string;
-          bookedAt: string;
-          amountMinor: number;
-          currency: string;
-          counterpartyName: string | null;
-        },
-        selected = false,
-      ) =>
-        `<option value="${escape(t.id)}"${selected ? ' selected' : ''}>${escape(`${formatDate(t.bookedAt)} · ${formatMinorAmount(t.amountMinor, t.currency)} · ${t.counterpartyName ?? 'neuvedená protistrana'}`)}</option>`;
-      const options = tx.results
-        .map((t) =>
-          option({
-            id: t.id,
-            bookedAt: t.booked_at,
-            amountMinor: t.amount,
-            currency: t.currency,
-            counterpartyName: t.counterparty_name,
-          }),
-        )
-        .join('');
-      // Údaje k nabídce pohybů: uložené údaje dokladu mají přednost před přečtením přes AI.
-      const factsOf = (u: (typeof recent.results)[number]) => {
-        if (u.intake_amount !== null && u.intake_currency && u.intake_date)
-          return {
-            amountMinor: u.intake_amount,
-            currency: u.intake_currency,
-            date: u.intake_date,
-            vs: u.intake_vs,
-          };
-        const a = aiOf(u),
-          date = a?.taxableDate ?? a?.issueDate;
-        return a?.totalMinor && a.currency && date
-          ? { amountMinor: a.totalMinor, currency: a.currency, date, vs: a.vs }
-          : null;
-      };
-      const linkSelect = new Map<string, string>();
-      for (const u of recent.results) {
-        if (u.state !== 'verified') continue;
-        const facts = factsOf(u);
-        const found = facts ? await suggestTransactions(scope, facts) : [];
-        linkSelect.set(
-          u.id,
-          found.length
-            ? `<label>Pohyb<select name="transactionId"><optgroup label="Odpovídá částkou a datem dokladu">${found.map((t, i) => option(t, i === 0)).join('')}</optgroup><optgroup label="Posledních 50 pohybů">${options}</optgroup></select></label>`
-            : `${facts ? `<p class="muted">Pohyb se stejnou částkou v ${escape(facts.currency)} od ${escape(formatDate(addDays(facts.date, -WINDOW_BEFORE)))} do ${escape(formatDate(addDays(facts.date, WINDOW_AFTER)))} bez jiného dokladu jsem nenašel.</p>` : ''}<label>Pohyb (posledních 50; jiné ID lze zadat přes MCP)<select name="transactionId">${options}</select></label>`,
-        );
-      }
-      upload = `<section class="card" id="nahrat"><h2>Nahrát originál</h2><p>PDF, PNG nebo fotka JPEG, nejvýše 10 MiB. Na telefonu můžete účtenku rovnou vyfotit; fotku z iPhonu ve formátu HEIC telefon při nahrání sám převede na JPEG. PDF bez anotací, formulářů, příloh a aktivních prvků; PNG bez metadat, 8 bitů, do 4 milionů pixelů; JPEG do 50 milionů pixelů. Soubory se vždy stahují jako příloha. Upload ještě nezveřejní dokument ani vazbu.</p><form class="stack" method="post" enctype="multipart/form-data" action="${base}/nahrat" data-upload data-upload-files="1" data-upload-ext="pdf,png,jpg,jpeg" data-upload-continue><label class="dropzone"><span>Přetáhněte doklady kamkoli na stránku nebo jich vyberte víc najednou</span><input type="file" name="file" accept="application/pdf,image/png,image/jpeg" multiple required><span class="muted" data-files></span></label>${button('Nahrát a ověřit', { icon: 'upload' })}</form><h3>Vlastní poslední nahrávání</h3><ul>${recent.results.map((u) => `<li><span class="document-text">${escape(u.name)}</span> – ${u.state === 'verified' ? 'Ověřeno, čeká na návrh vazby' : u.state === 'finalizing' ? 'Ověřuje se' : 'Nedokončeno'}${u.state === 'verified' ? `<form class="stack" method="post" action="${base}/navrh"><input type="hidden" name="kind" value="link_document"><input type="hidden" name="uploadId" value="${escape(u.id)}">${linkSelect.get(u.id) ?? ''}${button('Navrhnout vazbu', { icon: 'link' })}</form>${aiOf(u) ? `<p>Přečteno přes AI: ${readSummary(aiOf(u)!)}</p>` : readStatus(base, u.id, u.ai_status ? { status: u.ai_status, error: u.ai_error } : null, aiOn)}${u.intake ? '' : factsForm(base, u.id, aiOf(u) ? factsPrefill(aiOf(u)!) : null)}` : ''}</li>`).join('')}</ul></section>${aiSettings(base, !!aiConfig(c.env), aiOn)}<section class="card"><h2>Očekávaný doklad</h2><p>Pouze výslovně označené pohyby se objeví mezi chybějícími doklady.</p><form class="stack" method="post" action="${base}/navrh"><input type="hidden" name="kind" value="expect_document"><label>Pohyb<select name="transactionId">${options}</select></label><label>Očekávání<select name="expected"><option value="1">Doklad je očekáván</option><option value="0">Doklad není očekáván</option></select></label><label>Poznámka<input name="note" maxlength="1000"></label>${button('Navrhnout očekávání', { icon: 'plus' })}</form></section>`;
+      for (const t of found.results) linkedTx.set(t.id, t);
     }
+    const rows = result.items
+      .map((row) => {
+        const t = typeof row.transactionId === 'string' ? linkedTx.get(row.transactionId) : null;
+        const items = Number(row.itemCount);
+        return `<tr><td class="document-text">${scrollText(String(row.name), 'Název dokladu')}<span class="muted doc-meta">${escape(String(row.mime))} · ${Number(row.size).toLocaleString('cs-CZ')} B</span></td>${txRead ? `<td>${t ? `<span class="doc-tx-date">${escape(formatDate(t.booked_at))}</span> <strong class="num">${escape(formatMinorAmount(t.amount, t.currency))}</strong><br><span class="muted">${escape(t.counterparty_name ?? 'neuvedená protistrana')}</span>` : '–'}</td>` : ''}<td>${items ? `<a href="${base}/polozky/${encodeURIComponent(String(row.documentId))}">${items} položek</a>` : '<span class="muted">–</span>'}</td><td><div class="doc-actions"><form method="post" action="${base}/odkaz"><input type="hidden" name="linkId" value="${escape(String(row.linkId))}">${iconButton('Získat krátký odkaz ke stažení', 'download')}</form>${owner ? `<form method="post" action="${base}/navrh"><input type="hidden" name="kind" value="unlink_document"><input type="hidden" name="linkId" value="${escape(String(row.linkId))}">${iconButton('Navrhnout odebrání vazby', 'unlink', { variant: 'reject' })}</form>` : ''}</div></td></tr>`;
+      })
+      .join('');
+    const cols = txRead ? 4 : 3;
+    const searchForm = `<form class="filter-bar doc-search" method="get" action="${base}" role="search" data-autosubmit><label class="tx-search">${icon('search', 16)}<input id="doc-hledat" type="search" name="search" maxlength="100" placeholder="Hledat podle názvu…" aria-label="Hledat doklad podle názvu" value="${escape(args.search ?? '')}"></label></form>`;
+    const list = sectionCard(
+      'doc-sparovane',
+      'Spárované doklady',
+      `${searchForm}<div class="table-wrap doc-list" role="region" aria-label="Schválené přílohy" tabindex="0"><table class="doc-linked"><thead><tr><th>Doklad</th>${txRead ? '<th class="doc-col-tx">Pohyb</th>' : ''}<th class="doc-col-items">Položky</th><th><span class="sr-only">Akce</span></th></tr></thead><tbody>${rows || `<tr><td colspan="${cols}" class="muted">${args.search ? 'Hledání nenašlo žádný doklad.' : 'Zatím žádné schválené přílohy.'}</td></tr>`}</tbody></table></div>${result.nextOffset !== null ? `<p><a href="${base}?${new URLSearchParams({ offset: String(result.nextOffset), search: args.search ?? '' })}">Další doklady</a></p>` : ''}${result.offsetLimitReached ? '<p>Zúžte název a začněte od první stránky.</p>' : ''}`,
+      `<span class="muted">${infoTip('doklady', 'Jen schválené aktivní přílohy. Odebrání vazby ponechá originál pro audit a vrácení. Krátký odkaz vyžaduje současný přístup a přihlášení stejného uživatele.', 'Nápověda k dokladům')}</span>`,
+    );
+    const actions = `${owner ? linkButton('Podklad k DPH', `${base}/dph`, { variant: 'secondary' }) : ''}${owner ? linkButton('Nahrát doklad', '#nahrat', { icon: 'upload' }) : ''}`;
+    const header = pageHeader(
+      'Doklady',
+      'Faktury, účtenky a smlouvy navázané na pohyby · originály se nemažou',
+      actions,
+    );
+    if (!owner) {
+      const chips = `<nav class="chip-filter doc-tabs" aria-label="Doklady">${txRead ? `<a href="${base}/chybejici">Platby bez dokladu</a>` : ''}<a href="${base}/zaruky">Záruky</a></nav>`;
+      return c.html(
+        await tenantPage(c, 'Doklady', `<div class="documents">${header}${chips}${list}</div>`),
+      );
+    }
+    // Vlastní nahrání, která ještě nejsou schváleným dokladem s aktivní vazbou; propadlá nedokončená se nenabízejí.
+    const PENDING = `u.tenant_id=?1 AND u.user_id=?2 AND u.connection_id IS NULL AND u.origin='user'
+      AND (u.state<>'uploading' OR u.expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      AND NOT EXISTS(SELECT 1 FROM documents d JOIN document_links l ON l.tenant_id=d.tenant_id AND l.document_id=d.id AND l.active=1 WHERE d.tenant_id=u.tenant_id AND d.sha256=u.expected_hash)`;
+    const recent = await scope
+      .prepare(
+        `SELECT u.id,u.name,u.state,i.id IS NOT NULL AS intake,i.amount AS intake_amount,i.currency AS intake_currency,i.document_date AS intake_date,i.vs AS intake_vs,r.status AS ai_status,r.result AS ai_result,r.error AS ai_error FROM document_uploads u LEFT JOIN document_intakes i ON i.tenant_id=u.tenant_id AND i.sha256=u.expected_hash LEFT JOIN document_ai_reads r ON r.tenant_id=u.tenant_id AND r.sha256=u.expected_hash AND u.state='verified' WHERE ${PENDING} ORDER BY u.created_at DESC LIMIT 30`,
+        userId,
+      )
+      .all<{
+        id: string;
+        name: string;
+        state: string;
+        intake: number;
+        intake_amount: number | null;
+        intake_currency: string | null;
+        intake_date: string | null;
+        intake_vs: string | null;
+        ai_status: 'pending' | 'running' | 'done' | 'failed' | null;
+        ai_result: string | null;
+        ai_error: string | null;
+      }>();
+    const counts = await scope
+      .prepare(
+        `SELECT (SELECT count(*) FROM document_uploads u WHERE ${PENDING} AND u.state='verified') AS pending,
+          (SELECT count(*) FROM document_links l WHERE l.tenant_id=?1 AND l.active=1) AS linked,
+          ${txRead ? `(SELECT count(*) FROM document_intakes i WHERE i.tenant_id=?1 AND ${NEEDS_REVIEW_SQL}) AS review,(SELECT count(*) FROM document_intakes i WHERE i.tenant_id=?1 AND i.status IN ('pending','waiting')) AS waiting` : 'NULL AS review,NULL AS waiting'}`,
+        userId,
+      )
+      .first<{ pending: number; linked: number; review: number | null; waiting: number | null }>();
+    const aiOn = !!aiConfig(c.env) && (await aiEnabled(scope));
+    const aiOf = (u: (typeof recent.results)[number]) =>
+      u.ai_status === 'done' && u.ai_result ? (JSON.parse(u.ai_result) as AiRead) : null;
+    const tx = await scope
+      .prepare(
+        'SELECT t.id,t.booked_at,t.amount,t.currency,CASE WHEN length(t.counterparty_name)<=1000 THEN t.counterparty_name ELSE NULL END AS counterparty_name FROM transactions t WHERE t.tenant_id=?1 ORDER BY t.booked_at DESC,t.id LIMIT 50',
+      )
+      .all<{
+        id: string;
+        booked_at: string;
+        amount: number;
+        currency: string;
+        counterparty_name: string | null;
+      }>();
+    const option = (
+      t: {
+        id: string;
+        bookedAt: string;
+        amountMinor: number;
+        currency: string;
+        counterpartyName: string | null;
+      },
+      selected = false,
+    ) =>
+      `<option value="${escape(t.id)}"${selected ? ' selected' : ''}>${escape(`${formatDate(t.bookedAt)} · ${formatMinorAmount(t.amountMinor, t.currency)} · ${t.counterpartyName ?? 'neuvedená protistrana'}`)}</option>`;
+    const options = tx.results
+      .map((t) =>
+        option({
+          id: t.id,
+          bookedAt: t.booked_at,
+          amountMinor: t.amount,
+          currency: t.currency,
+          counterpartyName: t.counterparty_name,
+        }),
+      )
+      .join('');
+    // Údaje k nabídce pohybů: uložené údaje dokladu mají přednost před přečtením přes AI.
+    const factsOf = (u: (typeof recent.results)[number]) => {
+      if (u.intake_amount !== null && u.intake_currency && u.intake_date)
+        return {
+          amountMinor: u.intake_amount,
+          currency: u.intake_currency,
+          date: u.intake_date,
+          vs: u.intake_vs,
+        };
+      const a = aiOf(u),
+        date = a?.taxableDate ?? a?.issueDate;
+      return a?.totalMinor && a.currency && date
+        ? { amountMinor: a.totalMinor, currency: a.currency, date, vs: a.vs }
+        : null;
+    };
+    const cards: string[] = [];
+    for (const u of recent.results) {
+      const facts = u.state === 'verified' ? factsOf(u) : null;
+      const read = aiOf(u);
+      const state =
+        u.state === 'verified'
+          ? '<span class="badge">čeká na vazbu</span>'
+          : u.state === 'finalizing'
+            ? '<span class="badge">ověřuje se</span>'
+            : '<span class="badge doc-warn">nedokončeno</span>';
+      let body = '';
+      if (u.state === 'verified') {
+        const found = facts ? await suggestTransactions(scope, facts) : [];
+        const select = found.length
+          ? `<label>Pohyb<select name="transactionId"><optgroup label="Odpovídá částkou a datem dokladu">${found.map((t, i) => option(t, i === 0)).join('')}</optgroup><optgroup label="Posledních 50 pohybů">${options}</optgroup></select></label>`
+          : `${facts ? `<p class="muted">Pohyb se stejnou částkou v ${escape(facts.currency)} od ${escape(formatDate(addDays(facts.date, -WINDOW_BEFORE)))} do ${escape(formatDate(addDays(facts.date, WINDOW_AFTER)))} bez jiného dokladu jsem nenašel.</p>` : ''}<label>Pohyb (posledních 50; jiné ID lze zadat přes MCP)<select name="transactionId">${options}</select></label>`;
+        body = `${facts ? `<p class="doc-facts"><strong class="num">${escape(formatMinorAmount(facts.amountMinor, facts.currency))}</strong> · ${escape(formatDate(facts.date))}${facts.vs ? ` · VS ${escape(facts.vs)}` : ''}</p>` : ''}${read ? `<p class="muted">Přečteno přes AI: ${readSummary(read)}</p>` : readStatus(base, u.id, u.ai_status ? { status: u.ai_status, error: u.ai_error } : null, aiOn)}<form class="stack" method="post" action="${base}/navrh"><input type="hidden" name="kind" value="link_document"><input type="hidden" name="uploadId" value="${escape(u.id)}">${select}${button('Navrhnout vazbu', { icon: 'link' })}</form>${u.intake ? '' : factsForm(base, u.id, read ? factsPrefill(read) : null)}`;
+      }
+      cards.push(
+        `<li class="doc-pending"><div class="doc-pending-head"><span class="document-text doc-name">${icon('docs', 16)} ${escape(u.name)}</span>${state}</div>${body}</li>`,
+      );
+    }
+    const n = (v: number | null | undefined) => Number(v ?? 0);
+    const chip = (text: string, href: string, count: number | null) =>
+      `<a href="${href}">${escape(text)}${count !== null ? ` <span class="chip-count">${count}</span>` : ''}</a>`;
+    const chips = `<nav class="chip-filter doc-tabs" aria-label="Doklady">${chip('Ke spárování', '#ke-sparovani', n(counts?.pending))}${chip('Spárované', '#doc-sparovane', n(counts?.linked))}${txRead ? chip('Ke kontrole', `${base}/parovani`, n(counts?.review)) + chip('Čeká na platbu', `${base}/parovani?filtr=ceka`, n(counts?.waiting)) + chip('Platby bez dokladu', `${base}/chybejici`, null) : ''}${chip('Záruky', `${base}/zaruky`, null)}</nav>`;
+    const uploadCard = `<section class="card doc-upload" id="nahrat" aria-labelledby="doc-nahrat"><h2 id="doc-nahrat" class="sr-only">Nahrát doklad</h2><form method="post" enctype="multipart/form-data" action="${base}/nahrat" data-upload data-upload-files="1" data-upload-ext="pdf,png,jpg,jpeg" data-upload-continue><label class="dropzone doc-drop">${icon('upload', 20)}<span><strong>Přetáhněte doklady kamkoli na stránku</strong> nebo jich vyberte víc najednou</span><span class="muted">PDF, PNG nebo fotka JPEG do 10 MiB. ${aiOn ? 'Čtení přes AI předvyplní částku a datum, vazba' : 'Vazba'} vznikne až po vašem potvrzení. ${infoTip('doklady-format', 'Na telefonu můžete účtenku rovnou vyfotit; fotku z iPhonu ve formátu HEIC telefon při nahrání sám převede na JPEG. PDF bez anotací, formulářů, příloh a aktivních prvků; PNG bez metadat, 8 bitů, do 4 milionů pixelů; JPEG do 50 milionů pixelů. Soubory se vždy stahují jako příloha. Upload ještě nezveřejní dokument ani vazbu.', 'Podporované soubory')}</span><input type="file" name="file" accept="application/pdf,image/png,image/jpeg" multiple required><span class="muted" data-files></span></label>${button('Nahrát a ověřit', { icon: 'upload' })}</form></section>`;
+    const reviewNote =
+      txRead && n(counts?.review)
+        ? `<p class="doc-review-note">${icon('warning', 16)} Doklady z e-mailu čekají na rozhodnutí: ${n(counts?.review)}. ${linkButton('Otevřít párování', `${base}/parovani`, { variant: 'secondary', icon: 'link' })}</p>`
+        : '';
+    const pending = sectionCard(
+      'ke-sparovani',
+      `Ke spárování <span class="chip-count">${n(counts?.pending)}</span>`,
+      `${reviewNote}${cards.length ? `<ul class="doc-pending-list">${cards.join('')}</ul>` : '<p class="muted">Všechny vaše nahrané doklady jsou spárované. Nový doklad nahrajete výše.</p>'}`,
+      txRead ? `<a href="${base}/parovani">Párování dokladů z e-mailu</a>` : '',
+    );
+    const more = `<details class="card doc-more"><summary>Očekávané doklady a čtení přes AI</summary><div class="doc-more-grid"><section class="card"><h2>Očekávaný doklad</h2><p>Pouze výslovně označené pohyby se objeví mezi chybějícími doklady.</p><form class="stack" method="post" action="${base}/navrh"><input type="hidden" name="kind" value="expect_document"><label>Pohyb<select name="transactionId">${options}</select></label><label>Očekávání<select name="expected"><option value="1">Doklad je očekáván</option><option value="0">Doklad není očekáván</option></select></label><label>Poznámka<input name="note" maxlength="1000"></label>${button('Navrhnout očekávání', { icon: 'plus' })}</form></section>${aiSettings(base, !!aiConfig(c.env), aiOn)}</div></details>`;
     return c.html(
       await tenantPage(
         c,
         'Doklady',
-        `<div class="documents"><div class="page-header"><div><h1>Doklady ${infoTip('doklady', 'Jen schválené aktivní přílohy. Odebrání vazby ponechá originál pro audit a vrácení. Krátký odkaz vyžaduje současný přístup a přihlášení stejného uživatele.', 'Nápověda k dokladům')}</h1><div class="page-sub">Faktury, účtenky a smlouvy navázané na pohyby, originály se nemažou.</div></div><div class="header-controls">${scope.can('transactions', 'read') ? linkButton('Očekávané a chybějící doklady', `${base}/chybejici`, { variant: 'secondary' }) : ''}${linkButton('Záruky', `${base}/zaruky`, { variant: 'secondary' })}${owner ? linkButton('Párování dokladů', `${base}/parovani`, { variant: 'secondary' }) + linkButton('Podklad k DPH', `${base}/dph`, { variant: 'secondary' }) : ''}${upload ? linkButton('Nahrát doklad', '#nahrat', { icon: 'upload' }) : ''}</div></div>` +
-          `<form class="filter-bar doc-search" data-autosubmit role="search"><label class="sr-only" for="doc-hledat">Název</label><input id="doc-hledat" type="search" name="search" maxlength="100" placeholder="Hledat podle názvu…" value="${escape(args.search ?? '')}">${filterSubmit('Hledat')}</form><div class="table-wrap card doc-list" role="region" aria-label="Schválené přílohy" tabindex="0"><table class="document-list"><thead><tr><th>Doklad</th><th>Formát a velikost</th><th>Položky</th><th>Přístup a vazba</th></tr></thead><tbody>${rows || '<tr><td colspan="4">Žádné schválené přílohy.</td></tr>'}</tbody></table></div>${result.nextOffset !== null ? `<a href="${base}?${new URLSearchParams({ offset: String(result.nextOffset), search: args.search ?? '' })}">Další</a>` : ''}${result.offsetLimitReached ? '<p>Zúžte název a začněte od první stránky.</p>' : ''}${upload}</div>`,
-        upload ? `<script src="${UPLOAD_JS_URL}" defer></script>` : '',
+        `<div class="documents">${header}${chips}${uploadCard}${pending}${list}${more}</div>`,
+        `<script src="${UPLOAD_JS_URL}" defer></script>`,
       ),
     );
   });
