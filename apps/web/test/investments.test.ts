@@ -1065,13 +1065,22 @@ describe('investiční evidence', () => {
     )
       .bind(await sha256Hex(token))
       .run();
+    const guestFlows = await (
+      await app.request('https://app.test/t/t1/investice/toky', { headers: guestHeaders }, env)
+    ).text();
+    expect(guestFlows).toContain('Skutečné toky a rozpisy');
+    expect(guestFlows).not.toContain('Investiční účet');
     const page = await app.request(
-      'https://app.test/t/t1/investice',
+      'https://app.test/t/t1/investice/toky',
       { headers: { cookie: `__Host-session=${token}` } },
       env,
     );
     expect(page.status).toBe(200);
     const html = await page.text();
+    expect(html).toContain(
+      '<a class="cat-tab active" href="/t/t1/investice/toky" aria-current="page">Toky a plány',
+    );
+    expect(html).not.toContain('<h2>Produkty</h2>');
     expect(html).not.toContain('<script>test');
     expect(html).not.toContain('href="javascript:');
     expect(html).toContain('javascript:alert(1)');

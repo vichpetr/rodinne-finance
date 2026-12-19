@@ -14,7 +14,7 @@ domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají je
 - **Záložky** (`tabs` položky menu): samostatné routy zobrazené jako jedna stránka. Layout nad obsah vykreslí lištu
   záložek, jen když čtenář smí aspoň dvě; položka bez vlastní stránky vede na první záložku, kterou smí. Úkoly = `/ke-kontrole`, `/ke-schvaleni`
   (i `/zmeny/:id`, RFIN-84); Účty a výpisy
-  = `/ucty`, `/vypisy`, `/emaily`; Rozpočet = `/rozpocet`, `/pravidelne-platby`, `/predplatna`; Nastavení =
+  = `/ucty`, `/vypisy`, `/emaily`; Rozpočet = `/rozpocet`, `/pravidelne-platby`, `/predplatna`; Investice = `/investice/prehled`, `/investice`, `/investice/toky` (RFIN-87); Nastavení =
   `/kategorie`, `/pravidla`, `/tagy`, `/pohyby/sablony-rozdeleni`, `/domacnost`, `/pripojeni`, `/zaloha`. Adresy se
   nezměnily. Kdo smí jen předplatná (host bez pohybů), má v menu samostatnou položku Předplatná. Drobečky ukazují
   „Domácnost / Skupina / Položka / Záložka“.

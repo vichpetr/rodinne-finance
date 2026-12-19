@@ -215,9 +215,13 @@ const NAV: { label: string; items: NavItem[] }[] = [
       {
         label: 'Investice',
         icon: 'invest',
-        href: '/investice/prehled',
         match: '/investice',
         show: (t) => t.can('investments', 'read'),
+        tabs: [
+          { label: 'Přehled', href: '/investice/prehled', show: () => true },
+          { label: 'Produkty a snímky', href: '/investice', show: () => true },
+          { label: 'Toky a plány', href: '/investice/toky', show: () => true },
+        ],
       },
       {
         label: 'Čisté jmění',
@@ -287,7 +291,7 @@ function activeItem(rest: string, tenant: TenantScope): Active | undefined {
       const tabs = visibleTabs(item, tenant).flatMap((tab) =>
         [tab.href, ...(tab.also ?? [])].map((p) => ({ p, tab })),
       );
-      for (const { p, tab } of [...own, ...tabs] as {
+      for (const { p, tab } of [...tabs, ...own] as {
         p: string | undefined;
         tab: NavTab | undefined;
       }[]) {
