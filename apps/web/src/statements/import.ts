@@ -136,11 +136,19 @@ export async function importStatement(
     return { statementId, status: 'failed', imported: 0, skipped: 0, message };
   }
 
-  const account = await findAccount(scope, parsed.accountNumber);
+  const { account, otherCurrency } = await findAccount(
+    scope,
+    parsed.accountNumber,
+    parsed.currency,
+  );
   const balance = checkBalance(parsed);
   let problem: string | null = null;
-  if (!account) problem = missingAccountMessage(parsed.accountNumber);
-  else if (balance.status === 'mismatch' && balance.difference !== input.acceptDifference) {
+  if (!account) {
+    problem = missingAccountMessage(
+      parsed.accountNumber,
+      missingCurrency(parsed.accountNumber, parsed.currency, otherCurrency),
+    );
+  } else if (balance.status === 'mismatch' && balance.difference !== input.acceptDifference) {
     problem = `${MISMATCH_PREFIX} (rozdíl ${differenceText(balance.difference!, parsed.currency)})`;
   } else {
     for (const v of parsed.valuations ?? []) {
@@ -370,17 +378,44 @@ export interface AlertResult {
 
 const LOCKED = new PdfPasswordError().message;
 
-export const missingAccountMessage = (accountNumber: string) =>
-  `Účet ${accountNumber} není v této rodině evidovaný`;
+/**
+ * Chyba výpisu bez účtu. Měna je ve zprávě, když rodina účet s tímto číslem má, ale v jiné měně
+ * (měnový podúčet se stejným číslem je samostatný účet).
+ */
+export const missingAccountMessage = (accountNumber: string, currency?: string | null) =>
+  `Účet ${accountNumber}${currency ? ` v měně ${currency}` : ''} není v této rodině evidovaný`;
 
-const MISSING_ACCOUNT = /^Účet (\S+)\/([0-9A-Z-]+) není v této rodině evidovaný$/;
+/**
+ * Měna do zprávy o chybějícím účtu: vždy, když účet s číslem existuje v jiné měně, a u bankovního účtu
+ * (čtyřmístný kód banky) v jiné měně než CZK, aby nový účet z výpisu vznikl ve správné měně.
+ */
+function missingCurrency(accountNumber: string, currency: string | null, otherCurrency: boolean) {
+  if (!currency) return null;
+  if (otherCurrency) return currency;
+  return currency !== 'CZK' && /\/\d{4}$/.test(accountNumber) ? currency : null;
+}
 
-/** Číslo a kód banky účtu, který výpisu chybí, podle chybové zprávy importu. */
-export function missingAccountOf(
-  error: string | null,
-): { accountNumber: string; number: string; bankCode: string } | null {
+const MISSING_ACCOUNT =
+  /^Účet (\S+)\/([0-9A-Z-]+)(?: v měně ([A-Z]{3}))? není v této rodině evidovaný$/;
+
+export interface MissingAccount {
+  accountNumber: string;
+  number: string;
+  bankCode: string;
+  currency: string | null;
+}
+
+/** Číslo, kód banky a případně měna účtu, který výpisu chybí, podle chybové zprávy importu. */
+export function missingAccountOf(error: string | null): MissingAccount | null {
   const m = MISSING_ACCOUNT.exec(error ?? '');
-  return m ? { accountNumber: `${m[1]}/${m[2]}`, number: m[1]!, bankCode: m[2]! } : null;
+  return m
+    ? {
+        accountNumber: `${m[1]}/${m[2]}`,
+        number: m[1]!,
+        bankCode: m[2]!,
+        currency: m[3] ?? null,
+      }
+    : null;
 }
 
 /**
@@ -462,7 +497,7 @@ export async function reprocessStatements(
   files: R2Bucket,
   passwordKey: string | undefined,
   userId: string | null,
-  which: 'locked' | 'unfinished' | { accountNumber: string },
+  which: 'locked' | 'unfinished' | Pick<MissingAccount, 'accountNumber' | 'currency'>,
   extract?: (data: Uint8Array, passwords?: string[]) => Promise<Line[]>,
 ): Promise<ImportResult[]> {
   const query =
@@ -470,7 +505,7 @@ export async function reprocessStatements(
       ? scope.prepare(
           `SELECT r2_key, filename, source FROM statements
            WHERE tenant_id = ?1 AND status = 'needs_review' AND error = ?2 ORDER BY received_at LIMIT ?3`,
-          missingAccountMessage(which.accountNumber),
+          missingAccountMessage(which.accountNumber, which.currency),
           REPROCESS_LIMIT,
         )
       : which === 'locked'
@@ -522,7 +557,11 @@ export async function importAlert(
   userId: string | null,
 ): Promise<AlertResult> {
   scope.require('transactions', 'write');
-  const account = await findAccount(scope, alert.accountNumber);
+  const { account, otherCurrency } = await findAccount(
+    scope,
+    alert.accountNumber,
+    alert.transaction.currency,
+  );
   if (!account) {
     return {
       notificationKey: null,
@@ -530,7 +569,10 @@ export async function importAlert(
       status: 'needs_review',
       imported: 0,
       skipped: 0,
-      message: missingAccountMessage(alert.accountNumber),
+      message: missingAccountMessage(
+        alert.accountNumber,
+        missingCurrency(alert.accountNumber, alert.transaction.currency, otherCurrency),
+      ),
     };
   }
   const tx = alert.transaction;
@@ -690,24 +732,39 @@ export async function importAlert(
   };
 }
 
-async function findAccount(scope: TenantScope, accountNumber: string): Promise<AccountRow | null> {
+/**
+ * Účet výpisu podle čísla (nebo čísla smlouvy) a kódu banky. Bankovní účet (čtyřmístný kód banky) musí mít
+ * i měnu výpisu: měnový podúčet se stejným číslem je samostatný účet a výpis v jiné měně k účtu nepatří
+ * (`otherCurrency`). Ostatním účtům (portfolia, investiční společnosti) měna jen určí pořadí.
+ */
+async function findAccount(
+  scope: TenantScope,
+  accountNumber: string,
+  currency: string | null,
+): Promise<{ account: AccountRow | null; otherCurrency: boolean }> {
   const rows = await scope
     .prepare(
-      'SELECT id, number, bank_code, contract_number FROM accounts WHERE tenant_id = ?1 AND (number IS NOT NULL OR contract_number IS NOT NULL)',
+      'SELECT id, number, bank_code, contract_number, currency FROM accounts WHERE tenant_id = ?1 AND (number IS NOT NULL OR contract_number IS NOT NULL)',
     )
-    .all<AccountRow & { contract_number: string | null }>();
-  return (
-    rows.results.find(
-      (a) =>
-        a.number !== null &&
-        (parseAccount(`${a.number}/${a.bank_code}`) === accountNumber ||
-          `${a.number}/${a.bank_code}` === accountNumber),
-    ) ??
-    rows.results.find(
-      (a) => a.contract_number !== null && `${a.contract_number}/${a.bank_code}` === accountNumber,
-    ) ??
-    null
+    .all<AccountRow & { contract_number: string | null; currency: string }>();
+  const byNumber = rows.results.filter(
+    (a) =>
+      a.number !== null &&
+      (parseAccount(`${a.number}/${a.bank_code}`) === accountNumber ||
+        `${a.number}/${a.bank_code}` === accountNumber),
   );
+  const matches = byNumber.length
+    ? byNumber
+    : rows.results.filter(
+        (a) =>
+          a.contract_number !== null && `${a.contract_number}/${a.bank_code}` === accountNumber,
+      );
+  const sameCurrency = matches.find((a) => a.currency === currency);
+  if (sameCurrency || !currency)
+    return { account: sameCurrency ?? matches[0] ?? null, otherCurrency: false };
+  const bank = matches.filter((a) => /^\d{4}$/.test(a.bank_code ?? ''));
+  if (bank.length) return { account: null, otherCurrency: true };
+  return { account: matches[0] ?? null, otherCurrency: false };
 }
 
 /** Kolik dní se může datum téhož pohybu lišit mezi zdroji (zaúčtování vs. provedení). */

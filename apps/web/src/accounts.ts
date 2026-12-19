@@ -4,7 +4,7 @@ import { accountDeleteBlockers, accountDeleteSummary, deleteAccount } from './ac
 import { applyChanges, type Operation } from './changes';
 import { escape, formatDate, tenantPage } from './layout';
 import { pairInternalTransfers } from './pairing';
-import { missingAccountOf, reprocessStatements } from './statements/import';
+import { missingAccountOf, reprocessStatements, type MissingAccount } from './statements/import';
 import { BANKS, flashResults } from './statements/routes';
 import { formResult, setFlash, wantsJson } from './flash';
 import { button, callout, confirmed, linkButton, saveState } from './ui';
@@ -183,7 +183,7 @@ interface PendingStatement {
   id: string;
   bank: string | null;
   error: string | null;
-  account: NonNullable<ReturnType<typeof missingAccountOf>>;
+  account: MissingAccount;
 }
 
 /** Výpis ke kontrole, kterému chybí účet; z něj se předvyplní nový účet. */
@@ -207,13 +207,13 @@ function prefill(
   persons: { id: string; user_id: string | null }[],
   userId: string,
 ): Partial<AccountRow> {
-  const { number, bankCode } = statement.account;
+  const { number, bankCode, currency: statementCurrency } = statement.account;
   const bank = BANKS[statement.bank ?? ''] ?? statement.bank ?? '';
   // Účet bez českého kódu banky v podobě <IBAN>-<měna> (Revolut) je běžný účet v té měně.
   const ibanAccount = /^([A-Z]{2}\d{2}[0-9A-Z]{8,30})-([A-Z]{3})$/.exec(number);
-  const currency = /-([A-Z]{3})$/.exec(number)?.[1];
+  const currency = statementCurrency ?? /-([A-Z]{3})$/.exec(number)?.[1];
   return {
-    name: `${bank} ${number}`.trim(),
+    name: `${bank} ${number}${statementCurrency ? ` ${statementCurrency}` : ''}`.trim(),
     number,
     bank_code: bankCode,
     ...(ibanAccount ? { iban: ibanAccount[1]! } : {}),
@@ -237,14 +237,14 @@ async function personsOf(tenant: TenantScope) {
 type IdentityRow = Pick<AccountRow, 'id' | 'name' | 'number' | 'bank_code' | 'iban' | 'currency'>;
 
 /**
- * Jiný účet se stejnou identitou: stejné číslo/kód banky (i zapsané jako český IBAN),
- * nebo stejný zahraniční IBAN ve stejné měně (měnové účty Revolutu sdílejí jeden IBAN).
+ * Jiný účet se stejnou identitou: stejné číslo/kód banky (i zapsané jako český IBAN) nebo stejný IBAN,
+ * vždy ve stejné měně. Měnové účty se stejným číslem (podúčet v EUR, měnové účty Revolutu se společným
+ * IBANem) jsou samostatné účty.
  */
 function sameAccount(a: Omit<IdentityRow, 'id' | 'name'>, b: Omit<IdentityRow, 'id' | 'name'>) {
+  if (a.currency !== b.currency) return false;
   const keys = new Set(accountKeys(a));
-  return accountKeys(b).some(
-    (key) => keys.has(key) && (key.includes('/') || a.currency === b.currency),
-  );
+  return accountKeys(b).some((key) => keys.has(key));
 }
 
 async function identities(tenant: TenantScope) {
@@ -611,7 +611,7 @@ export function accountRoutes() {
     const persons = await personsOf(tenant);
     const statement = await pendingStatement(tenant, c.req.query('vypis'));
     const intro = statement
-      ? `<p>Výpis patří účtu ${escape(statement.account.accountNumber)}, který rodina zatím nemá. Po přidání účtu se nahrají i další výpisy čekající na tento účet.</p>`
+      ? `<p>Výpis patří účtu ${escape(statement.account.accountNumber)}${statement.account.currency ? ` v měně ${escape(statement.account.currency)}` : ''}, který rodina zatím nemá. Po přidání účtu se nahrají i další výpisy čekající na tento účet.</p>`
       : '';
     return c.html(
       await tenantPage(
@@ -642,7 +642,7 @@ export function accountRoutes() {
     );
     const { values, errors } = readForm(body, persons);
     const dup = errors.length ? null : await duplicateOf(tenant, values, null);
-    if (dup) errors.push(`Účet s tímto číslem už je evidovaný („${dup.name}“).`);
+    if (dup) errors.push(`Účet s tímto číslem a měnou už je evidovaný („${dup.name}“).`);
     if (errors.length) {
       return c.html(
         await tenantPage(
@@ -675,7 +675,7 @@ export function accountRoutes() {
         c.env.FILES,
         c.env.PDF_PASSWORD_KEY,
         c.get('user').id,
-        { accountNumber: statement.account.accountNumber },
+        statement.account,
       );
       flashResults(c, results);
       return c.redirect(`/t/${encodeURIComponent(tenant.tenantId)}/vypisy`, 303);
@@ -808,7 +808,7 @@ export function accountRoutes() {
     const persons = await personsOf(tenant);
     const { values, errors } = readForm(await c.req.parseBody(), persons);
     const dup = errors.length ? null : await duplicateOf(tenant, values, account.id);
-    if (dup) errors.push(`Účet s tímto číslem už je evidovaný („${dup.name}“).`);
+    if (dup) errors.push(`Účet s tímto číslem a měnou už je evidovaný („${dup.name}“).`);
     if (
       !errors.length &&
       values.currency !== account.currency &&
