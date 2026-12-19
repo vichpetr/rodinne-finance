@@ -74,6 +74,17 @@ export function userActions(email: string): string {
   );
 }
 
+/** Menu uživatele v horní liště stránek rodiny: e-mail, připojené aplikace, správa a odhlášení. */
+function userMenu(email: string, isAdmin: boolean): string {
+  return (
+    `<details class="user-menu"><summary class="icon-btn" aria-label="Můj účet" title="${escape(email)}">${icon('user', 18)}</summary>` +
+    `<div class="user-menu-panel"><p class="user-menu-email">${escape(email)}</p>` +
+    `<a href="/pripojene-aplikace">${icon('apps', 16)}Připojené aplikace</a>` +
+    (isAdmin ? adminLink('') : '') +
+    `<form method="post" action="/auth/logout"><button class="secondary" type="submit">${icon('logout', 16)}Odhlásit</button></form></div></details>`
+  );
+}
+
 /** Odkaz na Správu domácností; volající ho ukazuje jen správci aplikace. */
 export function adminLink(className: string): string {
   return `<a class="${className}" href="/sprava/domacnosti">${icon('shield', 16)}Správa domácností</a>`;
@@ -405,8 +416,6 @@ function switcher(c: Context<AppEnv>, tenant: TenantScope, memberships: Membersh
     (others ? `<p class="switcher-head">Přepnout domácnost</p><ul>${others}</ul>` : '') +
     `<form class="switcher-default" method="post" action="/vychozi-domacnost"><input type="hidden" name="tenant" value="${escape(current.tenantId)}"><input type="hidden" name="back" value="${back}">${remember}</form>` +
     (others ? '<a class="switcher-all" href="/?vyber=1">Všechny domácnosti</a>' : '') +
-    `<a class="switcher-admin" href="/pripojene-aplikace">${icon('apps', 16)}Můj účet › Připojené aplikace</a>` +
-    (c.get('user').isAppAdmin ? adminLink('switcher-admin') : '') +
     '</div></details>'
   );
 }
@@ -470,13 +479,21 @@ export async function tenantPage(
       : '';
 
   const pending = badges?.pending ?? 0;
-  // Úkoly v horní liště: s čekajícími sadami vede rovnou na Ke schválení, jinak na Ke kontrole.
+  // Úkoly v horní liště: počet všeho, co čeká (bez kategorie, ke schválení, výpisy k vyřešení). S čekajícími
+  // sadami vede rovnou na Ke schválení, jinak na Ke kontrole.
+  const taskParts = [
+    [badges?.unclassified ?? 0, 'bez kategorie'],
+    [pending, 'čeká na schválení'],
+    [badges?.statementIssues ?? 0, 'výpisů k vyřešení'],
+  ].filter(([n]) => Number(n) > 0) as [number, string][];
+  const taskCount = taskParts.reduce((sum, [n]) => sum + n, 0);
+  const taskText = taskParts.map(([n, l]) => `${n.toLocaleString('cs-CZ')} ${l}`).join(', ');
   const inbox = txRead(tenant)
-    ? `<a class="tasks-btn" href="${base}${pending ? '/ke-schvaleni' : '/ke-kontrole'}" aria-label="Úkoly${pending ? `: ${pending.toLocaleString('cs-CZ')} čeká na schválení` : ''}">${icon('review', 16)}<span class="tasks-label">Úkoly</span>${pending ? `<span class="nav-badge" aria-hidden="true">${pending.toLocaleString('cs-CZ')}</span>` : ''}</a>`
+    ? `<a class="tasks-btn" href="${base}${pending ? '/ke-schvaleni' : '/ke-kontrole'}" aria-label="Úkoly${taskText ? `: ${taskText}` : ''}"${taskText ? ` title="${taskText}"` : ''}>${icon('tasks', 16)}<span class="tasks-label">Úkoly</span>${taskCount ? `<span class="nav-badge" aria-hidden="true">${taskCount.toLocaleString('cs-CZ')}</span>` : ''}</a>`
     : '';
 
   const searchValue = c.req.path.endsWith('/hledat') ? (c.req.query('q') ?? '') : '';
-  const search = `<form class="topbar-search" role="search" method="get" action="${base}/hledat">${icon('search', 16)}<input type="search" name="q" value="${escape(searchValue)}" maxlength="100" placeholder="Hledat (Ctrl+K)" aria-label="Hledat v domácnosti" aria-keyshortcuts="Control+K Meta+K" autocomplete="off" data-global-search></form>`;
+  const search = `<form class="topbar-search" role="search" method="get" action="${base}/hledat">${icon('search', 16)}<input type="search" name="q" value="${escape(searchValue)}" maxlength="100" placeholder="Hledat pohyby, účty, kategorie, stránky…" aria-label="Hledat v domácnosti" aria-keyshortcuts="Control+K Meta+K" autocomplete="off" data-global-search><kbd class="kbd-hint" aria-hidden="true">Ctrl+K</kbd></form>`;
 
   const home = txRead(tenant)
     ? `<a href="${base}/">${escape(tenant.membership.tenantName)}</a>`
@@ -497,6 +514,9 @@ export async function tenantPage(
     last = page.label;
   }
   if (last !== title) crumbs.push(`<span>${escape(title)}</span>`);
+  // Hlavní stránka položky menu nebo záložky má jen nadpis; drobečky ukazují cestu až u podstránek a detailů.
+  const showCrumbs =
+    !active || last !== title || rest !== (active.tab?.href ?? itemHref(active.item, tenant));
 
   return html`<!doctype html>
     <html lang="cs">
@@ -525,12 +545,18 @@ export async function tenantPage(
             aria-label="Sbalit nebo rozbalit menu"
             title="Sbalit / rozbalit menu"
           >
-            ${raw(icon('menu', 20))}
+            ${raw(icon('sidebar', 18))}
           </button>
-          <a class="brand" href="/">Rodinné finance</a>
+          <a class="brand" href="/"
+            ><span class="brand-mark" aria-hidden="true">${raw(icon('invest', 14))}</span>Rodinné
+            finance</a
+          >
+          <span class="nav-divider" aria-hidden="true"></span>
           ${raw(switcher(c, tenant, memberships))}
           <span class="spacer"></span>
-          ${raw(search)} ${raw(inbox)} ${raw(userActions(user.email))}
+          ${raw(search)}
+          <span class="spacer"></span>
+          ${raw(inbox)} ${raw(userMenu(user.email, user.isAppAdmin))}
         </header>
         <section class="toasts" aria-label="Oznámení" data-toasts>
           ${raw(toasts.map(renderToast).join(''))}
@@ -539,9 +565,11 @@ export async function tenantPage(
           <nav class="sidebar" aria-label="Hlavní menu">${raw(groups)}</nav>
           <label for="menu-open" class="scrim" aria-hidden="true"></label>
           <main id="obsah">
-            <nav class="crumbs" aria-label="Drobečková navigace">
-              ${raw(crumbs.join(' <span class="sep" aria-hidden="true">/</span> '))}
-            </nav>
+            ${raw(
+              showCrumbs
+                ? `<nav class="crumbs" aria-label="Drobečková navigace">${crumbs.join(' <span class="sep" aria-hidden="true">/</span> ')}</nav>`
+                : '',
+            )}
             ${raw(tabBar)} ${raw(body)}
           </main>
         </div>

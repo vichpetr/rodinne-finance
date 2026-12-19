@@ -139,7 +139,7 @@ describe('stránka Ke schválení', () => {
     // Provedená sada se naučila další návrh pravidla: 1 sada + 2 návrhy.
     expect(html).toContain('Čeká na vás (3)');
     expect(html).toMatch(/Úkoly<\/span><span class="nav-badge">[^]*?3<span/);
-    expect(html).toContain('aria-label="Úkoly: 3 čeká na schválení"');
+    expect(html).toMatch(/aria-label="Úkoly: [^"]*\b3 čeká na schválení/);
   });
 
   it('filtruje typy položek', async () => {

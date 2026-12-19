@@ -809,6 +809,27 @@ details.filter-panel > summary { min-height: 44px; padding: 8px 12px; }
 .cat-tab { min-height: 30px; padding: 4px 12px; border-radius: 6px; }
 @media (min-width: 901px) { .rail-collapsed .sidebar { padding: 18px 10px 20px; } .rail-collapsed .nav-footer { padding-top: 8px; } }
 @media (max-width: 900px) { body.app main { padding: 16px 14px 60px; } .app-topbar { padding: 0 10px; } .sidebar { top: 0; height: auto; } }
+/* Horní lišta podle návrhu (RFIN-89): značka, přepínač domácnosti, hledání uprostřed, Úkoly a menu uživatele. */
+.app-topbar { gap: 10px; }
+.app-topbar .brand { display: inline-flex; align-items: center; gap: 8px; }
+.brand-mark { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: var(--btn-primary-bg); color: #fff; }
+.nav-divider { width: 1px; height: 20px; background: var(--border); }
+.switcher-text small { display: none; }
+.switcher .avatar { width: 22px; height: 22px; font-size: 10px; }
+.topbar-search { margin: 0; height: 32px; border-radius: 8px; background: var(--surface); }
+@media (min-width: 701px) { .topbar-search { width: min(466px, 38vw); } }
+.topbar-search .kbd-hint { font-family: inherit; font-size: 10.5px; line-height: 1; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 3px 5px; background: var(--bg); }
+.tasks-btn .nav-badge { margin-left: 2px; }
+.user-menu { position: relative; }
+.user-menu > summary { list-style: none; cursor: pointer; }
+.user-menu > summary::-webkit-details-marker { display: none; }
+.user-menu-panel { position: absolute; right: 0; top: calc(100% + 8px); width: 260px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 16px 40px #0002; padding: 6px; z-index: 40; display: grid; gap: 2px; }
+.user-menu-email { margin: 0; padding: 8px 10px; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid var(--border); }
+.user-menu-panel a { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 6px; color: var(--text); text-decoration: none; }
+.user-menu-panel a:hover { background: var(--hover); }
+.user-menu-panel form { padding: 6px 4px 2px; border-top: 1px solid var(--border); }
+.user-menu-panel button { width: 100%; justify-content: center; }
+@media (max-width: 900px) { .nav-divider, .topbar-search .kbd-hint { display: none; } }
 `;
 
 /** Krátký otisk obsahu do adresy souboru, aby prohlížeč po nasazení nebral starou verzi z mezipaměti. */
