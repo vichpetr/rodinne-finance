@@ -830,6 +830,82 @@ details.filter-panel > summary { min-height: 44px; padding: 8px 12px; }
 .user-menu-panel form { padding: 6px 4px 2px; border-top: 1px solid var(--border); }
 .user-menu-panel button { width: 100%; justify-content: center; }
 @media (max-width: 900px) { .nav-divider, .topbar-search .kbd-hint { display: none; } }
+/* Hlavička stránky a karty podle návrhu (RFIN-90), sdílené dalšími obrazovkami. */
+.page-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 4px 0 16px; }
+.page-header h1 { margin: 0; }
+.page-sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.header-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.chip-ok, .chip-error, .chip-neutral, .chip-warn { display: inline-flex; align-items: center; gap: 3px; border-radius: 4px; padding: 1px 6px; font-size: 10.5px; font-weight: 500; white-space: nowrap; }
+.chip-ok { background: var(--ok-bg); color: var(--ok-text); }
+.chip-error { background: var(--error-bg); color: var(--error-text); }
+.chip-warn { background: var(--warn-bg); color: var(--warn-text); }
+.chip-neutral { background: var(--nav-active-bg); color: var(--muted); }
+.kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.kpi-card { display: block; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; color: var(--text); text-decoration: none; }
+a.kpi-card:hover { border-color: var(--text); }
+.kpi-title { font-size: 12.5px; font-weight: 500; }
+.kpi-value { font-size: 20px; font-weight: 600; margin: 8px 0 6px; font-variant-numeric: tabular-nums; letter-spacing: -0.3px; }
+.kpi-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; }
+.pos { color: var(--ok); } .neg { color: var(--error); }
+.kpi-value.neg { color: var(--text); }
+.ov-attention { padding: 0; margin-bottom: 12px; }
+.ov-attention .attention-item { border-radius: 0; border-top: 1px solid var(--border-row); padding: 10px 16px; min-height: 40px; }
+.ov-attention li:first-child .attention-item { border-top: 0; }
+.ov-attention .attention-open { color: var(--muted); font-weight: 400; }
+.ov-calm { display: flex; gap: 6px; align-items: center; margin: 0; padding: 12px 16px; color: var(--muted); }
+.ov-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+.ov-grid-wide { grid-template-columns: 1.7fr 1fr; }
+.ov-card { margin: 0; min-width: 0; }
+.card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 12px; }
+.card-title { font-size: 13px; font-weight: 500; margin: 0; }
+.card-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.card-link { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; color: var(--muted); text-decoration: none; white-space: nowrap; }
+.card-link .icon { transform: rotate(-90deg); }
+.card-link:hover { color: var(--text); }
+.ov-bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.ov-bars a { display: flex; justify-content: space-between; gap: 8px; color: var(--text); text-decoration: none; font-size: 12.5px; margin-bottom: 5px; }
+.ov-bars a:hover .ov-bar-name { text-decoration: underline; }
+.ov-bar-name { font-weight: 500; }
+.ov-bar-value { font-variant-numeric: tabular-nums; }
+.ov-bar { position: relative; display: block; height: 4px; border-radius: 2px; background: var(--nav-active-bg); }
+.ov-bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--ok); }
+.ov-bar b { position: absolute; top: -3px; width: 2px; height: 10px; margin-left: -1px; background: var(--text); opacity: .45; }
+.ov-bar b.m0 { display: none; }
+.ov-bar i.w0 { width: 0%; } .ov-bar b.m0 { left: 0%; }
+.ov-bar i.w5 { width: 5%; } .ov-bar b.m5 { left: 5%; }
+.ov-bar i.w10 { width: 10%; } .ov-bar b.m10 { left: 10%; }
+.ov-bar i.w15 { width: 15%; } .ov-bar b.m15 { left: 15%; }
+.ov-bar i.w20 { width: 20%; } .ov-bar b.m20 { left: 20%; }
+.ov-bar i.w25 { width: 25%; } .ov-bar b.m25 { left: 25%; }
+.ov-bar i.w30 { width: 30%; } .ov-bar b.m30 { left: 30%; }
+.ov-bar i.w35 { width: 35%; } .ov-bar b.m35 { left: 35%; }
+.ov-bar i.w40 { width: 40%; } .ov-bar b.m40 { left: 40%; }
+.ov-bar i.w45 { width: 45%; } .ov-bar b.m45 { left: 45%; }
+.ov-bar i.w50 { width: 50%; } .ov-bar b.m50 { left: 50%; }
+.ov-bar i.w55 { width: 55%; } .ov-bar b.m55 { left: 55%; }
+.ov-bar i.w60 { width: 60%; } .ov-bar b.m60 { left: 60%; }
+.ov-bar i.w65 { width: 65%; } .ov-bar b.m65 { left: 65%; }
+.ov-bar i.w70 { width: 70%; } .ov-bar b.m70 { left: 70%; }
+.ov-bar i.w75 { width: 75%; } .ov-bar b.m75 { left: 75%; }
+.ov-bar i.w80 { width: 80%; } .ov-bar b.m80 { left: 80%; }
+.ov-bar i.w85 { width: 85%; } .ov-bar b.m85 { left: 85%; }
+.ov-bar i.w90 { width: 90%; } .ov-bar b.m90 { left: 90%; }
+.ov-bar i.w95 { width: 95%; } .ov-bar b.m95 { left: 95%; }
+.ov-bar i.w100 { width: 100%; } .ov-bar b.m100 { left: 100%; }
+.ov-invest { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
+.ov-invest .kpi-title { color: var(--muted); font-weight: 400; font-size: 11px; }
+.ov-recent { width: 100%; }
+.ov-card .table-wrap { border: 0; border-radius: 0; margin: 0 -4px; }
+.ov-recent td a { color: var(--text); text-decoration: none; font-weight: 500; }
+.ov-recent td a:hover { text-decoration: underline; }
+.ov-deadlines { list-style: none; margin: 0; padding: 0; }
+.ov-deadlines a { display: flex; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--border-row); color: var(--text); text-decoration: none; }
+.ov-deadlines li:first-child a { border-top: 0; }
+.ov-deadlines strong { display: block; font-weight: 500; }
+.ov-deadlines .muted { font-size: 11px; }
+.ov-dl-icon { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); flex: none; }
+.ov-imports { font-size: 11.5px; }
+@media (max-width: 1100px) { .ov-grid, .ov-grid-wide { grid-template-columns: 1fr; } }
 `;
 
 /** Krátký otisk obsahu do adresy souboru, aby prohlížeč po nasazení nebral starou verzi z mezipaměti. */

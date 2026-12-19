@@ -111,47 +111,38 @@ async function overview(user: string, tenant = 't1') {
 }
 
 const attention = (html: string) =>
-  /<section class="card overview-card" aria-labelledby="pozornost">([^]*?)<\/section>/.exec(
+  /<section class="card ov-attention" aria-labelledby="pozornost">([^]*?)<\/section>/.exec(
     html,
   )![1]!;
 
 const items = (html: string) =>
-  [...attention(html).matchAll(/href="([^"]+)"[^>]*>[^]*?attention-text">([^<]+)</g)].map((m) => [
-    m[1]!.replace(/&#38;/g, '&'),
-    m[2]!,
-  ]);
+  [...attention(html).matchAll(/href="([^"]+)"[^>]*>[^]*?attention-text"><strong>([^<]+)</g)].map(
+    (m) => [m[1]!.replace(/&#38;/g, '&'), m[2]!],
+  );
 
 describe('přehled domácnosti', () => {
   it('ukáže dlaždice jen s daty vlastní domácnosti a bez kategorie odkáže na filtr pohybů', async () => {
     const html = await overview('owner');
     expect(html).toContain('<h1>Přehled domácnosti</h1>');
-    expect(html).toMatch(/Sledované účty<\/div><div class="hero">1</);
-    expect(html).toMatch(/Pohyby<\/div><div class="hero">3</);
-    expect(html).toMatch(
-      /<a class="tile tile-link tile-warn" href="\/t\/t1\/pohyby\?kategorie=bez">[^]*?<div class="hero">3</,
-    );
+    expect(items(html)[0]).toEqual(['/t/t1/pohyby?kategorie=bez', '3 pohyby bez kategorie']);
     expect((await request('/t/t1/pohyby?kategorie=bez', 'owner')).status).toBe(200);
     expect(html).not.toContain('Běžný Beta');
   });
 
   it('počítá položky pozornosti jen v aktuální domácnosti (vlastník)', async () => {
     expect(items(await overview('owner'))).toEqual([
-      ['/t/t1/ke-schvaleni', '3 položky ke schválení (1 sada změn, 2 pravidla z oprav)'],
+      ['/t/t1/pohyby?kategorie=bez', '3 pohyby bez kategorie'],
+      ['/t/t1/ke-schvaleni', '3 položky ke schválení'],
       ['/t/t1/vypisy?stav=failed', '1 výpis se nepodařilo zpracovat'],
       ['/t/t1/vypisy?stav=needs_review', '1 výpis čeká na schválení účtu'],
-      [
-        '/t/t1/emaily?stav=sender_not_allowed',
-        '1 e-mail od nepovoleného odesílatele za posledních 30 dní',
-      ],
+      ['/t/t1/emaily?stav=sender_not_allowed', '1 e-mail od nepovoleného odesílatele'],
     ]);
     expect(items(await overview('owner2', 't2'))).toEqual([
-      ['/t/t2/ke-schvaleni', '3 položky ke schválení (2 sady změn, 1 pravidlo z oprav)'],
+      ['/t/t2/pohyby?kategorie=bez', '2 pohyby bez kategorie'],
+      ['/t/t2/ke-schvaleni', '3 položky ke schválení'],
       ['/t/t2/vypisy?stav=failed', '2 výpisy se nepodařilo zpracovat'],
       ['/t/t2/vypisy?stav=needs_review', '1 výpis čeká na schválení účtu'],
-      [
-        '/t/t2/emaily?stav=sender_not_allowed',
-        '2 e-maily od nepovoleného odesílatele za posledních 30 dní',
-      ],
+      ['/t/t2/emaily?stav=sender_not_allowed', '2 e-maily od nepovoleného odesílatele'],
     ]);
     for (const [href] of items(await overview('owner')))
       expect((await request(href!, 'owner')).status, href).toBe(200);
@@ -166,6 +157,7 @@ describe('přehled domácnosti', () => {
     for (const user of ['member', 'txguest']) {
       const html = await overview(user);
       expect(items(html), user).toEqual([
+        ['/t/t1/pohyby?kategorie=bez', '3 pohyby bez kategorie'],
         ['/t/t1/vypisy?stav=failed', '1 výpis se nepodařilo zpracovat'],
         ['/t/t1/vypisy?stav=needs_review', '1 výpis čeká na schválení účtu'],
       ]);
@@ -179,6 +171,7 @@ describe('přehled domácnosti', () => {
     await env.DB.prepare('DELETE FROM rule_suggestions').run();
     await env.DB.prepare('DELETE FROM change_sets').run();
     await env.DB.prepare('DELETE FROM inbound_emails').run();
+    await env.DB.prepare('DELETE FROM transactions').run();
     expect(attention(await overview('owner'))).toContain('Nic nečeká na vaši pozornost.');
   });
 
@@ -196,19 +189,33 @@ describe('přehled domácnosti', () => {
 
   it('blok měsíce počítá stejně jako Finanční přehled', async () => {
     const html = await overview('owner');
-    const month = /aria-labelledby="mesic">([^]*?)<\/section>/.exec(html)![1]!;
+    const month = /<div class="kpi-row">([^]*?)<section/.exec(html)![1]!;
     expect(month).toContain('href="/t/t1/prehledy"');
     const value = (label: string) =>
-      new RegExp(`${label}</div><div class="hero">([^<]+)<`).exec(month)![1]!;
+      new RegExp(`${label}</div><div class="kpi-value[^"]*">\\+?([^<]+)<`).exec(month)![1]!;
     expect(value('Příjmy')).toBe(czk(1234500));
     expect(value('Výdaje')).toBe(czk(300050));
     expect(value('Bilance')).toBe(czk(934450));
     const report = await (await request(`/t/t1/prehledy?od=${MONTH}&do=${MONTH}`, 'owner')).text();
     for (const label of ['Příjmy', 'Výdaje', 'Bilance'])
       expect(report).toContain(`${label}</div><div class="hero">${value(label)}<`);
-    expect(month).toContain('href="/t/t1/vypisy?id=s3"');
-    expect(month).toContain('Fio');
-    expect(month).not.toContain('ČSOB');
+    const imports = /<p class="muted ov-imports">([^]*?)<\/p>/.exec(html)![1]!;
+    expect(imports).toContain('href="/t/t1/vypisy?id=s3"');
+    expect(imports).toContain('Fio');
+    expect(imports).not.toContain('ČSOB');
+  });
+
+  it('karty čistého jmění, investic a termínů ukáže jen s modulem (RFIN-90)', async () => {
+    const owner = await overview('owner');
+    expect(owner).toContain('<div class="kpi-title">Čisté jmění</div>');
+    expect(owner).toContain('id="ov-investice"');
+    expect(owner).toContain('Posledních 3 pohybů');
+    expect(owner).not.toContain('Běžný Beta');
+    const guest = await overview('txguest');
+    expect(guest).not.toContain('Čisté jmění');
+    expect(guest).not.toContain('id="ov-investice"');
+    expect(guest).not.toContain('href="/t/t1/smlouvy"');
+    expect(guest).toContain('<div class="kpi-title">Příjmy</div>');
   });
 
   it('skloňuje počty', () => {

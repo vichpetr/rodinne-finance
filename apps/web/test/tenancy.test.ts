@@ -94,7 +94,9 @@ describe('tenant routes', () => {
   it('shows own family data', async () => {
     const res = await get('/t/t1/', await sessionFor('owner'));
     expect(res.status).toBe(200);
-    expect(await res.text()).toMatch(/Sledované účty<\/div><div class="hero">2</);
+    const html = await res.text();
+    expect(html).toContain('<h1>Přehled domácnosti</h1>');
+    expect(html).toContain('<div class="kpi-title">Příjmy</div>');
   });
 
   it('hides foreign and unknown families as 404', async () => {
