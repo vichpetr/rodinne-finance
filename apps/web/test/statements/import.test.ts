@@ -1070,6 +1070,25 @@ describe('schválení chybějícího účtu z výpisu', () => {
     );
   });
 
+  it('výpis v cizí měně bez jakéhokoli účtu předvyplní nový účet v měně výpisu', async () => {
+    await env.DB.prepare("DELETE FROM accounts WHERE id = 'a1'").run();
+    const pending = await importStatement(await scopeFor('owner'), env.FILES, {
+      data: new TextEncoder().encode(RB_CSV.replace(';CZK;', ';EUR;')),
+      filename: 'rb-eur.csv',
+      source: 'upload',
+      userId: 'owner',
+    });
+    expect(pending.message).toBe('Účet 1111111111/9901 v měně EUR není v této rodině evidovaný');
+    const form = await (
+      await app.request(
+        `${BASE}/t/t1/ucty/novy?vypis=${pending.statementId}`,
+        { headers: { cookie: await cookie('owner') } },
+        env,
+      )
+    ).text();
+    expect(form).toContain('name="currency" value="EUR"');
+  });
+
   it('nabízí schválení jen u výpisu, kterému chybí účet', async () => {
     const res = await app.request(
       `${BASE}/t/t1/ucty/novy?vypis=neexistuje`,

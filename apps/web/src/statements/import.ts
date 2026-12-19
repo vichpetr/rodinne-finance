@@ -144,7 +144,10 @@ export async function importStatement(
   const balance = checkBalance(parsed);
   let problem: string | null = null;
   if (!account) {
-    problem = missingAccountMessage(parsed.accountNumber, otherCurrency ? parsed.currency : null);
+    problem = missingAccountMessage(
+      parsed.accountNumber,
+      missingCurrency(parsed.accountNumber, parsed.currency, otherCurrency),
+    );
   } else if (balance.status === 'mismatch' && balance.difference !== input.acceptDifference) {
     problem = `${MISMATCH_PREFIX} (rozdíl ${differenceText(balance.difference!, parsed.currency)})`;
   } else {
@@ -382,6 +385,16 @@ const LOCKED = new PdfPasswordError().message;
 export const missingAccountMessage = (accountNumber: string, currency?: string | null) =>
   `Účet ${accountNumber}${currency ? ` v měně ${currency}` : ''} není v této rodině evidovaný`;
 
+/**
+ * Měna do zprávy o chybějícím účtu: vždy, když účet s číslem existuje v jiné měně, a u bankovního účtu
+ * (čtyřmístný kód banky) v jiné měně než CZK, aby nový účet z výpisu vznikl ve správné měně.
+ */
+function missingCurrency(accountNumber: string, currency: string | null, otherCurrency: boolean) {
+  if (!currency) return null;
+  if (otherCurrency) return currency;
+  return currency !== 'CZK' && /\/\d{4}$/.test(accountNumber) ? currency : null;
+}
+
 const MISSING_ACCOUNT =
   /^Účet (\S+)\/([0-9A-Z-]+)(?: v měně ([A-Z]{3}))? není v této rodině evidovaný$/;
 
@@ -558,7 +571,7 @@ export async function importAlert(
       skipped: 0,
       message: missingAccountMessage(
         alert.accountNumber,
-        otherCurrency ? alert.transaction.currency : null,
+        missingCurrency(alert.accountNumber, alert.transaction.currency, otherCurrency),
       ),
     };
   }
