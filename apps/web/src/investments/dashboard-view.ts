@@ -741,7 +741,17 @@ export function compositionSection(
 ): string {
   const parts = byDimension
     .filter(([, groups]) => groups.length > 0)
-    .map(([dimension, groups]) => {
+    .map(([dimension, groups], index) => {
+      const labelOf = (g: CompositionGroup) =>
+        dimension === 'assetType' ? (STATES[g.label] ?? g.label) : g.label;
+      // První pohled jako pruhy (návrh RFIN-93), ostatní sbalené tabulky.
+      if (index === 0)
+        return `<ul class="ov-bars iv-bars" aria-label="Podle: ${escape(COMPOSITION_LABELS[dimension].toLowerCase())}">${groups
+          .map(
+            (g) =>
+              `<li><div class="iv-bar-row"><span class="ov-bar-name">${escape(labelOf(g))}</span><span class="ov-bar-value">${escape(money(g.valueMinor, g.currency))}${g.share === null ? '' : ` <span class="muted">· ${escape(pct(g.share))}</span>`}</span></div><span class="ov-bar" aria-hidden="true"><i class="w${Math.round((g.share ?? 0) * 20) * 5}"></i></span></li>`,
+          )
+          .join('')}</ul>`;
       const rows = groups
         .map(
           (g) =>
@@ -751,7 +761,7 @@ export function compositionSection(
       return `<details class="iv-comp"><summary>Podle: ${escape(COMPOSITION_LABELS[dimension].toLowerCase())}</summary><table><thead><tr><th scope="col">${escape(COMPOSITION_LABELS[dimension])}</th><th scope="col">Poslední známá hodnota</th><th scope="col">${primary ? `Podíl (v ${escape(unit(primary.currency))})` : 'Podíl v měně'}</th></tr></thead><tbody>${rows}</tbody></table></details>`;
     });
   return parts.length
-    ? `<div class="iv-comps">${parts.join('')}</div><p class="muted">Složení z posledních produktových snímků v období (mohou být z různých dnů). Účetní snímek celého účtu ani jeho pozice se nepřičítají, ${primary ? `hodnoty jsou přepočtené na ${escape(unit(primary.currency))} kurzem ČNB ke dni každého snímku.${primary.missing.length ? ` <strong>Neúplné – známý mezisoučet</strong>, bez kurzu: ${escape(primary.missing.map((m) => `${names.get(m.productId) ?? m.productId} (${m.currency} k ${formatDate(m.date)})`).join(', '))}.` : ''}` : 'měny se nesčítají.'}</p>`
+    ? `${parts[0]}<div class="iv-comps">${parts.slice(1).join('')}</div><p class="muted iv-note">Složení z posledních produktových snímků v období (mohou být z různých dnů). Účetní snímek celého účtu ani jeho pozice se nepřičítají, ${primary ? `hodnoty jsou přepočtené na ${escape(unit(primary.currency))} kurzem ČNB ke dni každého snímku.${primary.missing.length ? ` <strong>Neúplné – známý mezisoučet</strong>, bez kurzu: ${escape(primary.missing.map((m) => `${names.get(m.productId) ?? m.productId} (${m.currency} k ${formatDate(m.date)})`).join(', '))}.` : ''}` : 'měny se nesčítají.'}</p>`
     : '<p class="muted">Žádný produkt nemá v období ocenění, složení nelze ukázat.</p>';
 }
 
