@@ -441,7 +441,14 @@ nastavení hláška s Vrátit. Kontrakt v docs/monthly-summary.md.
   frekvence je řada polí místo seznamu. Výpočty beze změny.
 - Doklady, Smlouvy a pojistky, Obálky a Čisté jmění mají hlavičku stránky (`pageHeader` v `ui.ts`: nadpis, podtitul,
   akce vpravo, například Nahrát doklad, Nová smlouva, Založit obálku nebo volba data) a sekce jako karty
-  (`sectionCard`). Odkazy Dokladů (očekávané doklady, záruky, párování, DPH) jsou tlačítka v hlavičce.
+  (`sectionCard`).
+- Doklady (RFIN-95) slouží třem úkolům v tomto pořadí: nahrát, spárovat, najít. Pod hlavičkou (Podklad k DPH, Nahrát
+  doklad) je řada odkazů s počty (Ke spárování, Spárované, Ke kontrole a Čeká na platbu z párování e-mailu, Platby bez
+  dokladu, Záruky), pak přetahovací pole, sekce Ke spárování a tabulka Spárované doklady s pohybem (datum, částka,
+  protistrana; jen se čtením pohybů). Ke spárování ukazuje vlastní nahrání vlastníka, ke kterým ještě není schválený
+  doklad s aktivní vazbou (stejný otisk), a propadlá nedokončená nahrání vynechá; počet i seznam mají stejnou podmínku.
+  Očekávaný doklad a nastavení čtení přes AI jsou sbalené na konci. Host vidí jen tabulku a odkazy na záruky
+  (a chybějící doklady, má-li pohyby).
 - Nastavení má místo vodorovných záložek svislé menu po skupinách Domácnost / Data / Integrace vedle obsahu
   (`NavTab.group`, pořadí `SETTINGS_GROUPS`); výchozí stránka položky Nastavení zůstává první viditelná záložka.
 - Reporty (Přehledy), Měsíční souhrn, Podklad k DPH a Opatrovnictví mají hlavičku stránky s akcemi (Rozpočet, volba
