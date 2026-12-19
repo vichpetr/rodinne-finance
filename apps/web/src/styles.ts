@@ -271,8 +271,6 @@ body.app { min-height: 100vh; display: flex; flex-direction: column; }
 .nav-soon { font-size: 0.7rem; border: 1px solid var(--border); border-radius: 999px; padding: 0 6px; }
 .nav-badge { background: var(--badge-bg); color: var(--badge-text); font-size: 0.75rem; font-weight: 700; border-radius: 9px; padding: 0 7px; min-width: 20px; text-align: center; }
 .scrim { display: none; }
-.topbar-inbox { position: relative; color: var(--text); }
-.topbar-inbox .nav-badge { position: absolute; top: 2px; right: 0; font-size: 0.68rem; padding: 0 5px; min-width: 18px; line-height: 18px; }
 .approvals-bar { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center; margin: 12px 0; }
 .seg-tabs { display: flex; gap: 4px; background: var(--surface); border: 1px solid var(--border); padding: 4px; border-radius: 10px; }
 .seg-tabs a { padding: 6px 14px; border-radius: 7px; color: var(--muted); text-decoration: none; font-weight: 600; min-height: 32px; display: inline-flex; align-items: center; }
@@ -736,7 +734,9 @@ body.app main { padding: 20px 28px 60px; }
 .page-tabs .cat-tab:hover { color: var(--text); }
 .page-tabs .cat-tab.active { background: none; box-shadow: none; color: var(--text); border-bottom-color: var(--text); font-weight: 500; }
 .tab-badge { margin-left: 2px; }
-.topbar-inbox .nav-badge { top: -4px; right: -6px; font-size: 10px; padding: 0 4px; line-height: 15px; }
+.tasks-btn { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 10px; border: 1px solid var(--btn-secondary-border); border-radius: 6px; background: var(--surface); color: var(--text); font-weight: 500; text-decoration: none; white-space: nowrap; }
+.tasks-btn:hover { background: var(--hover); }
+@media (max-width: 560px) { .tasks-label { display: none; } }
 .cat-header { font-size: 10.5px; font-weight: 500; }
 .cat-head .button, .cat-buttons > *, .diff-actions button { min-height: 32px; }
 .cat-row { min-height: 40px; }

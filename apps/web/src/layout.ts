@@ -96,6 +96,8 @@ type NavTab = {
   href: string;
   show: (t: TenantScope) => boolean;
   badge?: { key: keyof Badges; label: string };
+  /** Další prefixy, pod kterými je záložka aktivní. */
+  also?: string[];
 };
 
 type NavItem = {
@@ -126,14 +128,21 @@ const NAV: { label: string; items: NavItem[] }[] = [
     label: 'Přehled',
     items: [
       { label: 'Přehled', icon: 'home', href: '/', show: txRead },
-      { label: 'Ke kontrole', icon: 'review', href: '/ke-kontrole', show: txRead },
       {
-        label: 'Ke schválení',
-        icon: 'inbox',
-        href: '/ke-schvaleni',
-        also: ['/zmeny'],
+        label: 'Úkoly',
+        icon: 'review',
         show: txRead,
         badge: { key: 'pending', label: 'čeká na schválení' },
+        tabs: [
+          { label: 'Ke kontrole', href: '/ke-kontrole', show: txRead },
+          {
+            label: 'Ke schválení',
+            href: '/ke-schvaleni',
+            also: ['/zmeny'],
+            show: txRead,
+            badge: { key: 'pending', label: 'čeká na schválení' },
+          },
+        ],
       },
     ],
   },
@@ -275,7 +284,9 @@ function activeItem(rest: string, tenant: TenantScope): Active | undefined {
         p,
         tab: undefined,
       }));
-      const tabs = visibleTabs(item, tenant).map((tab) => ({ p: tab.href, tab }));
+      const tabs = visibleTabs(item, tenant).flatMap((tab) =>
+        [tab.href, ...(tab.also ?? [])].map((p) => ({ p, tab })),
+      );
       for (const { p, tab } of [...own, ...tabs] as {
         p: string | undefined;
         tab: NavTab | undefined;
@@ -436,8 +447,9 @@ export async function tenantPage(
       : '';
 
   const pending = badges?.pending ?? 0;
+  // Úkoly v horní liště: s čekajícími sadami vede rovnou na Ke schválení, jinak na Ke kontrole.
   const inbox = txRead(tenant)
-    ? `<a class="icon-btn topbar-inbox" href="${base}/ke-schvaleni" aria-label="Ke schválení${pending ? `: ${pending.toLocaleString('cs-CZ')} čeká na schválení` : ''}" title="Ke schválení">${icon('inbox', 20)}${pending ? `<span class="nav-badge" aria-hidden="true">${pending.toLocaleString('cs-CZ')}</span>` : ''}</a>`
+    ? `<a class="tasks-btn" href="${base}${pending ? '/ke-schvaleni' : '/ke-kontrole'}" aria-label="Úkoly${pending ? `: ${pending.toLocaleString('cs-CZ')} čeká na schválení` : ''}">${icon('review', 16)}<span class="tasks-label">Úkoly</span>${pending ? `<span class="nav-badge" aria-hidden="true">${pending.toLocaleString('cs-CZ')}</span>` : ''}</a>`
     : '';
 
   const home = txRead(tenant)

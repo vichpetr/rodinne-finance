@@ -4,7 +4,7 @@ Stránky pod `/t/:tenantId/` vykresluje `tenantPage` (`apps/web/src/layout.ts`):
 domácnosti, levé menu, drobečková navigace „Domácnost / Skupina / Stránka“ a obsah. Přihlášení, výběr
 domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají jednodušší `page` bez menu.
 
-- **Menu** (`NAV` v `layout.ts`, RFIN-83) má skupiny Přehled (Přehled, Ke kontrole, Ke schválení), Peníze (Pohyby,
+- **Menu** (`NAV` v `layout.ts`, RFIN-83) má skupiny Přehled (Přehled, Úkoly), Peníze (Pohyby,
   Účty a výpisy, Doklady), Plán (Rozpočet, Obálky, Smlouvy a pojistky), Majetek (Investice, Čisté jmění) a Výstupy
   (Reporty = `/prehledy`, Měsíční souhrn, Podklad k DPH, Opatrovnictví); dole pod čarou je Nastavení. Viditelnost
   položky i záložky kopíruje kontrolu přístupu její routy (role, moduly hosta), takže menu nikdy nevede na 403.
@@ -12,7 +12,8 @@ domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají je
   (`also` přidává další prefixy, např. detail sady `/zmeny/:id` patří pod Ke schválení) mezi viditelnými položkami
   a jejich viditelnými záložkami.
 - **Záložky** (`tabs` položky menu): samostatné routy zobrazené jako jedna stránka. Layout nad obsah vykreslí lištu
-  záložek, jen když čtenář smí aspoň dvě; položka bez vlastní stránky vede na první záložku, kterou smí. Účty a výpisy
+  záložek, jen když čtenář smí aspoň dvě; položka bez vlastní stránky vede na první záložku, kterou smí. Úkoly = `/ke-kontrole`, `/ke-schvaleni`
+  (i `/zmeny/:id`, RFIN-84); Účty a výpisy
   = `/ucty`, `/vypisy`, `/emaily`; Rozpočet = `/rozpocet`, `/pravidelne-platby`, `/predplatna`; Nastavení =
   `/kategorie`, `/pravidla`, `/tagy`, `/pohyby/sablony-rozdeleni`, `/domacnost`, `/pripojeni`, `/zaloha`. Adresy se
   nezměnily. Kdo smí jen předplatná (host bez pohybů), má v menu samostatnou položku Předplatná. Drobečky ukazují
@@ -20,8 +21,8 @@ domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají je
 - **Odznaky** počítá jeden dotaz přes `TenantScope.prepare`, jen při `transactions:read`: pohyby bez kategorie,
   výpisy ve stavu `failed`; vlastníkovi navíc čekající sady změn (`proposed` s politikou z `CHANGE_POLICIES`)
   - čekající návrhy pravidel a e-maily od nepovoleného odesílatele za posledních 30 dní. Účty a výpisy ukazují součet
-    chybných výpisů a blokovaných e-mailů, záložky Výpisy a E-maily každý zvlášť. Odznak Ke schválení (v menu
-    i ikona v horní liště) tak počítá jen položky, o kterých může rozhodnout přihlášený uživatel.
+    chybných výpisů a blokovaných e-mailů, záložky Výpisy a E-maily každý zvlášť. Odznak Úkoly (v menu, na záložce
+    Ke schválení i na tlačítku Úkoly v horní liště, které s čekajícími sadami vede na Ke schválení, jinak na Ke kontrole) tak počítá jen položky, o kterých může rozhodnout přihlášený uživatel.
 - **Sbalení na ikony**: cookie `rf_menu=collapsed` nastavuje skript `/assets/nav.js`; server ji čte, takže se
   stránka vykreslí správně i bez JS. Bez cookie je menu rozbalené. Na úzké obrazovce (≤ 900 px) je menu
   výsuvný panel ovládaný checkboxem (funguje bez JS). Skupiny jsou `<details>`.
