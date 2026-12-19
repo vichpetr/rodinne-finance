@@ -28,6 +28,8 @@ import {
   moneta,
   partners,
   rb,
+  rbNarrow,
+  rbPsd,
 } from './fixtures';
 import { L } from './helpers';
 
@@ -512,6 +514,81 @@ describe('Raiffeisenbank', () => {
       periodFrom: '2024-11-01',
       periodTo: '2024-11-30',
     });
+  });
+});
+
+describe('Raiffeisenbank – starší výpisy', () => {
+  it('reads the PSD statement used until 2018', () => {
+    expect(detectBank(rbPsd)).toBe('rb');
+    const st = parseStatement(rbPsd);
+    expect(st).toMatchObject({
+      bank: 'rb',
+      accountNumber: synthetic('2121212121', '5500'),
+      currency: 'CZK',
+      periodFrom: '2018-01-01',
+      periodTo: '2018-01-31',
+      openingBalance: 10000,
+      closingBalance: 109000,
+    });
+    expect(st.transactions).toHaveLength(4);
+    expect(st.transactions[0]).toMatchObject({
+      bookedAt: '2018-01-03',
+      amount: 100000,
+      counterpartyAccount: synthetic('2222222222', '0100'),
+      counterpartyName: 'Firma s.r.o.',
+      vs: '20180001',
+      kind: 'Příchozí platba',
+      bankTxId: '3100000001',
+      message: 'Faktura',
+    });
+    expect(st.transactions[1]).toMatchObject({
+      bookedAt: '2018-01-05',
+      valueAt: '2017-12-30',
+      amount: -600,
+      counterpartyAccount: null,
+      counterpartyName: null,
+      ks: '1178',
+      kind: 'Platba kartou',
+    });
+    expect(st.transactions[1]!.message).toContain('OBCHOD, PRAHA');
+    expect(st.transactions[2]).toMatchObject({ amount: -200, ks: '558', message: 'záloha' });
+    expect(st.transactions[3]).toMatchObject({ amount: -200, kind: 'Poplatek' });
+    expect(checkBalance(st).status).toBe('ok');
+  });
+
+  it('reads an empty PSD month without a table', () => {
+    const empty = rbPsd
+      .filter((l) => l.y > 520)
+      .map((l) =>
+        l.text.startsWith('Konečný') ? L(1, 633, [29, 'Konečný zůstatek'], [256, '100.00']) : l,
+      );
+    expect(parseStatement(empty)).toMatchObject({ transactions: [], closingBalance: 10000 });
+  });
+
+  it('splits a fee next to the amount, skips the print stamp and joins a wrapped category', () => {
+    const st = parseStatement(rbNarrow);
+    expect(st.transactions).toHaveLength(4);
+    expect(st.transactions[0]).toMatchObject({
+      amount: -100,
+      counterpartyAccount: synthetic('3333333333', '5500'),
+      counterpartyName: 'Jan Novák',
+    });
+    expect(st.transactions[1]).toMatchObject({ amount: -19, kind: 'Poplatek' });
+    expect(st.transactions[2]).toMatchObject({
+      bookedAt: '2021-01-13',
+      valueAt: '2021-01-11',
+      amount: -150000,
+      bankCategory: 'Výběr hotovosti z bankomatu',
+      ks: '1178',
+      bankTxId: '4000000002',
+    });
+    expect(st.transactions[3]).toMatchObject({
+      amount: 248200,
+      counterpartyName: 'Firma s.r.o.',
+      bankTxId: '4000000003',
+      message: null,
+    });
+    expect(checkBalance(st).status).toBe('ok');
   });
 });
 

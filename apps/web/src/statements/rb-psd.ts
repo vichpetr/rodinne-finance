@@ -1,0 +1,149 @@
+import {
+  byColumn,
+  clean,
+  emptyTx,
+  firstMatch,
+  joinText,
+  money,
+  moneyAfter,
+  parseAccount,
+  parseMoney,
+  recordsByStart,
+  StatementFormatError,
+  symbol,
+  tableLines,
+  type Column,
+} from './common';
+import type { Line } from './pdf';
+import type { ParsedStatement, ParsedTransaction } from './types';
+
+/** Výpis „dle PSD“, který RB tiskla do roku 2018: data bez roku a dvouřádkové záznamy. */
+export function isRbPsdStatement(lines: Line[]): boolean {
+  return lines.some((l) => /^Bankovní výpis dle PSD za měsíc/.test(l.text));
+}
+
+const DAY = /^(\d{2})\.(\d{2})\.$/;
+
+export function parseRbPsd(lines: Line[]): ParsedStatement {
+  const accountNumber = parseAccount(firstMatch(lines, /^Číslo účtu:\s*([\d-]+\/\d{4})/)?.[1]);
+  if (!accountNumber) throw new StatementFormatError('Chybí číslo účtu');
+  const currency = firstMatch(lines, /^Měna:\s*([A-Z]{3})\b/)?.[1] ?? 'CZK';
+  const period = firstMatch(
+    lines,
+    /Za období (\d{2})\.(\d{2})\.(\d{4})\/(\d{2})\.(\d{2})\.(\d{4})/,
+  );
+  if (!period) throw new StatementFormatError('Chybí období výpisu');
+  const [, d1, m1, y1, d2, m2, y2] = period;
+
+  const isHeader = (l: Line) => l.text.startsWith('Datum Číslo účtu') && l.text.includes('Částka');
+  // Měsíc bez pohybů nemá tabulku vůbec.
+  const table = lines.some(isHeader)
+    ? tableLines(lines, {
+        header: isHeader,
+        skip: (l) => l.text.startsWith('Kód transakce'),
+        stop: (l) => /^(Rozpis poplatků|Přehled pohledávek|Strana \d)/.test(l.text),
+        footerY: 40,
+      })
+    : null;
+  const transactions: ParsedTransaction[] = [];
+  if (table)
+    transactions.push(...readTable(table.header, table.lines, currency, Number(y2), Number(m2)));
+  return {
+    bank: 'rb',
+    official: true,
+    accountNumber,
+    currency,
+    statementNo: null,
+    periodFrom: `${y1}-${m1}-${d1}`,
+    periodTo: `${y2}-${m2}-${d2}`,
+    openingBalance: moneyAfter(lines, /^Počáteční zůstatek/),
+    closingBalance: moneyAfter(lines, /^Konečný zůstatek/),
+    transactions,
+  };
+}
+
+function readTable(
+  header: Line,
+  tableRows: Line[],
+  currency: string,
+  year: number,
+  lastMonth: number,
+): ParsedTransaction[] {
+  const at = (label: string, shift = 4): number => {
+    const cell = header.cells.find((c) => c.text.startsWith(label));
+    if (!cell) throw new StatementFormatError(`V záhlaví tabulky chybí sloupec ${label}`);
+    return cell.x - shift;
+  };
+  const columns: Column[] = [
+    { name: 'date', from: at('Datum') },
+    { name: 'account', from: at('Číslo účtu') },
+    { name: 'name', from: at('Název účtu') },
+    { name: 'vs', from: at('VS') },
+    { name: 'valuta', from: at('Valuta') },
+    { name: 'exchange', from: at('Směna') },
+    { name: 'amount', from: at('Částka', 40) },
+  ];
+
+  const transactions: ParsedTransaction[] = [];
+  const records = recordsByStart(tableRows, (l) => DAY.test(byColumn(l, columns).date ?? ''));
+  for (const record of records) {
+    const [first, second] = record.slice(0, 2).map((l) => byColumn(l, columns));
+    const extra = record.slice(2).map((l) => l.text);
+    const booked = dayIn(first!.date!, year, lastMonth);
+    const tx = emptyTx();
+    tx.bookedAt = booked;
+    tx.valueAt = first!.valuta ? valutaDay(first!.valuta, booked) : null;
+    tx.amount = money(first!.amount, 'částka');
+    tx.currency = currency;
+    tx.kind = clean(second?.account);
+    const card = /kartou|bankomat/i.test(tx.kind ?? '');
+    const name = clean(first!.name);
+    const cardName = name !== null && /^PK:/.test(name);
+    tx.counterpartyAccount = card ? null : parseAccount(first!.account);
+    tx.counterpartyName = cardName ? null : name;
+    tx.bankTxId = clean(second?.date);
+    tx.vs = symbol(first!.vs);
+    tx.ks = symbol(second?.valuta);
+    tx.ss = symbol(second?.vs);
+    const tail = clean(second?.amount);
+    const fee = tail === null ? null : parseMoney(tail);
+    tx.message = joinText([
+      cardName ? name : undefined,
+      second?.name,
+      fee === null ? (tail ?? undefined) : undefined,
+      ...extra,
+    ]);
+    transactions.push(tx);
+    if (fee) {
+      transactions.push({
+        ...emptyTx(),
+        bookedAt: tx.bookedAt,
+        valueAt: tx.valueAt,
+        amount: fee > 0 ? -fee : fee,
+        currency,
+        kind: 'Poplatek',
+        message: joinText(['Poplatek k transakci', tx.bankTxId ?? undefined]),
+        bankTxId: tx.bankTxId ? `${tx.bankTxId}-poplatek` : null,
+      });
+    }
+  }
+
+  return transactions;
+}
+
+/** Den „dd.mm.“ v roce konce období; měsíc po konci období patří do předchozího roku. */
+function dayIn(value: string, year: number, lastMonth: number): string {
+  const m = DAY.exec(value.trim());
+  if (!m) throw new StatementFormatError(`Nečitelné datum: ${value}`);
+  const y = Number(m[2]) > lastMonth ? year - 1 : year;
+  return `${y}-${m[2]}-${m[1]}`;
+}
+
+/** Valuta bez roku: v roce zaúčtování, nebo v předchozím, když by byla víc než měsíc po něm. */
+function valutaDay(value: string, booked: string): string | null {
+  const m = DAY.exec(value.trim());
+  if (!m) return null;
+  const year = Number(booked.slice(0, 4));
+  const candidate = `${year}-${m[2]}-${m[1]}`;
+  return Number(m[2]) - Number(booked.slice(5, 7)) > 1 ? `${year - 1}-${m[2]}-${m[1]}` : candidate;
+}
