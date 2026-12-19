@@ -741,6 +741,22 @@ body.app main { padding: 20px 28px 60px; }
 .tx-totals .hero.pos { color: var(--ok); }
 .tx-table tr.tx-day th, .tx-table tr.tx-day td { background: var(--hover); font-size: 11.5px; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--text); padding-top: 6px; padding-bottom: 6px; }
 .tx-table tr.tx-day:hover td { background: var(--hover); }
+.tx-table tr.tx-selected td { background: var(--info-bg); }
+a.tx-open { color: inherit; text-decoration: none; font-weight: 500; }
+a.tx-open:hover { text-decoration: underline; }
+.tx-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: 12px; align-items: start; }
+.tx-drawer { position: sticky; top: 62px; margin: 0; max-height: calc(100vh - 80px); overflow-y: auto; }
+.tx-drawer-head { display: flex; justify-content: space-between; align-items: center; }
+.tx-drawer h2 { margin: 6px 0 2px; font-size: 17px; overflow-wrap: anywhere; }
+.tx-drawer h3 { font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 16px 0 6px; }
+.tx-drawer-amount { font-size: 20px; font-weight: 600; letter-spacing: -0.4px; font-variant-numeric: tabular-nums; }
+.tx-drawer-amount.neg { color: var(--text); } .tx-drawer-amount.pos { color: var(--ok); }
+.tx-kv { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 6px 12px; margin: 0; }
+.tx-kv dt { color: var(--muted); } .tx-kv dd { margin: 0; overflow-wrap: anywhere; }
+.tx-parts, .tx-docs { margin: 0; padding-left: 16px; }
+.tx-drawer .actions { margin-top: 16px; }
+.tx-layout .col-person { display: none; }
+@media (max-width: 1100px) { .tx-layout { grid-template-columns: minmax(0, 1fr); } .tx-drawer { position: static; max-height: none; order: -1; } }
 .tasks-btn { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 10px; border: 1px solid var(--btn-secondary-border); border-radius: 6px; background: var(--surface); color: var(--text); font-weight: 500; text-decoration: none; white-space: nowrap; }
 .tasks-btn:hover { background: var(--hover); }
 @media (max-width: 560px) { .tasks-label { display: none; } }

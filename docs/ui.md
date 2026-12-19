@@ -37,6 +37,17 @@ domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají je
   `HH:MM DD. MM. YYYY` v pražském čase (`formatDateTime`). Uložená data, API, MCP, hodnoty formulářových polí a
   datové sloupce CSV zůstávají v ISO. Nový text s datem musí jít přes tyto funkce.
 
+## Pohyby: rychlé pohledy, dny a detail (RFIN-85)
+
+- Nad filtrem jsou rychlé pohledy (Vše, Tento měsíc, Bez kategorie, Výdaje, Příjmy, Hotovost): jen odkazy s předvyplněnými
+  parametry filtru, nic se neukládá. Pohled je aktivní, když filtr přesně odpovídá.
+- Součty výběru (Příjmy, Výdaje, Rozdíl, Pohybů) jsou dlaždice nad tabulkou; počítá je dál dotaz podle pravidel ledgeru.
+- Tabulka je seskupená po dnech: hlavička dne ukazuje den v týdnu, počet a prostý součet pohybů dne na této stránce v Kč
+  (cizí měna bez kurzu se nesčítá a je přiznaná; den na okraji stránky „může pokračovat“). Není to souhrn ledgeru.
+- Klik na protistranu otevře boční detail (`?detail=id`, bez JS): jen pohyb z aktuální stránky, zařazení, bankovní údaje,
+  rozdělení, aktivní doklady (jen s `documents:read`) a odkazy na rozdělení, úpravu hotovosti a výpis. Úpravy zůstávají
+  v řádku tabulky.
+
 ## Hlášky (toasty, RFIN-56)
 
 - Typy `success` (zelená), `info` (modrá), `warning` (oranžová), `error` (červená). Vpravo dole nad sebou;
