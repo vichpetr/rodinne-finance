@@ -37,16 +37,27 @@ domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají je
   `HH:MM DD. MM. YYYY` v pražském čase (`formatDateTime`). Uložená data, API, MCP, hodnoty formulářových polí a
   datové sloupce CSV zůstávají v ISO. Nový text s datem musí jít přes tyto funkce.
 
-## Pohyby: rychlé pohledy, dny a detail (RFIN-85)
+## Pohyby: rychlé pohledy, dny a detail (RFIN-85, rozložení RFIN-91)
 
-- Nad filtrem jsou rychlé pohledy (Vše, Tento měsíc, Bez kategorie, Výdaje, Příjmy, Hotovost): jen odkazy s předvyplněnými
-  parametry filtru, nic se neukládá. Pohled je aktivní, když filtr přesně odpovídá.
-- Součty výběru (Příjmy, Výdaje, Rozdíl, Pohybů) jsou dlaždice nad tabulkou; počítá je dál dotaz podle pravidel ledgeru.
-- Tabulka je seskupená po dnech: hlavička dne ukazuje den v týdnu, počet a prostý součet pohybů dne na této stránce v Kč
-  (cizí měna bez kurzu se nesčítá a je přiznaná; den na okraji stránky „může pokračovat“). Není to souhrn ledgeru.
+- Hlavička: přepínač období Měsíc / Čtvrtletí / Rok / Vše a šipky na předchozí a další období (`txPeriod`, jen předvyplní
+  `od`/`do` v adrese; výchozí zůstává celá doba, jiné meze jsou „vlastní“ období). Vlastník má tlačítko Hotovostní
+  pohyb, všichni čtenáři Export CSV.
+- Rychlé pohledy (Vše, Bez kategorie s počtem ve zvoleném období, Jen výdaje, Jen příjmy, Hotovost) jsou jen odkazy
+  s předvyplněnými parametry; zachovají období, nic se neukládá. Pohled je aktivní, když filtr mimo období přesně odpovídá.
+- Hlavní filtry jsou v jedné řadě (hledání, účet, kategorie, osoba; výběr se odešle sám, bez JS tlačítkem Použít), ostatní
+  (vlastní období, podkategorie, směr, typ, rozdělení, kontrola výpisu, tagy) v panelu Další filtry se souhrnem všech
+  aktivních filtrů. Vedle je řádek součtů výběru (počet, příjmy, výdaje, bilance) z dotazu podle pravidel ledgeru.
+- Tabulka: Pohyb (protistrana, zpráva/VS/druh, stav výpisu), Kategorie (pohyb bez kategorie je zvýrazněný), Tagy, Osoba,
+  Účet, Částka; seskupená po dnech: hlavička dne ukazuje den v týdnu, počet a prostý součet pohybů dne na této stránce
+  v Kč (cizí měna bez kurzu se nesčítá a je přiznaná; den na okraji stránky „může pokračovat“). Není to souhrn ledgeru.
+  Stránkování je v patičce tabulky.
 - Klik na protistranu otevře boční detail (`?detail=id`, bez JS): jen pohyb z aktuální stránky, zařazení, bankovní údaje,
-  rozdělení, aktivní doklady (jen s `documents:read`) a odkazy na rozdělení, úpravu hotovosti a výpis. Úpravy zůstávají
-  v řádku tabulky.
+  rozdělení, aktivní doklady (jen s `documents:read`) a odkazy na rozdělení, úpravu hotovosti, výpis a (jen vlastník)
+  Pravidlo z pohybu: formulář nového pravidla předvyplněný protistranou, protiúčtem, účtem, směrem a kategorií; nic se
+  neuloží bez odeslání formuláře. Úpravy kategorie a tagů zůstávají v řádku tabulky.
+- Export CSV (`/pohyby/export.csv`) má stejné filtry jako seznam, středník a desetinnou čárku, nejvýš 20 000 pohybů
+  (víc odmítne s žádostí o užší filtr); text začínající znakem vzorce dostane apostrof. Odkaz Návrhy pravidel z oprav
+  je jen v Úkolech, Šablony rozdělení v patičce stránky.
 
 ## Účty: pokrytí výpisů (RFIN-86)
 

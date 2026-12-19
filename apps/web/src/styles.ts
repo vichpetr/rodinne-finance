@@ -906,6 +906,50 @@ a.kpi-card:hover { border-color: var(--text); }
 .ov-dl-icon { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); flex: none; }
 .ov-imports { font-size: 11.5px; }
 @media (max-width: 1100px) { .ov-grid, .ov-grid-wide { grid-template-columns: 1fr; } }
+/* Pohyby podle návrhu (RFIN-91). */
+.period-nav { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); min-height: 32px; padding: 0 4px; font-size: 12.5px; font-weight: 500; }
+.period-nav span { padding: 0 6px; white-space: nowrap; }
+.period-nav .icon-btn { width: 24px; height: 24px; min-height: 0; border: 0; font-size: 16px; text-decoration: none; color: var(--muted); display: inline-grid; place-items: center; }
+.period-nav .icon-btn:hover { color: var(--text); }
+.chip-count { color: var(--muted); font-variant-numeric: tabular-nums; }
+.chip-filter a[aria-current] .chip-count { color: inherit; opacity: .75; }
+.tx-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; margin: 12px 0 8px; }
+.tx-filterbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0; }
+.tx-filterbar select, .tx-filterbar button { width: auto; min-height: 30px; padding: 0 8px; font-size: 12px; border-radius: 6px; }
+.tx-filterbar select { max-width: 13rem; }
+.tx-search { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); padding: 0 8px; min-height: 30px; color: var(--muted); }
+.tx-search input { border: 0; outline: 0; background: transparent; padding: 0; min-height: 28px; width: 16rem; font-size: 12.5px; box-shadow: none; }
+.tx-search:focus-within { border-color: var(--text); }
+.tx-summary { margin: 0; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tx-summary b { font-weight: 600; color: var(--text); }
+.tx-summary b.pos { color: var(--ok); }
+section.tx-page details.filter-panel { margin: 0 0 12px; }
+section.tx-page details.filter-panel > summary { min-height: 0; padding: 6px 12px; gap: 8px; font-size: 12px; }
+section.tx-page details.filter-panel .fp-title { font-weight: 500; }
+.tx-list { padding: 0; margin: 0; overflow: hidden; min-width: 0; }
+.tx-list .table-wrap { border: 0; border-radius: 0; margin: 0; }
+.tx-list .tx-table th:first-child, .tx-list .tx-table td:first-child { padding-left: 16px; }
+.tx-list .tx-table th:last-child, .tx-list .tx-table td:last-child { padding-right: 16px; }
+.tx-table td { vertical-align: middle; }
+.tx-main { min-width: 14rem; overflow-wrap: anywhere; }
+.tx-sub { font-size: 11px; margin-top: 1px; }
+.tx-cat .tx-edit { min-width: 0; }
+.tx-cat .tx-edit select { min-height: 28px; padding: 0 6px; font-size: 12px; border-color: transparent; background-color: transparent; max-width: 16rem; }
+.tx-cat .tx-edit select:hover, .tx-cat .tx-edit select:focus { border-color: var(--border); background-color: var(--surface); }
+.tx-cat .tx-edit select:has(option[value=""]:checked) { border-color: var(--warn-text); background-color: var(--warn-bg); color: var(--warn-text); }
+.tx-cat [data-classified-note] { font-size: 10.5px; }
+.tx-cat [data-classified-note]:empty { display: none; }
+.tx-amount { font-weight: 600; }
+.tx-table tr.tx-day th { white-space: nowrap; }
+.tx-table td.col-account, .tx-table td.col-person { font-size: 12px; color: var(--muted); }
+.tx-cat > div > a { font-size: 11.5px; color: var(--muted); }
+section.tx-page .fp-head { flex-direction: row; align-items: baseline; gap: 8px; }
+section.tx-page .fp-summary { font-size: 11.5px; }
+.tx-empty { padding: 16px; margin: 0; }
+.tx-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 16px; border-top: 1px solid var(--border-row); font-size: 11.5px; }
+.tx-foot .pager { margin: 0; order: 2; }
+@media (max-width: 1300px) { .tx-page .col-account { display: none; } }
+@media (max-width: 1100px) { .tx-page .col-tags { display: none; } .tx-search input { width: 11rem; } }
 `;
 
 /** Krátký otisk obsahu do adresy souboru, aby prohlížeč po nasazení nebral starou verzi z mezipaměti. */

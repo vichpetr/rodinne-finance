@@ -253,7 +253,21 @@ export function ruleRoutes() {
     const tenant = c.get('tenant');
     requireOwner(tenant);
     tenant.require('transactions', 'write');
-    return formPage(c, { values: {} });
+    // Předvyplnění z pohybu (odkaz „Pravidlo z pohybu“); nic se neukládá, vlastník formulář potvrdí.
+    const prefill = [
+      'name',
+      'direction',
+      'accountId',
+      'categoryId',
+      'counterpartyExact',
+      'counterpartyAccount',
+    ];
+    const values = Object.fromEntries(
+      prefill
+        .map((key) => [key, (c.req.query(key) ?? '').trim().slice(0, 200)])
+        .filter(([, v]) => v),
+    );
+    return formPage(c, { values });
   });
 
   app.post('/', async (c) => {

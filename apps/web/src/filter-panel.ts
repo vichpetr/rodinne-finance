@@ -19,10 +19,11 @@ export function filterPanel(opts: {
   fields: string[];
   active: boolean;
   open?: boolean;
+  title?: string;
 }): string {
   return (
     `<details class="filter-panel"${opts.open ? ' open' : ''}>` +
-    `<summary>${icon('sliders', 20)}<span class="fp-head"><span class="fp-title">Filtr</span><span class="fp-summary" data-filter-summary>${escape(opts.summary)}</span></span><span class="fp-chevron">${icon('chevron', 18)}</span></summary>` +
+    `<summary>${icon('sliders', 20)}<span class="fp-head"><span class="fp-title">${escape(opts.title ?? 'Filtr')}</span><span class="fp-summary" data-filter-summary>${escape(opts.summary)}</span></span><span class="fp-chevron">${icon('chevron', 18)}</span></summary>` +
     `<form class="filters filter-grid" method="get" action="${escape(opts.action)}">${opts.fields.join('')}` +
     `<div class="filter-actions">${button('Použít', { icon: 'filter' })}${opts.active ? `<a href="${escape(opts.action)}">Zrušit filtry</a>` : ''}</div></form></details>`
   );
