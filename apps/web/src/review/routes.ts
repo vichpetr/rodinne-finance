@@ -29,7 +29,7 @@ import {
   shownExpectation,
   type ExpectationInput,
 } from './expectations';
-import { Context, GROUPS, type ReviewFilter, type Tone } from './read';
+import { Context, GROUPS, type ReviewFilter } from './read';
 
 const UNDOABLE = new Set(['review_saved', 'review_deleted']);
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -40,8 +40,6 @@ const HELP =
   '<p>Seznam jen čte: nic nepotvrzuje, nepáruje ani neopravuje. Každá položka odkazuje na detail nebo na stávající akci (Pohyby, Výpisy, E-maily, Ke schválení).</p>' +
   '<p>Chybějící výpis se hlásí jen u účtu s výslovně nastaveným očekávaným výpisem (jak často chodí, od kdy se sleduje a lhůta po konci období). Období před začátkem sledování, neukončené období a období ve lhůtě se nehlásí. Pokrytí se počítá jako sjednocení dnů nahraných výpisů, překryvy se nesčítají.</p>' +
   '<p>Nesedící zůstatek je jen odchylka podle samotného výpisu (počáteční zůstatek + pohyby ≠ konečný). Výpis bez zůstatků (CSV, XLSX) je neověřitelný, ne nesedící ani potvrzený. Pohyb navázaný na výpis neznamená, že jsou nahrané všechny výpisy účtu. Platba z oznámení banky je předběžná a není důkazem zaúčtování.</p>';
-
-const TONE_CLASS: Record<Tone, string> = { error: ' tile-error', warn: ' tile-warn', info: '' };
 
 type Query = { od: string; do: string; ucet: string; osoba: string };
 
@@ -128,13 +126,22 @@ export function reviewRoutes() {
       const first = counts.findIndex((n) => n.total > 0);
       return first;
     })();
-    const tiles = groups
-      .map((g, i) => {
-        const n = counts[i]!;
-        const current = i === selectedIndex ? ' aria-current="true"' : '';
-        return `<a class="tile tile-link${n.total ? TONE_CLASS[g.tone] : ' tile-zero'}" href="${escape(href(base(scope), { ...q, skupina: g.key }))}"${current}><div class="tile-label">${escape(g.label)}</div><div class="hero">${n.total}${n.truncated ? '+' : ''}</div></a>`;
-      })
-      .join('');
+    const chip = (g: (typeof groups)[number], i: number) => {
+      const n = counts[i]!;
+      const current = i === selectedIndex ? ' aria-current="true"' : '';
+      const tone = n.total ? ` rv-${g.tone}` : '';
+      return `<a class="rv-group${tone}" href="${escape(href(base(scope), { ...q, skupina: g.key }))}"${current}><span class="rv-label">${escape(g.label)}</span> <span class="chip-count rv-count">${n.total}${n.truncated ? '+' : ''}</span></a>`;
+    };
+    const open = groups.map((g, i) => (counts[i]!.total ? chip(g, i) : '')).join('');
+    const empty = groups.filter((_, i) => !counts[i]!.total);
+    const emptyCurrent = empty.some((g) => groups.indexOf(g) === selectedIndex);
+    const tiles =
+      (open
+        ? `<nav class="chip-filter rv-groups" aria-label="Skupiny s nálezy">${open}</nav>`
+        : '') +
+      (empty.length
+        ? `<details class="rv-empty"${emptyCurrent || !open ? ' open' : ''}><summary>Bez nálezů (${empty.length})</summary><nav class="chip-filter rv-groups" aria-label="Skupiny bez nálezů">${empty.map((g) => chip(g, groups.indexOf(g))).join('')}</nav></details>`
+        : '');
     const filterActive = Object.values(q).some(Boolean);
     const filters = filterForm(
       base(scope),
@@ -196,7 +203,7 @@ export function reviewRoutes() {
             .join('')}</tbody></table></div>`
         : '<p class="muted">V této skupině nic není.</p>';
       list =
-        `<section aria-labelledby="skupina"><h2 id="skupina">${escape(group.label)}</h2><p class="muted">${escape(group.description)}</p>` +
+        `<section class="card rv-list" aria-labelledby="skupina"><div class="card-head"><div><h2 id="skupina">${escape(group.label)}</h2><p class="muted small">${escape(group.description)}</p></div></div>` +
         (bulk ? `<p>${linkButton(bulk.label, bulk.href, { variant: 'secondary' })}</p>` : '') +
         notes.join('') +
         rows +
@@ -213,7 +220,7 @@ export function reviewRoutes() {
       await tenantPage(
         c,
         'Ke kontrole',
-        `<h1>Ke kontrole ${infoTip('ke-kontrole', HELP, 'Jak seznam funguje')}</h1>${filters}<div class="tiles">${tiles}</div>${unsetNote}${list}`,
+        `<div class="page-header"><div><h1>Ke kontrole ${infoTip('ke-kontrole', HELP, 'Jak seznam funguje')}</h1><div class="page-sub">Co čeká na vaši kontrolu. Seznam jen čte, každá položka vede na detail nebo akci.</div></div></div>${tiles}${filters}${list}${unsetNote}`,
         { toasts: toasts(c) },
       ),
     );

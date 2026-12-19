@@ -430,3 +430,12 @@ s `transactions:read`; host bez tohoto modulu dostane 403 a položku v menu nevi
 vidí stav konfigurace odesílání, nastavení (obyčejný formulář se snímkem `stav`), příjemce z aktuálních členů,
 historii odeslání s ručním „Poslat znovu“ (povinné vysvětlení) a posledních 10 změn s Vrátit. Po každé změně
 nastavení hláška s Vrátit. Kontrakt v docs/monthly-summary.md.
+
+## Ke kontrole a Rozpočet podle návrhu (RFIN-94)
+
+- Ke kontrole: hlavička stránky, místo mřížky dlaždic přepínač skupin jen se skupinami, ve kterých něco je (počet
+  barevně podle závažnosti); prázdné skupiny jsou sbalené pod „Bez nálezů (N)“ a dají se dál otevřít. Vybraná skupina
+  je karta se seznamem. Počty a podmínky skupin se nemění.
+- Rozpočet: hlavička s tlačítkem Přehledy, řada souhrnných karet (pravidelné platby zaplaceno a očekáváno z evidence,
+  nahodilé, mimořádné, neurčená pravidelnost; částky po měnách, nic se nepřepočítává) a sekce jako karty. Souhrn
+  frekvence je řada polí místo seznamu. Výpočty beze změny.

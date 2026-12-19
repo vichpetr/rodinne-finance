@@ -19,7 +19,7 @@ import type { Frequency } from '../subscriptions/schedule';
 import type { TenantScope } from '../tenancy';
 import { categoryOptions, type CategoryOption } from '../transactions';
 import type { AppEnv } from '../types';
-import { button, callout, confirmAction, confirmed, infoTip } from '../ui';
+import { button, callout, confirmAction, confirmed, infoTip, linkButton } from '../ui';
 import {
   addMoney,
   LOAN_ROLES,
@@ -111,6 +111,10 @@ const str = (v: unknown) => (typeof v === 'string' ? v : '');
 const base = (scope: TenantScope) => `/t/${encodeURIComponent(scope.tenantId)}/rozpocet`;
 
 /** Částky po měnách; prázdná mapa je „žádné“, nikdy součet různých měn. */
+function kpi(label: string, value: string, sub: string): string {
+  return `<div class="kpi-card"><div class="kpi-title">${escape(label)}</div><div class="kpi-value">${escape(value)}</div><div class="kpi-foot">${escape(sub)}</div></div>`;
+}
+
 function moneyMap(map: MoneyMap, sign = 1n, empty = '–'): string {
   const parts = [...map.entries()]
     .filter(([, v]) => v !== 0n)
@@ -559,6 +563,8 @@ export function budgetRoutes() {
           ),
         );
 
+      const regularPaid: MoneyMap = new Map();
+      const regularExpected: MoneyMap = new Map();
       const sections = FREQUENCY_SECTIONS.map(([freq, title]) => {
         const subLines = subs.filter((s) => s.frequency === freq).map((s) => lines.get(s.id)!);
         const expectedAnnual: MoneyMap = new Map(),
@@ -573,6 +579,8 @@ export function budgetRoutes() {
         }
         const rows = byBucket(freq);
         const t = totalsLine(rows);
+        for (const [cur, v] of t.all.amount) addMoney(regularPaid, cur, v);
+        for (const [cur, v] of expectedPeriod) addMoney(regularExpected, cur, v);
         const summary = `<dl class="budget-summary"><dt>Roční očekávaný náklad (evidované platby)</dt><dd>${escape(moneyMap(expectedAnnual, 1n, subscriptionsVisible ? 'nic' : 'nedostupné'))}${unpriced ? ` <span class="muted">(bez ceny: ${unpriced} splatností – neznámé, ne nula)</span>` : ''}</dd><dt>Očekáváno ve zvoleném období</dt><dd>${escape(moneyMap(expectedPeriod, 1n, subscriptionsVisible ? 'nic' : 'nedostupné'))}</dd><dt>Skutečně zaplaceno v období (pohyby této frekvence)</dt><dd>${escape(moneyMap(t.all.amount, -1n, '0'))} <span class="muted">· ${escape(czkText(t.all.czk, t.all.missing, -1n))} · pohybů ${t.all.n}${t.detected.n ? `, z toho odhad detekce ${escape(moneyMap(t.detected.amount, -1n, '0'))}` : ''}</span></dd></dl>`;
         return `<section aria-labelledby="sekce-${freq}"><h2 id="sekce-${freq}">${title}</h2>${summary}${subscriptionsVisible ? `<h3>Evidované platby</h3>${subscriptionTable(subLines)}` : ''}<h3>Skutečné pohyby</h3>${actualTable(rows, labels, true)}</section>`;
       }).join('');
@@ -596,8 +604,31 @@ export function budgetRoutes() {
         ? `<details class="card"><summary>Přidat pronajímanou nemovitost</summary><form method="post" action="${base(scope)}/nemovitosti" class="stack"><input type="hidden" name="pozadavek" value="${crypto.randomUUID()}"><label>Název <input name="nazev" maxlength="${MAX_NAME}" required placeholder="Pronajímaná nemovitost"></label><label>Poznámka <input name="poznamka" maxlength="${MAX_NOTE}"></label><div class="actions">${button('Přidat', { icon: 'plus' })}</div></form></details>`
         : '';
       body =
-        `<div class="budget reports"><p><a href="/t/${encodeURIComponent(scope.tenantId)}/prehledy?${escape(query(p))}">← Přehledy</a></p>` +
-        `<h1>Rozpočet ${infoTip('rozpocet', HELP, 'Jak rozpočet počítá')}</h1>${filters(base(scope), p, lists, Boolean(c.req.query('od') || c.req.query('do') || p.filter.account || p.filter.person), today)}` +
+        `<div class="budget reports"><div class="page-header"><div><h1>Rozpočet ${infoTip('rozpocet', HELP, 'Jak rozpočet počítá')}</h1><div class="page-sub">Očekávané platby z evidence proti skutečným výdajům za zvolené období, podle pravidelnosti.</div></div>` +
+        `<div class="header-controls">${linkButton('Přehledy', `/t/${encodeURIComponent(scope.tenantId)}/prehledy?${query(p)}`, { variant: 'secondary', icon: 'finance' })}</div></div>` +
+        filters(
+          base(scope),
+          p,
+          lists,
+          Boolean(c.req.query('od') || c.req.query('do') || p.filter.account || p.filter.person),
+          today,
+        ) +
+        `<div class="kpi-row bd-kpis">` +
+        kpi(
+          'Pravidelné platby',
+          moneyMap(regularPaid, -1n, '0'),
+          subscriptionsVisible
+            ? `očekáváno z evidence: ${moneyMap(regularExpected, 1n, 'nic')}`
+            : 'měsíční, čtvrtletní a roční',
+        ) +
+        kpi('Nahodilé výdaje', moneyMap(ti.amount, -1n, '0'), `pohybů ${ti.n}`) +
+        kpi('Mimořádné výdaje', moneyMap(extraOut.amount, -1n, '0'), 'mimo běžné výdaje') +
+        kpi(
+          'Neurčená pravidelnost',
+          moneyMap(tu.amount, -1n, '0'),
+          `pohybů ${tu.n} · frekvence neznámá`,
+        ) +
+        `</div>` +
         notices.join('') +
         (await loanSection(scope, today)) +
         sections +
