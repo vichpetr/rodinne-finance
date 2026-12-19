@@ -208,7 +208,7 @@ export async function householdOverview(c: Context<AppEnv>) {
   return c.html(
     await tenantPage(
       c,
-      'Domácnost',
+      'Přehled',
       `<div class="overview"><h1>Přehled domácnosti</h1>${tiles}<div class="overview-grid">${attention}${monthBlock}</div></div>`,
       { badges },
     ),

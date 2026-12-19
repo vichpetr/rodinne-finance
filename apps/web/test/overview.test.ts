@@ -220,16 +220,17 @@ describe('přehled domácnosti', () => {
 });
 
 describe('stránky Výpisy a E-maily', () => {
-  it('menu vede na samostatnou stránku E-maily', async () => {
+  it('E-maily jsou samostatná stránka v záložkách Účty a výpisy', async () => {
     const html = await overview('owner');
-    expect(html).toContain('href="/t/t1/emaily"');
+    expect(html).toContain('href="/t/t1/ucty"');
     expect(html).not.toContain('/vypisy/email');
     expect(html).not.toMatch(/<h2[^>]*>Moduly/);
     const emails = await (await request('/t/t1/emaily', 'owner')).text();
     expect(emails).toContain('<h1>E-maily</h1>');
-    expect(emails).toMatch(/class="nav-item active" href="\/t\/t1\/emaily"/);
+    expect(emails).toMatch(/class="nav-item active" href="\/t\/t1\/ucty"/);
+    expect(emails).toMatch(/class="cat-tab active" href="\/t\/t1\/emaily"/);
     const statements = await (await request('/t/t1/vypisy', 'owner')).text();
-    expect(statements).toMatch(/class="nav-item active" href="\/t\/t1\/vypisy"/);
+    expect(statements).toMatch(/class="cat-tab active" href="\/t\/t1\/vypisy"/);
     expect(statements).not.toContain('Povolení odesílatelé');
     expect(statements).toContain('href="/t/t1/emaily"');
   });

@@ -121,7 +121,7 @@ describe('stránka Pravidla – čtení', () => {
     expect(html).toContain('href="/t/t1/pravidla/r1/upravit"');
     expect(html).not.toContain('href="/t/t1/pravidla/rl/upravit"');
     expect(html).toContain('action="/t/t1/pravidla/rl/smazat"');
-    expect(html).toMatch(/class="nav-item active" href="\/t\/t1\/pravidla" aria-current="page"/);
+    expect(html).toMatch(/class="cat-tab active" href="\/t\/t1\/pravidla" aria-current="page"/);
   });
 
   it('hledání filtruje na serveru a bez návrhů pruh chybí', async () => {
