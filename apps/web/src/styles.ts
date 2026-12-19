@@ -994,7 +994,7 @@ a.acc-name:hover { text-decoration: underline; }
 .doc-upload form { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .doc-upload .dropzone { flex: 1 1 24rem; margin: 0; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 14px 16px; gap: 6px 12px; }
 .doc-upload .dropzone input[type="file"] { flex-basis: 100%; }
-.doc-pending-list { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(22rem, 1fr)); gap: 12px; }
+.doc-pending-list { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(22rem, 100%), 1fr)); gap: 12px; }
 .documents .doc-pending-list > li { margin: 0; }
 .doc-pending { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .doc-pending p { margin: 0; }
@@ -1013,7 +1013,7 @@ a.acc-name:hover { text-decoration: underline; }
 .documents .doc-linked th.doc-col-items { width: 8rem; }
 .doc-more { margin: 0 0 12px; }
 .doc-more > summary { cursor: pointer; font-weight: 600; }
-.doc-more-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: 12px; margin-top: 12px; }
+.doc-more-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: 12px; margin-top: 12px; }
 .doc-more-grid .card { margin: 0; box-shadow: none; }
 /* Nastavení se svislým menu (RFIN-94). */
 .settings-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 24px; align-items: start; }
