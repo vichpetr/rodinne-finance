@@ -989,6 +989,87 @@ describe('schválení chybějícího účtu z výpisu', () => {
     expect(form).toMatch(/<option value="current" selected>/);
   });
 
+  it('výpis měnového podúčtu se stejným číslem čeká na vlastní účet v té měně', async () => {
+    await env.DB.prepare("DELETE FROM accounts WHERE id = 'a3'").run();
+    const pending = await importStatement(await scopeFor('owner'), env.FILES, {
+      data: new TextEncoder().encode(RB_CSV.replace(';CZK;', ';EUR;')),
+      filename: 'rb-eur.csv',
+      source: 'upload',
+      userId: 'owner',
+    });
+    expect(pending).toMatchObject({
+      status: 'needs_review',
+      message: 'Účet 1111111111/9901 v měně EUR není v této rodině evidovaný',
+    });
+    expect(missingAccountOf(pending.message)).toEqual({
+      accountNumber: '1111111111/9901',
+      number: '1111111111',
+      bankCode: '9901',
+      currency: 'EUR',
+    });
+
+    const headers = { cookie: await cookie('owner'), origin: BASE };
+    const form = await (
+      await app.request(`${BASE}/t/t1/ucty/novy?vypis=${pending.statementId}`, { headers }, env)
+    ).text();
+    expect(form).toContain('v měně EUR, který rodina zatím nemá');
+    expect(form).toContain('name="currency" value="EUR"');
+
+    const res = await app.request(
+      `${BASE}/t/t1/ucty/novy`,
+      {
+        method: 'POST',
+        headers,
+        body: new URLSearchParams({
+          vypis: pending.statementId,
+          name: 'Podnikatelský EUR',
+          number: '000000-1111111111',
+          bank_code: '9901',
+          kind: 'current',
+          currency: 'EUR',
+        }),
+      },
+      env,
+    );
+    expect(res.status).toBe(303);
+    const created = await env.DB.prepare(
+      "SELECT id FROM accounts WHERE tenant_id = 't1' AND currency = 'EUR'",
+    ).first<{ id: string }>();
+    const st = await env.DB.prepare('SELECT account_id, status FROM statements').all();
+    expect(st.results).toEqual([{ account_id: created!.id, status: 'imported' }]);
+
+    const czk = await importStatement(await scopeFor('owner'), env.FILES, {
+      data: new TextEncoder().encode(RB_CSV),
+      filename: 'rb.csv',
+      source: 'upload',
+      userId: 'owner',
+    });
+    expect(czk.status).toBe('imported');
+    const czkRow = await env.DB.prepare('SELECT account_id FROM statements WHERE id = ?1')
+      .bind(czk.statementId)
+      .first();
+    expect(czkRow).toEqual({ account_id: 'a1' });
+
+    const again = await app.request(
+      `${BASE}/t/t1/ucty/novy`,
+      {
+        method: 'POST',
+        headers,
+        body: new URLSearchParams({
+          name: 'Další EUR',
+          number: '000000-1111111111',
+          bank_code: '9901',
+          kind: 'current',
+          currency: 'EUR',
+        }),
+      },
+      env,
+    );
+    expect(await again.text()).toContain(
+      'Účet s tímto číslem a měnou už je evidovaný („Podnikatelský EUR“)',
+    );
+  });
+
   it('nabízí schválení jen u výpisu, kterému chybí účet', async () => {
     const res = await app.request(
       `${BASE}/t/t1/ucty/novy?vypis=neexistuje`,
