@@ -569,6 +569,85 @@ export async function monthComparison(
   }
 }
 
+export type OverviewMonth = {
+  /** Haléře v Kč; `incomplete` = některé pohyby nemají kurz nebo typ, částka je známý mezisoučet. */
+  income: number;
+  expense: number;
+  balance: number;
+  count: number;
+  incomplete: boolean;
+};
+export type OverviewCategory = {
+  id: string;
+  name: string;
+  expense: number;
+  previous: number;
+  incomplete: boolean;
+};
+
+/**
+ * Data přehledu domácnosti (RFIN-90): měsíc a předchozí měsíc stejným výpočtem jako Přehledy a výdaje měsíce
+ * podle hlavních (kořenových) kategorií přes strom kategorií. Null, když částky nejde bezpečně vyčíslit.
+ */
+export async function overviewMonth(
+  tenant: TenantScope,
+  month: string,
+): Promise<{
+  current: OverviewMonth;
+  previous: OverviewMonth;
+  categories: OverviewCategory[];
+} | null> {
+  const prev = addMonths(month, -1);
+  try {
+    const [cur, before, tree, roots] = await tenant.batch([
+      summaryStatement(tenant, withPeriod(new Where(), month, month)),
+      summaryStatement(tenant, withPeriod(new Where(), prev, prev)),
+      categoryTreeStatement(tenant, new Where(), 'expense', [month, month], [prev, prev]),
+      tenant.prepare('SELECT id, name FROM categories WHERE tenant_id = ?1 AND parent_id IS NULL'),
+    ]);
+    const a = cur!.results[0] as Summary | undefined;
+    const b = before!.results[0] as Summary | undefined;
+    if (!a || !b || a.unsafe || b.unsafe) return null;
+    const month_ = (r: Summary): OverviewMonth => ({
+      income: known(r, 'income'),
+      expense: -known(r, 'expense'),
+      balance: balanceOf(r),
+      count: n(r, 'count'),
+      incomplete: missing(r, ['income', 'expense']) > 0 || Number(r.untyped ?? 0) > 0,
+    });
+    const rootNames = new Map(
+      (roots!.results as { id: string; name: string }[]).map((r) => [r.id, r.name]),
+    );
+    const byRoot = new Map<string, OverviewCategory>();
+    for (const row of tree!.results as (Summary & {
+      level: string;
+      period: string;
+      group_id: string | null;
+    })[]) {
+      if (row.level !== 'tree' || !row.group_id || !rootNames.has(row.group_id) || row.unsafe)
+        continue;
+      const entry = byRoot.get(row.group_id) ?? {
+        id: row.group_id,
+        name: rootNames.get(row.group_id)!,
+        expense: 0,
+        previous: 0,
+        incomplete: false,
+      };
+      if (row.period === 'current') {
+        entry.expense = -known(row, 'expense');
+        entry.incomplete = n(row, 'expense_missing') > 0;
+      } else entry.previous = -known(row, 'expense');
+      byRoot.set(row.group_id, entry);
+    }
+    const categories = [...byRoot.values()]
+      .filter((c) => c.expense > 0)
+      .sort((x, y) => y.expense - x.expense);
+    return { current: month_(a), previous: month_(b), categories };
+  } catch {
+    return null;
+  }
+}
+
 export function reportRoutes() {
   const app = new Hono<AppEnv>();
   app.get('/', async (c) => {

@@ -227,17 +227,23 @@ pravidla (`enabled = 1`) v pořadí klasifikace (`priority`, `created_at`, `id`)
 
 `/t/:tenantId/` (`apps/web/src/overview.ts`) je jen ke čtení a nic nezapisuje.
 
-- **Dlaždice**: sledované účty, pohyby, bez kategorie (odkaz na `/pohyby?kategorie=bez`), poslední pohyb.
-- **Vyžaduje pozornost** bere počty z `loadBadges` (stejný dotaz jako odznaky menu a ikona Ke schválení v horní
-  liště, `pending` = `pendingChanges` + `pendingRules`), takže ke schválení i e-maily od nepovoleného odesílatele
-  (posledních 30 dní) vidí jen vlastník. Výpisy s chybou (`failed`, odkaz `/vypisy?stav=failed`) a výpisy čekající na
-  účet (`needs_review` s chybou „Účet … není v této rodině evidovaný“, odkaz `/vypisy?stav=needs_review`) vidí každý
-  s `transactions:read`. E-maily vedou na `/emaily?stav=sender_not_allowed` a ukazují se jen s `transactions:write`
-  (stejně jako položka menu). Bez položek blok napíše, že nic nečeká.
-- **Aktuální měsíc** (pražský čas): příjmy, výdaje a bilance celé domácnosti z `monthTotals` v `reports.ts`, tedy
-  stejný dotaz a formát jako dlaždice Finančního přehledu (Kč na haléře, „známý mezisoučet“ při chybějícím přepočtu).
-  Když částky nejde bezpečně vyčíslit, ukáže se upozornění místo čísel. Pod tím tři poslední nahrané výpisy (odkaz
-  `/vypisy?id=`).
+- **Rozložení podle návrhu (RFIN-90)**: hlavička s měsícem (odkaz na Reporty) a hotovostním pohybem, karty Čisté
+  jmění (jen s modulem `networth`, `netWorthOn` k dnešku v primární měně; neúplné = známý mezisoučet a počet položek
+  bez ocenění), Příjmy, Výdaje a Bilance aktuálního měsíce, pod nimi řádky „k vyřešení“, Výdaje měsíce podle hlavních
+  kategorií (proti minulému měsíci), Investice (jen s modulem, `productPerformance` po měnách, bez grafu), posledních
+  8 pohybů (bankovní i hotovost, odkaz na detail v Pohybech) a Nejbližší termíny (smlouvy s modulem `contracts` přes
+  `deadlinesOverview`, končící záruky s modulem dokladů, 45 dní).
+- **Řádky k vyřešení** berou počty z `loadBadges` (stejný dotaz jako odznaky menu a Úkoly v horní liště, `pending` =
+  `pendingChanges` + `pendingRules`): pohyby bez kategorie (`/pohyby?kategorie=bez`), ke schválení a e-maily od
+  nepovoleného odesílatele (posledních 30 dní) vidí jen vlastník. Výpisy s chybou (`failed`, odkaz `/vypisy?stav=failed`)
+  a výpisy čekající na účet (`needs_review` s chybou „Účet … není v této rodině evidovaný“, odkaz
+  `/vypisy?stav=needs_review`) vidí každý s `transactions:read`. E-maily vedou na `/emaily?stav=sender_not_allowed`
+  a ukazují se jen s `transactions:write` (stejně jako položka menu). Bez položek blok napíše, že nic nečeká.
+- **Aktuální měsíc** (pražský čas): příjmy, výdaje a bilance celé domácnosti z `overviewMonth` v `reports.ts`, tedy
+  stejný dotaz jako Reporty (Kč na haléře, „známý mezisoučet“ při chybějícím přepočtu nebo typu); šipka s procenty je
+  změna proti minulému měsíci. Výdaje podle kategorií jdou přes strom kategorií (`categoryTreeStatement`, kořenové
+  kategorie). Když částky nejde bezpečně vyčíslit, ukáže se upozornění místo čísel. Dole poslední nahraný výpis
+  (odkaz `/vypisy?id=`).
 - Host bez `transactions:read` se dál přesměruje na Doklady nebo Investice; host bez obou modulů dostane místo 403
   stránku s upozorněním, že jeho přístup nezahrnuje žádný přehled (bez jakýchkoli bankovních dat).
 - **Výpisy** (`/vypisy`) jsou jen nahrané výpisy: nahrávání, filtry, stránkování, Zpracovat znovu, Schválit účet a
