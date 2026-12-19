@@ -583,7 +583,7 @@ export function accountRoutes() {
       return `<a href="${escape(q ? `${base}?${q}` : base)}"${closed === closedView ? ' aria-current="page"' : ''}>${label} <span class="chip-count">${n}</span></a>`;
     };
     const toolbar =
-      `<div class="acc-toolbar"><form class="tx-filterbar" method="get" action="${escape(base)}" role="search" aria-label="Hledat účet">` +
+      `<div class="acc-toolbar"><form class="filter-bar" method="get" action="${escape(base)}" role="search" aria-label="Hledat účet">` +
       `<label class="tx-search">${icon('search', 16)}<input type="search" name="hledat" value="${escape(search)}" placeholder="Název, číslo účtu, vlastník…" aria-label="Hledat účet"></label>` +
       `${closedView ? '<input type="hidden" name="stav" value="uzavrene">' : ''}</form>` +
       `<nav class="chip-filter" aria-label="Stav účtů">${toggle('Aktivní', false, activeCount)}${toggle('Uzavřené', true, closedCount)}</nav>` +

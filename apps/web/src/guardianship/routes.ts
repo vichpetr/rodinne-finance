@@ -1,3 +1,4 @@
+import { filterSubmit } from '../filter-panel';
 import { Hono, type Context } from 'hono';
 import { investmentMoney } from '../investments/money';
 import { escape, formatDate, formatMonth, tenantPage } from '../layout';
@@ -290,7 +291,7 @@ function reportPage(
     const m = `${year}-${String(i + 1).padStart(2, '0')}`;
     return [m, formatMonth(m)] as [string, string];
   });
-  const filterForm = `<form method="get" action="${b}/${year}#dorovnani" class="inline">${data.report.asOf !== `${year}-12-31` ? `<input type="hidden" name="k" value="${escape(data.report.asOf)}">` : ''}<label>Měsíc <select name="pm">${options(monthOptions, pick.month || null, 'všechny')}</select></label><label>Text nebo částka <input name="ph" maxlength="100" value="${escape(pick.text)}"></label>${button('Filtrovat', { variant: 'secondary' })}</form>`;
+  const filterForm = `<form class="filter-bar" data-autosubmit method="get" action="${b}/${year}#dorovnani">${data.report.asOf !== `${year}-12-31` ? `<input type="hidden" name="k" value="${escape(data.report.asOf)}">` : ''}<label>Měsíc <select name="pm">${options(monthOptions, pick.month || null, 'všechny')}</select></label><label>Text nebo částka <input name="ph" maxlength="100" value="${escape(pick.text)}"></label>${filterSubmit('Filtrovat')}</form>`;
   const linkForm = `<details class="card no-print" id="dorovnani"${filtered || pick.page > 1 ? ' open' : ''}><summary>Navázat dorovnání na skutečný pohyb</summary>${filterForm}${notice}<form method="post" action="${b}/dorovnani" class="stack"><input type="hidden" name="rok" value="${year}"><label>Pohyb rodiny <select name="pohyb" required>${options(candidates, null, 'vyberte')}</select></label><label>Náklad (nepovinné, přiřadí se rovnou) <select name="naklad">${options(unsettledCosts, null, 'později')}</select></label><label>Přiřazená částka (nepovinné) <input name="castka" inputmode="decimal"></label><label>Poznámka <input name="poznamka" maxlength="1000"></label>${reasonField('Dorovnání nákladů opatrovníka')}${submit()}</form><p class="muted">Dorovnání je jen skutečný pohyb; příspěvek, předplatné ani schválený nárok se za proplacení nepovažují. Jeden pohyb lze použít jen jednou.</p></details>`;
   const otherPeriod = r.otherPeriodReimbursements.length
     ? `<ul>${r.otherPeriodReimbursements.map((o) => `<li>${escape(`${formatDate(o.paidOn)}: ${money(o.signedMinor, o.currency)} za náklad ze dne ${formatDate(o.incurredOn)} (${o.purpose})`)}</li>`).join('')}</ul><p class="muted">Tyto částky nejsou výdajem tohoto roku; náklad patří do roku svého vzniku.</p>`
@@ -323,7 +324,7 @@ function reportPage(
     ${callout('warning', `<p><strong>${escape(DRAFT_NOTICE)}</strong></p>`)}
     <p>${settings.ward_label ? `Opatrovanec: ${escape(settings.ward_label)}. ` : ''}${settings.case_ref ? `Spisová značka: ${escape(settings.case_ref)}. ` : ''}Období ${escape(formatDate(r.period.from))} – ${escape(formatDate(r.period.to))}; stav podkladů k ${escape(formatDate(r.asOf))}; sestaveno ${escape(formatDate(data.today))}.</p>
     ${status}
-    <form method="get" class="inline no-print"><label>Stav k datu <input type="date" name="k" value="${escape(r.asOf)}" min="${year}-01-01" max="${year}-12-31"></label>${button('Zobrazit', { variant: 'secondary' })}</form>
+    <form class="filter-bar" data-autosubmit method="get"><label>Stav k datu <input type="date" name="k" value="${escape(r.asOf)}" min="${year}-01-01" max="${year}-12-31"></label>${filterSubmit('Zobrazit')}</form>
     <p class="no-print"><a href="${b}/${year}/export.csv?k=${escape(r.asOf)}">Stáhnout CSV</a> · Tisk přes prohlížeč (Ctrl+P); formuláře se netisknou.</p>
     <h2>Poznámky k úplnosti</h2>${gaps}
     <h2>Zůstatky a kontrola návaznosti</h2><p class="muted">Zůstatky jen z výpisů. Počáteční a konečný zůstatek s pohyby účtu musí dát rozdíl nula; jinak výpis nebo pohyby chybí.</p>${accountsSection(r)}

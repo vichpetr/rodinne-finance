@@ -1,3 +1,4 @@
+import { filterSubmit } from '../filter-panel';
 import { Hono } from 'hono';
 import { applyChanges, ChangeError, revertChangeSet } from '../changes';
 import { formResult } from '../flash';
@@ -161,14 +162,12 @@ export function recurrenceRoutes() {
       };
     });
     const monthName = formatMonth(month);
-    const select = `<form class="inline filters" method="get" action="${escape(base)}"><label>Měsíc <select name="mesic">${months
+    const select = `<form class="filter-bar" data-autosubmit method="get" action="${escape(base)}"><label>Měsíc <select name="mesic">${months
       .map(
         (m) =>
           `<option value="${m}"${m === month ? ' selected' : ''}>${escape(formatMonth(m))}${m === current ? ' (tento)' : ''}</option>`,
       )
-      .join(
-        '',
-      )}</select></label>${button('Zobrazit', { variant: 'secondary', icon: 'filter' })}</form>`;
+      .join('')}</select></label>${filterSubmit('Zobrazit')}</form>`;
     const tiles =
       '<div class="tiles">' +
       tile('Nutné náklady', amounts(t.essential), unknownNote(t.essential).trim()) +

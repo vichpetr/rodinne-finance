@@ -4,9 +4,9 @@ import { CATEGORY_CLOSURE_CTE } from './category-tree';
 import { partCzkSql, splitJoinSql } from './splits/sql';
 import { callout, linkButton, pageHeader } from './ui';
 import { escape, formatMonth, page, tenantPage } from './layout';
-import { filterPanel, filterSummary, periodField } from './filter-panel';
+import { filterBar, periodField } from './filter-panel';
 import { selectField, Where } from './listing';
-import { periodLabel, periodPresets } from './period';
+import { periodPresets } from './period';
 import { pragueDate } from './recurrence/run';
 import { PERSON_SQL } from './transactions';
 import { aggregateColumns, KINDS } from './financial-summary';
@@ -780,15 +780,8 @@ export function reportRoutes() {
       ${total.uncategorized ? callout('info', `<p>Pohyby bez kategorie: ${total.uncategorized}. Určený typ se do součtů počítá. <a href="${escape(drill({ kategorie: 'bez' }))}">Zobrazit pohyby bez kategorie</a></p>`) : ''}`;
     const personNames = new Map(lists.persons.map((p) => [p.id, p.name]));
     const presets = periodPresets(pragueDate(), 'month', { capAtCurrentMonth: true });
-    const filters = filterPanel({
+    const filters = filterBar({
       action: base,
-      summary: filterSummary([
-        periodLabel(from, to, presets),
-        filter.ucet &&
-          `Účet: ${lists.accounts.find((a) => a.id === filter.ucet)?.name ?? 'neznámý účet'}`,
-        filter.osoba &&
-          `Osoba: ${filter.osoba === 'bez' ? 'vlastník účtu neznámý' : (personNames.get(filter.osoba) ?? 'neznámá osoba')}`,
-      ]),
       active: Boolean(q('od') || q('do') || filter.ucet || filter.osoba),
       fields: [
         periodField({

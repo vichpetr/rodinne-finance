@@ -1,3 +1,4 @@
+import { filterSubmit } from '../filter-panel';
 import { Hono, type Context } from 'hono';
 import { investmentMoney } from '../investments/money';
 import { escape, formatDate, tenantPage } from '../layout';
@@ -256,7 +257,7 @@ export function contractRoutes() {
       sectionCard(
         'sekce-terminy',
         'Nadcházející termíny',
-        `<form method="get" class="inline"><label>Na dní <input type="number" name="dni" min="1" max="730" value="${days}"></label>${button('Zobrazit', { variant: 'secondary' })}</form>` +
+        `<form class="filter-bar" data-autosubmit method="get"><label>Na dní <input type="number" name="dni" min="1" max="730" value="${days}"></label>${filterSubmit('Zobrazit')}</form>` +
           `<p>Období ${escape(formatDate(overview.period.from))} – ${escape(formatDate(overview.period.to))}.</p>` +
           eventRows(overview.events, scope, true) +
           (overview.complete
@@ -378,7 +379,7 @@ export function contractRoutes() {
       }) =>
         `${escape(formatDate(t.bookedAt))} · ${t.amountMinor !== undefined ? money(t.amountMinor, k.currency) : ''} · ${escape(t.counterpartyName ?? 'neuvedená protistrana')} · ${escape(t.accountName ?? '')}`;
       payments =
-        `<h2>Úhrady</h2><form method="get" class="inline"><label>Od <input type="date" name="od" value="${escape(from)}"></label><label>Do <input type="date" name="do" value="${escape(to)}"></label>${button('Zobrazit', { variant: 'secondary' })}</form>` +
+        `<h2>Úhrady</h2><form class="filter-bar" data-autosubmit method="get"><label>Od <input type="date" name="od" value="${escape(from)}"></label><label>Do <input type="date" name="do" value="${escape(to)}"></label>${filterSubmit('Zobrazit')}</form>` +
         (pv.scheduleKnown
           ? ''
           : callout(

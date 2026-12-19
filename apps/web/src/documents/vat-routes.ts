@@ -1,3 +1,4 @@
+import { filterSubmit } from '../filter-panel';
 import type { Hono } from 'hono';
 import { formatMinorAmount } from '../change-routes';
 import { escape, formatDate, tenantPage } from '../layout';
@@ -84,7 +85,7 @@ export function vatRoutes(app: Hono<AppEnv>) {
       .map((d) => `<option value="${escape(d.id)}">${escape(d.name)}</option>`)
       .join('');
     const picker = `<section class="card"><h2>Doplnit daňové údaje</h2>
-<form class="filters" method="get" action="${base}/dph"><input type="hidden" name="od" value="${escape(p.from)}"><input type="hidden" name="do" value="${escape(p.to)}"><label>Hledat doklad podle názvu<input type="search" name="hledat" maxlength="100" value="${escape(search)}"></label>${button('Hledat', { variant: 'secondary', icon: 'search' })}</form>
+<form class="filter-bar" data-autosubmit method="get" action="${base}/dph"><input type="hidden" name="od" value="${escape(p.from)}"><input type="hidden" name="do" value="${escape(p.to)}"><label>Hledat doklad podle názvu<input type="search" name="hledat" maxlength="100" value="${escape(search)}"></label>${filterSubmit('Hledat')}</form>
 ${options ? `<form method="get" action="${base}/dph/doklad"><label>Doklad bez daňových údajů<select name="id">${options}</select></label>${button('Pokračovat', { icon: 'plus' })}</form>${more ? `<p class="muted">Zobrazeno ${CANDIDATES} nejnovějších dokladů; starší najdete hledáním podle názvu.</p>` : ''}` : `<p class="muted">${search ? 'Žádný propojený doklad bez daňových údajů neodpovídá hledání.' : 'Všechny propojené doklady už daňové údaje mají.'}</p>`}</section>`;
     return c.html(
       await tenantPage(
@@ -92,7 +93,7 @@ ${options ? `<form method="get" action="${base}/dph/doklad"><label>Doklad bez da
         'Podklad k DPH',
         `<div class="documents">${pageHeader('Podklad k DPH', 'Podklad pro účetního z dokladů se schválenými daňovými údaji, podle DUZP.', linkButton('Stáhnout CSV', `${base}/dph.csv?${q}`, { variant: 'secondary', icon: 'download' }) + linkButton('Originály (ZIP)', `${base}/dph.zip?${q}`, { variant: 'secondary', icon: 'download' }) + linkButton('Doklady', base, { variant: 'secondary', icon: 'docs' }))}
 <p class="muted">Podklad pro účetního, ne daňové přiznání ani kontrolní hlášení. Zahrnuje jen doklady, u kterých jsou schválené daňové údaje, podle data uskutečnění plnění (DUZP). Částky jsou v Kč, jak je obsahuje daňový doklad; DPH k odpočtu je daň krát zadaný podíl podnikání. Oddíl kontrolního hlášení je orientační podle hranice 10 000 Kč včetně daně z pokynů Finanční správy.</p>
-<form class="filters"><label>Od <input type="date" name="od" value="${escape(p.from)}" required></label><label>Do <input type="date" name="do" value="${escape(p.to)}" required></label>${button('Zobrazit', { variant: 'secondary', icon: 'search' })}</form>
+<form class="filter-bar" data-autosubmit method="get"><label>Od <input type="date" name="od" value="${escape(p.from)}" required></label><label>Do <input type="date" name="do" value="${escape(p.to)}" required></label>${filterSubmit('Zobrazit')}</form>
 
 <section class="card"><h2>Souhrn podle sazeb</h2><div class="table-wrap" role="region" aria-label="Souhrn DPH" tabindex="0"><table><thead><tr><th>Směr</th><th>Režim</th><th>Sazba</th><th>Základ</th><th>DPH</th><th>DPH k odpočtu</th></tr></thead><tbody>${sumRows || '<tr><td colspan="6">V období nejsou doklady s daňovými údaji.</td></tr>'}</tbody></table></div></section>
 <section class="card"><h2>Doklady</h2><div class="table-wrap" role="region" aria-label="Doklady k DPH" tabindex="0"><table><thead><tr><th>DUZP</th><th>Doklad</th><th>Plnění</th><th>Oddíl KH</th><th>Základ</th><th>DPH</th><th>Podnikání</th><th>Kontrola</th><th></th></tr></thead><tbody>${docRows || '<tr><td colspan="9">Žádné doklady.</td></tr>'}</tbody></table></div></section>

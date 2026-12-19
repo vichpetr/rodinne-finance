@@ -1,3 +1,4 @@
+import { filterSubmit } from '../filter-panel';
 import { Hono, type Context as HonoContext } from 'hono';
 import { ChangeError, revertChangeSet } from '../changes';
 import { claimFlash, formResult, toastOf, type Toast } from '../flash';
@@ -105,7 +106,7 @@ export function summaryRoutes() {
         ? `<p>Odběr jste zrušili; souhrn vám nechodí, ani když vás vlastník vybral.</p><form method="post" action="${base(scope)}/prihlasit">${button('Znovu odebírat', { variant: 'secondary', icon: 'check' })}</form>`
         : `<p>${me.recipient_id ? 'Jste mezi příjemci souhrnu.' : 'Mezi příjemci zatím nejste; příjemce vybírá vlastník.'} Odběr můžete kdykoli zrušit; pak vám souhrn nepřijde, ani když vás vlastník vybere.</p><form method="post" action="${base(scope)}/odhlasit">${button('Zrušit odběr', { variant: 'reject', icon: 'close' })}</form>`
       : '';
-    const monthForm = `<form method="get" action="${escape(base(scope))}" class="inline"><label>Měsíc <input type="month" name="mesic" value="${escape(requested)}" max="${escape(today.slice(0, 7))}"></label>${button('Zobrazit', { variant: 'secondary', icon: 'eye' })}</form>`;
+    const monthForm = `<form class="filter-bar" data-autosubmit method="get" action="${escape(base(scope))}"><label>Měsíc <input type="month" name="mesic" value="${escape(requested)}" max="${escape(today.slice(0, 7))}"></label>${filterSubmit('Zobrazit')}</form>`;
     const preview =
       `<h2>Náhled ${requested === latest ? '(poslední ukončený měsíc)' : `za ${escape(monthName(requested))}`}</h2>` +
       `<p class="muted">Náhled podle vašeho přístupu a dnešních dat. Každý příjemce dostane verzi podle svého přístupu.${requested > latest ? ' Měsíc ještě neskončil, data nejsou konečná.' : ''}</p>` +

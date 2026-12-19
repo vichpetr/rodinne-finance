@@ -493,14 +493,28 @@ details.filter-panel > summary:hover { background: var(--hover); }
 .fp-summary { color: var(--muted); font-size: 0.875rem; overflow-wrap: anywhere; }
 .fp-chevron { display: inline-flex; color: var(--muted); }
 details.filter-panel[open] > summary .fp-chevron { transform: rotate(180deg); }
-form.filter-grid { margin: 12px 0 0; padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 16px; align-items: start; }
-.filter-grid > label:not(.check), .filter-grid .period-field, .filter-grid .field-group > label:not(.check) { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-weight: 550; font-size: 0.9rem; }
-.filter-grid label > select, .filter-grid > label > input { width: 100%; min-width: 0; font-weight: 400; }
-.filter-grid > label.check { align-self: end; min-height: 34px; font-size: 0.9rem; }
-.filter-grid .field-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.filter-grid .field-group > label.check { font-size: 0.9rem; }
-.filter-grid fieldset, .filter-grid .filter-actions { grid-column: 1 / -1; }
-.filter-grid fieldset { margin: 0; border: 1px solid var(--border); border-radius: 8px; display: flex; flex-wrap: wrap; gap: 8px 16px; }
+/* Lišta filtrů (jednotná na všech stránkách): kompaktní pole velká podle obsahu v jedné řadě, na užším displeji se zalomí. */
+form.filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 12px 0; font-size: 12px; }
+details.filter-panel > form.filter-bar { margin: 6px 0 0; padding: 8px 10px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.filter-bar select, .filter-bar input:where(:not([type]), [type='text'], [type='search'], [type='date'], [type='month'], [type='number']), .filter-bar button, .filter-bar details.period > summary { width: auto; min-width: 0; min-height: 30px; padding: 0 8px; font: inherit; font-size: 12px; border-radius: 6px; }
+.filter-bar select { field-sizing: content; max-width: 16rem; text-overflow: ellipsis; }
+.filter-bar > input[type='search'] { width: 12rem; }
+.filter-bar input[type='date'], .filter-bar input[type='month'] { padding: 0 4px; }
+.filter-bar input[type='number'] { width: 5.5rem; }
+.filter-bar label { display: inline-flex; align-items: center; gap: 4px; margin: 0; font-weight: 400; color: var(--muted); white-space: nowrap; }
+.filter-bar label > input, .filter-bar label > select { color: var(--text); }
+.filter-bar label.fb-check, .filter-bar label.check { color: var(--text); }
+.filter-bar .period-field { display: inline-flex; }
+.filter-bar .fb-clear { white-space: nowrap; }
+.filter-bar fieldset { flex-basis: 100%; margin: 0; padding: 4px 8px 6px; border: 1px solid var(--border); border-radius: 6px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.filter-bar fieldset legend { padding: 0 4px; color: var(--muted); }
+.filter-bar.fb-auto .fb-submit { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; overflow: hidden; clip: rect(0 0 0 0); border: 0; }
+@media (max-width: 700px) {
+  .filter-bar > input[type='search'], .filter-bar > .tx-search { flex: 1 1 100%; width: auto; }
+  .filter-bar > .tx-search input { width: 100%; }
+  .filter-bar select { max-width: calc(100vw - 48px); }
+}
+@media (max-width: 700px) and (pointer: coarse) { .filter-bar select, .filter-bar input:not([type='checkbox']) { font-size: 16px; } }
 .filter-actions { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
 details.period { position: relative; }
 details.period > summary { list-style: none; display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 5px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font-weight: 400; cursor: pointer; }
@@ -513,8 +527,7 @@ details.period[open] > summary { border-color: var(--accent); box-shadow: 0 0 0 
 .period-presets { display: flex; flex-wrap: wrap; gap: 8px; }
 .period-presets button { min-height: 34px; padding: 4px 12px; font-weight: 500; }
 .period-presets button[aria-pressed='true'] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-@media (max-width: 1100px) { form.filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 560px) { form.filter-grid { grid-template-columns: minmax(0, 1fr); } .period-pop { position: static; margin-top: 6px; width: auto; max-width: none; box-shadow: none; } }
+@media (max-width: 560px) { .period-pop { position: static; margin-top: 6px; width: auto; max-width: none; box-shadow: none; } }
 select, input:where(:not([type]), [type='text'], [type='search'], [type='email'], [type='password'], [type='date'], [type='number']) { font: inherit; padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); min-height: 34px; }
 form.stack { display: flex; flex-direction: column; gap: 12px; max-width: 720px; }
 form.stack label { display: flex; flex-direction: column; gap: 4px; font-weight: 550; }
@@ -1009,9 +1022,7 @@ a.acc-name:hover { text-decoration: underline; }
 .chip-count { color: var(--muted); font-variant-numeric: tabular-nums; }
 .chip-filter a[aria-current] .chip-count { color: inherit; opacity: .75; }
 .tx-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; margin: 12px 0 8px; }
-.tx-filterbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0; }
-.tx-filterbar select, .tx-filterbar button { width: auto; min-height: 30px; padding: 0 8px; font-size: 12px; border-radius: 6px; }
-.tx-filterbar select { max-width: 13rem; }
+.tx-toolbar form.filter-bar, .acc-toolbar form.filter-bar { margin: 0; }
 .tx-search { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); padding: 0 8px; min-height: 30px; color: var(--muted); }
 .tx-search input { border: 0; outline: 0; background: transparent; padding: 0; min-height: 28px; width: 16rem; font-size: 12.5px; box-shadow: none; }
 .tx-search:focus-within { border-color: var(--text); }

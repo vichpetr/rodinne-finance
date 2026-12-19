@@ -2,9 +2,9 @@ import { Hono, type Context } from 'hono';
 import { ChangeError, revertChangeSet } from '../changes';
 import { claimFlash, formResult, toastOf, type Toast } from '../flash';
 import { escape, formatDate, page, tenantPage } from '../layout';
-import { filterPanel, filterSummary, periodField } from '../filter-panel';
+import { filterBar, periodField } from '../filter-panel';
 import { selectField } from '../listing';
-import { periodLabel, periodPresets } from '../period';
+import { periodPresets } from '../period';
 import { money } from '../recurrence/routes';
 import { propertyLinks } from '../networth/read';
 import { pragueDate } from '../recurrence/run';
@@ -206,16 +206,8 @@ function filters(
   today: string,
 ): string {
   const presets = periodPresets(today, 'month');
-  const person = p.filter.person;
-  return filterPanel({
+  return filterBar({
     action,
-    summary: filterSummary([
-      periodLabel(p.od, p.do, presets),
-      p.filter.account &&
-        `Účet: ${lists.accounts.find((a) => a.id === p.filter.account)?.name ?? 'neznámý účet'}`,
-      person &&
-        `Osoba: ${person === 'bez' ? 'vlastník účtu neznámý' : (lists.persons.find((x) => x.id === person)?.name ?? 'neznámá osoba')}`,
-    ]),
     active,
     fields: [
       periodField({
