@@ -74,6 +74,13 @@ domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají je
 - Je to jen přehled: šedé políčko neznamená chybějící výpis. Chybějící výpis dál tvrdí jen Ke kontrole pro účet
   s výslovným očekáváním (`statement_expectations`). Načte se nejvýš 5000 výpisů, víc se přizná jako „neúplné“.
 
+## Investice – přehled: rozložení (RFIN-93)
+
+- Jen rozložení stránky, výpočty zůstávají (`investmentReturns`, `summarizeCosts`): hlavička s rozsahem portfolia a obdobím,
+  kompaktní panel filtrů, karty hodnoty, vkladů, přírůstku, výplat a nákladů, pak vedle sebe karta Vývoj v čase (grafy)
+  a Rozložení (podle typu aktiva jako pruhy, ostatní pohledy sbalené), pod nimi otevřená tabulka Porovnání produktů,
+  detail produktu, scénář renty a archiv. Neznámé hodnoty dál nesou svůj důvod, nikdy nulu.
+
 ## Hledání (RFIN-88)
 
 - Horní lišta má pole hledání (`<form role="search">` na `/t/:tenantId/hledat?q=`), funguje i bez skriptu;

@@ -906,6 +906,36 @@ a.kpi-card:hover { border-color: var(--text); }
 .ov-dl-icon { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); flex: none; }
 .ov-imports { font-size: 11.5px; }
 @media (max-width: 1100px) { .ov-grid, .ov-grid-wide { grid-template-columns: 1fr; } }
+/* Investice – přehled podle návrhu (RFIN-93). */
+.investment-dashboard .iv-tiles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 12px; margin: 0 0 12px; }
+.investment-dashboard .iv-tiles .tile { padding: 14px 16px; min-width: 0; }
+.investment-dashboard .iv-tiles .tile-label { font-size: 12.5px; font-weight: 500; color: var(--text); }
+.investment-dashboard .iv-tiles .tile-warn .tile-label { color: var(--text); }
+.investment-dashboard .iv-tiles .tile-warn { border-color: var(--border); }
+.page-header > div:first-child { flex: 1 1 420px; min-width: 0; }
+.investment-dashboard details.filter-panel { margin: 0 0 12px; }
+.investment-dashboard details.filter-panel > summary { min-height: 0; padding: 6px 12px; gap: 8px; font-size: 12px; }
+.investment-dashboard .fp-head { flex-direction: row; align-items: baseline; gap: 8px; }
+.investment-dashboard .fp-summary { font-size: 11.5px; }
+.iv-products td, .iv-products th[scope="row"] { font-size: 12.5px; }
+.investment-dashboard .iv-tiles .hero { font-size: 20px; font-weight: 600; letter-spacing: -0.3px; margin: 8px 0 6px; }
+.investment-dashboard .iv-tiles .muted.small { font-size: 11px; line-height: 1.45; }
+.investment-dashboard .iv-unknown { font-size: 13px; font-weight: 500; letter-spacing: 0; }
+.investment-dashboard h3.iv-currency, .investment-dashboard > h3 { font-size: 12px; font-weight: 500; color: var(--muted); margin: 4px 0 8px; }
+.investment-dashboard .callout { margin: 0 0 12px; }
+.iv-main { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 12px; margin-bottom: 12px; align-items: start; }
+.iv-main-single { grid-template-columns: minmax(0, 1fr); }
+.iv-card { margin: 0 0 12px; min-width: 0; }
+.iv-main .iv-card { margin: 0; }
+.iv-card h3 { font-size: 12px; font-weight: 500; color: var(--muted); margin: 8px 0 4px; }
+.iv-card > p.muted, .iv-note { font-size: 11.5px; }
+.iv-bars { margin-bottom: 12px; }
+.iv-bar-row { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; margin-bottom: 5px; }
+.iv-products .table-wrap { border: 0; border-radius: 0; margin: 0 -16px; }
+.iv-products table th:first-child, .iv-products table td:first-child { padding-left: 16px; }
+.iv-annuity { margin-top: 8px; }
+.iv-annuity h2 { font-size: 13px; font-weight: 500; }
+@media (max-width: 1100px) { .iv-main { grid-template-columns: minmax(0, 1fr); } }
 /* Účty podle návrhu (RFIN-92). */
 .acc-toolbar { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; margin: 0 0 12px; }
 .acc-legend { margin: 0 0 0 auto; display: flex; gap: 12px; font-size: 11px; color: var(--muted); }

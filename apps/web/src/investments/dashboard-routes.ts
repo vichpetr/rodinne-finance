@@ -252,8 +252,10 @@ export function investmentDashboardRoutes() {
       ],
     });
 
-    const intro = `<p class="iv-nav">${linkButton('Produkty a snímky za stejné období', `${base}?od=${encodeURIComponent(filters.from)}&do=${encodeURIComponent(filters.to)}${filters.productId ? `&produkt=${encodeURIComponent(filters.productId)}` : ''}`, { variant: 'secondary' })}</p>`;
-    const head = `<h1>Investice – přehled ${infoTip('investice-prehled', 'Grafy a karty jen skládají výsledky výpočtu výnosu (RFIN-31) a nákladů (RFIN-41). Body grafu jsou skutečné snímky, čáry je jen spojují. Vklady a výnos jsou známé jen z ověřených zaznamenaných plateb; bez nich se neukazují (nejsou nula). Hodnoty v primární měně domácnosti jsou přepočtené kurzem ČNB ke dni každého snímku; bez kurzu jsou neznámé, ne nula.', 'Jak přehled číst')}</h1>`;
+    const productsHref = `${base}?od=${encodeURIComponent(filters.from)}&do=${encodeURIComponent(filters.to)}${filters.productId ? `&produkt=${encodeURIComponent(filters.productId)}` : ''}`;
+    const header = (sub: string) =>
+      `<div class="page-header"><div><h1>Investice ${infoTip('investice-prehled', 'Grafy a karty jen skládají výsledky výpočtu výnosu (RFIN-31) a nákladů (RFIN-41). Body grafu jsou skutečné snímky, čáry je jen spojují. Vklady a výnos jsou známé jen z ověřených zaznamenaných plateb; bez nich se neukazují (nejsou nula). Hodnoty v primární měně domácnosti jsou přepočtené kurzem ČNB ke dni každého snímku; bez kurzu jsou neznámé, ne nula.', 'Jak přehled číst')}</h1>${sub ? `<div class="page-sub">${sub}</div>` : ''}</div>` +
+      `<div class="header-controls">${linkButton('Produkty a snímky za stejné období', productsHref, { variant: 'secondary' })}</div></div>`;
     const archiveHtml =
       selectedProduct || !boundary.archived.length
         ? ''
@@ -285,7 +287,7 @@ export function investmentDashboardRoutes() {
         await tenantPage(
           c,
           'Investice – přehled',
-          `<div class="investment-dashboard">${head}${intro}${filterForm}${callout('info', message)}${savings}${archiveHtml}</div>`,
+          `<div class="investment-dashboard">${header('')}${filterForm}${callout('info', message)}${savings}${archiveHtml}</div>`,
         ),
       );
     }
@@ -579,17 +581,17 @@ export function investmentDashboardRoutes() {
 
     const comparison = selectedProduct
       ? ''
-      : `<details class="iv-table"><summary><h2>Porovnání produktů v tabulce</h2></summary>${comparisonTable(results, counts, productLink, primary ?? undefined, primary ? { value: primarySummary, incomplete: !!(primary.missing.length || primarySummary?.withoutValuation.length) } : values.length === 1 ? { value: values[0], incomplete: !!values[0]!.withoutValuation.length } : undefined)}</details>`;
+      : `<section class="card iv-card iv-products"><div class="card-head"><div><h2 class="card-title">Porovnání produktů</h2><div class="card-sub">hodnota z posledního snímku, vklady a výnos jen ze spárovaných ověřených plateb</div></div></div>${comparisonTable(results, counts, productLink, primary ?? undefined, primary ? { value: primarySummary, incomplete: !!(primary.missing.length || primarySummary?.withoutValuation.length) } : values.length === 1 ? { value: values[0], incomplete: !!values[0]!.withoutValuation.length } : undefined)}</section>`;
     const compositionHtml = selectedProduct
       ? ''
-      : `<h2>Složení</h2>${compositionSection(
-          (['platform', 'person', 'assetType', 'currency', 'product'] as const).map((d) => [
+      : `<section class="card iv-card iv-composition"><div class="card-head"><div><h2 class="card-title">Rozložení</h2><div class="card-sub">podle typu aktiva, další pohledy níže</div></div></div>${compositionSection(
+          (['assetType', 'platform', 'person', 'currency', 'product'] as const).map((d) => [
             d,
             composition(primary ? primaryValued(primary) : results, metaById, d),
           ]),
           primary ?? undefined,
           names,
-        )}`;
+        )}</section>`;
     const rentForm = `<form class="inline filters" method="get" action="${escape(self)}">${Object.entries(
       {
         od: filters.from,
@@ -615,7 +617,7 @@ export function investmentDashboardRoutes() {
       await tenantPage(
         c,
         'Investice – přehled',
-        `<div class="investment-dashboard">${head}${intro}${filterForm}<p>${scope}. Období ${escape(formatDate(filters.from))} – ${escape(formatDate(filters.to))}; počáteční ocenění může být až 31 dní před začátkem. Úplnost historie plateb není ověřena.</p>${noFlowsNotice}${total}${cards}${savings}<h2>Vývoj v čase</h2>${charts}${comparison}${compositionHtml}${detail}${annuitySection(returns.annuityScenario, rentForm, 'investice-prehled-renta')}${archiveHtml}</div>`,
+        `<div class="investment-dashboard">${header(`${scope}. Období ${escape(formatDate(filters.from))} – ${escape(formatDate(filters.to))}; počáteční ocenění může být až 31 dní před začátkem. Úplnost historie plateb není ověřena.`)}${filterForm}${noFlowsNotice}${total}${cards}${savings}<div class="iv-main${compositionHtml ? '' : ' iv-main-single'}"><section class="card iv-card iv-time"><div class="card-head"><div><h2 class="card-title">Vývoj v čase</h2><div class="card-sub">body jen ve dnech skutečných snímků, chybějící data jsou mezera</div></div></div>${charts}</section>${compositionHtml}</div>${comparison}${detail}<section class="iv-annuity">${annuitySection(returns.annuityScenario, rentForm, 'investice-prehled-renta')}</section>${archiveHtml}</div>`,
       ),
     );
   });
