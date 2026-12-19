@@ -906,6 +906,25 @@ a.kpi-card:hover { border-color: var(--text); }
 .ov-dl-icon { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); flex: none; }
 .ov-imports { font-size: 11.5px; }
 @media (max-width: 1100px) { .ov-grid, .ov-grid-wide { grid-template-columns: 1fr; } }
+/* Účty podle návrhu (RFIN-92). */
+.acc-toolbar { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; margin: 0 0 12px; }
+.acc-legend { margin: 0 0 0 auto; display: flex; gap: 12px; font-size: 11px; color: var(--muted); }
+.acc-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.acc-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; border: 1px solid var(--border); background: var(--hover); }
+.acc-legend i.lg-full { background: var(--ok-bg); border-color: var(--ok-border); }
+.acc-legend i.lg-part { background: var(--warn-bg); border-color: var(--warn-border); }
+.acc-table .cov-strip { grid-template-columns: repeat(12, 16px); }
+.acc-group { padding: 0; margin: 0 0 12px; overflow: hidden; }
+.acc-group .card-head { padding: 14px 16px 6px; margin: 0; }
+.acc-group .table-wrap { border: 0; border-radius: 0; margin: 0; }
+.acc-table th:first-child, .acc-table td:first-child { padding-left: 16px; }
+.acc-table th:last-child, .acc-table td:last-child { padding-right: 16px; }
+.acc-table td { vertical-align: middle; }
+a.acc-name, .acc-name { color: var(--text); text-decoration: none; font-weight: 500; }
+a.acc-name:hover { text-decoration: underline; }
+.acc-sub { font-size: 11px; }
+.acc-owner, .acc-cur, .acc-last { color: var(--muted); font-size: 12px; }
+.acc-balance { font-weight: 600; }
 /* Pohyby podle návrhu (RFIN-91). */
 .period-nav { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); min-height: 32px; padding: 0 4px; font-size: 12.5px; font-weight: 500; }
 .period-nav span { padding: 0 6px; white-space: nowrap; }

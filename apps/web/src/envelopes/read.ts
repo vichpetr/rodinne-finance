@@ -54,7 +54,7 @@ export async function loadEnvelope(scope: TenantScope, id: string): Promise<Enve
  * Doložený zůstatek účtu = konečný zůstatek posledního výpisu (podle konce období), který zůstatek obsahuje.
  * Ověřený je jen výpis importovaný s počátečním i konečným zůstatkem a nulovou bilanční odchylkou.
  */
-const EVIDENCE_SQL = `SELECT a.id, a.name, a.kind, a.currency, a.closed_at,
+export const EVIDENCE_SQL = `SELECT a.id, a.name, a.kind, a.currency, a.closed_at,
     s.closing_balance AS balance, substr(s.period_to, 1, 10) AS as_of,
     CASE WHEN s.id IS NULL THEN 'missing'
       WHEN s.status = 'imported' AND s.opening_balance IS NOT NULL AND s.balance_difference = 0 THEN 'verified'

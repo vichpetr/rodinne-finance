@@ -160,8 +160,16 @@ describe('správa účtů', () => {
     );
     expect(after).toMatchObject({ name: 'Běžný Jan', tracked: 0, closed_at: '2026-06-30' });
     expect(JSON.parse(audit!.before)).toMatchObject({ name: 'Běžný', tracked: 1 });
-    const page = await app.request(
+    const active = await app.request(
       `${BASE}/t/t1/ucty`,
+      { headers: { cookie: await cookie('owner') } },
+      env,
+    );
+    const activeHtml = await active.text();
+    expect(activeHtml).not.toContain('Běžný Jan');
+    expect(activeHtml).toContain('Uzavřené <span class="chip-count">1</span>');
+    const page = await app.request(
+      `${BASE}/t/t1/ucty?stav=uzavrene`,
       { headers: { cookie: await cookie('owner') } },
       env,
     );
@@ -182,6 +190,41 @@ describe('správa účtů', () => {
 });
 
 describe('pokrytí výpisů v seznamu účtů', () => {
+  it('seskupí účty podle druhu se zůstatkem z posledního výpisu a hledáním (RFIN-92)', async () => {
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO accounts (id, tenant_id, name, kind, currency) VALUES ('a2', 't1', 'Rezerva', 'savings', 'CZK'), ('a3', 't1', 'Karta', 'credit_card', 'EUR')",
+      ),
+      env.DB.prepare(
+        `INSERT INTO statements (id, tenant_id, account_id, r2_key, sha256, source, period_from, period_to, status, opening_balance, closing_balance, balance_difference)
+         VALUES ('s1', 't1', 'a1', 's1', 's1', 'upload', '2026-01-01', '2026-01-31', 'imported', 100000, 150050, 0),
+                ('s2', 't1', 'a2', 's2', 's2', 'upload', '2026-01-01', '2026-01-31', 'imported', NULL, 500000, NULL)`,
+      ),
+    ]);
+    const get = async (query = '') =>
+      (
+        await app.request(
+          `${BASE}/t/t1/ucty${query}`,
+          {
+            headers: { cookie: await cookie('owner') },
+          },
+          env,
+        )
+      ).text();
+    const html = await get();
+    const titles = [...html.matchAll(/<h2 class="card-title">([^<]+)</g)].map((m) => m[1]);
+    expect(titles).toEqual(['Běžné účty', 'Spořicí účty', 'Kreditní karty']);
+    expect(html).toContain('1 účet · 1');
+    expect(html).toContain('500,50 CZK');
+    expect(html).toContain('<span class="chip-ok"');
+    expect(html).toContain('>neověřeno</span>');
+    expect(html).toContain('1 účet · bez zůstatku 1');
+    expect(html).not.toContain('chybí');
+    const found = await get('?hledat=rez');
+    expect(found).toContain('Rezerva');
+    expect(found).not.toContain('Běžný');
+  });
+
   it('ukáže měsíce pokryté zpracovanými výpisy a nic netvrdí o chybějících', async () => {
     const today = pragueDate();
     const month = (back: number) => {
@@ -208,7 +251,7 @@ describe('pokrytí výpisů v seznamu účtů', () => {
     const html = await (
       await app.request(`${BASE}/t/t1/ucty`, { headers: { cookie: await cookie('member') } }, env)
     ).text();
-    expect(html).toContain('Výpisy za 12 měsíců');
+    expect(html).toContain('(výpisy za 12 měsíců)');
     expect(html).toContain(`class="cov-full" title="${label(full)}: pokryto výpisem"`);
     expect(html).toContain(`class="cov-part" title="${label(part)}: pokryto jen částečně"`);
     expect(html).toContain(`class="cov-none" title="${label(month(3))}: bez výpisu"`);
