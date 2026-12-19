@@ -7,7 +7,7 @@ import { FormError, parseMinor } from '../networth/routes';
 import { pragueDate } from '../recurrence/run';
 import { TenantAccessError, type TenantScope } from '../tenancy';
 import type { AppEnv } from '../types';
-import { button, callout, infoTip } from '../ui';
+import { button, callout, infoTip, linkButton, pageHeader, sectionCard } from '../ui';
 import {
   addDays,
   addMonths,
@@ -239,7 +239,6 @@ export function contractRoutes() {
           .map((p) => ({ contract: data.contracts.find((k) => k.id === r.contractId)!, p })),
       );
       review =
-        `<h2>Úhrady ke kontrole (posledních 12 měsíců)</h2>` +
         (issues.length
           ? `<ul class="plain">${issues.map(({ contract, p }) => `<li><a href="${base(scope)}/${encodeURIComponent(contract.id)}">${escape(contract.name)}</a> – splatnost ${escape(formatDate(p.dueOn))}: ${escape(p.stateText)}${p.differenceMinor !== null ? ` (rozdíl ${money(p.differenceMinor, contract.currency)})` : ''}</li>`).join('')}</ul>`
           : '<p class="muted">Nic ke kontrole.</p>') +
@@ -248,21 +247,32 @@ export function contractRoutes() {
           : '');
     }
     const body =
-      `<div class="contracts reports"><h1>Smlouvy a pojistky ${infoTip('smlouvy', HELP, 'Jak se termíny počítají')}</h1>` +
-      list +
-      `<h2>Nadcházející termíny</h2><form method="get" class="inline"><label>Na dní <input type="number" name="dni" min="1" max="730" value="${days}"></label>${button('Zobrazit', { variant: 'secondary' })}</form>` +
-      `<p>Období ${escape(formatDate(overview.period.from))} – ${escape(formatDate(overview.period.to))}.</p>` +
-      eventRows(overview.events, scope, true) +
-      (overview.complete
-        ? ''
-        : callout(
-            'warning',
-            `<p>Některé smlouvy nemají podklady pro termíny: ${overview.incomplete.map((i) => `${escape(i.name)} (${escape(i.gaps.map((g) => g.text).join('; '))})`).join(', ')}.</p>`,
-          )) +
-      `<p class="muted">${escape(overview.note)}</p>` +
-      review +
+      `<div class="contracts reports">` +
+      pageHeader(
+        `Smlouvy a pojistky ${infoTip('smlouvy', HELP, 'Jak se termíny počítají')}`,
+        'Termíny výročí, výpovědních lhůt a fixací. Jen podklad z evidence, ne právní závěr.',
+        isOwner ? linkButton('Nová smlouva', '#nova-smlouva', { icon: 'plus' }) : '',
+      ) +
+      sectionCard(
+        'sekce-terminy',
+        'Nadcházející termíny',
+        `<form method="get" class="inline"><label>Na dní <input type="number" name="dni" min="1" max="730" value="${days}"></label>${button('Zobrazit', { variant: 'secondary' })}</form>` +
+          `<p>Období ${escape(formatDate(overview.period.from))} – ${escape(formatDate(overview.period.to))}.</p>` +
+          eventRows(overview.events, scope, true) +
+          (overview.complete
+            ? ''
+            : callout(
+                'warning',
+                `<p>Některé smlouvy nemají podklady pro termíny: ${overview.incomplete.map((i) => `${escape(i.name)} (${escape(i.gaps.map((g) => g.text).join('; '))})`).join(', ')}.</p>`,
+              )) +
+          `<p class="muted">${escape(overview.note)}</p>`,
+      ) +
+      sectionCard('sekce-smlouvy', 'Smlouvy', list) +
+      (review
+        ? sectionCard('sekce-uhrady', 'Úhrady ke kontrole (posledních 12 měsíců)', review)
+        : '') +
       (isOwner
-        ? `<details class="card"><summary>Nová smlouva nebo pojistka</summary><form method="post" action="${base(scope)}" class="stack">${contractFields(data, null)}${reasonField('Nová smlouva')}<div class="actions">${button('Navrhnout ke schválení', { icon: 'save' })}</div></form></details>`
+        ? `<details class="card" id="nova-smlouva"><summary>Nová smlouva nebo pojistka</summary><form method="post" action="${base(scope)}" class="stack">${contractFields(data, null)}${reasonField('Nová smlouva')}<div class="actions">${button('Navrhnout ke schválení', { icon: 'save' })}</div></form></details>`
         : '') +
       '</div>';
     return c.html(await tenantPage(c, 'Smlouvy a pojistky', body));

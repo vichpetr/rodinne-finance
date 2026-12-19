@@ -439,3 +439,8 @@ nastavení hláška s Vrátit. Kontrakt v docs/monthly-summary.md.
 - Rozpočet: hlavička s tlačítkem Přehledy, řada souhrnných karet (pravidelné platby zaplaceno a očekáváno z evidence,
   nahodilé, mimořádné, neurčená pravidelnost; částky po měnách, nic se nepřepočítává) a sekce jako karty. Souhrn
   frekvence je řada polí místo seznamu. Výpočty beze změny.
+- Doklady, Smlouvy a pojistky, Obálky a Čisté jmění mají hlavičku stránky (`pageHeader` v `ui.ts`: nadpis, podtitul,
+  akce vpravo, například Nahrát doklad, Nová smlouva, Založit obálku nebo volba data) a sekce jako karty
+  (`sectionCard`). Odkazy Dokladů (očekávané doklady, záruky, párování, DPH) jsou tlačítka v hlavičce.
+- Nastavení má místo vodorovných záložek svislé menu po skupinách Domácnost / Data / Integrace vedle obsahu
+  (`NavTab.group`, pořadí `SETTINGS_GROUPS`); výchozí stránka položky Nastavení zůstává první viditelná záložka.

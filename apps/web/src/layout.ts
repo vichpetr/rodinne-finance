@@ -109,6 +109,8 @@ type NavTab = {
   badge?: { key: keyof Badges; label: string };
   /** Další prefixy, pod kterými je záložka aktivní. */
   also?: string[];
+  /** Skupina ve svislém menu Nastavení. */
+  group?: string;
 };
 
 type NavItem = {
@@ -259,18 +261,31 @@ const NAV: { label: string; items: NavItem[] }[] = [
         icon: 'sliders',
         show: () => true,
         tabs: [
-          { label: 'Kategorie', href: '/kategorie', show: owner },
-          { label: 'Pravidla', href: '/pravidla', show: txRead },
-          { label: 'Tagy', href: '/tagy', show: txWrite },
-          { label: 'Šablony rozdělení', href: '/pohyby/sablony-rozdeleni', show: txWrite },
-          { label: 'Členové a přístupy', href: '/domacnost', show: txRead },
-          { label: 'Připojené aplikace', href: '/pripojeni', show: () => true },
-          { label: 'Záloha na Google Disk', href: '/zaloha', show: owner },
+          { label: 'Kategorie', href: '/kategorie', show: owner, group: 'Data' },
+          { label: 'Pravidla', href: '/pravidla', show: txRead, group: 'Data' },
+          { label: 'Tagy', href: '/tagy', show: txWrite, group: 'Data' },
+          {
+            label: 'Šablony rozdělení',
+            href: '/pohyby/sablony-rozdeleni',
+            show: txWrite,
+            group: 'Data',
+          },
+          { label: 'Členové a přístupy', href: '/domacnost', show: txRead, group: 'Domácnost' },
+          {
+            label: 'Připojené aplikace',
+            href: '/pripojeni',
+            show: () => true,
+            group: 'Integrace',
+          },
+          { label: 'Záloha na Google Disk', href: '/zaloha', show: owner, group: 'Integrace' },
         ],
       },
     ],
   },
 ];
+
+/** Pořadí skupin svislého menu Nastavení (záložky samy jsou seřazené podle výchozí stránky). */
+const SETTINGS_GROUPS = ['Domácnost', 'Data', 'Integrace'];
 
 const ROLE_LABELS: Record<Role, string> = { owner: 'Vlastník', member: 'Člen', guest: 'Host' };
 
@@ -468,14 +483,27 @@ export async function tenantPage(
     (settings ? `<ul class="nav-footer">${settings.items.map(navLink).join('')}</ul>` : '');
 
   const tabs = active ? visibleTabs(active.item, tenant) : [];
+  const tabLink = (tab: NavTab) => {
+    const current = tab === active!.tab;
+    return `<a class="cat-tab${current ? ' active' : ''}" href="${base}${tab.href}"${current ? ' aria-current="page"' : ''}>${escape(tab.label)}${badgeHtml(tab.badge, 'nav-badge tab-badge')}</a>`;
+  };
+  // Nastavení má svislé menu po skupinách vedle obsahu (RFIN-94), ostatní položky vodorovné záložky.
+  const grouped = tabs.length > 1 && tabs.every((t) => t.group);
   const tabBar =
     tabs.length > 1
-      ? `<nav class="cat-tabs page-tabs" aria-label="${escape(active!.item.label)}">${tabs
-          .map((tab) => {
-            const current = tab === active!.tab;
-            return `<a class="cat-tab${current ? ' active' : ''}" href="${base}${tab.href}"${current ? ' aria-current="page"' : ''}>${escape(tab.label)}${badgeHtml(tab.badge, 'nav-badge tab-badge')}</a>`;
-          })
-          .join('')}</nav>`
+      ? grouped
+        ? `<nav class="cat-tabs page-tabs" data-variant="settings" aria-label="${escape(active!.item.label)}">${SETTINGS_GROUPS.filter(
+            (g) => tabs.some((t) => t.group === g),
+          )
+            .map(
+              (g) =>
+                `<div class="settings-group">${escape(g)}</div>${tabs
+                  .filter((t) => t.group === g)
+                  .map(tabLink)
+                  .join('')}`,
+            )
+            .join('')}</nav>`
+        : `<nav class="cat-tabs page-tabs" aria-label="${escape(active!.item.label)}">${tabs.map(tabLink).join('')}</nav>`
       : '';
 
   const pending = badges?.pending ?? 0;
@@ -570,7 +598,7 @@ export async function tenantPage(
                 ? `<nav class="crumbs" aria-label="Drobečková navigace">${crumbs.join(' <span class="sep" aria-hidden="true">/</span> ')}</nav>`
                 : '',
             )}
-            ${raw(tabBar)} ${raw(body)}
+            ${raw(grouped ? `<div class="settings-layout">${tabBar}<div class="settings-body">${body}</div></div>` : `${tabBar} ${body}`)}
           </main>
         </div>
       </body>
