@@ -6,7 +6,7 @@ import { ToolError } from '../mcp/tools';
 import { pragueDate } from '../recurrence/run';
 import { TenantAccessError, type TenantScope } from '../tenancy';
 import type { AppEnv } from '../types';
-import { button, callout, infoTip } from '../ui';
+import { button, callout, infoTip, pageHeader, sectionCard } from '../ui';
 import {
   ASSET_KINDS,
   closedLoanInterest,
@@ -398,31 +398,41 @@ export function netWorthRoutes() {
     const excluded = view.excluded.length
       ? `<details><summary>Nezapočteno (${view.excluded.length})</summary><ul class="plain">${view.excluded.map((e) => `<li>${escape(e.name)} – ${escape(e.reasonText)}</li>`).join('')}</ul></details>`
       : '';
-    const records =
-      `<h2>Úvěry a pohledávky</h2>` +
+    const loansBody =
       (data.loans.length
         ? `<ul class="plain">${data.loans.map((l) => `<li><a href="${base(scope)}/uvery/${encodeURIComponent(l.id)}">${escape(l.name)}</a> <span class="muted">(${l.direction === 'liability' ? 'úvěr' : 'pohledávka'}, ${escape(l.counterparty)}, ${escape(l.currency)}${l.closed_on ? `, uzavřeno ${escape(formatDate(l.closed_on))}` : ''})</span></li>`).join('')}</ul>`
         : '<p class="muted">Žádný úvěr ani pohledávka.</p>') +
       (isOwner
         ? `<details class="card"><summary>Nový úvěr nebo pohledávka</summary><form method="post" action="${base(scope)}/uvery" class="stack">${loanFields(scope, data, null)}${reasonField('Nový úvěr nebo pohledávka')}<div class="actions">${button('Navrhnout ke schválení', { icon: 'save' })}</div></form></details>`
-        : '') +
-      `<h2>Další majetek</h2>` +
+        : '');
+    const assetsBody =
       (data.assets.length
         ? `<ul class="plain">${data.assets.map((a) => `<li><a href="${base(scope)}/aktiva/${encodeURIComponent(a.id)}">${escape(a.name)}</a> <span class="muted">(${escape(KIND_LABELS[a.kind])}, ${escape(a.currency)}${a.archived ? ', archivované' : ''})</span></li>`).join('')}</ul>`
         : '<p class="muted">Žádný ručně evidovaný majetek.</p>') +
       (isOwner
         ? `<details class="card"><summary>Nový majetek</summary><form method="post" action="${base(scope)}/aktiva" class="stack">${assetFields(data, null)}${reasonField('Nový majetek')}<div class="actions">${button('Navrhnout ke schválení', { icon: 'save' })}</div></form></details>`
         : '');
+    const records =
+      sectionCard('sekce-uvery', 'Úvěry a pohledávky', loansBody) +
+      sectionCard('sekce-majetek', 'Další majetek', assetsBody);
     const body =
-      `<div class="networth reports"><h1>Čisté jmění ${infoTip('jmeni', HELP, 'Jak se čisté jmění počítá')}</h1>` +
-      `<form method="get" class="inline"><label>K datu <input type="date" name="k" value="${escape(date)}" max="${escape(today)}"></label>${button('Zobrazit', { variant: 'secondary' })}</form>` +
-      totals +
+      `<div class="networth reports">` +
+      pageHeader(
+        `Čisté jmění ${infoTip('jmeni', HELP, 'Jak se čisté jmění počítá')}`,
+        'Jen doložené údaje k datu: zůstatky výpisů, snímky produktů, ocenění a jistiny. Chybějící je neznámé, ne nula.',
+        `<form method="get" class="inline nw-date"><label>K datu <input type="date" name="k" value="${escape(date)}" max="${escape(today)}"></label>${button('Zobrazit', { variant: 'secondary' })}</form>`,
+      ) +
+      sectionCard('sekce-souhrn', `Souhrn k ${escape(formatDate(date))}`, totals) +
       completeness +
-      `<h2>Aktiva</h2>${itemRows(scope, assets)}` +
-      `<h2>Závazky</h2>${itemRows(scope, liabilities)}` +
-      excluded +
-      '<p class="muted">Obálky jsou jen vyčlenění zůstatků účtů a do čistého jmění se znovu nepřičítají.</p>' +
-      `<h2>Vývoj ke konci měsíců</h2>${seriesTable}` +
+      sectionCard('sekce-aktiva', 'Aktiva', itemRows(scope, assets)) +
+      sectionCard(
+        'sekce-zavazky',
+        'Závazky',
+        itemRows(scope, liabilities) +
+          excluded +
+          '<p class="muted">Obálky jsou jen vyčlenění zůstatků účtů a do čistého jmění se znovu nepřičítají.</p>',
+      ) +
+      sectionCard('sekce-vyvoj', 'Vývoj ke konci měsíců', seriesTable) +
       records +
       '</div>';
     return c.html(await tenantPage(c, 'Čisté jmění', body));

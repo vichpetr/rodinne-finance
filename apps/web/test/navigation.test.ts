@@ -262,11 +262,11 @@ describe('levé menu', () => {
     );
     const settings = tabLinks(await (await get('/t/t1/kategorie', 'owner')).text());
     expect(settings).toEqual([
+      '/t/t1/domacnost',
       '/t/t1/kategorie',
       '/t/t1/pravidla',
       '/t/t1/tagy',
       '/t/t1/pohyby/sablony-rozdeleni',
-      '/t/t1/domacnost',
       '/t/t1/pripojeni',
       '/t/t1/zaloha',
     ]);
@@ -334,7 +334,7 @@ describe('levé menu', () => {
       expect(hrefs).not.toContain(path);
     expect(hrefs).toContain('/t/t1/pravidla');
     const settings = tabLinks(await (await get('/t/t1/pravidla', 'member')).text());
-    expect(settings).toEqual(['/t/t1/pravidla', '/t/t1/domacnost', '/t/t1/pripojeni']);
+    expect(settings).toEqual(['/t/t1/domacnost', '/t/t1/pravidla', '/t/t1/pripojeni']);
     expect(tabLinks(await (await get('/t/t1/ucty', 'member')).text())).toEqual([
       '/t/t1/ucty',
       '/t/t1/vypisy',

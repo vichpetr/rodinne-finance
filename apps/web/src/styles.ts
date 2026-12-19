@@ -977,6 +977,26 @@ a.acc-name:hover { text-decoration: underline; }
 .budget-summary dd { grid-row: 2; margin: 0; padding: 2px 12px 10px; font-weight: 600; font-variant-numeric: tabular-nums; background: var(--bg-soft, var(--nav-active-bg)); border-radius: 0 0 6px 6px; }
 .budget-summary dd .muted { font-weight: 400; font-size: 11.5px; display: block; }
 .bd-kpis { margin-top: 4px; }
+/* Sekce jako karty (RFIN-94). */
+.sec-card { margin: 0 0 12px; }
+.sec-card > .card-head { margin-bottom: 8px; }
+.sec-card > .card-head h2 { margin: 0; font-size: 14px; }
+.sec-card > .table-wrap { margin-top: 0; }
+.sec-card > p:last-child, .sec-card > ul:last-child { margin-bottom: 0; }
+.sec-card details.card { box-shadow: none; }
+.header-controls form.inline { margin: 0; }
+.doc-search { margin: 0 0 10px; }
+.doc-search input[type="search"] { min-width: 260px; }
+.doc-list { padding: 0; overflow: auto; }
+/* Nastavení se svislým menu (RFIN-94). */
+.settings-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 24px; align-items: start; }
+.settings-layout > .page-tabs { flex-direction: column; align-items: stretch; gap: 1px; border: 0; margin: 8px 0 0; position: sticky; top: 64px; }
+.settings-layout .settings-group { font-size: 11px; color: var(--muted); font-weight: 500; margin: 12px 0 4px 8px; }
+.settings-layout .settings-group:first-child { margin-top: 0; }
+.settings-layout .cat-tab { border: 0; border-radius: 6px; padding: 6px 8px; margin: 0; }
+.settings-layout .cat-tab.active { background: var(--nav-active-bg); color: var(--nav-active-text); border: 0; }
+.settings-body { min-width: 0; }
+@media (max-width: 900px) { .settings-layout { grid-template-columns: 1fr; } .settings-layout > .page-tabs { position: static; flex-direction: row; flex-wrap: wrap; } .settings-layout .settings-group { display: none; } }
 /* Pohyby podle návrhu (RFIN-91). */
 .period-nav { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); min-height: 32px; padding: 0 4px; font-size: 12.5px; font-weight: 500; }
 .period-nav span { padding: 0 6px; white-space: nowrap; }

@@ -111,3 +111,13 @@ export function callout(kind: 'info' | 'warning' | 'error', html: string, alert 
 export function saveState(): string {
   return '<span class="save-state" data-save-status data-state="idle" hidden></span>';
 }
+
+/** Hlavička stránky podle návrhu: nadpis (HTML), podtitul (HTML) a akce vpravo. */
+export function pageHeader(title: string, sub: string, actions = ''): string {
+  return `<div class="page-header"><div><h1>${title}</h1>${sub ? `<div class="page-sub">${sub}</div>` : ''}</div>${actions ? `<div class="header-controls">${actions}</div>` : ''}</div>`;
+}
+
+/** Sekce stránky jako karta s nadpisem (HTML) a volitelným odkazem vpravo. */
+export function sectionCard(id: string, title: string, body: string, aside = ''): string {
+  return `<section class="card sec-card" aria-labelledby="${escape(id)}"><div class="card-head"><h2 id="${escape(id)}">${title}</h2>${aside}</div>${body}</section>`;
+}

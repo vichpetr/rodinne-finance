@@ -5,7 +5,7 @@ import { escape, formatDate, page, tenantPage } from '../layout';
 import { pragueDate } from '../recurrence/run';
 import type { TenantScope } from '../tenancy';
 import type { AppEnv } from '../types';
-import { button, callout, infoTip } from '../ui';
+import { button, callout, infoTip, linkButton, pageHeader, sectionCard } from '../ui';
 import { COVERING_KINDS, RESERVE_MONTHS, type AccountCoverage } from './compute';
 import {
   allocationShown,
@@ -294,20 +294,30 @@ export function envelopeRoutes() {
           ),
         );
       const createForm = owner
-        ? `<details class="card"><summary>Založit obálku</summary><form method="post" action="${base(scope)}" class="stack"><input type="hidden" name="pozadavek" value="${crypto.randomUUID()}">${envelopeFields(null, false)}<p class="muted">Velká akce potřebuje cílovou částku a datum. Rezerva může začít bez cíle; ten pak zadáte ručně nebo potvrdíte výpočet z výdajů.</p><div class="actions">${button('Založit', { icon: 'plus' })}</div></form></details>`
+        ? `<details class="card" id="nova-obalka"><summary>Založit obálku</summary><form method="post" action="${base(scope)}" class="stack"><input type="hidden" name="pozadavek" value="${crypto.randomUUID()}">${envelopeFields(null, false)}<p class="muted">Velká akce potřebuje cílovou částku a datum. Rezerva může začít bez cíle; ten pak zadáte ručně nebo potvrdíte výpočet z výdajů.</p><div class="actions">${button('Založit', { icon: 'plus' })}</div></form></details>`
         : '';
       body =
-        `<div class="envelopes reports"><h1>Obálky ${infoTip('obalky', HELP, 'Jak obálky fungují')}</h1>` +
-        callout(
-          'info',
-          '<p>Obálky jsou jen virtuální vyčlenění peněz na skutečných účtech: nevzniká bankovní převod ani pohyb a do čistého jmění se nic nezapočítává znovu.</p>',
+        `<div class="envelopes reports">` +
+        pageHeader(
+          `Obálky ${infoTip('obalky', HELP, 'Jak obálky fungují')}`,
+          'Virtuální vyčlenění peněz na skutečných účtech: nevzniká převod ani pohyb a do čistého jmění se nic nezapočítává znovu.',
+          owner ? linkButton('Založit obálku', '#nova-obalka', { icon: 'plus' }) : '',
         ) +
         notices.join('') +
-        `<h2>Aktivní obálky</h2>${envelopeTable(scope, active)}${createForm}` +
-        `<h2>Krytí účty</h2>${accountTable(o.accounts)}` +
-        `<h2>Skutečné výdaje pro rezervu</h2><p>${basisText(o.basis).map(escape).join('<br>')}</p>` +
+        sectionCard('sekce-aktivni', 'Aktivní obálky', envelopeTable(scope, active)) +
+        createForm +
+        sectionCard('sekce-kryti', 'Krytí účty', accountTable(o.accounts)) +
+        sectionCard(
+          'sekce-rezerva',
+          'Skutečné výdaje pro rezervu',
+          `<p class="muted">${basisText(o.basis).map(escape).join('<br>')}</p>`,
+        ) +
         (archived.length
-          ? `<h2>Archivované obálky</h2><ul class="plain">${archived.map((v) => `<li><a href="${base(scope)}/${encodeURIComponent(v.envelope.id)}">${escape(v.envelope.name)}</a></li>`).join('')}</ul>`
+          ? sectionCard(
+              'sekce-archiv',
+              'Archivované obálky',
+              `<ul class="plain">${archived.map((v) => `<li><a href="${base(scope)}/${encodeURIComponent(v.envelope.id)}">${escape(v.envelope.name)}</a></li>`).join('')}</ul>`,
+            )
           : '') +
         (owner ? await historySection(scope) : '') +
         '</div>';
