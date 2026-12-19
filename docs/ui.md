@@ -59,7 +59,13 @@ domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají je
   (víc odmítne s žádostí o užší filtr); text začínající znakem vzorce dostane apostrof. Odkaz Návrhy pravidel z oprav
   je jen v Úkolech, Šablony rozdělení v patičce stránky.
 
-## Účty: pokrytí výpisů (RFIN-86)
+## Účty: pokrytí výpisů (RFIN-86, rozložení RFIN-92)
+
+- Seznam účtů je seskupený podle druhu (Běžné, Spořicí, Kreditní karty, Investiční, Úvěry, Hotovost, Ostatní) v kartách
+  s počtem a součtem doložených zůstatků po měnách; účet bez výpisu se zůstatkem je „bez zůstatku“ a nesčítá se jako nula.
+  Zůstatek je konečný zůstatek posledního výpisu (`EVIDENCE_SQL` jako u Obálek), stav ověřeno/neověřeno/bez zůstatku
+  stejně; zrušený a nesledovaný účet mají vlastní štítek. Nic netvrdí o chybějícím výpisu (to dělá jen Ke kontrole).
+- Hledání (název, číslo, IBAN, smlouva, vlastník) a přepínač Aktivní / Uzavřené (`?stav=uzavrene`) jen filtrují seznam.
 
 - Seznam účtů má sloupec „Výpisy za 12 měsíců“: dvanáct políček za posledních 12 kalendářních měsíců (včetně
   aktuálního, podle data v Praze). Zelené = měsíc celý pokrývají zpracované výpisy (sjednocení jejich období, ne součet

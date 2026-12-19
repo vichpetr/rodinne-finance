@@ -11,7 +11,20 @@ import { button, callout, confirmed, linkButton, saveState } from './ui';
 import type { TenantScope } from './tenancy';
 import { addDays, gaps, type Interval } from './review/coverage';
 import { pragueDate } from './recurrence/run';
+import { EVIDENCE_SQL } from './envelopes/read';
+import { formatAmount } from './transactions';
+import { icon } from './icons';
 import type { AppEnv } from './types';
+
+const GROUP_TITLES: Record<string, string> = {
+  current: 'Běžné účty',
+  savings: 'Spořicí účty',
+  credit_card: 'Kreditní karty',
+  investment: 'Investiční účty',
+  loan: 'Úvěry',
+  cash: 'Hotovost',
+  other: 'Ostatní účty',
+};
 
 export const ACCOUNT_KINDS: Record<string, string> = {
   current: 'běžný',
@@ -40,8 +53,6 @@ interface AccountRow {
 
 interface ListRow extends AccountRow {
   owner_name: string | null;
-  tx_count: number;
-  last_booked: string | null;
   last_statement: string | null;
 }
 
@@ -468,51 +479,127 @@ export function accountRoutes() {
     const tenant = c.get('tenant');
     tenant.require('transactions', 'read');
     const base = `/t/${encodeURIComponent(tenant.tenantId)}/ucty`;
-    const rows = await tenant
-      .prepare(
-        `SELECT a.*, p.name AS owner_name,
-           (SELECT count(*) FROM transactions t WHERE t.tenant_id = a.tenant_id AND t.account_id = a.id) AS tx_count,
-           (SELECT max(booked_at) FROM transactions t WHERE t.tenant_id = a.tenant_id AND t.account_id = a.id) AS last_booked,
-           (SELECT max(period_to) FROM statements s WHERE s.tenant_id = a.tenant_id AND s.account_id = a.id) AS last_statement
-         FROM accounts a
-         LEFT JOIN persons p ON p.tenant_id = a.tenant_id AND p.id = a.owner_person_id
-         WHERE a.tenant_id = ?1
-         ORDER BY a.closed_at IS NOT NULL, a.tracked DESC, a.name`,
-      )
-      .all<ListRow>();
+    const closedView = c.req.query('stav') === 'uzavrene';
+    const search = (c.req.query('hledat') ?? '').trim().slice(0, 100);
+    const [rows, evidence, coverage] = await Promise.all([
+      tenant
+        .prepare(
+          `SELECT a.*, p.name AS owner_name,
+             (SELECT max(period_to) FROM statements s WHERE s.tenant_id = a.tenant_id AND s.account_id = a.id) AS last_statement
+           FROM accounts a
+           LEFT JOIN persons p ON p.tenant_id = a.tenant_id AND p.id = a.owner_person_id
+           WHERE a.tenant_id = ?1
+           ORDER BY a.tracked DESC, a.name`,
+        )
+        .all<ListRow>(),
+      tenant.prepare(EVIDENCE_SQL).all<{
+        id: string;
+        balance: number | null;
+        as_of: string | null;
+        verification: 'verified' | 'unverified' | 'missing';
+      }>(),
+      statementCoverage(tenant, pragueDate()),
+    ]);
+    const balances = new Map(evidence.results.map((e) => [e.id, e]));
     const canEdit = tenant.can('transactions', 'write');
-    const coverage = await statementCoverage(tenant, pragueDate());
-    const table = rows.results.length
-      ? `<div class="table-wrap"><table><thead><tr><th>Název</th><th>Číslo</th><th>Druh</th><th>Vlastník</th>` +
-        `<th class="num">Pohyby</th><th>Poslední pohyb</th><th>Poslední výpis do</th><th>Výpisy za 12 měsíců</th><th>Stav</th></tr></thead><tbody>` +
-        rows.results
-          .map((a) => {
-            const name = canEdit
-              ? `<a href="${base}/${encodeURIComponent(a.id)}">${escape(a.name)}</a>`
-              : escape(a.name);
-            const number = a.number ? `${a.number}${a.bank_code ? `/${a.bank_code}` : ''}` : '';
-            const state = a.closed_at
-              ? `zrušen ${formatDate(a.closed_at)}`
-              : a.tracked
-                ? 'sledovaný'
-                : 'nesledovaný';
-            return (
-              `<tr${a.closed_at || !a.tracked ? ' class="muted"' : ''}><td>${name}</td><td class="nowrap">${escape(number)}</td>` +
-              `<td>${escape(ACCOUNT_KINDS[a.kind] ?? a.kind)} · ${escape(a.currency)}</td><td>${escape(a.owner_name ?? '')}</td>` +
-              `<td class="num">${a.tx_count.toLocaleString('cs-CZ')}</td><td class="nowrap">${escape(formatDate(a.last_booked))}</td>` +
-              `<td class="nowrap">${escape(formatDate(a.last_statement))}</td><td>${coverageStrip(coverage.months, coverage.byAccount.get(a.id) ?? [], coverage.truncated)}</td><td>${escape(state)}</td></tr>`
-            );
-          })
-          .join('') +
-        '</tbody></table></div>'
+    const needle = search.toLocaleLowerCase('cs');
+    const all = rows.results;
+    const shown = all.filter(
+      (a) =>
+        !!a.closed_at === closedView &&
+        (!needle ||
+          [a.name, a.number, a.bank_code, a.iban, a.contract_number, a.owner_name]
+            .filter(Boolean)
+            .some((v) => String(v).toLocaleLowerCase('cs').includes(needle))),
+    );
+    const plural = (n: number, one: string, few: string, many: string) =>
+      `${n} ${n === 1 ? one : n >= 2 && n <= 4 ? few : many}`;
+    const accountsWord = (n: number) => plural(n, 'účet', 'účty', 'účtů');
+    const stateChip = (a: ListRow) => {
+      if (a.closed_at)
+        return `<span class="chip-neutral">zrušen ${escape(formatDate(a.closed_at))}</span>`;
+      if (!a.tracked) return '<span class="chip-neutral">nesledovaný</span>';
+      const v = balances.get(a.id)?.verification ?? 'missing';
+      return v === 'verified'
+        ? '<span class="chip-ok" title="Poslední výpis má oba zůstatky a sedí na pohyby">ověřeno</span>'
+        : v === 'unverified'
+          ? '<span class="chip-warn" title="Poslední výpis nemá oba zůstatky nebo nesedí na pohyby">neověřeno</span>'
+          : '<span class="chip-neutral" title="Žádný výpis se zůstatkem">bez zůstatku</span>';
+    };
+    const row = (a: ListRow) => {
+      const name = canEdit
+        ? `<a class="acc-name" href="${base}/${encodeURIComponent(a.id)}">${escape(a.name)}</a>`
+        : `<span class="acc-name">${escape(a.name)}</span>`;
+      const number = a.number
+        ? `${a.number}${a.bank_code ? `/${a.bank_code}` : ''}`
+        : (a.iban ?? a.contract_number ?? '');
+      const balance = balances.get(a.id);
+      const amount =
+        balance?.balance != null
+          ? `${escape(formatAmount(balance.balance, a.currency))}`
+          : '<span class="muted">–</span>';
+      return (
+        `<tr${!a.tracked && !a.closed_at ? ' class="muted"' : ''}><td>${name}${number ? `<div class="muted acc-sub">${escape(number)}</div>` : ''}</td>` +
+        `<td class="acc-owner">${escape(a.owner_name ?? '')}</td><td class="acc-cur">${escape(a.currency)}</td>` +
+        `<td class="num acc-balance">${amount}</td>` +
+        `<td>${coverageStrip(coverage.months, coverage.byAccount.get(a.id) ?? [], coverage.truncated)}</td>` +
+        `<td class="nowrap acc-last">${escape(formatDate(a.last_statement))}</td><td>${stateChip(a)}</td></tr>`
+      );
+    };
+    const first = coverage.months[0]!.from,
+      last = coverage.months.at(-1)!.from;
+    const range = `${first.slice(5, 7)}/${first.slice(0, 4)}–${last.slice(5, 7)}/${last.slice(0, 4)}`;
+    const groups = Object.keys(ACCOUNT_KINDS)
+      .map((kind) => [kind, shown.filter((a) => a.kind === kind)] as const)
+      .concat([['', shown.filter((a) => !(a.kind in ACCOUNT_KINDS))] as const])
+      .filter(([, list]) => list.length)
+      .map(([kind, list]) => {
+        // Součet doložených zůstatků po měnách; účet bez výpisu se zůstatkem se přizná, nesčítá se jako nula.
+        const sums = new Map<string, number>();
+        let unknown = 0;
+        for (const a of list) {
+          const b = balances.get(a.id)?.balance;
+          if (b == null) unknown++;
+          else sums.set(a.currency, (sums.get(a.currency) ?? 0) + b);
+        }
+        const total = [...sums]
+          .map(([cur, v]) => formatAmount(v, cur))
+          .concat(unknown ? [`bez zůstatku ${unknown}`] : [])
+          .join(' · ');
+        return (
+          `<section class="card acc-group"><div class="card-head"><div><h2 class="card-title">${escape(GROUP_TITLES[kind] ?? 'Ostatní účty')}</h2>` +
+          `<div class="card-sub">${escape([accountsWord(list.length), total].filter(Boolean).join(' · '))}</div></div></div>` +
+          `<div class="table-wrap"><table class="acc-table"><thead><tr><th>Účet</th><th>Vlastník</th><th>Měna</th><th class="num">Zůstatek</th>` +
+          `<th>Výpisy ${escape(range)} <span class="sr-only">(výpisy za 12 měsíců)</span></th><th>Poslední výpis</th><th>Stav</th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div></section>`
+        );
+      })
+      .join('');
+    const activeCount = all.filter((a) => !a.closed_at).length;
+    const closedCount = all.length - activeCount;
+    const toggle = (label: string, closed: boolean, n: number) => {
+      const q = new URLSearchParams(
+        Object.entries({ stav: closed ? 'uzavrene' : '', hledat: search }).filter(([, v]) => v),
+      ).toString();
+      return `<a href="${escape(q ? `${base}?${q}` : base)}"${closed === closedView ? ' aria-current="page"' : ''}>${label} <span class="chip-count">${n}</span></a>`;
+    };
+    const toolbar =
+      `<div class="acc-toolbar"><form class="tx-filterbar" method="get" action="${escape(base)}" role="search" aria-label="Hledat účet">` +
+      `<label class="tx-search">${icon('search', 16)}<input type="search" name="hledat" value="${escape(search)}" placeholder="Název, číslo účtu, vlastník…" aria-label="Hledat účet"></label>` +
+      `${closedView ? '<input type="hidden" name="stav" value="uzavrene">' : ''}</form>` +
+      `<nav class="chip-filter" aria-label="Stav účtů">${toggle('Aktivní', false, activeCount)}${toggle('Uzavřené', true, closedCount)}</nav>` +
+      `<p class="acc-legend" aria-hidden="true"><span><i class="lg-full"></i>pokryto výpisem</span><span><i class="lg-part"></i>částečně</span><span><i class="lg-none"></i>bez výpisu</span></p></div>`;
+    const empty = all.length
+      ? `<p class="muted">${search ? 'Žádný účet neodpovídá hledání.' : closedView ? 'Žádné uzavřené účty.' : 'Žádné aktivní účty.'}</p>`
       : '<p class="muted">Zatím žádné účty.</p>';
+    const tenantPath = `/t/${encodeURIComponent(tenant.tenantId)}`;
     return c.html(
       await tenantPage(
         c,
         'Účty',
-        `<h1>Účty</h1>` +
-          (canEdit ? `<p>${linkButton('Přidat účet', `${base}/novy`, { icon: 'plus' })}</p>` : '') +
-          table,
+        `<div class="page-header"><div><h1>Účty a výpisy</h1><div class="page-sub">${escape(accountsWord(activeCount))} · zůstatky z posledního výpisu se zůstatkem</div></div>` +
+          `<div class="header-controls">${canEdit ? linkButton('Přidat účet', `${base}/novy`, { icon: 'plus', variant: 'secondary' }) + linkButton('Nahrát výpisy', `${tenantPath}/vypisy`, { icon: 'upload' }) : ''}</div></div>` +
+          toolbar +
+          (groups || empty),
       ),
     );
   });
