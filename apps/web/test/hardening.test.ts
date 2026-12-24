@@ -14,6 +14,14 @@ describe('hardening', () => {
     expect(res.headers.get('permissions-policy')).toContain('camera=()');
   });
 
+  it.each(['/', '/auth/signed-out', '/healthz', '/neexistuje', '/mcp'])(
+    'keeps %s out of search engines',
+    async (path) => {
+      const res = await exports.default.fetch(`${BASE}${path}`, { redirect: 'manual' });
+      expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    },
+  );
+
   it('rejects cross-site form posts', async () => {
     const res = await exports.default.fetch(`${BASE}/auth/logout`, {
       method: 'POST',

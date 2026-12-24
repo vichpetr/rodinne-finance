@@ -51,6 +51,7 @@ function protocolHeaders(response: Response): Response {
   result.headers.set('Referrer-Policy', 'no-referrer');
   result.headers.set('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
   result.headers.set('X-Content-Type-Options', 'nosniff');
+  result.headers.set('X-Robots-Tag', 'noindex, nofollow');
   return result;
 }
 

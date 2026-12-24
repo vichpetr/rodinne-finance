@@ -162,6 +162,7 @@ Ostatní logy obsahují jen ID rodin/připojení, stavové kódy a počty. Chybo
 (žádné inline skripty), `frame-ancestors 'none'`, `base-uri 'none'`, `form-action 'self'` (rozšířené jen o cíl OAuth
 přesměrování), `X-Frame-Options`, `nosniff`, `Referrer-Policy: no-referrer`, HSTS, Permissions-Policy,
 `Cache-Control: no-store` pro dynamické stránky. Protokolové odpovědi MCP/OAuth mají vlastní přísné hlavičky.
+Všechny odpovědi nesou `X-Robots-Tag: noindex, nofollow` (doplněno 24. 12. 2026).
 SSR: `escape` u všech textů z dat (heuristický průchod interpolacemi `${x.y}` v šablonách), `html` z Hono escapuje
 title, flash zprávy jsou jen z pevného katalogu, klientské skripty nepoužívají `innerHTML` s daty.
 
