@@ -102,6 +102,7 @@ export function createApp(provider: IdentityProvider = google) {
   // Registrováno první, takže po odpovědi běží poslední a smí upravit CSP od secureHeaders.
   app.use('*', async (c, next) => {
     await next();
+    c.res.headers.set('X-Robots-Tag', 'noindex, nofollow');
     if (c.req.path.includes('/doklady/stahnout/')) {
       c.res.headers.set(
         'Content-Security-Policy',
