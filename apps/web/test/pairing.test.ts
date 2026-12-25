@@ -131,6 +131,24 @@ describe('pairing', () => {
     expect(byId['zero-in']).toBeNull();
   });
 
+  it('spáruje i převody s nesledovaným účtem, který má nahrané pohyby', async () => {
+    await env.DB.prepare(
+      `INSERT INTO transactions (id, tenant_id, account_id, dedup_key, booked_at, amount, counterparty_account) VALUES
+        ('a-to-untracked', 't1', 'a1', 'u1', '2026-10-01', -30000, '000000-3333333333/0000'),
+        ('b-from-a1', 't1', 'a3', 'u2', '2026-10-02', 30000, '000000-1111111111/0000')`,
+    ).run();
+    const scope = new TenantScope(env.DB, (await listMemberships(env.DB, 'owner'))[0]!);
+    expect(await pairInternalTransfers(scope, 'owner')).toMatchObject({
+      pairs: 2,
+      untrackedTransfers: 1,
+    });
+    const rows = await env.DB.prepare(
+      "SELECT pair_id, type FROM transactions WHERE id IN ('a-to-untracked', 'b-from-a1')",
+    ).all<{ pair_id: string | null; type: string }>();
+    expect(rows.results[0]!.pair_id).toBeTruthy();
+    expect(rows.results[0]).toEqual(rows.results[1]);
+  });
+
   it('is idempotent', async () => {
     const scope = new TenantScope(env.DB, (await listMemberships(env.DB, 'owner'))[0]!);
     await pairInternalTransfers(scope, 'owner');
