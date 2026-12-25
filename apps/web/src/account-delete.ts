@@ -191,6 +191,8 @@ export const SNAPSHOT_COLUMNS: Record<string, readonly string[]> = {
     'unit',
     'resolved_sources',
     'selected',
+    'positions',
+    'detail_source',
   ],
   valuation_holdings: [
     'valuation_id',
