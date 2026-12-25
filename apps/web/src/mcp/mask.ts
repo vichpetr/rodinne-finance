@@ -1,3 +1,5 @@
+import { isIsin } from '../investments/isin';
+
 /** Maskování čísel účtů, IBANů a karet ve všem, co MCP vrací klientovi. Zůstávají poslední 4 znaky. */
 
 const ACCOUNT_KEY = /(^|_)(number|account|iban|card|account_number|counterparty_account)$/i;
@@ -29,15 +31,18 @@ export function maskText(text: string): string {
 }
 
 function maskPart(text: string): string {
-  return text
-    .replace(IBAN, (m) => (m.replace(/\D/g, '').length >= 10 ? lastFour(m) : m))
-    .replace(CZ_ACCOUNT, (m, prefix: string | undefined, number: string, _s, code: string) => {
-      // „12/2026“ je měsíc a rok, ne účet.
-      if (!prefix && number.length <= 2 && /^(19|20|21)/.test(code)) return m;
-      return `${lastFour(number)}/${code}`;
-    })
-    .replace(PREFIXED, lastFour)
-    .replace(CARD, lastFour);
+  return (
+    text
+      // ISIN s číselným kódem (12 znaků) vypadá jako začátek IBANu; IBAN je vždy delší.
+      .replace(IBAN, (m) => (m.replace(/\D/g, '').length >= 10 && !isIsin(m) ? lastFour(m) : m))
+      .replace(CZ_ACCOUNT, (m, prefix: string | undefined, number: string, _s, code: string) => {
+        // „12/2026“ je měsíc a rok, ne účet.
+        if (!prefix && number.length <= 2 && /^(19|20|21)/.test(code)) return m;
+        return `${lastFour(number)}/${code}`;
+      })
+      .replace(PREFIXED, lastFour)
+      .replace(CARD, lastFour)
+  );
 }
 
 function maskAccountValue(value: string): string {

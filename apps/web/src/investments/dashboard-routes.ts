@@ -20,6 +20,7 @@ import {
 import {
   composition,
   costSummary,
+  latestValue,
   depositBars,
   flowsState,
   primaryAggregate,
@@ -47,6 +48,8 @@ import {
   unit,
 } from './dashboard-view';
 import { COVERAGE, STATES } from './routes';
+import { holdingsOverview, latestDetails, productDetails } from './positions';
+import { holdingsSection, productPositions } from './positions-view';
 
 const DECIMAL_INPUT = /^\d{1,3}([.,]\d{1,6})?$/;
 const MAX_META_PAGES = 10;
@@ -508,7 +511,7 @@ export function investmentDashboardRoutes() {
 
     let detail = '';
     if (selectedProduct) {
-      const [flowPage, costs] = await Promise.all([
+      const [flowPage, costs, latest, history] = await Promise.all([
         flows(tenant, {
           productId: selectedProduct.id,
           from: filters.from,
@@ -516,6 +519,8 @@ export function investmentDashboardRoutes() {
           limit: 25,
         }),
         productCosts(tenant, { productId: selectedProduct.id, from: filters.from, to: filters.to }),
+        latestDetails(tenant, [selectedProduct.id], filters.to),
+        productDetails(tenant, selectedProduct.id, filters.to),
       ]);
       const flowRows = flowPage.items
         .map((f) => {
@@ -555,7 +560,13 @@ export function investmentDashboardRoutes() {
         body
           ? `<details class="iv-data"><summary>Zobrazit tabulku</summary><div class="table-wrap" tabindex="0" role="region" aria-label="${escape(caption)}"><table><caption class="sr-only">${escape(caption)}</caption><thead><tr>${headers.map((h) => `<th scope="col">${escape(h)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div></details>`
           : `<p class="muted">${escape(empty)}</p>`;
-      detail = `<h2>Detail produktu</h2><p>${escape(selectedProduct.platform)} · ${escape(selectedProduct.personName)} · ${escape(STATES[selectedProduct.assetType] ?? selectedProduct.assetType)} · ${escape(selectedProduct.currency)}${selectedProduct.closedAt ? ` · uzavřeno ${escape(formatDate(selectedProduct.closedAt))}` : ''}. Snímky jsou v tabulce dat grafu výše.</p><h3>Toky v období</h3>${table(
+      detail = `<h2>Detail produktu</h2><p>${escape(selectedProduct.platform)} · ${escape(selectedProduct.personName)} · ${escape(STATES[selectedProduct.assetType] ?? selectedProduct.assetType)} · ${escape(selectedProduct.currency)}${selectedProduct.closedAt ? ` · uzavřeno ${escape(formatDate(selectedProduct.closedAt))}` : ''}. Snímky jsou v tabulce dat grafu výše.</p>${productPositions(
+        latest.get(selectedProduct.id),
+        history,
+        tenant.membership.role === 'owner'
+          ? ` <a href="${escape(`${base}?produkt=${encodeURIComponent(selectedProduct.id)}`)}">Doplnit u snímku</a>`
+          : '',
+      )}<h3>Toky v období</h3>${table(
         'Toky produktu v období',
         ['Datum', 'Složky pro tento produkt', 'Ověření', 'Doklad'],
         flowRows,
@@ -566,6 +577,47 @@ export function investmentDashboardRoutes() {
         costRows,
         'Žádný nákladový záznam v období – náklady jsou neznámé, ne nulové.',
       )}`;
+    }
+
+    let holdings = '';
+    if (!selectedProduct) {
+      const details = await latestDetails(
+        tenant,
+        results.map((p) => p.productId),
+        filters.to,
+      );
+      if (details.size) {
+        const latestOf = results.map((p) => {
+          const last = latestValue(p);
+          return {
+            productId: p.productId,
+            name: p.name,
+            currency: p.currency,
+            valueMinor: last?.valueMinor ?? null,
+            date: last?.date ?? null,
+          };
+        });
+        const rates = await loadFxRates(
+          tenant,
+          [
+            primaryCurrency,
+            ...latestOf.map((p) => p.currency),
+            ...[...details.values()].flatMap((d) => [
+              d.currency,
+              ...d.positions.flatMap((p) => [p.currency, p.priceCurrency].filter((x) => x != null)),
+            ]),
+          ],
+          [
+            ...latestOf.flatMap((p) => (p.date ? [p.date] : [])),
+            ...[...details.values()].map((d) => d.asOf),
+          ],
+        );
+        holdings = holdingsSection(
+          holdingsOverview(latestOf, details, primaryCurrency, rates),
+          productLink,
+          names,
+        );
+      }
     }
 
     const comparison = selectedProduct
@@ -606,7 +658,7 @@ export function investmentDashboardRoutes() {
       await tenantPage(
         c,
         'Investice – přehled',
-        `<div class="investment-dashboard">${header(`${scope}. Období ${escape(formatDate(filters.from))} – ${escape(formatDate(filters.to))}; počáteční ocenění může být až 31 dní před začátkem. Úplnost historie plateb není ověřena.`)}${filterForm}${noFlowsNotice}${total}${cards}${savings}<div class="iv-main${compositionHtml ? '' : ' iv-main-single'}"><section class="card iv-card iv-time"><div class="card-head"><div><h2 class="card-title">Vývoj v čase</h2><div class="card-sub">body jen ve dnech skutečných snímků, chybějící data jsou mezera</div></div></div>${charts}</section>${compositionHtml}</div>${comparison}${detail}<section class="iv-annuity">${annuitySection(returns.annuityScenario, rentForm, 'investice-prehled-renta')}</section>${archiveHtml}</div>`,
+        `<div class="investment-dashboard">${header(`${scope}. Období ${escape(formatDate(filters.from))} – ${escape(formatDate(filters.to))}; počáteční ocenění může být až 31 dní před začátkem. Úplnost historie plateb není ověřena.`)}${filterForm}${noFlowsNotice}${total}${cards}${savings}<div class="iv-main${compositionHtml ? '' : ' iv-main-single'}"><section class="card iv-card iv-time"><div class="card-head"><div><h2 class="card-title">Vývoj v čase</h2><div class="card-sub">body jen ve dnech skutečných snímků, chybějící data jsou mezera</div></div></div>${charts}</section>${compositionHtml}</div>${holdings}${comparison}${detail}<section class="iv-annuity">${annuitySection(returns.annuityScenario, rentForm, 'investice-prehled-renta')}</section>${archiveHtml}</div>`,
       ),
     );
   });

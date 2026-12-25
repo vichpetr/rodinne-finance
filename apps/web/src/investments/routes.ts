@@ -1,6 +1,6 @@
 import { filterSubmit } from '../filter-panel';
 import { pragueMonth } from '../reports';
-import { infoTip } from '../ui';
+import { infoTip, linkButton } from '../ui';
 import { period } from '../mcp/read-common';
 import { Hono } from 'hono';
 import { ToolError } from '../mcp/tools';
@@ -158,6 +158,7 @@ export function investmentRoutes() {
     app.get(path, async (c) => {
       const tenant = c.get('tenant');
       tenant.require('investments', 'read');
+      const isOwner = tenant.membership.role === 'owner';
       const isFlows = view === 'toky';
       const query = {
         productId: c.req.query('produkt'),
@@ -309,7 +310,7 @@ export function investmentRoutes() {
         await tenantPage(
           c,
           'Investice',
-          `<div class="investment-evidence"><h1>${isFlows ? 'Investice – toky a plány' : 'Investice – produkty a snímky'} ${infoTip('investice', 'Produkty, doložené toky a přesné snímky. Hodnota účtu a jeho pozice se nesčítají. Různé měny ani nesoučasná ocenění netvoří jednu aktuální hodnotu portfolia.', 'Co evidence obsahuje')}</h1><p>Změna hodnoty není výnos. Úplnost historie není potvrzena; neověřené a neúplné záznamy jsou oddělené od doložených částek. Zápisy se navrhují přes MCP ${tenant.membership.role === 'owner' ? `a potvrzují na stránce <a href="/t/${encodeURIComponent(tenant.tenantId)}/ke-schvaleni">Ke schválení</a>` : 'a potvrzuje je pouze vlastník'}.</p>
+          `<div class="investment-evidence"><h1>${isFlows ? 'Investice – toky a plány' : 'Investice – produkty a snímky'} ${infoTip('investice', 'Produkty, doložené toky a přesné snímky. Hodnota účtu a jeho pozice se nesčítají. Různé měny ani nesoučasná ocenění netvoří jednu aktuální hodnotu portfolia.', 'Co evidence obsahuje')}</h1><p>Změna hodnoty není výnos. Úplnost historie není potvrzena; neověřené a neúplné záznamy jsou oddělené od doložených částek. Zápisy se navrhují přes MCP, snímky a kusy i tady ve formuláři, ${tenant.membership.role === 'owner' ? `a potvrzují na stránce <a href="/t/${encodeURIComponent(tenant.tenantId)}/ke-schvaleni">Ke schválení</a>` : 'a potvrzuje je pouze vlastník'}.</p>
   ${
     isFlows
       ? ''
@@ -330,10 +331,10 @@ export function investmentRoutes() {
     ['Produkt / platforma', 'Osoba / typ', 'Měna / účet', 'Stav'],
     p.items.map(
       (r) =>
-        `<tr><td><a href="${base}?produkt=${encodeURIComponent(String(r.id))}">${escape(String(r.name))}</a><br>${escape(String(r.platform))}</td><td>${escape(String(r.person_name))}<br>${state(r.asset_type)}</td><td>${escape(String(r.currency))}<br>${escape(String(r.account_name ?? (r.accountLinked ? 'Přiřazený účet – bankovní detail není přístupný' : 'Bez vazby na účet')))}</td><td>${r.closed_at ? `Uzavřeno ${escape(formatDate(String(r.closed_at)))}` : 'Aktivní'}</td></tr>`,
+        `<tr><td><a href="${base}?produkt=${encodeURIComponent(String(r.id))}">${escape(String(r.name))}</a><br>${escape([r.platform, r.ticker, r.isin].filter((x) => x).join(' · '))}</td><td>${escape(String(r.person_name))}<br>${state(r.asset_type)}</td><td>${escape(String(r.currency))}<br>${escape(String(r.account_name ?? (r.accountLinked ? 'Přiřazený účet – bankovní detail není přístupný' : 'Bez vazby na účet')))}</td><td>${r.closed_at ? `Uzavřeno ${escape(formatDate(String(r.closed_at)))}` : 'Aktivní'}</td></tr>`,
     ),
   )}
-  <h2>Produktové snímky</h2>${table(
+  <h2>Produktové snímky</h2>${isOwner && query.productId ? `<p>${linkButton('Nový snímek', `${base}/snimek/novy/${encodeURIComponent(query.productId)}`, { icon: 'plus', variant: 'secondary' })}</p>` : ''}${table(
     [
       'Produkt / přesné datum',
       'Hodnota / měna',
@@ -343,7 +344,7 @@ export function investmentRoutes() {
     ],
     v.items.map(
       (r) =>
-        `<tr><td>${escape(String(r.product_name))}<br>${escape(formatDate(String(r.as_of)))}</td><td>${r.valueMinor === null ? state(r.state) : escape(formatMinorAmount(r.valueMinor, String(r.currency)))}${r.valueChangeMinor !== null ? `<br>Změna hodnoty: ${escape(formatMinorAmount(r.valueChangeMinor, String(r.currency)))} (není výnos)` : ''}</td><td>${r.chosen ? 'Vybraný snímek' : 'Nevybraný zdroj'}${r.openConflict ? '<br>Rozpor zdrojů – vyžaduje kontrolu' : r.sourcesDisagree ? '<br>Rozdílné zdroje, volba výslovně schválena' : ''}<br>${state(r.verification)}${r.verified_on ? ` (${escape(formatDate(r.verified_on))})` : ''} / ${state(r.state)}</td><td>${escape(String(r.quantityText ?? 'Množství nezjištěno'))}<br>${escape(String(r.priceText ?? 'Cena nezjištěna'))} ${escape(String(r.price_currency ?? ''))}<br>${escape(String(r.unit ?? ''))}</td><td>${escape(String(r.source_ref))}<br>Datum zdroje ${escape(formatDate(String(r.source_date)))}</td></tr>`,
+        `<tr><td>${escape(String(r.product_name))}<br>${escape(formatDate(String(r.as_of)))}</td><td>${r.valueMinor === null ? state(r.state) : escape(formatMinorAmount(r.valueMinor, String(r.currency)))}${r.valueChangeMinor !== null ? `<br>Změna hodnoty: ${escape(formatMinorAmount(r.valueChangeMinor, String(r.currency)))} (není výnos)` : ''}</td><td>${r.chosen ? 'Vybraný snímek' : 'Nevybraný zdroj'}${r.openConflict ? '<br>Rozpor zdrojů – vyžaduje kontrolu' : r.sourcesDisagree ? '<br>Rozdílné zdroje, volba výslovně schválena' : ''}<br>${state(r.verification)}${r.verified_on ? ` (${escape(formatDate(r.verified_on))})` : ''} / ${state(r.state)}</td><td>${escape(String(r.quantityText ?? 'Množství nezjištěno'))}<br>${escape(String(r.priceText ?? 'Cena nezjištěna'))} ${escape(String(r.price_currency ?? ''))}<br>${escape(String(r.unit ?? ''))}${r.positions ? `<br>Rozpis: ${r.positions.length} titulů` : ''}${isOwner ? `<br><a href="${base}/snimek/${encodeURIComponent(r.id)}">${r.positions || r.quantityText ? 'Upravit kusy a ceny' : 'Doplnit kusy a ceny'}</a>` : ''}</td><td>${escape(String(r.source_ref))}<br>Datum zdroje ${escape(formatDate(String(r.source_date)))}</td></tr>`,
     ),
   )}`
   }${

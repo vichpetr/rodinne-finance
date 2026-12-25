@@ -673,6 +673,12 @@ line.iv-loss { stroke: var(--error); stroke-width: 2.5; }
 .iv-break line { stroke: var(--text); stroke-width: 1.5; stroke-dasharray: 1 4; }
 .legend i.iv-key.iv-break { background: repeating-linear-gradient(90deg, var(--text) 0 1px, transparent 1px 4px); }
 .legend i.iv-key.iv-plan { clip-path: polygon(50% 0, 100% 100%, 0 100%); border-radius: 0; }
+.iv-positions-form input { width: 100%; min-width: 5.5rem; }
+.iv-positions-form td:first-child input { min-width: 12rem; }
+form.iv-snapshot-form { max-width: none; }
+.iv-facts { display: grid; grid-template-columns: minmax(8rem, 14rem) 1fr; gap: 6px 16px; margin: 0; }
+.iv-facts dt { color: var(--muted); }
+.iv-facts dd { margin: 0; overflow-wrap: anywhere; }
 .iv-data { margin: 4px 0 16px; }
 .iv-data summary, .iv-comp summary { cursor: pointer; font-weight: 600; min-height: 32px; }
 .iv-table { margin: 16px 0; }

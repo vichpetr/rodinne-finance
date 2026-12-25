@@ -526,6 +526,7 @@ function displayValues(row: Row | null): Row | null {
         'insurance_evidence',
         'evidence',
         'pauses',
+        'positions',
       ].includes(key) && typeof value === 'string'
         ? JSON.parse(value)
         : value,
@@ -571,6 +572,7 @@ export async function getApprovedPreview(
           'documents',
           'investment_products',
           'investment_plans',
+          'investment_candidates',
           'subscriptions',
           'subscription_participants',
           'networth_assets',
@@ -820,6 +822,7 @@ export async function decideApproved(
                   'documents',
                   'investment_products',
                   'investment_plans',
+                  'investment_candidates',
                   'transactions',
                   'networth_assets',
                   'loans',

@@ -76,6 +76,11 @@ const LABELS: Record<string, string> = {
   closed_at: 'Uzavřeno k datu',
   aliases: 'Historické názvy',
   isin: 'ISIN',
+  ticker: 'Ticker',
+  positions: 'Rozpis titulů',
+  detail_source: 'Zdroj kusů a cen',
+  priceCurrency: 'Měna ceny',
+  valueMinor: 'Hodnota',
   fee_type: 'Druh nákladu',
   value_state: 'Hodnota sazby',
   percent: 'Procento',
@@ -331,6 +336,28 @@ const NETWORTH_VALUES: Record<string, string> = {
   verified: 'Ověřeno',
   unverified: 'Neověřeno',
 };
+const CANDIDATE_LABELS: Record<string, string> = {
+  name: 'Název',
+  asset_type: 'Typ',
+  exchange: 'Burza',
+  region: 'Region',
+  focus: 'Zaměření',
+  currency: 'Měna',
+  ter: 'Průběžné náklady (TER) % ročně',
+  dividend_policy: 'Dividendy',
+  fund_size_millions: 'Velikost fondu (miliony)',
+  fund_size_currency: 'Měna velikosti fondu',
+  risk_class: 'Riziko (SRI 1–7)',
+  perf_1y: 'Výkonnost 1 rok %',
+  perf_3y: 'Výkonnost 3 roky % ročně',
+  perf_5y: 'Výkonnost 5 let % ročně',
+  perf_as_of: 'Výkonnost k datu',
+  status: 'Stav sledování',
+  note: 'Poznámka',
+  candidate_id: 'Sledovaný titul',
+  as_of: 'K datu',
+  price: 'Cena za kus',
+};
 const SUBSCRIPTION_TITLES: Record<string, string> = {
   subscriptions: 'Definice předplatného',
   subscription_prices: 'Cena předplatného',
@@ -366,6 +393,13 @@ const VALUES: Record<string, string> = {
   complete: 'Úplný rozpis',
   incomplete: 'Neúplný rozpis',
   fund: 'Fond',
+  etf: 'ETF',
+  watch: 'Sleduji',
+  rejected: 'Vyřazeno',
+  bought: 'Koupeno',
+  accumulating: 'Reinvestuje (akumulační)',
+  distributing: 'Vyplácí (distribuční)',
+  none: 'Bez dividendy',
   detected: 'Detekce',
   explicit: 'Výslovně nastaveno',
   stock: 'Akcie',
@@ -469,6 +503,7 @@ function renderValue(
       'costs',
       'amountMinor',
       'bankAmountMinor',
+      'valueMinor',
       'counterAmountMinor',
       'share_amount',
       'discount_amount',
@@ -492,17 +527,19 @@ function renderValue(
       ? 'documents'
       : key === 'product_id' || key === 'productId' || key === 'counterProductId'
         ? 'investment_products'
-        : key === 'category_id' || key === 'categoryId' || key === 'parent_id'
-          ? 'categories'
-          : key === 'person_id' || key === 'personId' || key === 'payer_person_id'
-            ? 'persons'
-            : key === 'accountId'
-              ? 'accounts'
-              : key === 'subscription_id'
-                ? 'subscriptions'
-                : key === 'participant_id' || key === 'participantId'
-                  ? 'subscription_participants'
-                  : null;
+        : key === 'candidate_id'
+          ? 'investment_candidates'
+          : key === 'category_id' || key === 'categoryId' || key === 'parent_id'
+            ? 'categories'
+            : key === 'person_id' || key === 'personId' || key === 'payer_person_id'
+              ? 'persons'
+              : key === 'accountId'
+                ? 'accounts'
+                : key === 'subscription_id'
+                  ? 'subscriptions'
+                  : key === 'participant_id' || key === 'participantId'
+                    ? 'subscription_participants'
+                    : null;
   if (entity) {
     const ref = refs.find((r) => r.entity === entity && r.id === value);
     return escape(ref ? String(ref.name) : `ID ${String(value)}`);
@@ -542,6 +579,7 @@ function renderValue(
         'charge_method',
         'source_kind',
         'calculation_base',
+        'dividend_policy',
       ].includes(key) &&
       Object.hasOwn(VALUES, value)
       ? VALUES[value]!
@@ -603,17 +641,19 @@ function operationCard(
   const fieldLabel = (key: string) =>
     item && Object.hasOwn(ITEM_LABELS, key)
       ? ITEM_LABELS[key]!
-      : op.entity === 'transaction_splits' && key === 'amount'
-        ? 'Částka části'
-        : contract && Object.hasOwn(CONTRACT_LABELS, key)
-          ? CONTRACT_LABELS[key]!
-          : guardianship && Object.hasOwn(GUARDIANSHIP_LABELS, key)
-            ? GUARDIANSHIP_LABELS[key]!
-            : Object.hasOwn(NETWORTH_TITLES, op.entity) && Object.hasOwn(NETWORTH_LABELS, key)
-              ? NETWORTH_LABELS[key]!
-              : subscription && Object.hasOwn(SUBSCRIPTION_LABELS, key)
-                ? SUBSCRIPTION_LABELS[key]!
-                : label(key);
+      : op.entity.startsWith('investment_candidate') && Object.hasOwn(CANDIDATE_LABELS, key)
+        ? CANDIDATE_LABELS[key]!
+        : op.entity === 'transaction_splits' && key === 'amount'
+          ? 'Částka části'
+          : contract && Object.hasOwn(CONTRACT_LABELS, key)
+            ? CONTRACT_LABELS[key]!
+            : guardianship && Object.hasOwn(GUARDIANSHIP_LABELS, key)
+              ? GUARDIANSHIP_LABELS[key]!
+              : Object.hasOwn(NETWORTH_TITLES, op.entity) && Object.hasOwn(NETWORTH_LABELS, key)
+                ? NETWORTH_LABELS[key]!
+                : subscription && Object.hasOwn(SUBSCRIPTION_LABELS, key)
+                  ? SUBSCRIPTION_LABELS[key]!
+                  : label(key);
   const investment = op.entity.startsWith('investment_') || op.entity === 'valuations';
   const networth = Object.hasOwn(NETWORTH_TITLES, op.entity) || contract || guardianship;
   const values = contract ? CONTRACT_VALUES : guardianship ? GUARDIANSHIP_VALUES : NETWORTH_VALUES;
@@ -644,6 +684,8 @@ function operationCard(
                 investment_mapping_rules: 'Přesné mapovací pravidlo',
                 investment_fee_rates: 'Doložená sazba nákladu',
                 investment_costs: 'Nákladová položka nebo souhrn',
+                investment_candidates: 'Sledovaná investiční možnost',
+                investment_candidate_quotes: 'Cena sledovaného titulu',
               } as Record<string, string>
             )[op.entity]!
           : op.entity === 'categories'

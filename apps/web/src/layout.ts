@@ -234,6 +234,7 @@ const NAV: { label: string; items: NavItem[] }[] = [
           { label: 'Přehled', href: '/investice/prehled', show: () => true },
           { label: 'Produkty a snímky', href: '/investice', show: () => true },
           { label: 'Toky a plány', href: '/investice/toky', show: () => true },
+          { label: 'Příležitosti', href: '/investice/prilezitosti', show: () => true },
         ],
       },
       {
