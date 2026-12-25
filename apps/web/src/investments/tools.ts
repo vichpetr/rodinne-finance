@@ -12,7 +12,8 @@ import {
   proposeHistoryImport,
   type HistoryImportInput,
 } from './history-import';
-import { ASSET_TYPES } from './schema';
+import { ASSET_TYPES, CANDIDATE_STATUSES, CANDIDATE_TYPES, DIVIDEND_POLICIES } from './schema';
+import { CANDIDATE_SORTS, candidates, type CandidateInput } from './candidates';
 import {
   products,
   snapshots,
@@ -99,7 +100,7 @@ export const INVESTMENT_TOOLS: readonly AnyFamilyTool[] = [
   {
     ...readTool(
       'propose_investment_changes',
-      'Navrhne nejvýše 20 produktů, snímků, doložených toků/alokací, mapování, plánů, sazeb nákladů (set_fee_rate) či nákladových položek a souhrnů (record_cost), nebo úzké odstranění chybně odvozeného toku remove_flow, chybného nákladu remove_cost / remove_fee_rate, produktového snímku remove_snapshot (ne z výpisu, ne vybraný mezi více zdroji) či duplicitního produktu remove_product (bez toků a vazeb; jeho snímky odstraňte v téže sadě dřív) (nikoli bankovních údajů). Náklady z výpisů, KID a sazebníků: neznámá hodnota je valueState/certainty unknown, nikdy 0; změna sazby je nový řádek s validFrom; skutečný náklad odhad nepřepisuje, ale nahradí ve výpočtu; nejednoznačný vstup uveďte s reviewNote (zůstane ke kontrole). Položka vyžaduje sourceLocator (strana/řádek); opakované zpracování téhož řádku nic nového nezapíše. Nejvýše 100 alokací celkem, 60 výslovných / 80 celkových referencí. Nemění obchodní data do výslovného schválení konkrétní sady přes apply_changes nebo SSR. Investice, aktuální vlastník, mcp:write; žádný automatický souhlas.',
+      'Navrhne nejvýše 20 produktů, snímků, doložených toků/alokací, mapování, plánů, kusů a cen k existujícímu snímku (set_snapshot_detail: celý nový obsah quantity/unit/price/priceCurrency/positions, hodnota se nemění), sledovaných možností mimo portfolio (set_candidate, record_candidate_quote, remove_candidate_quote, remove_candidate; jen doložená fakta, žádné doporučení), sazeb nákladů (set_fee_rate) či nákladových položek a souhrnů (record_cost), nebo úzké odstranění chybně odvozeného toku remove_flow, chybného nákladu remove_cost / remove_fee_rate, produktového snímku remove_snapshot (ne z výpisu, ne vybraný mezi více zdroji) či duplicitního produktu remove_product (bez toků a vazeb; jeho snímky odstraňte v téže sadě dřív) (nikoli bankovních údajů). Náklady z výpisů, KID a sazebníků: neznámá hodnota je valueState/certainty unknown, nikdy 0; změna sazby je nový řádek s validFrom; skutečný náklad odhad nepřepisuje, ale nahradí ve výpočtu; nejednoznačný vstup uveďte s reviewNote (zůstane ke kontrole). Položka vyžaduje sourceLocator (strana/řádek); opakované zpracování téhož řádku nic nového nezapíše. Nejvýše 100 alokací celkem, 60 výslovných / 80 celkových referencí. Nemění obchodní data do výslovného schválení konkrétní sady přes apply_changes nebo SSR. Investice, aktuální vlastník, mcp:write; žádný automatický souhlas.',
       'investments',
       {},
       async () => null,
@@ -213,7 +214,7 @@ export const INVESTMENT_TOOLS: readonly AnyFamilyTool[] = [
     ],
     [
       'list_product_valuations',
-      'Přesné produktové snímky. chosen a openConflict jsou oddělené; rozdíl hodnoty není výnos. quantity/price jsou přesné texty jen pokud nebyly maskované; decimalTextDisplayOnly zakazuje počítání z redigovaného DTO. Legacy PDF account snímky zůstávají v list_valuations.',
+      'Přesné produktové snímky. chosen a openConflict jsou oddělené; rozdíl hodnoty není výnos. quantity/price jsou přesné texty jen pokud nebyly maskované; positions je rozpis titulů snímku (název, ticker, ISIN, kusy, cena, hodnota) nebo null, součást hodnoty snímku, nepřičítat; decimalTextDisplayOnly zakazuje počítání z redigovaného DTO. Legacy PDF account snímky zůstávají v list_valuations.',
       snapshots,
     ],
     [
@@ -270,6 +271,25 @@ export const INVESTMENT_TOOLS: readonly AnyFamilyTool[] = [
     'investments',
     properties,
     (args, { tenant }) => listFeeRates(tenant, args),
+  ),
+  readTool<CandidateInput>(
+    'list_investment_candidates',
+    'Sledované fondy, ETF, akcie a další tituly mimo portfolio: doložené údaje se zdrojem a datem, ceny v čase a heldIn (aktivní produkty se stejným ISIN). null = neznámé, ne nula; filtry maxTer a maxRisk neznámé hodnoty vynechají. perf1yPercent je za rok, perf3yPercentPa a perf5yPercentPa jsou ročně, vždy k perfAsOf; priceChange je jen změna ceny bez dividend a není to výnos. Nejde o investiční doporučení. Aplikace nic nestahuje: údaje doplňte návrhem set_candidate / record_candidate_quote z veřejného zdroje.',
+    'investments',
+    {
+      ...pageProperties,
+      candidateId: idSchema,
+      assetType: { type: 'string', enum: CANDIDATE_TYPES },
+      status: { type: 'string', enum: CANDIDATE_STATUSES },
+      region: { type: 'string', minLength: 1, maxLength: 100 },
+      currency: { type: 'string', pattern: '^[A-Z]{3}$' },
+      dividendPolicy: { type: 'string', enum: DIVIDEND_POLICIES },
+      maxTer: { type: 'string', pattern: '^\\d{1,3}(\\.\\d{1,6})?$' },
+      maxRisk: { type: 'integer', minimum: 1, maximum: 7 },
+      search: { type: 'string', minLength: 1, maxLength: 100 },
+      sort: { type: 'string', enum: CANDIDATE_SORTS },
+    },
+    (args, { tenant }) => candidates(tenant, args),
   ),
   readTool<{ planId: string; from: string; to: string }>(
     'reconcile_investment_plan',

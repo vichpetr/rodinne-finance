@@ -11,6 +11,7 @@ import {
   investmentError,
   normalizeVs,
 } from './domain';
+import type { Position } from './positions';
 import type { Allocation } from './schema';
 
 export type ReadInvestmentInput = PageInput & {
@@ -20,6 +21,8 @@ export type ReadInvestmentInput = PageInput & {
   currency?: string;
 };
 type EvidenceRow = Row & {
+  isin: string | null;
+  ticker: string | null;
   product_id: string;
   recurrence: string;
   account_id: string | null;
@@ -122,6 +125,7 @@ export async function snapshots(scope: TenantScope, args: ReadInvestmentInput = 
         sourcesDisagree: Number(r.conflicting_sources) > 0,
         openConflict: isOpenConflict(r.conflicting_sources, r.unreviewed_sources),
         chosen: Boolean(r.selected),
+        positions: r.positions ? (JSON.parse(String(r.positions)) as Position[]) : null,
         quantityText: r.quantity,
         priceText: r.price,
         decimalTextFormat: 'canonical_decimal_when_not_redacted',

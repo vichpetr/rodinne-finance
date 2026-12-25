@@ -53,6 +53,73 @@ export type Allocation = {
   planId?: string;
 };
 export type InvestmentInput = { reason: string; operations: Record<string, unknown>[] };
+const ticker = { type: 'string', minLength: 1, maxLength: 40 };
+const isin = { type: 'string', pattern: '^[A-Z]{2}[A-Z0-9]{9}[0-9]$' };
+const positions = nullable({
+  type: 'array',
+  minItems: 1,
+  maxItems: 100,
+  items: obj(
+    {
+      name: { type: 'string', minLength: 1, maxLength: 200 },
+      ticker: nullable(ticker),
+      isin: nullable(isin),
+      quantity: nullable(str),
+      unit: nullable({ type: 'string', minLength: 1, maxLength: 40 }),
+      price: nullable(str),
+      priceCurrency: nullable(currency),
+      valueMinor: nullable(money),
+      currency: nullable(currency),
+    },
+    ['name'],
+  ),
+});
+export const CANDIDATE_TYPES = ['fund', 'etf', 'stock', 'bond', 'metal', 'other'] as const;
+export const CANDIDATE_STATUSES = ['watch', 'rejected', 'bought'] as const;
+export const DIVIDEND_POLICIES = ['accumulating', 'distributing', 'none'] as const;
+const shortText = (maxLength: number) => nullable({ type: 'string', minLength: 1, maxLength });
+const signedPercent = nullable({ type: 'string', pattern: '^-?\\d{1,5}(\\.\\d{1,6})?$' });
+const unsignedDecimal = nullable({ type: 'string', pattern: '^\\d{1,12}(\\.\\d{1,6})?$' });
+const candidate = obj(
+  {
+    kind: { const: 'set_candidate' },
+    candidateId: idSchema,
+    name: { type: 'string', minLength: 1, maxLength: 200 },
+    assetType: { type: 'string', enum: CANDIDATE_TYPES },
+    isin: nullable(isin),
+    ticker: nullable(ticker),
+    exchange: shortText(100),
+    region: shortText(100),
+    focus: shortText(200),
+    currency,
+    ter: unsignedDecimal,
+    dividendPolicy: nullable({ type: 'string', enum: DIVIDEND_POLICIES }),
+    fundSizeMillions: unsignedDecimal,
+    fundSizeCurrency: nullable(currency),
+    riskClass: nullable({ type: 'integer', minimum: 1, maximum: 7 }),
+    perf1y: signedPercent,
+    perf3y: signedPercent,
+    perf5y: signedPercent,
+    perfAsOf: nullable(dateSchema),
+    status: { type: 'string', enum: CANDIDATE_STATUSES },
+    note: shortText(1000),
+    sourceRef: str,
+    sourceDate: dateSchema,
+  },
+  ['kind', 'candidateId', 'name', 'assetType', 'currency', 'status', 'sourceRef', 'sourceDate'],
+);
+const candidateQuote = obj(
+  {
+    kind: { const: 'record_candidate_quote' },
+    candidateId: idSchema,
+    asOf: dateSchema,
+    price: str,
+    currency,
+    sourceRef: str,
+    correction: { type: 'boolean' },
+  },
+  ['kind', 'candidateId', 'asOf', 'price', 'currency', 'sourceRef'],
+);
 const product = obj(
   {
     kind: { const: 'set_product' },
@@ -63,6 +130,7 @@ const product = obj(
     personId: idSchema,
     currency,
     isin: nullable(str),
+    ticker: nullable(ticker),
     accountId: nullable(idSchema),
     closedAt: nullable(dateSchema),
     aliases: {
@@ -90,6 +158,7 @@ const snapshot = obj(
     quantity: nullable(str),
     price: nullable(str),
     unit: nullable(str),
+    positions,
   },
   [
     'kind',
@@ -344,6 +413,29 @@ export const investmentProposalSchema = fromJsonSchema<InvestmentInput>(
             product,
             obj({ kind: { const: 'remove_flow' }, flowId: idSchema }, ['kind', 'flowId']),
             snapshot,
+            obj(
+              {
+                kind: { const: 'set_snapshot_detail' },
+                valuationId: idSchema,
+                quantity: nullable(str),
+                unit: nullable(str),
+                price: nullable(str),
+                priceCurrency: nullable(currency),
+                positions,
+                sourceRef: str,
+              },
+              ['kind', 'valuationId', 'sourceRef'],
+            ),
+            candidate,
+            candidateQuote,
+            obj({ kind: { const: 'remove_candidate' }, candidateId: idSchema }, [
+              'kind',
+              'candidateId',
+            ]),
+            obj({ kind: { const: 'remove_candidate_quote' }, quoteId: idSchema }, [
+              'kind',
+              'quoteId',
+            ]),
             flow,
             mapping,
             plan,

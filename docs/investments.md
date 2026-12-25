@@ -148,6 +148,25 @@ Migrace 0019 přidá produktový registr, tokovou evidenci, mapování/plány a 
 
 Rollback předchozího Workeru může ponechat rozšířené schéma: účetní PDF zápisy zůstávají kompatibilní a staré MCP inner JOIN accounts nezamění produktový snímek (account_id null) za celkový účet. Nové policy sady starší verze neobsluhuje; nová investiční evidence se obslouží až znovunasazením podporujícího Workeru. Není nový secret ani binding. Zpětná obnova samotných dat vyžaduje koordinovaný bod obnovy; nespouštět destruktivní down migraci.
 
+## Kusy, ceny a tituly (RFIN-96)
+
+Migrace 0052 přidává `valuations.positions` (JSON rozpis titulů, 1–100), `valuations.detail_source` a `investment_products.ticker`. Hodnota snímku (`value`) zůstává zdrojem pravdy; rozpis je její součást a nikam se nepřičítá.
+
+- **Titul:** `name`, volitelně `ticker`, `isin` (kontrolní číslice), `quantity` + `unit` (výchozí `ks`), `price` + `priceCurrency`, `valueMinor` + `currency`. Povinné jsou kusy nebo hodnota. Měna ceny i hodnoty smí být jiná než měna produktu. Součet doložených hodnot v měně snímku nesmí převýšit jeho hodnotu (tolerance jedna nejmenší jednotka na titul).
+- **Zápis:** `record_snapshot` s `positions`, nebo `set_snapshot_detail {valuationId, sourceRef, …}`, který u existujícího produktového snímku nahradí celý obsah `quantity`/`unit`/`price`/`priceCurrency`/`positions` a hodnotu nemění. Opakovaný `record_snapshot` bez `positions` doplněný rozpis zachová. V UI stejné návrhy vytvoří vlastník formulářem (`/investice/snimek/novy/:productId`, `/investice/snimek/:valuationId`, origin `manual`), vždy s potvrzením v náhledu sady.
+- **`set_product` bez pole `ticker`** uložený ticker zachová; `null` ho smaže.
+- **Přehled „Tituly a koncentrace“** (`investments/positions.ts`): poslední rozpis každého produktu, jinak pozice posledního výpisu účtu, pokud na něm je jediný neuzavřený produkt. Rozpis starší než 400 dní proti poslední hodnotě produktu se nepoužije. Stejný ISIN se sečte, produkt bez rozpisu je jeden titul. Hodnota titulu bez doložené částky je kusy × cena (označeno). Přepočet kurzem ČNB ke dni rozpisu; chybí-li hodnota nebo kurz jediného titulu, je koncentrace neznámá. Efektivní počet = 1 / součet čtverců podílů.
+- **Změna ceny** mezi snímky je jen cena za kus v téže měně, ne výnos. Rozdíl hodnoty a kusy × cena se ukáže, náklad se z něj nevyvozuje.
+- Kusy a cena z výpisů (`valuation_holdings`) jsou dál neinterpretované texty jen k zobrazení.
+
+## Příležitosti mimo portfolio (RFIN-97)
+
+`investment_candidates` a `investment_candidate_quotes` (migrace 0052) drží sledované fondy, ETF, akcie a další tituly s doloženými údaji (zdroj a datum povinné). Nejde o doporučení: aplikace nic nestahuje, nehodnotí ani neřadí podle „vhodnosti“. Zápis jen vlastník v `mcp_investments_v1`: `set_candidate`, `record_candidate_quote`, `remove_candidate_quote`, `remove_candidate` (jen bez cen). Čtení `list_investment_candidates` a stránka `/investice/prilezitosti` (filtry, řazení, porovnání 2–5 titulů, vývoj ceny).
+
+- Neznámý údaj je NULL, řadí se na konec a filtry „TER do“ a „Riziko do“ ho vynechají. Výkonnost 1 rok je kumulativní, 3 a 5 let ročně, vždy s datem.
+- ISIN je v rámci měny jedinečný. „Už v portfoliu“ je jen shoda ISIN s aktivním produktem nebo jeho posledním rozpisem.
+- Cena titulu je jedna na den a měnu; přepis vyžaduje `correction: true`. Změna ceny nezahrnuje dividendy.
+
 Skutečný import soukromé historie a pokročilé grafy jsou navazující samostatné úkoly; evidence nákladů je v RFIN-41 a výnos za období v RFIN-31 výše. Tento modul žádné broker přihlášení, automatický fetch zdrojů, investiční doporučení ani daňový výpočet nepřidává.
 
 Schvalovací náhled pro vlastníka ukazuje zmrazené bankovní podklady z review: účet, datum, podepsanou částku, protistranu a její identifikaci. Nečte místo nich nové aktuální hodnoty. Tyto podklady nejsou součástí DTO investičního hosta. Investiční tabulky i před/po mají vnitřní vodorovný posuv, klávesnicové zaměření a nápovědu; dlouhé texty se bezpečně zalamují.

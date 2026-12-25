@@ -4,6 +4,8 @@ import { tagRoutes } from './tags/routes';
 import { splitRoutes, splitTemplateRoutes } from './splits/routes';
 import { documentRoutes } from './documents/routes';
 import { driveRoutes } from './drive/routes';
+import { snapshotRoutes } from './investments/snapshot-routes';
+import { candidateRoutes } from './investments/candidate-routes';
 import { investmentRoutes } from './investments/routes';
 import { investmentDashboardRoutes } from './investments/dashboard-routes';
 import { changeRoutes } from './change-routes';
@@ -286,6 +288,8 @@ export function createApp(provider: IdentityProvider = google) {
   app.route('/t/:tenantId/tagy', tagRoutes());
   app.route('/t/:tenantId/doklady', documentRoutes());
   app.route('/t/:tenantId/investice/prehled', investmentDashboardRoutes());
+  app.route('/t/:tenantId/investice/snimek', snapshotRoutes());
+  app.route('/t/:tenantId/investice/prilezitosti', candidateRoutes());
   app.route('/t/:tenantId/investice', investmentRoutes());
   app.route('/t/:tenantId/predplatna', subscriptionRoutes());
   app.route('/t/:tenantId/ke-schvaleni', approvalRoutes());

@@ -18,6 +18,7 @@ export const INVESTMENT_ENTITIES = {
       'account_id',
       'aliases',
       'closed_at',
+      'ticker',
     ],
   },
   valuations: {
@@ -44,6 +45,8 @@ export const INVESTMENT_ENTITIES = {
       'state',
       'selected',
       'resolved_sources',
+      'positions',
+      'detail_source',
     ],
   },
   investment_flows: {
@@ -152,6 +155,37 @@ export const INVESTMENT_ENTITIES = {
       'review_note',
       'source_key',
     ],
+  },
+  // RFIN-97: sledované možnosti mimo portfolio, docs/investments.md.
+  investment_candidates: {
+    module: 'investments' as const,
+    columns: [
+      'name',
+      'asset_type',
+      'isin',
+      'ticker',
+      'exchange',
+      'region',
+      'focus',
+      'currency',
+      'ter',
+      'dividend_policy',
+      'fund_size_millions',
+      'fund_size_currency',
+      'risk_class',
+      'perf_1y',
+      'perf_3y',
+      'perf_5y',
+      'perf_as_of',
+      'status',
+      'note',
+      'source_ref',
+      'source_date',
+    ],
+  },
+  investment_candidate_quotes: {
+    module: 'investments' as const,
+    columns: ['candidate_id', 'as_of', 'price', 'currency', 'source_ref'],
   },
 };
 export const CHANGE_POLICIES = {

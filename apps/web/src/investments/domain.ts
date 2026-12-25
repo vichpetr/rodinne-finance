@@ -13,6 +13,8 @@ import { ToolError } from '../mcp/tools';
 import { calendarDate, minor, period } from '../mcp/read-common';
 import { opaqueId, ownData } from '../mcp/write-validation';
 import { investmentProposalSchema, type Allocation } from './schema';
+import { isIsin } from './isin';
+import { positionValue, type Position } from './positions';
 import {
   FLOW_SOURCE_HINT,
   FlowSourceConflictError,
@@ -52,6 +54,52 @@ export function decimal(value: unknown): string | null {
     );
   return value.includes('.') ? value.replace(/0+$/, '').replace(/\.$/, '') : value;
 }
+const POSITIONS_LIMIT = 32768;
+/** Rozpis titulů: kusy, cena nebo hodnota s měnou; součet v měně snímku nesmí převýšit jeho hodnotu. */
+export function positionsText(
+  raw: unknown,
+  snapshotValue: number | null,
+  currency: string,
+): string | null {
+  if (raw === null || raw === undefined) return null;
+  const list = (raw as Position[]).map((p) => {
+    const quantity = decimal(p.quantity),
+      price = decimal(p.price);
+    if (!p.name.trim()) throw investmentError();
+    if (p.isin && !isIsin(p.isin))
+      throw new ToolError(`ISIN u titulu „${p.name}“ nemá platnou kontrolní číslici.`);
+    if (price !== null && !p.priceCurrency)
+      throw new ToolError(`Cena titulu „${p.name}“ nemá měnu.`);
+    if ((p.valueMinor ?? null) !== null && !p.currency)
+      throw new ToolError(`Hodnota titulu „${p.name}“ nemá měnu.`);
+    if (quantity === null && (p.valueMinor ?? null) === null)
+      throw new ToolError(`Titul „${p.name}“ nemá počet kusů ani hodnotu.`);
+    minor(p.valueMinor ?? null);
+    return {
+      name: p.name,
+      ticker: p.ticker ?? null,
+      isin: p.isin ?? null,
+      quantity,
+      unit: quantity === null ? null : (p.unit ?? 'ks'),
+      price,
+      priceCurrency: price === null ? null : p.priceCurrency!,
+      valueMinor: p.valueMinor ?? null,
+      currency: (p.valueMinor ?? null) === null ? null : p.currency!,
+    };
+  });
+  const values = list.map((p) => positionValue(p));
+  if (
+    snapshotValue !== null &&
+    // Zaokrouhlení nejvýš jedna nejmenší jednotka na titul.
+    exactSum(values.map((v) => (v && !v.derived && v.currency === currency ? v.valueMinor : 0))) >
+      snapshotValue + list.length
+  )
+    throw new ToolError('Součet hodnot titulů je vyšší než hodnota snímku.');
+  const text = JSON.stringify(list);
+  if (text.length > POSITIONS_LIMIT)
+    throw new ToolError('Rozpis titulů je příliš dlouhý, zkraťte názvy.');
+  return text;
+}
 function percentText(value: unknown, max100 = true): string | null {
   const text = decimal(value);
   if (text === null) return null;
@@ -88,6 +136,7 @@ export async function proposeInvestment(
   userId: string,
   input: unknown,
   warnings?: string[],
+  source: 'mcp' | 'ui' = 'mcp',
 ): Promise<string> {
   requireInvestmentOwner(scope);
   if (!ownData(input)) throw investmentError();
@@ -109,6 +158,11 @@ export async function proposeInvestment(
       'discountNote',
       'isin',
       'shareClass',
+      'ticker',
+      'exchange',
+      'region',
+      'focus',
+      'note',
     ])
       nonBlank(op[key]);
     if (op.fxEvidence) nonBlank((op.fxEvidence as { sourceRef: string }).sourceRef);
@@ -168,13 +222,19 @@ export async function proposeInvestment(
     'active',
     'enabled',
     'discount_amount',
+    'risk_class',
   ]);
   const prepareRead = (entity: string, id: string) => {
     const cols = columns(entity);
     const limit = (col: string) =>
-      ['allocations', 'aliases', 'resolved_sources', 'fx_evidence', 'insurance_evidence'].includes(
-        col,
-      )
+      [
+        'allocations',
+        'aliases',
+        'resolved_sources',
+        'fx_evidence',
+        'insurance_evidence',
+        'positions',
+      ].includes(col)
         ? 32768
         : 1000;
     return scope.prepare(
@@ -212,6 +272,8 @@ export async function proposeInvestment(
       planId: 'investment_plans',
       rateId: 'investment_fee_rates',
       costId: 'investment_costs',
+      candidateId: 'investment_candidates',
+      quoteId: 'investment_candidate_quotes',
       transactionId: 'transactions',
       pairTransactionId: 'transactions',
     }))
@@ -539,6 +601,8 @@ export async function proposeInvestment(
       'pairTransactionId',
       'rateId',
       'costId',
+      'candidateId',
+      'quoteId',
     ])
       if (op[key] != null) {
         if (typeof op[key] !== 'string') throw investmentError();
@@ -680,6 +744,11 @@ export async function proposeInvestment(
         account_id: op.accountId ?? null,
         aliases: JSON.stringify(aliases),
         closed_at: op.closedAt ?? null,
+        // Vynechaný ticker zachová uložený, aby ho starší volání bez pole nesmazalo.
+        ticker:
+          op.ticker === undefined
+            ? (virtual.get(`investment_products:${String(op.productId)}`)?.ticker ?? null)
+            : op.ticker,
       });
     } else if (op.kind === 'record_snapshot') {
       dates(op.asOf, op.sourceDate, op.verifiedOn);
@@ -721,6 +790,8 @@ export async function proposeInvestment(
         unit: op.unit ?? null,
         state: op.state,
       };
+      if (op.positions !== undefined && op.positions !== null)
+        values.positions = positionsText(op.positions, value, String(op.currency));
       if (current) {
         if (Object.entries(values).some(([k, v]) => current[k] !== v))
           throw new ToolError(
@@ -732,6 +803,139 @@ export async function proposeInvestment(
         await put('valuations', id, { ...values, selected: bucket.id ? 0 : 1 });
         if (!bucket.id) selectedBuckets.set(bucket.key, id);
       }
+    } else if (op.kind === 'set_snapshot_detail') {
+      const target = (await read('valuations', op.valuationId))!;
+      if (!target.product_id)
+        throw new ToolError(
+          'Kusy a ceny jde doplnit jen k produktovému snímku; pozice výpisu účtu nahrává import.',
+        );
+      await product(target.product_id);
+      const quantity = decimal(op.quantity),
+        price = decimal(op.price);
+      if (
+        ((quantity !== null || price !== null) && !op.unit) ||
+        (price !== null && !op.priceCurrency)
+      )
+        throw new ToolError('Množství a cena potřebují jednotku, cena i měnu.');
+      await put('valuations', String(target.id), {
+        quantity,
+        price,
+        price_currency: price === null ? null : op.priceCurrency,
+        unit: quantity === null && price === null ? null : op.unit,
+        positions: positionsText(
+          op.positions,
+          target.value as number | null,
+          String(target.currency),
+        ),
+        detail_source: op.sourceRef,
+      });
+    } else if (op.kind === 'set_candidate') {
+      dates(op.perfAsOf, op.sourceDate);
+      if (op.isin && !isIsin(String(op.isin)))
+        throw new ToolError('ISIN nemá platnou kontrolní číslici.');
+      if (op.fundSizeMillions && !op.fundSizeCurrency)
+        throw new ToolError('Velikost fondu potřebuje měnu.');
+      if ((op.perf1y || op.perf3y || op.perf5y) && !op.perfAsOf)
+        throw new ToolError('Výkonnost potřebuje datum, ke kterému platí.');
+      const id = String(op.candidateId);
+      const twin = (row: Row | null | undefined) =>
+        !!op.isin && row?.isin === op.isin && row.currency === op.currency;
+      if (
+        [...virtual].some(
+          ([key, row]) =>
+            key.startsWith('investment_candidates:') &&
+            key !== `investment_candidates:${id}` &&
+            twin(row),
+        ) ||
+        (op.isin &&
+          (
+            await scope
+              .prepare(
+                'SELECT id FROM investment_candidates WHERE tenant_id=?1 AND isin=?2 AND currency=?3 AND id!=?4',
+                op.isin,
+                op.currency,
+                id,
+              )
+              .all<{ id: string }>()
+          ).results.some((r) => {
+            const known = virtual.get(`investment_candidates:${r.id}`);
+            return known === undefined || twin(known);
+          }))
+      )
+        throw new ToolError('Titul s tímto ISIN a měnou už mezi sledovanými je; upravte ho.');
+      await put('investment_candidates', id, {
+        name: op.name,
+        asset_type: op.assetType,
+        isin: op.isin ?? null,
+        ticker: op.ticker ?? null,
+        exchange: op.exchange ?? null,
+        region: op.region ?? null,
+        focus: op.focus ?? null,
+        currency: op.currency,
+        ter: percentText(op.ter),
+        dividend_policy: op.dividendPolicy ?? null,
+        fund_size_millions: decimal(op.fundSizeMillions),
+        fund_size_currency: op.fundSizeMillions ? op.fundSizeCurrency : null,
+        risk_class: op.riskClass ?? null,
+        perf_1y: op.perf1y ?? null,
+        perf_3y: op.perf3y ?? null,
+        perf_5y: op.perf5y ?? null,
+        perf_as_of: op.perfAsOf ?? null,
+        status: op.status,
+        note: op.note ?? null,
+        source_ref: op.sourceRef,
+        source_date: op.sourceDate,
+      });
+    } else if (op.kind === 'record_candidate_quote') {
+      dates(op.asOf);
+      await read('investment_candidates', op.candidateId);
+      const price = decimal(op.price);
+      const id =
+        'cq-' +
+        (await sha256Hex(JSON.stringify([scope.tenantId, op.candidateId, op.asOf, op.currency])));
+      const current = await read('investment_candidate_quotes', id, false);
+      if (current && current.price !== price && op.correction !== true)
+        throw new ToolError(
+          'K tomuto dni a měně už je zapsaná jiná cena. Opravu chybného údaje potvrďte correction:true.',
+        );
+      await put('investment_candidate_quotes', id, {
+        candidate_id: op.candidateId,
+        as_of: op.asOf,
+        price,
+        currency: op.currency,
+        source_ref: op.sourceRef,
+      });
+    } else if (op.kind === 'remove_candidate_quote') {
+      await read('investment_candidate_quotes', op.quoteId);
+      operations.push({
+        action: 'delete',
+        entity: 'investment_candidate_quotes',
+        id: String(op.quoteId),
+      });
+      virtual.set(`investment_candidate_quotes:${String(op.quoteId)}`, null);
+    } else if (op.kind === 'remove_candidate') {
+      const id = String(op.candidateId);
+      await read('investment_candidates', id);
+      const quotes = (
+        await scope
+          .prepare(
+            'SELECT id FROM investment_candidate_quotes WHERE tenant_id=?1 AND candidate_id=?2 LIMIT 41',
+            id,
+          )
+          .all<{ id: string }>()
+      ).results.filter((q) => virtual.get(`investment_candidate_quotes:${q.id}`) !== null);
+      if (
+        quotes.length ||
+        [...virtual].some(
+          ([key, row]) =>
+            key.startsWith('investment_candidate_quotes:') && row?.candidate_id === id,
+        )
+      )
+        throw new ToolError(
+          'Titul má zapsané ceny; nejdřív je odstraňte (remove_candidate_quote), nebo ho označte jako vyřazený.',
+        );
+      operations.push({ action: 'delete', entity: 'investment_candidates', id });
+      virtual.set(`investment_candidates:${id}`, null);
     } else if (op.kind === 'select_snapshot') {
       const target = (await read('valuations', op.valuationId))!;
       if (!target.product_id) throw investmentError();
@@ -1179,6 +1383,7 @@ export async function proposeInvestment(
         ].includes(entity)
       )
         ref('investment_products', row.product_id);
+      if (entity === 'investment_candidate_quotes') ref('investment_candidates', row.candidate_id);
       if (entity === 'investment_mapping_rules') ref('accounts', row.account_id);
       if (entity === 'investment_flows')
         for (const a of JSON.parse(String(row.allocations)) as Allocation[]) {
@@ -1204,7 +1409,7 @@ export async function proposeInvestment(
   try {
     return await proposeChanges(
       scope,
-      { source: 'mcp', userId, description: parsed.reason },
+      { source, userId, description: parsed.reason },
       operations,
       [...expected.values()],
       INVESTMENT_POLICY,
