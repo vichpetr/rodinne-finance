@@ -90,8 +90,8 @@ export function inferTransferRoles(rows: { id: string; name: string }[]): {
 
 /**
  * Označí převody mezi vlastními účty rodiny (účty všech osob v domácnosti) jako interní.
- * Pár = protiúčet je vlastní sledovaný účet, opačná částka, rozdíl data nejvýš 3 dny. Mezi účty v různých
- * měnách stačí opačné znaménko a přepočet kurzem ČNB do PAIR_FX_TOLERANCE, když je nejbližší shoda vzájemná.
+ * Pár = protiúčet je vlastní účet (i nesledovaný s nahranými pohyby), opačná částka, rozdíl data nejvýš 3 dny.
+ * Mezi účty v různých měnách stačí opačné znaménko a přepočet kurzem ČNB do PAIR_FX_TOLERANCE, když je nejbližší shoda vzájemná.
  * Nulové pohyby se nepárují.
  * Převod na vlastní účet bez protějšku (nesledovaný účet, chybějící výpis) je interní bez páru.
  * Interní převod s jinou než převodovou kategorií dostane převodovou kategorii.
@@ -219,20 +219,20 @@ export async function pairInternalTransfers(
       continue;
     }
     if (used.has(tx.id)) continue;
-    const tracked = targets.filter((a) => a.tracked);
-    if (!tracked.length) {
+    // Protějšek se hledá i na nesledovaném účtu: může mít nahranou historii (např. zrušený účet).
+    const match =
+      targets.map((a) => findMatch(tx, a.id)).find(Boolean) ??
+      targets.map((a) => findFxMatch(tx, a.id)).find(Boolean);
+    if (!match) {
+      if (targets.some((a) => a.tracked)) {
+        markOnly(tx, true);
+        continue;
+      }
       used.add(tx.id);
       // Nesledovaný „vlastní“ účet bývá i sběrný účet pojišťovny; věcná kategorie z pravidla má přednost.
       if (tx.category_kind && tx.category_kind !== 'transfer') continue;
       if (Object.keys(transferValues(tx, false)).length > 0) untracked++;
       markOnly(tx, false);
-      continue;
-    }
-    const match =
-      tracked.map((a) => findMatch(tx, a.id)).find(Boolean) ??
-      tracked.map((a) => findFxMatch(tx, a.id)).find(Boolean);
-    if (!match) {
-      markOnly(tx, true);
       continue;
     }
     const pairId = crypto.randomUUID();
