@@ -127,6 +127,7 @@ export const CSS = `
   --radius: 12px;
   --series-1: #3d8fd6;
   --series-2: #e3843a;
+  --series-3: #1f7a4d;
   --grid: #ecebec;
   --rail: #ffffff;
   --hover: #f5f4f5;
@@ -166,6 +167,7 @@ export const CSS = `
     --error: #f08b84;
     --series-1: #338ced;
     --series-2: #e76624;
+    --series-3: #2fa36f;
     --grid: #262b34;
     --rail: #161a21;
     --rail-border: #262b34;
@@ -584,8 +586,9 @@ figure.chart .grid.zero { stroke: var(--muted); }
 figure.chart .tick { fill: var(--muted); font-size: 10px; }
 .s-income { fill: var(--series-1); background: var(--series-1); }
 .s-expense { fill: var(--series-2); background: var(--series-2); }
+.s-investment { fill: var(--series-3); background: var(--series-3); }
 figure.chart path:hover { opacity: 0.8; }
-.legend { display: flex; gap: 16px; font-size: 0.875rem; color: var(--muted); margin-bottom: 4px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 0.875rem; color: var(--muted); margin-bottom: 4px; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
 table.bars .bar-col { width: 30%; min-width: 80px; }
 .hbar { display: block; height: 10px; border-radius: 0 4px 4px 0; min-width: 2px; }

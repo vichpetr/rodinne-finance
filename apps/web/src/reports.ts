@@ -118,10 +118,10 @@ function niceMax(value: number): number {
 /** Sloupec se zaobleným koncem dál od osy (4 px) a rovným u osy. */
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
-function bar(x: number, y0: number, w: number, h: number, up: boolean): string {
+function bar(x: number, y0: number, w: number, h: number, up: boolean, round = true): string {
   if (h < 0.5) return '';
   [x, y0, w, h] = [r1(x), r1(y0), r1(w), r1(h)];
-  const r = Math.min(4, w / 2, h);
+  const r = round ? Math.min(4, w / 2, h) : 0;
   if (up) {
     const top = y0 - h;
     return `M${x},${y0}V${top + r}Q${x},${top} ${x + r},${top}H${x + w - r}Q${x + w},${top} ${x + w},${top + r}V${y0}Z`;
@@ -135,6 +135,10 @@ interface Series {
   cls: string;
   /** Třída pro záporné hodnoty, pokud se mají odlišit. */
   negCls?: string;
+  /** Popisek záporné hodnoty v tooltipu; hodnota se pak ukáže bez znaménka. */
+  negName?: string;
+  /** Kreslí se do stejného sloupce jako předchozí řada: nad ni, záporné hodnoty pod osu. */
+  stacked?: boolean;
   values: number[];
 }
 
@@ -149,7 +153,17 @@ export function monthChart(months: string[], series: Series[], title: string): s
   const right = 8;
   const top = 12;
   const bottom = 28;
-  const all = series.flatMap((s) => s.values);
+  const columns: Series[][] = [];
+  for (const s of series) {
+    if (s.stacked && columns.length) columns.at(-1)!.push(s);
+    else columns.push([s]);
+  }
+  const all = columns.flatMap((column) =>
+    months.flatMap((_, i) => {
+      const values = column.map((s) => s.values[i] ?? 0);
+      return [sumMinor(values.filter((v) => v > 0)), sumMinor(values.filter((v) => v < 0))];
+    }),
+  );
   const maxUp = niceMax(Math.max(0, ...all));
   const maxDown = Math.min(0, ...all) < 0 ? niceMax(-Math.min(...all)) : 0;
   const plotH = H - top - bottom;
@@ -158,7 +172,7 @@ export function monthChart(months: string[], series: Series[], title: string): s
   const slot = (W - left - right) / Math.max(1, months.length);
   const gap = 2;
   const groupW = Math.max(2, slot * 0.7);
-  const barW = Math.max(1, (groupW - gap * (series.length - 1)) / series.length);
+  const barW = Math.max(1, (groupW - gap * (columns.length - 1)) / columns.length);
 
   const ticks: number[] = [];
   const step = niceMax((maxUp + maxDown) / 4);
@@ -181,13 +195,34 @@ export function monthChart(months: string[], series: Series[], title: string): s
   const bars = months
     .map((m, i) => {
       const x0 = left + slot * i + (slot - groupW) / 2;
-      return series
-        .map((s, j) => {
-          const v = s.values[i] ?? 0;
-          const d = bar(x0 + j * (barW + gap), y0, barW, Math.abs(v) * scale, v >= 0);
-          return d
-            ? `<path d="${d}" class="${v < 0 && s.negCls ? s.negCls : s.cls}"><title>${escape(`${monthLabel(m)} · ${s.name}: ${czk(v)}`)}</title></path>`
-            : '';
+      return columns
+        .map((column, j) => {
+          const visible = column
+            .map((s) => ({ s, v: s.values[i] ?? 0 }))
+            .filter(({ v }) => Math.abs(v) * scale >= 0.5);
+          return visible
+            .map(({ s, v }, k) => {
+              const up = v >= 0;
+              const sameSide = (part: { v: number }) => part.v >= 0 === up;
+              const below = visible.slice(0, k).filter(sameSide);
+              const offset = below.reduce((sum, part) => sum + Math.abs(part.v) * scale, 0);
+              const height = Math.abs(v) * scale;
+              const space = below.length ? Math.min(gap, height / 2) : 0;
+              const start = offset + space;
+              const d = bar(
+                x0 + j * (barW + gap),
+                up ? y0 - start : y0 + start,
+                barW,
+                height - space,
+                up,
+                !visible.slice(k + 1).some(sameSide),
+              );
+              const text = !up && s.negName ? `${s.negName}: ${czk(-v)}` : `${s.name}: ${czk(v)}`;
+              return d
+                ? `<path d="${d}" class="${!up && s.negCls ? s.negCls : s.cls}"><title>${escape(`${monthLabel(m)} · ${text}`)}</title></path>`
+                : '';
+            })
+            .join('');
         })
         .join('');
     })
@@ -740,6 +775,7 @@ export function reportRoutes() {
     const monthly = months.map((m) => byMonth.get(m) ?? { ...empty, group_id: m });
     const income = monthly.map((r) => known(r, 'income'));
     const expense = monthly.map((r) => known(r, 'expense'));
+    const investment = monthly.map((r) => known(r, 'investment'));
     const balance = monthly.map(balanceOf);
     const lists = {
       accounts: results[7]!.results as { id: string; name: string }[],
@@ -771,7 +807,7 @@ export function reportRoutes() {
         `průměr ${czk(averageMinor(-known(total, 'expense'), months.length))} měsíčně${missing(total, ['expense']) ? ' ze známých částek' : ''}`,
       ) +
       tile('Bilance', balanceText(total), `míra úspor ${savingRate(total)}`) +
-      tile('Vloženo do investic', valueText(total, 'investment', -1)) +
+      tile('Vloženo do investic', valueText(total, 'investment', -1), 'odloženo, mimo výdaje') +
       tile('Mimořádné pohyby', valueText(total, 'extraordinary'), 'mimo příjmy a výdaje') +
       '</div>';
     const notices = `${total.count ? '' : callout('info', '<p>Žádné dostupné pohyby za zvolené období. Nulový součet není důkazem nulové aktivity rodiny.</p>')}
@@ -835,11 +871,18 @@ export function reportRoutes() {
         [
           { name: 'Příjmy', cls: 's-income', values: income },
           { name: 'Výdaje', cls: 's-expense', values: expense.map((v) => -v) },
+          {
+            name: 'Odloženo do investic (mimo výdaje)',
+            cls: 's-investment',
+            negName: 'Vybráno z investic (čistě)',
+            stacked: true,
+            values: investment.map((v) => -v),
+          },
         ],
-        'Příjmy a výdaje po měsících',
+        'Příjmy, výdaje a investice po měsících',
       )}
       ${monthChart(months, [{ name: 'Bilance', cls: 's-income', negCls: 's-expense', values: balance }], 'Bilance po měsících (přebytek nahoru, schodek dolů)')}</div>
-      <p class="muted">Grafy ukazují pouze známé částky. Měsíc bez dostupných pohybů není důkazem nulové aktivity; chybějící přepočty a zdroje uvádí tabulka.</p>
+      <p class="muted">Zelená část sloupce jsou peníze odložené do investic, ne výdaj; do součtu výdajů ani bilance nevstupuje. Zelená pod osou znamená, že se v měsíci z investic víc vybralo, než vložilo. Grafy ukazují pouze známé částky. Měsíc bez dostupných pohybů není důkazem nulové aktivity; chybějící přepočty a zdroje uvádí tabulka.</p>
       <details class="card rp-quality"><summary>Úplnost podkladů</summary><p>${escape(quality(total))}</p>
       <p class="muted">Řádkové stavy: „výpis“ je navázání na výpis, „čeká“ je čekající alert, „nespárováno“ je alert po pokrytí výpisem. Oba druhy alertů jsou předběžné; „zdroj neprokázán“ označuje starší pohyby bez vazby. „Chybí přepočet“ počítá chybějící přepočty zahrnutých typů do Kč. Zdrojové počty zahrnují i převody a pohyby bez typu.</p>
       <p class="muted">Přehled dostupných dat, nikoli potvrzení úplné historie. Vazba na výpis nepotvrzuje kontrolu všech zůstatků ani přítomnost všech výpisů. U starších pohybů bez vazby není zdrojový stav prokázaný. Přepočty měn a stav zdrojů jsou oddělené informace.</p></details>
