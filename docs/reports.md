@@ -8,6 +8,8 @@ Příjmy, výdaje, investice a mimořádné pohyby vycházejí z typu pohybu. Vl
 
 Peníze jsou celé haléře, zobrazení zachovává haléře. Jen měsíční průměry se zaokrouhlují na nejbližší haléř (polovina od nuly); procenta jsou orientační s jedním desetinným místem. Vratky mohou vytvořit záporný podíl či podíl nad 100 %. Jednotlivé peněžní vstupy i zobrazené agregáty musí být bezpečná celá čísla JavaScriptu. Přesná celočíselná aritmetika zachovává haléře i při rušení velkých hodnot; nepodporované vstupy či přetečení SQL/součtů vedou k HTTP 422 bez částek. Příliš velký rozdíl mezi obdobími se samostatně označí jako nezobrazitelný.
 
+Graf po měsících skládá investice (zelená) do jednoho sloupce nad výdaje, aby šlo porovnat příjmy s tím, co se utratilo a co se odložilo. Je to jen zobrazení: investice nevstupují do výdajů, bilance ani míry úspor. Měsíc, kdy se z investic čistě vybralo, má zelenou část pod osou.
+
 Přepočet do Kč používá uložené `amount_czk`, jinak původní částku u CZK. Cizí měna bez přepočtu není nula: příslušný součet, bilance a měsíční průměr jsou označené jako známý mezisoučet. Grafy ukazují pouze známé částky; dostupné hodnoty a chybějící přepočty jsou také v měsíční tabulce. Míra úspor se nevyčísluje při chybějícím přepočtu příjmu/výdaje, chybějícím typu nebo nekladném příjmu. Meziroční rozdíl se nevyčísluje při neúplném příslušném typu, neurčených typech nebo prázdném období. Ani jinak nejde o potvrzení úplné historie.
 
 ## Rozdělené pohyby (RFIN-62)

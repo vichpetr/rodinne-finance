@@ -98,7 +98,10 @@ describe('přehledy', () => {
     expect(html).toContain('míra úspor – (neúplné vstupy nebo nekladné příjmy)');
     expect(html).toContain('Pohyby bez určeného typu za období: 1.');
     expect(html).not.toContain('999 000');
-    expect(html).toContain('Příjmy a výdaje po měsících');
+    expect(html).toContain('Příjmy, výdaje a investice po měsících');
+    expect(html).toMatch(
+      /class="s-investment"><title>[^<]+ · Odloženo do investic \(mimo výdaje\): 10 000 Kč<\/title>/,
+    );
     expect(html).toContain('<title>říj 26 · Příjmy: 60 000 Kč</title>');
     expect(html).toContain('/t/t1/pohyby?od=2026-10-01&#38;do=2026-11-30&#38;kategorie=food');
   });
@@ -155,6 +158,31 @@ describe('přehledy', () => {
     );
     expect(svg).toContain('class="a"');
     expect(svg).toContain('class="b"');
+  });
+
+  it('skládá investice nad výdaje, čistý výběr kreslí pod osu a osa pokryje celý sloupec', () => {
+    const svg = monthChart(
+      ['2026-01', '2026-02'],
+      [
+        { name: 'Výdaje', cls: 'e', values: [80000, 80000] },
+        { name: 'Investice', cls: 'i', negName: 'Vybráno', stacked: true, values: [70000, -30000] },
+      ],
+      'T',
+    );
+    const paths = [
+      ...svg.matchAll(/<path d="M([\d.]+),([\d.]+)V([\d.]+)[^"]*" class="(\w)">/g),
+    ].map((m) => ({ x: m[1], y: Number(m[2]), end: Number(m[3]), cls: m[4] }));
+    const zero = Number(svg.match(/y1="([\d.]+)"[^>]*class="grid zero"/)![1]);
+    const [expense, invested, expense2, withdrawn] = paths;
+    expect(paths.map((p) => p.cls)).toEqual(['e', 'i', 'e', 'i']);
+    expect(invested!.x).toBe(expense!.x);
+    expect(expense!.y).toBe(zero);
+    expect(invested!.y).toBeLessThan(expense!.end);
+    expect(invested!.end).toBeGreaterThanOrEqual(12);
+    expect(withdrawn!.x).toBe(expense2!.x);
+    expect(withdrawn!.y).toBe(zero);
+    expect(withdrawn!.end).toBeGreaterThan(zero);
+    expect(svg).toContain('Vybráno: 300 Kč');
   });
 });
 
