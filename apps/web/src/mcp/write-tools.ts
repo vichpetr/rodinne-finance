@@ -5,6 +5,7 @@ import {
   listApprovedSets,
   proposeApproved,
 } from './approved-changes';
+import { CHANGE_SET_VIEW_URI } from './change-set-view';
 import { idSchema, pageProperties, readTool, type PageInput } from './read-common';
 import { proposalSchema } from './write-validation';
 import type { AnyFamilyTool } from './tools';
@@ -12,13 +13,14 @@ import type { AnyFamilyTool } from './tools';
 const preview: AnyFamilyTool = {
   ...readTool<PageInput & { changeSetId: string }>(
     'get_change_set',
-    'Konkrétní neměnný náhled schvalované MCP sady: před/po, důvod, autor, stav a auditní počet. Pouze aktuální vlastník. Výstup je maskovaný display-only; nepoužívat jako plnou náhradu pravidla.',
+    'Konkrétní neměnný náhled schvalované MCP sady: před/po, důvod, autor, stav a auditní počet. Pouze aktuální vlastník. Výstup je maskovaný display-only; nepoužívat jako plnou náhradu pravidla. Klient s MCP Apps ukáže náhled, ve kterém uživatel může klasifikační sadu sám schválit nebo odmítnout; pak apply_changes nevolejte znovu.',
     'transactions',
     { ...pageProperties, changeSetId: idSchema },
     (args, { tenant }) => getApprovedPreview(tenant, args.changeSetId, args),
     ['changeSetId'],
   ),
   policyModule: true,
+  viewUri: CHANGE_SET_VIEW_URI,
 };
 const list: AnyFamilyTool = {
   ...readTool<PageInput & { status?: string }>(

@@ -254,6 +254,12 @@ za důkaz lidského rozhodnutí.
    náhled před→po (`/t/:tenantId/zmeny/:id`) s částkou/měnou a názvy, výslovné potvrzení/odmítnutí a audit. Stránka
    zobrazuje 25 operací; technický JSON je až doplňující detail. Původní čísla smí vidět jen
    přihlášený vlastník v aplikaci, MCP vrací maskovaný display-only výstup.
+   V klientovi s MCP Apps (RFIN-98) má `get_change_set` navíc náhled `ui://rodinne-finance/change-set.html`
+   (`mcp/change-set-view.ts`). Je to statické HTML bez dat, sítě a úložiště; dostává jen zamaskovaný výstup
+   nástroje. Tlačítka volají stávající `apply_changes`/`reject_changes`, takže platí stejná úroveň, role
+   i kontrola stavu. Nabídnou se jen u navržené sady `mcp_classification_v1`, až po načtení všech operací,
+   a rozhodnutí potvrzuje druhé kliknutí. Ostatní politiky odkáže do aplikace. Server kliknutí od volání
+   modelem nerozliší, náhled proto není důkaz lidského rozhodnutí a předchozí pravidlo platí dál.
 4. `reject_changes {changeSetId}` odmítne stále navrženou sadu. `revert_changes {changeSetId}`
    po výslovném uživatelském potvrzení vrátí podporovanou provedenou sadu jako novou
    auditovanou systémovou inverzi s aktuálním uživatelem. Učení, jeho evidence a vytvořené

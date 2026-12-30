@@ -11,6 +11,7 @@ import worker from '../src/index';
 import type { IdentityProvider } from '../src/google';
 import { HOURLY_REQUEST_LIMIT } from '../src/mcp/attempts';
 import { mcpConfig } from '../src/mcp/config';
+import { CHANGE_SET_VIEW_HTML, CHANGE_SET_VIEW_URI } from '../src/mcp/change-set-view';
 import { createGateway } from '../src/mcp/gateway';
 import { maskAccounts, maskText } from '../src/mcp/mask';
 import { FAMILY_TOOLS } from '../src/mcp/server';
@@ -3059,6 +3060,23 @@ describe('approved MCP writes and owner SSR', () => {
         "SELECT person_id,classified_by FROM transactions WHERE id='tx01'",
       ).first(),
     ).toEqual({ person_id: null, classified_by: null });
+  });
+  it('serves the change set view as a static MCP App resource without data or network access', async () => {
+    const { tokens } = await connect('owner', { write: true });
+    const client = await mcpClient(tokens.access_token);
+    const { tools: listed } = await client.listTools();
+    const linked = listed.filter((t) => (t._meta as { ui?: unknown } | undefined)?.ui);
+    expect(linked.map((t) => t.name)).toEqual(['get_change_set']);
+    expect(linked[0]!._meta).toMatchObject({ ui: { resourceUri: CHANGE_SET_VIEW_URI } });
+    const { contents } = await client.readResource({ uri: CHANGE_SET_VIEW_URI });
+    await client.close();
+    expect(contents).toHaveLength(1);
+    expect(contents[0]).toMatchObject({
+      uri: CHANGE_SET_VIEW_URI,
+      mimeType: 'text/html;profile=mcp-app',
+      text: CHANGE_SET_VIEW_HTML,
+      _meta: { ui: { csp: { connectDomains: [], resourceDomains: [] } } },
+    });
   });
   it('keeps stale context proposals unchanged and advertises truthful write annotations', async () => {
     const { tokens } = await connect('owner', { write: true });
