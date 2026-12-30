@@ -42,8 +42,8 @@ importers:
         specifier: ^6.3.1
         version: 6.3.1
       postal-mime:
-        specifier: ^4.2.1
-        version: 4.2.1
+        specifier: ^4.2.2
+        version: 4.2.2
       unpdf:
         specifier: ^3.1.0
         version: 3.1.0
@@ -1285,8 +1285,8 @@ packages:
     resolution: {integrity: sha512-vCc54+qyIfKC5e2UN28AZKElwqjLINgiIV3RKI8pDu93TjaAJoB3QrgMzEBouy8yOKsXVXdAinO1QArJf9x5WA==}
     engines: {node: '>=16.20.0'}
 
-  postal-mime@4.2.1:
-    resolution: {integrity: sha512-uFQnu6TPJe5IGzj3ZIjzAYCk7qnVYM3KFvo0JpRFftJKtxJcUSMgTaWsIXDakTKfN71fUULhjNNVbNonim5f0Q==}
+  postal-mime@4.2.2:
+    resolution: {integrity: sha512-sCGoR/4AOZQKUJf3XUr90CHPFTPsYx4o7r5drFamOR4nBa5aQ63nKUexvJbdArVxCSK9ingGs9rQnUlMHdRBdA==}
     engines: {node: '>=20'}
 
   postcss@8.5.35:
@@ -2622,7 +2622,7 @@ snapshots:
 
   pkce-challenge@5.0.2: {}
 
-  postal-mime@4.2.1: {}
+  postal-mime@4.2.2: {}
 
   postcss@8.5.35:
     dependencies:
