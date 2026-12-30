@@ -138,6 +138,9 @@ Jak s tím pracovat:
 - Apply i undo mají unconditional statusový a řádkový guard ve stejné D1 dávce s auditem/učením.
   Selhání constraintu vrací celou dávku; review/status chyby se nesmějí zaměnit za learning race
   a plošně retryovat. Starší review-less návrh je třeba vytvořit znovu. Applied historie zůstává.
+- Náhled sady v chatu (RFIN-98, `mcp/change-set-view.ts`, MCP Apps) je statický zdroj bez dat; texty vkládá jen přes
+  `textContent` a rozhoduje jen přes `apply_changes`/`reject_changes`. Novou entitu nebo politiku do něj přidej, až
+  když ji umí věrně zobrazit; jinak zůstává bez tlačítek. Chování testuje `scripts/change-set-view.test.mjs`.
 - MCP náhledy procházejí sdíleným maskováním. JSON pravidel musí být rozbalen i uvnitř context,
   aby account-valued klíče zůstaly maskované; display-only výstup není náhrada originálu.
   UI vlastník vidí původní hodnoty s escapováním a přesné částky včetně měny. Detaily jsou

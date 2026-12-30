@@ -41,6 +41,8 @@ export type FamilyTool<Input extends StandardSchemaWithJSON> = {
   /** Modul určuje politika konkrétní sady změn; nástroj ho ověřuje sám (`loadApprovedSet`, `decideApproved`). */
   policyModule?: boolean;
   formatOutput?(masked: unknown): unknown;
+  /** Náhled pro klienty s MCP Apps (ui:// zdroj); ostatní klienti ho ignorují. */
+  viewUri?: string;
   annotations?: {
     readOnlyHint?: boolean;
     destructiveHint?: boolean;
@@ -178,6 +180,7 @@ export function registerFamilyTool(
         ...tool.annotations,
         readOnlyHint: tool.access === 'read' && tool.annotations?.readOnlyHint !== false,
       },
+      ...(tool.viewUri ? { _meta: { ui: { resourceUri: tool.viewUri } } } : {}),
     },
     async ({ householdId, args }, ctx): Promise<CallToolResult> => {
       const callId = attempts.take(ctx.mcpReq.id, tool.name);

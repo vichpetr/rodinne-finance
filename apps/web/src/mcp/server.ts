@@ -8,6 +8,7 @@ import { GUARDIANSHIP_TOOLS } from '../guardianship/tools';
 import { SUBSCRIPTION_TOOLS } from '../subscriptions/tools';
 import { STATEMENT_TOOLS } from '../statements/tools';
 import { WRITE_TOOLS } from './write-tools';
+import { CHANGE_SET_VIEW_HTML, CHANGE_SET_VIEW_URI, MCP_APP_MIME } from './change-set-view';
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
 import {
   listAccounts,
@@ -78,11 +79,30 @@ export async function serveMcp(
     () => {
       const server = new McpServer(
         { name: 'rodinne-finance', version: '1.0.0' },
-        { capabilities: { tools: { listChanged: false } } },
+        { capabilities: { tools: { listChanged: false }, resources: { listChanged: false } } },
       );
       registerHouseholdsTool(server, db, principal, attempts);
       for (const tool of tools)
         registerFamilyTool(server, db, principal, attempts, tool, files, passwordKey);
+      // Statický náhled bez dat domácnosti; prázdná csp = žádná síť ani cizí zdroje.
+      const meta = {
+        ui: { csp: { connectDomains: [], resourceDomains: [] }, prefersBorder: true },
+      };
+      server.registerResource(
+        'change-set-view',
+        CHANGE_SET_VIEW_URI,
+        { title: 'Náhled sady změn', mimeType: MCP_APP_MIME, _meta: meta },
+        () => ({
+          contents: [
+            {
+              uri: CHANGE_SET_VIEW_URI,
+              mimeType: MCP_APP_MIME,
+              text: CHANGE_SET_VIEW_HTML,
+              _meta: meta,
+            },
+          ],
+        }),
+      );
       return server;
     },
     {
