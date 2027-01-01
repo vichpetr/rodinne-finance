@@ -14,7 +14,7 @@
     "@modelcontextprotocol/server": "^2.6.0",
     "hono": "^5.0.4",
     "jose": "^6.3.1",
-    "postal-mime": "^4.2.2",
+    "postal-mime": "^4.3.1",
     "unpdf": "^3.1.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
