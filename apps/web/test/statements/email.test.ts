@@ -655,6 +655,69 @@ describe('Air Bank payment alerts', () => {
     expect((await env.DB.prepare('SELECT count(*) AS n FROM transactions').first())!.n).toBe(3);
   });
 
+  it('doplní oznámenou platbu kartou z výpisu, i když má zaúčtování jiné číslo', async () => {
+    await send();
+    const before = await env.DB.prepare('SELECT id FROM transactions').first<{ id: string }>();
+    const scope = new TenantScope(env.DB, (await listMemberships(env.DB, 'owner'))[0]!);
+    const card = (l: (typeof airbank)[number]) =>
+      L(
+        l.page,
+        l.y,
+        ...l.cells.map((cell): [number, string] => [
+          cell.x,
+          cell.text
+            .replace('9901', '3030')
+            .replace('Trvalý příkaz', 'Platba kartou')
+            .replace('-1 300,00', '-123,45')
+            .replace('1 301,00', '124,45')
+            .replace('199,00', '1 375,55')
+            .replace('Zálohy', 'TESTOVACI OBCHOD Dlouhá 1,')
+            .replace('VS123 / KS0558', 'Brno 1, 60200, CZE'),
+        ]),
+      );
+    const secondDate = airbank.findIndex((l) => l.text.includes('100000000002'));
+    const lines = airbank
+      .map(card)
+      .map((l, i) =>
+        i === secondDate
+          ? L(
+              l.page,
+              l.y,
+              [61, '07.11.2026'],
+              ...l.cells.slice(1).map((c): [number, string] => [c.x, c.text]),
+            )
+          : i === secondDate - 1
+            ? L(
+                l.page,
+                l.y,
+                [61, '12.11.2026'],
+                ...l.cells.slice(1).map((c): [number, string] => [c.x, c.text]),
+              )
+            : l,
+      );
+    const result = await importStatement(
+      scope,
+      env.FILES,
+      { data: PDF, filename: null, source: 'upload', userId: 'owner' },
+      async () => lines,
+    );
+    expect(result).toMatchObject({ status: 'imported', imported: 2, skipped: 1 });
+    expect(
+      await env.DB.prepare(
+        'SELECT id, bank_tx_id, booked_at, kind FROM transactions WHERE amount = -12345',
+      ).all(),
+    ).toMatchObject({
+      results: [
+        {
+          id: before!.id,
+          bank_tx_id: '100000000002',
+          booked_at: '2026-11-12',
+          kind: 'Platba kartou',
+        },
+      ],
+    });
+  });
+
   it('does not suppress a different payment when its amount and date match a statement', async () => {
     expect(await monthlyStatement()).toMatchObject({ status: 'imported', imported: 3 });
     const alert = airbankCardAlert

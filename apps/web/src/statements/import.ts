@@ -804,7 +804,7 @@ async function newTransactions(
       : dates[dates.length - 1]!;
   const rows = await scope
     .prepare(
-      `SELECT id, booked_at, amount, dedup_key, statement_id, bank_tx_id, value_at, currency, counterparty_account, counterparty_name, vs, ks, ss FROM transactions
+      `SELECT id, booked_at, amount, dedup_key, statement_id, bank_tx_id, value_at, currency, counterparty_account, counterparty_name, vs, ks, ss, kind FROM transactions
        WHERE tenant_id = ?1 AND account_id = ?2 AND booked_at BETWEEN ?3 AND ?4
          AND (statement_id IS NULL OR booked_at BETWEEN ?5 AND ?6)`,
       accountId,
