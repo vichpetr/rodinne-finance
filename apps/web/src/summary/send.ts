@@ -1,3 +1,4 @@
+import { APP_FULL_NAME } from '../brand';
 import { currentOwnerGuard } from '../changes';
 import { errorSummary } from '../log';
 import { pragueDate } from '../recurrence/run';
@@ -64,7 +65,7 @@ export function summaryConfig(env: Bindings): SummaryConfig {
     mailer: {
       async send(m) {
         const result = await binding.send({
-          from: { email: from, name: 'Rodinné finance' },
+          from: { email: from, name: APP_FULL_NAME },
           to: m.to,
           subject: m.subject,
           text: m.text,

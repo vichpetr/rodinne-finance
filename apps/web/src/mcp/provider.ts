@@ -1,3 +1,4 @@
+import { APP_FULL_NAME } from '../brand';
 import { insufficientScope, OAuthError, OAuthProvider } from '@cloudflare/workers-oauth-provider';
 import type { Bindings } from '../types';
 import { chargeQuota, logAttempts, MAX_BATCH, parseRequest } from './attempts';
@@ -87,7 +88,7 @@ export function createProvider(
     resourceMetadata: {
       resource,
       authorization_servers: [origin],
-      resource_name: 'Rodinné finance',
+      resource_name: APP_FULL_NAME,
     },
     requiredScopes: [SCOPE_READ],
     accessTokenTTL: ACCESS_TOKEN_SECONDS,

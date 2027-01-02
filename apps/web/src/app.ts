@@ -43,6 +43,7 @@ import {
   connectionRoutes,
 } from './mcp/connection-routes';
 import { consentRoutes } from './mcp/consent';
+import { FAVICON_SVG, faviconIco, touchIcon } from './brand';
 import { CSS } from './styles';
 import { TRANSACTION_JS } from './transaction-script';
 import { UPLOAD_JS } from './upload-script';
@@ -161,6 +162,15 @@ export function createApp(provider: IdentityProvider = google) {
       'Cache-Control': 'public, max-age=31536000, immutable',
     }),
   );
+
+  // Ikony mají pevnou adresu bez otisku obsahu, proto jen denní cache.
+  const iconHeaders = (type: string) => ({
+    'Content-Type': type,
+    'Cache-Control': 'public, max-age=86400',
+  });
+  app.get('/favicon.svg', (c) => c.body(FAVICON_SVG, 200, iconHeaders('image/svg+xml')));
+  app.get('/favicon.ico', (c) => c.body(faviconIco(), 200, iconHeaders('image/x-icon')));
+  app.get('/apple-touch-icon.png', (c) => c.body(touchIcon(), 200, iconHeaders('image/png')));
 
   app.get('/assets/transactions.js', (c) =>
     c.body(TRANSACTION_JS, 200, {

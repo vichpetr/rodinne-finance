@@ -4,6 +4,11 @@ Stránky pod `/t/:tenantId/` vykresluje `tenantPage` (`apps/web/src/layout.ts`):
 domácnosti, levé menu, drobečková navigace „Domácnost / Skupina / Stránka“ a obsah. Přihlášení, výběr
 domácnosti, souhlas MCP, klíč k zálohám a chybové stránky používají jednodušší `page` bez menu.
 
+- **Značka** (`apps/web/src/brand.ts`): aplikace se jmenuje Křeček, podtitul Rodinné finance je součást loga v horní
+  liště (na úzké obrazovce jen kresba). Titulek stránky končí „– Křeček“. Ikony `/favicon.svg`, `/favicon.ico`
+  a `/apple-touch-icon.png` jsou bez přihlášení. Barvy jsou tokeny ve `styles.ts` (světle hnědá, tmavě žlutá, `--bar`
+  pruhy výdajů); zelená a červená zůstávají jen pro příjem/výdaj a stavy. Technické názvy se nemění: adresa, Worker,
+  MCP server `rodinne-finance`, názvy a formáty záloh i složka na Disku.
 - **Menu** (`NAV` v `layout.ts`, RFIN-83) má skupiny Přehled (Přehled, Úkoly), Peníze (Pohyby,
   Účty a výpisy, Doklady), Plán (Rozpočet, Obálky, Smlouvy a pojistky), Majetek (Investice, Čisté jmění) a Výstupy
   (Reporty = `/prehledy`, Měsíční souhrn, Podklad k DPH, Opatrovnictví); dole pod čarou je Nastavení. Viditelnost

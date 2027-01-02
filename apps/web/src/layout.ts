@@ -6,6 +6,7 @@ import { readFlash, renderToast, toastOf, type Toast } from './flash';
 import { icon, type IconName } from './icons';
 import { MENU_COOKIE, NAV_JS_URL } from './nav-script';
 import { UI_JS_URL } from './ui-script';
+import { APP_NAME, brandLink, ICON_LINKS } from './brand';
 import { CSS_URL } from './styles';
 import type { Membership, Role, TenantScope } from './tenancy';
 import type { AppEnv } from './types';
@@ -51,16 +52,14 @@ export function page(title: string, body: string, actions = '', head = ''): stri
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>${title} – Rodinné finance</title>
+        <title>${title} – ${APP_NAME}</title>
+        ${raw(ICON_LINKS)}
         <link rel="stylesheet" href="${CSS_URL}" />
         ${raw(head)}
       </head>
       <body>
         <header class="topbar">
-          <div class="topbar-inner">
-            <a class="brand" href="/">Rodinné finance</a>
-            ${raw(actions)}
-          </div>
+          <div class="topbar-inner">${raw(brandLink())} ${raw(actions)}</div>
         </header>
         <main>${raw(body)}</main>
       </body>
@@ -552,7 +551,8 @@ export async function tenantPage(
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>${title} – ${tenant.membership.tenantName} – Rodinné finance</title>
+        <title>${title} – ${tenant.membership.tenantName} – ${APP_NAME}</title>
+        ${raw(ICON_LINKS)}
         <link rel="stylesheet" href="${CSS_URL}" />
         <script src="${NAV_JS_URL}" defer></script>
         <script src="${UI_JS_URL}" defer></script>
@@ -576,10 +576,7 @@ export async function tenantPage(
           >
             ${raw(icon('sidebar', 18))}
           </button>
-          <a class="brand" href="/"
-            ><span class="brand-mark" aria-hidden="true">${raw(icon('invest', 14))}</span>Rodinné
-            finance</a
-          >
+          ${raw(brandLink())}
           <span class="nav-divider" aria-hidden="true"></span>
           ${raw(switcher(c, tenant, memberships))}
           <span class="spacer"></span>
