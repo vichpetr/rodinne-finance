@@ -1,6 +1,7 @@
 import {
   byColumn,
   clean,
+  type Column,
   columnsFrom,
   currencyOf,
   emptyTx,
@@ -10,7 +11,6 @@ import {
   moneyAfter,
   parseAccount,
   parseDate,
-  recordsByStart,
   StatementFormatError,
   symbol,
   tableLines,
@@ -18,6 +18,30 @@ import {
 } from './common';
 import type { Line } from './pdf';
 import type { ParsedStatement, ParsedTransaction } from './types';
+
+const CODE = /^\d+$/;
+
+/**
+ * Pohyb má dva řádky s datem (zaúčtování a provedení), částku jen první z nich. Druhý se nepozná
+ * podle kódu transakce, protože vedle něj může být pokračování zalomeného typu.
+ */
+function splitRecords(lines: Line[], columns: Column[]): Line[][] {
+  const records: Line[][] = [];
+  let dates = 0;
+  for (const line of lines) {
+    const row = byColumn(line, columns);
+    const dated = isDate(row.date);
+    const second = dates === 1 && row.amount === undefined;
+    if (dated && !second && !CODE.test(row.code ?? '')) {
+      records.push([line]);
+      dates = 1;
+    } else {
+      records[records.length - 1]?.push(line);
+      if (dated) dates++;
+    }
+  }
+  return records;
+}
 
 export function parseAirBank(lines: Line[]): ParsedStatement {
   const accountNumber = parseAccount(textAfter(lines, /Číslo účtu:/)?.split(/\s{2,}|Název/)[0]);
@@ -54,29 +78,26 @@ export function parseAirBank(lines: Line[]): ParsedStatement {
   const amountCurrency = currencyOf(table.header.text) ?? currency;
 
   const transactions: ParsedTransaction[] = [];
-  const records = recordsByStart(table.lines, (l) => {
-    const c = byColumn(l, columns);
-    return isDate(c.date) && !/^\d+$/.test(c.code ?? '');
-  });
-  for (const record of records) {
-    const first = byColumn(record[0]!, columns);
-    const second =
-      record[1] && isDate(record[1].cells[0]?.text) ? byColumn(record[1], columns) : {};
-    const details = record
-      .map((l) => byColumn(l, columns).details)
-      .filter((d): d is string => d !== undefined);
+  for (const record of splitRecords(table.lines, columns)) {
+    const rows = record.map((l) => byColumn(l, columns));
+    const first = rows[0]!;
+    const second = rows.slice(1).find((r) => isDate(r.date)) ?? {};
+    // Dlouhý typ („Zaplacení dluhu z půjčených peněz“) se zalomí a kód je až pod ním.
+    const codeRow = rows.findIndex((r) => CODE.test(r.code ?? ''));
+    const kind = rows.slice(0, codeRow < 0 ? undefined : codeRow).map((r) => r.code);
+    const details = rows.map((r) => r.details).filter((d): d is string => d !== undefined);
     const symbols = details.join(' ');
     const message = details.filter((d) => !/^(VS|KS|SS)\d/.test(d));
 
     const tx = emptyTx();
     tx.bookedAt = parseDate(first.date!);
     tx.valueAt = second.date ? parseDate(second.date) : null;
-    tx.amount = money(first.amount, 'částka');
+    tx.amount = money(first.amount, `částka, ${first.date} ${first.code ?? ''}`.trim());
     tx.currency = amountCurrency;
-    tx.kind = clean(first.code);
+    tx.kind = joinText(kind);
     tx.counterpartyName = clean(first.account);
     tx.counterpartyAccount = parseAccount(second.account);
-    tx.bankTxId = clean(second.code);
+    tx.bankTxId = clean(rows[codeRow]?.code);
     tx.vs = symbol(/VS(\d+)/.exec(symbols)?.[1]);
     tx.ks = symbol(/KS(\d+)/.exec(symbols)?.[1]);
     tx.ss = symbol(/SS(\d+)/.exec(symbols)?.[1]);

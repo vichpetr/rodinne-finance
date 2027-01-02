@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:workers';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/app';
 import { sha256Hex } from '../src/crypto';
 import { buildMonthlySummary, statementReadiness } from '../src/summary/data';
@@ -503,6 +503,15 @@ describe('automatic sending', () => {
 });
 
 describe('owner page and actions', () => {
+  // Stránka ukazuje poslední ukončený měsíc podle skutečného data.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('shows the preview to members, settings and history only to the owner, nothing to guests without transactions', async () => {
     await seedMonth();
     const owner = await (await get(PAGE)).text();
