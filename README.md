@@ -1,4 +1,4 @@
-# Rodinné finance
+# Křeček – rodinné finance
 
 Interní webová aplikace na přehled rodinných příjmů, výdajů, investic a předplatných (Cloudflare Workers + D1).
 
