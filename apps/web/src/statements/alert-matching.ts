@@ -1,3 +1,4 @@
+import { AIRBANK_CARD_ALERT_KIND } from './alerts';
 import { parseAccount } from './common';
 import type { ParsedTransaction } from './types';
 
@@ -14,6 +15,7 @@ export interface AlertCandidate {
   vs: string | null;
   ks: string | null;
   ss: string | null;
+  kind?: string | null;
 }
 
 function distance(row: AlertCandidate, tx: ParsedTransaction): number {
@@ -36,8 +38,23 @@ const name = (value: string | null) =>
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim() || null;
 
+/**
+ * Oznámení Air Bank o platbě kartou má číslo autorizace, výpis jiné číslo zaúčtování a místo obchodníka
+ * držitele karty. Shodu dokládá den platby a obchodník na začátku detailu ve výpisu.
+ */
+function sameAirBankCardPayment(row: AlertCandidate, tx: ParsedTransaction): boolean {
+  if (row.kind !== AIRBANK_CARD_ALERT_KIND || tx.kind !== 'Platba kartou') return false;
+  const merchant = name(row.counterparty_name?.split(',')[0] ?? null);
+  return (
+    !!merchant &&
+    row.booked_at === tx.valueAt &&
+    `${name(tx.message) ?? ''} `.startsWith(`${merchant} `)
+  );
+}
+
 function compatible(row: AlertCandidate, tx: ParsedTransaction): boolean {
   if (row.amount !== tx.amount || row.currency !== tx.currency) return false;
+  if (sameAirBankCardPayment(row, tx)) return true;
   if (row.bank_tx_id && tx.bankTxId && row.bank_tx_id !== tx.bankTxId) return false;
   const a = parseAccount(row.counterparty_account ?? undefined);
   const b = parseAccount(tx.counterpartyAccount ?? undefined);

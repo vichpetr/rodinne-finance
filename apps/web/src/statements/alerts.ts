@@ -2,6 +2,7 @@ import { currencyOf, emptyTx, parseAccount, parseDate, parseMoney, symbol } from
 import type { BankId, ParsedTransaction } from './types';
 
 export const CSAS_CARD_ALERT_KIND = 'Platba kartou z oznámení ČS';
+export const AIRBANK_CARD_ALERT_KIND = 'Platba kartou (nezaúčtováno)';
 
 export interface ParsedAlert {
   bank: BankId;
@@ -147,7 +148,7 @@ function parseAirBankAlert(text: string): ParsedAlert | null {
   const message = f.get('Zpráva pro příjemce');
   tx.message = message && !/^0?$/.test(message) ? message : null;
   tx.kind = card
-    ? 'Platba kartou (nezaúčtováno)'
+    ? AIRBANK_CARD_ALERT_KIND
     : incoming
       ? 'Příchozí úhrada z oznámení Air Bank'
       : 'Odchozí úhrada z oznámení Air Bank';

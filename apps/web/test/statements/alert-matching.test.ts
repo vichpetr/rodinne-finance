@@ -70,3 +70,43 @@ describe('notification reconciliation', () => {
     expect(matchAlertTransactions([row], [withValueDate]).get(withValueDate)).toBe(row);
   });
 });
+
+describe('platba kartou z oznámení Air Bank', () => {
+  const alert: AlertCandidate = {
+    ...row,
+    booked_at: '2026-11-10',
+    bank_tx_id: '900000000001',
+    counterparty_account: null,
+    counterparty_name: 'TESTOVACI OBCHOD, Brno 1, 000',
+    vs: null,
+    kind: 'Platba kartou (nezaúčtováno)',
+  };
+  const booked = {
+    ...emptyTx(),
+    bookedAt: '2026-11-16',
+    valueAt: '2026-11-10',
+    amount: -25000,
+    counterpartyName: 'Jan Novák',
+    message: 'TESTOVACI OBCHOD Dlouhá 1, Brno 1, 60200, CZE',
+    kind: 'Platba kartou',
+    bankTxId: '100000000009',
+  };
+
+  it('spojí se se zaúčtovanou platbou i přes jiné číslo transakce', () => {
+    expect(matchAlertTransactions([alert], [booked]).get(booked)).toBe(alert);
+  });
+
+  it.each([
+    { valueAt: '2026-11-11' },
+    { amount: -25100 },
+    { message: 'TESTOVACI OBCHODNIK, Brno 1' },
+    { message: null },
+    { kind: 'Odchozí úhrada' },
+  ])('nespojí odlišnou platbu %j', (change) => {
+    expect(matchAlertTransactions([alert], [{ ...booked, ...change }]).size).toBe(0);
+  });
+
+  it('dvě stejné platby nechá nespojené', () => {
+    expect(matchAlertTransactions([alert], [booked, { ...booked }]).size).toBe(0);
+  });
+});
