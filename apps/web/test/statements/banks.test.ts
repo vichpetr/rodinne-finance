@@ -109,6 +109,46 @@ describe('Air Bank', () => {
   });
 });
 
+describe('Air Bank zalomený typ pohybu', () => {
+  const at = airbank.findIndex((l) => l.text.startsWith('06.11.2026 Trvalý příkaz'));
+  const wrapped = [
+    ...airbank.slice(0, at),
+    L(
+      1,
+      342,
+      [61, '06.11.2026'],
+      [109, 'Zaplacení dluhu z'],
+      [187, 'Air Bank'],
+      [486, '-1 300,00'],
+      [549, '1,00'],
+    ),
+    L(1, 331, [61, '07.11.2026'], [109, 'půjčených peněz'], [187, '000000-3333333333 / 9903']),
+    L(1, 320, [109, '100000000002'], [325, 'Platba zálohy']),
+    ...airbank.slice(at + 3),
+  ];
+  it('spojí typ a najde kód pod ním', () => {
+    const st = parseStatement(wrapped);
+    expect(st.transactions).toHaveLength(3);
+    expect(st.transactions[1]).toMatchObject({
+      bookedAt: '2026-11-06',
+      valueAt: '2026-11-07',
+      amount: -130000,
+      kind: 'Zaplacení dluhu z půjčených peněz',
+      counterpartyName: 'Air Bank',
+      counterpartyAccount: '3333333333/9903',
+      message: 'Platba zálohy',
+      bankTxId: '100000000002',
+    });
+    expect(checkBalance(st).status).toBe('ok');
+  });
+  it('pohyb bez částky dál hlásí chybu a řekne, který to je', () => {
+    const broken = wrapped.map((l) =>
+      l.y === 342 ? L(1, 342, [61, '06.11.2026'], [109, 'Zaplacení dluhu z']) : l,
+    );
+    expect(() => parseStatement(broken)).toThrow(/06\.11\.2026 Zaplacení dluhu z/);
+  });
+});
+
 describe('Air Bank starší výpisy', () => {
   it('pozná banku i podle patičky „Air Bank a. s.“', () => {
     const older = airbank.map((l) =>
